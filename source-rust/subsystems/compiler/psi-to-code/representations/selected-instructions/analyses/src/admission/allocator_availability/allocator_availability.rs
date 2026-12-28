@@ -100,6 +100,31 @@ impl ValidatedAllocatorAvailability {
             .or_else(|| self.plan.classes.iter().find(|row| row.class == class))
             .map(|row| row.unconstrained_views.as_slice())
     }
+
+    /// Union of all allocatable, non-reserved architectural units belonging to
+    /// register classes actually present in `function.virtual_registers`.
+    /// Returns `None` (fail-closed, keep all units) if any class or unit falls
+    /// outside the inline bitmask domain.
+    pub(crate) fn function_used_unit_mask(
+        &self,
+        function: &selected_instructions::SelectedFunction,
+    ) -> Option<register_model::RegisterMask> {
+        let mut seen_classes = 0u64;
+        let mut mask = register_model::RegisterMask::EMPTY;
+        for register in &function.virtual_registers {
+            let class_index = usize::from(register.class.0);
+            if class_index < 64 {
+                let bit = 1u64 << class_index;
+                if (seen_classes & bit) != 0 {
+                    continue;
+                }
+                seen_classes |= bit;
+            }
+            let class_views = self.classes.get(class_index)?;
+            mask |= class_views.all_units_mask()?;
+        }
+        Some(mask)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

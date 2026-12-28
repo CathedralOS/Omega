@@ -726,7 +726,7 @@ pub(crate) use encoded_scalar_specialization::{
 };
 pub(crate) use vzeroupper::{
     VZeroUpperFunctionSummary, VZeroUpperPlan, summarize_vzeroupper_function,
-    vzeroupper_followup_promotion_indices,
+    vzeroupper_followup_promotion_indices, vzeroupper_sparse_observation_indices,
 };
 
 pub(crate) struct PackedPromotionConfig {

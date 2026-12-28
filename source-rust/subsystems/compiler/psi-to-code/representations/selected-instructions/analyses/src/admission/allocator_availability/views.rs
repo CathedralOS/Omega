@@ -62,6 +62,22 @@ impl ClassViews {
             &self.baseline
         }
     }
+
+    /// Union of all non-reserved allocatable unit IDs for this class (both
+    /// baseline and EVEX-VL sets), or `None` if any unit exceeds `RegisterMask::CAPACITY`.
+    pub(crate) fn all_units_mask(&self) -> Option<RegisterMask> {
+        if !self.baseline.overflow_units.is_empty() {
+            return None;
+        }
+        let mut mask = self.baseline.unit_mask;
+        if let Some(extended) = &self.with_vl {
+            if !extended.overflow_units.is_empty() {
+                return None;
+            }
+            mask |= extended.unit_mask;
+        }
+        Some(mask)
+    }
 }
 
 impl ViewSet {

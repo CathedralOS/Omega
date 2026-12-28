@@ -240,6 +240,65 @@ fn analyze_vzeroupper_graph(
 /// `VZeroUpperPlan::solve`. Every skipped function is mathematically proved to
 /// produce an identical `callee_requires_clean_entry` verdict with or without
 /// Pass-0 Stage-05 promotion.
+/// Returns the exact set of not-yet-observed functions whose local
+/// `VZeroUpperFunctionSummary` fields (`touches_non_gpr`, `saves_xmm_for_call`,
+/// `has_vzeroupper_barrier_inst`, `tail_callees`, `external_win64`) can affect
+/// `VZeroUpperPlan::solve`. Every excluded function has `!may_dirty_ymm` and
+/// `!entry_avx_proven` and cannot feed `returns_to_foreign` into any
+/// `entry_avx_proven` function, so `emit_before_return == true`,
+/// `callee_requires_clean_entry == true`, `may_enter_dirty == false`, and
+/// `apply_to_function` is a guaranteed no-op.
+pub(crate) fn vzeroupper_sparse_observation_indices(
+    summaries: &[VZeroUpperFunctionSummary],
+    observed: &[bool],
+    entry_avx_proven: &[bool],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> Vec<usize> {
+    let Some(graph) = analyze_vzeroupper_graph(summaries, entry_avx_proven, contracts) else {
+        return Vec::new();
+    };
+    let function_count = summaries.len();
+    // Any function that reaches an `entry_avx_proven` target through an
+    // observed tail-call chain needs its direct callers observed too so
+    // `returns_to_foreign` propagation across arbitrary tail-call chains is exact.
+    let mut tail_reaches_avx = entry_avx_proven.to_vec();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for index in 0..function_count {
+            if !tail_reaches_avx[index]
+                && observed[index]
+                && summaries[index]
+                    .tail_callees
+                    .iter()
+                    .any(|&callee| tail_reaches_avx[callee])
+            {
+                tail_reaches_avx[index] = true;
+                changed = true;
+            }
+        }
+    }
+    let mut needed = Vec::new();
+    for index in 0..function_count {
+        if observed[index] {
+            continue;
+        }
+        let summary = &summaries[index];
+        let calls_tail_avx_target = summary
+            .direct_callees
+            .iter()
+            .any(|&callee| tail_reaches_avx[callee]);
+        if graph.may_dirty_ymm[index]
+            || entry_avx_proven[index]
+            || summary.has_indirect_call
+            || calls_tail_avx_target
+        {
+            needed.push(index);
+        }
+    }
+    needed
+}
+
 pub(crate) fn vzeroupper_followup_promotion_indices(
     summaries: &[VZeroUpperFunctionSummary],
     promoted: &[bool],

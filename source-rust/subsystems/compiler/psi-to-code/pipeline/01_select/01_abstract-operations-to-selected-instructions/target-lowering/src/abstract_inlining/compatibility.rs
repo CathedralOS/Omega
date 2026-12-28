@@ -465,12 +465,11 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
 
 #[derive(Clone, Copy)]
 pub(super) struct InlineSearchContext<'a> {
-    pub(super) read_slots: &'a [Option<AbstractFunction>],
+    pub(super) completed: &'a [std::sync::OnceLock<CompletedInline>],
     pub(super) caller_idx: usize,
     pub(super) machine_index: &'a DenseIdMap<MachineId, usize>,
     pub(super) is_cyclic: &'a [bool],
     pub(super) call_site_counts: &'a [usize],
-    pub(super) callee_facts: &'a [CalleeInlineFacts],
     pub(super) excluded_machines: &'a DenseIdMap<MachineId, ()>,
     pub(super) lowering_facts: &'a AdmittedLoweringFacts,
     pub(super) slice_borrows: &'a DenseIdMap<BoundaryMachineId, StructuralAccess>,
@@ -505,12 +504,11 @@ pub(super) fn find_next_inline_site(
     analysis_cache: &mut CallerInlineAnalysisCache,
 ) -> Option<InlineSite> {
     let InlineSearchContext {
-        read_slots,
+        completed,
         caller_idx,
         machine_index,
         is_cyclic,
         call_site_counts,
-        callee_facts,
         excluded_machines,
         lowering_facts,
         slice_borrows,
@@ -620,10 +618,11 @@ pub(super) fn find_next_inline_site(
             if callee_idx == caller_idx || is_cyclic[callee_idx] {
                 continue;
             }
-            let Some(callee) = read_slots[callee_idx].as_ref() else {
+            let Some(completed_callee) = completed[callee_idx].get() else {
                 continue;
             };
-            let mut facts = callee_facts[callee_idx];
+            let callee = &completed_callee.function;
+            let mut facts = completed_callee.facts;
             if scalar_args.len() != callee.parameters.len()
                 || structural_args.len() != callee.structural_parameters.len()
             {

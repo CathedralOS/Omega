@@ -97,6 +97,7 @@ struct DirectCallInfo {
     invocation_sites: Vec<semantic_vocabulary::InvocationSite>,
 }
 
+#[derive(Default)]
 struct FuncAnalysis {
     const_gpr: VregMap<u64>,
     ptr_origin: VregMap<PtrOriginKind>,

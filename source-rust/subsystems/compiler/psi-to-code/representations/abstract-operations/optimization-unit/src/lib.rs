@@ -61,11 +61,11 @@ mod unoptimized;
 pub use construction::{
     OptimizationPlanSource, OptimizationUnitBuildError, OptimizationUnitRequest,
     operation_definition, operation_uses, prune_unreachable_functions_after_abstract_inlining,
-    reconstruct_psi_optimization_function_seed, reconstruct_psi_optimization_function_seed_taking,
-    reconstruct_psi_optimization_unit, reconstruct_psi_optimization_unit_in,
-    reconstruct_psi_optimization_unit_seed, refresh_functions_after_abstract_inlining,
-    refresh_functions_after_abstract_inlining_taking, restore_plan_blocks,
-    take_plan_blocks_for_inlining,
+    prune_unreachable_functions_before_refresh, reconstruct_psi_optimization_function_seed,
+    reconstruct_psi_optimization_function_seed_taking, reconstruct_psi_optimization_unit,
+    reconstruct_psi_optimization_unit_in, reconstruct_psi_optimization_unit_seed,
+    refresh_functions_after_abstract_inlining, refresh_functions_after_abstract_inlining_taking,
+    refresh_inlined_identity, restore_plan_blocks, take_plan_blocks_for_inlining,
 };
 pub(crate) use dominance::DominatorSets;
 pub(crate) use graph::ValueUse;

@@ -345,6 +345,53 @@ impl Default for FunctionFlow {
     }
 }
 
+#[derive(Clone, Copy)]
+enum UnitFilter<'a> {
+    All,
+    Mask(RegisterMask),
+    Set(&'a UnitBitSet),
+}
+
+impl UnitFilter<'_> {
+    #[inline]
+    fn inline_mask(self) -> RegisterMask {
+        match self {
+            Self::All => RegisterMask::ALL,
+            Self::Mask(mask) => mask,
+            Self::Set(set) => set.inline(),
+        }
+    }
+
+    #[inline]
+    fn drops_high_units(self) -> bool {
+        match self {
+            Self::All => false,
+            Self::Mask(_) => true,
+            Self::Set(set) => !set.has_high_units(),
+        }
+    }
+
+    #[inline]
+    fn has_high_units(self) -> bool {
+        match self {
+            Self::All | Self::Mask(_) => false,
+            Self::Set(set) => set.has_high_units(),
+        }
+    }
+
+    #[inline]
+    fn contains(self, unit: RegisterUnitId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mask(mask) => {
+                let index = usize::from(unit.0);
+                index < RegisterMask::CAPACITY && mask.contains(index)
+            }
+            Self::Set(set) => set.contains(unit),
+        }
+    }
+}
+
 impl FunctionFlow {
     pub fn compute(
         function_index: usize,
@@ -357,7 +404,7 @@ impl FunctionFlow {
             function_index,
             function,
             true,
-            None,
+            UnitFilter::All,
             true,
             &mut scratch,
         )?;
@@ -368,9 +415,14 @@ impl FunctionFlow {
         flow: &mut Self,
         function_index: usize,
         function: &SelectedFunction,
+        unit_filter: Option<RegisterMask>,
         scratch: &mut FlowScratch,
     ) -> Result<(), LivenessError> {
-        Self::compute_domains_into(flow, function_index, function, true, None, false, scratch)
+        let filter = match unit_filter {
+            Some(mask) => UnitFilter::Mask(mask),
+            None => UnitFilter::All,
+        };
+        Self::compute_domains_into(flow, function_index, function, true, filter, false, scratch)
     }
 
     pub(super) fn compute_units_filtered(
@@ -385,7 +437,7 @@ impl FunctionFlow {
             function_index,
             function,
             false,
-            Some(unit_filter),
+            UnitFilter::Set(unit_filter),
             false,
             &mut scratch,
         )?;
@@ -397,7 +449,7 @@ impl FunctionFlow {
         function_index: usize,
         function: &SelectedFunction,
         include_virtual: bool,
-        unit_filter: Option<&UnitBitSet>,
+        unit_filter: UnitFilter<'_>,
         materialize_virtual: bool,
         scratch: &mut FlowScratch,
     ) -> Result<(), LivenessError> {
@@ -479,8 +531,9 @@ impl FunctionFlow {
         } else {
             0
         };
-        let filter_mask = unit_filter.map_or(RegisterMask::ALL, UnitBitSet::inline);
-        let mut can_use_unit_masks = !unit_filter.is_some_and(UnitBitSet::has_high_units);
+        let filter_mask = unit_filter.inline_mask();
+        let filter_drops_high = unit_filter.drops_high_units();
+        let mut can_use_unit_masks = !unit_filter.has_high_units();
         let num_blocks = function.blocks.len();
         flow.can_use_unit_masks = can_use_unit_masks;
         flow.compact_virtual = false;
@@ -588,7 +641,7 @@ impl FunctionFlow {
             if let Some((_, upward_mask, kills_mask, _, has_high_units, _)) =
                 function.blocks.block_unit_masks(block_index)
             {
-                if !has_high_units && can_use_unit_masks {
+                if (!has_high_units || filter_drops_high) && can_use_unit_masks {
                     transfer.unit_uses_mask = upward_mask & filter_mask;
                     transfer.unit_kills_mask = kills_mask & filter_mask;
                 } else {
@@ -676,14 +729,14 @@ impl FunctionFlow {
                 if let Some((upward_unit_uses, unit_kills)) =
                     function.blocks.block_unit_transfer(block_index)
                 {
-                    if let Some(filter) = unit_filter {
+                    if !matches!(unit_filter, UnitFilter::All) {
                         for &unit in upward_unit_uses {
-                            if filter.contains(unit) {
+                            if unit_filter.contains(unit) {
                                 fallback_uses.push(unit);
                             }
                         }
                         for &unit in unit_kills {
-                            if filter.contains(unit) {
+                            if unit_filter.contains(unit) {
                                 fallback_kills.push(unit);
                             }
                         }

@@ -532,7 +532,16 @@ impl<'a> CallableReferenceFlows<'a> {
         let prepared = &self.prepared;
         let mut reused = range.reused.into_vec().into_iter();
         range.indices.map(move |index| {
-            if let Some(row) = reused.next().flatten() {
+            let reused_row = reused.next().flatten();
+            let function = prepared.functions[index];
+            if !self.full_required[index] {
+                return Some(CallableFlow {
+                    graph: callable_actual_places(function),
+                    minimal: true,
+                    retain_storage: false,
+                });
+            }
+            if let Some(row) = reused_row {
                 let vacant = empty_descriptor_machine(row.id, row.entry, 0);
                 // Reusing the admission graph supplies actual-place types. It
                 // does not change which functions need storage flow after
@@ -540,15 +549,7 @@ impl<'a> CallableReferenceFlows<'a> {
                 return Some(CallableFlow {
                     graph: std::mem::replace(row, vacant),
                     minimal: false,
-                    retain_storage: self.full_required[index],
-                });
-            }
-            let function = prepared.functions[index];
-            if !self.full_required[index] {
-                return Some(CallableFlow {
-                    graph: callable_actual_places(function),
-                    minimal: true,
-                    retain_storage: false,
+                    retain_storage: true,
                 });
             }
             adapt(
@@ -637,6 +638,7 @@ fn field_type_is_callable_bearing(
 
 fn compute_callable_bearing_types(
     types: &[StructuralTypeDeclaration],
+    has_contracts: bool,
 ) -> (bool, Vec<(StructuralTypeId, usize)>, Vec<bool>) {
     let dense = types
         .iter()
@@ -669,7 +671,7 @@ fn compute_callable_bearing_types(
             let bearing = match &decl.shape {
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
-                | StructuralTypeShape::TypeParameter => true,
+                | StructuralTypeShape::TypeParameter => has_contracts,
                 StructuralTypeShape::PrimitiveScalar(scalar) => {
                     matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
                 }
@@ -759,13 +761,14 @@ fn compute_callable_full_flow_requirements<
     let sorted_functions = prepared.sorted_functions.as_slice();
     let functions_sorted = sorted_functions.is_empty();
     let track_native_address_effects = prepared.track_native_address_effects;
-    let (dense, sorted_slots, marked) = compute_callable_bearing_types(types);
+    let has_contracts = !callables.contracts.is_empty();
+    let (dense, sorted_slots, marked) = compute_callable_bearing_types(types, has_contracts);
     let callable_bearing = CallableBearingTypes {
         dense,
         sorted_slots: &sorted_slots,
         marked: &marked,
     };
-    let track_callees = !callables.contracts.is_empty();
+    let track_callees = has_contracts;
     let mut full_required = vec![false; functions.len()];
     let mut expanded = if track_callees {
         vec![false; functions.len()]
@@ -785,7 +788,8 @@ fn compute_callable_full_flow_requirements<
     }
     let completed = Workers::map(chunks, |(local_functions, chunk)| {
         for (function, requirement) in local_functions.iter().zip(chunk) {
-            *requirement = classify_callable_flow_requirement(function, &callable_bearing);
+            *requirement =
+                classify_callable_flow_requirement(function, &callable_bearing, has_contracts);
         }
     });
     assert_eq!(
@@ -861,6 +865,7 @@ fn compute_callable_full_flow_requirements<
 fn classify_callable_flow_requirement(
     function: &PsiOptimizationFunction,
     callable_bearing: &CallableBearingTypes<'_>,
+    has_contracts: bool,
 ) -> CallableFlowRequirement {
     use semantic_vocabulary::ScalarType;
     if function
@@ -941,10 +946,14 @@ fn classify_callable_flow_requirement(
             match node.operation {
                 O::Conditional { .. } => has_conditional = true,
                 O::BooleanConstant { .. } => has_bool_const = true,
-                O::SelectMachine { .. }
-                | O::BoundaryCall { .. }
+                O::SelectMachine { .. } => return CallableFlowRequirement::TransitiveFull,
+                O::BoundaryCall { .. }
                 | O::ExternalCompletion { .. }
-                | O::InvokeNoNormal { .. } => return CallableFlowRequirement::TransitiveFull,
+                | O::InvokeNoNormal { .. } => {
+                    if has_contracts {
+                        return CallableFlowRequirement::TransitiveFull;
+                    }
+                }
                 O::CallStructural {
                     callee: abstract_operations::AbstractCallTarget::Callable { .. },
                     ..
@@ -1158,10 +1167,24 @@ fn empty_descriptor_machine(
 // cleanup invocations or callable payloads on this path.
 fn callable_actual_places(function: &PsiOptimizationFunction) -> DescriptorMachine {
     let mut graph = empty_descriptor_machine(function.machine, (function.entry, 0), 0);
-    if !function
-        .block_nodes()
-        .any(|node| matches!(node.operation, O::CallStructural { structural_arguments, .. } if !structural_arguments.is_empty()))
-    {
+    if !function.block_nodes().any(|node| {
+        matches!(
+            node.operation,
+            O::CallStructural {
+                structural_arguments,
+                ..
+            } | O::BoundaryCall {
+                structural_arguments,
+                ..
+            } | O::ExternalCompletion {
+                structural_arguments,
+                ..
+            } | O::InvokeNoNormal {
+                structural_arguments,
+                ..
+            } if !structural_arguments.is_empty()
+        )
+    }) {
         return graph;
     }
     for parameter in function.structural_parameters.iter() {
@@ -1210,6 +1233,7 @@ pub(super) fn invocation_control_flow(
     function: &PsiOptimizationFunction,
     flow: DescriptorMachine,
     sites: &mut [(BlockId, u32)],
+    has_cleanup_successor: bool,
 ) -> Option<DescriptorMachine> {
     let mut graph = empty_descriptor_machine(flow.id, flow.entry, 0);
     if sites.is_empty() {
@@ -1220,6 +1244,112 @@ pub(super) fn invocation_control_flow(
     }
     let empty_ends: std::sync::Arc<[PlaceId]> = std::sync::Arc::from([]);
     let predicated = !flow.payload_edge_predicates.is_empty();
+    if !predicated && !has_cleanup_successor {
+        // Without edge predicates or cleanup successor checks, reachability of
+        // every invocation depends only on block-level reachability from entry.
+        // Fall back to the per-operation builder if any interior node has
+        // outgoing successors (which splits fallthrough within a block).
+        let blocks = &function.blocks;
+        let has_interior_successors = blocks.iter().any(|block| {
+            let count = block.metadata.len();
+            count > 1
+                && block.metadata[..count - 1]
+                    .iter()
+                    .any(|node| !node.successors.is_empty())
+        });
+        if !has_interior_successors {
+            let block_count = blocks.len();
+            let blocks_strictly_sorted = blocks.windows(2).all(|pair| pair[0].id < pair[1].id);
+            let sorted_blocks: Vec<(BlockId, usize)> = if blocks_strictly_sorted {
+                Vec::new()
+            } else {
+                let mut rows: Vec<_> = blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, block)| (block.id, index))
+                    .collect();
+                rows.sort_unstable_by_key(|&(id, _)| id);
+                rows
+            };
+            let lookup_block = |target: BlockId| -> Option<usize> {
+                let direct = target.get() as usize;
+                if let Some(block) = blocks.get(direct)
+                    && block.id == target
+                {
+                    return Some(direct);
+                }
+                if let Some(direct_minus_one) = direct.checked_sub(1)
+                    && let Some(block) = blocks.get(direct_minus_one)
+                    && block.id == target
+                {
+                    return Some(direct_minus_one);
+                }
+                if blocks_strictly_sorted {
+                    blocks.binary_search_by_key(&target, |block| block.id).ok()
+                } else {
+                    sorted_blocks
+                        .binary_search_by_key(&target, |&(id, _)| id)
+                        .ok()
+                        .map(|position| sorted_blocks[position].1)
+                }
+            };
+            let mut reachable = vec![false; block_count];
+            let entry_valid = if let Some(entry_idx) = lookup_block(flow.entry.0)
+                && !blocks[entry_idx].operations().is_empty()
+            {
+                reachable[entry_idx] = true;
+                let mut stack = Vec::with_capacity(block_count.min(32));
+                stack.push(entry_idx);
+                while let Some(block_idx) = stack.pop() {
+                    if let Some(last) = blocks[block_idx].metadata.last() {
+                        for edge in &last.successors {
+                            if let Some(target_idx) = lookup_block(edge.target)
+                                && !reachable[target_idx]
+                                && !blocks[target_idx].operations().is_empty()
+                            {
+                                reachable[target_idx] = true;
+                                stack.push(target_idx);
+                            }
+                        }
+                    }
+                }
+                true
+            } else {
+                false
+            };
+            let mut entry_edges = Vec::new();
+            let mut previous: Option<(BlockId, u32)> = None;
+            for &site in sites.iter() {
+                if previous == Some(site) {
+                    continue;
+                }
+                previous = Some(site);
+                let Some(block_idx) = lookup_block(site.0) else {
+                    continue;
+                };
+                if (site.1 as usize) >= blocks[block_idx].operations().len() {
+                    continue;
+                }
+                if site == flow.entry {
+                    continue;
+                }
+                if reachable[block_idx] {
+                    entry_edges.push(control_edge(None, site, &empty_ends));
+                }
+                graph.flow.insert(site, DescriptorFlowStep::default());
+            }
+            if entry_valid {
+                graph.flow.insert(
+                    flow.entry,
+                    DescriptorFlowStep {
+                        successors: entry_edges,
+                        ..Default::default()
+                    },
+                );
+            }
+            return Some(graph);
+        }
+    }
     if predicated {
         graph.payload_edge_predicates = flow.payload_edge_predicates;
         graph.payload_scalar_bindings = flow.payload_scalar_bindings;
