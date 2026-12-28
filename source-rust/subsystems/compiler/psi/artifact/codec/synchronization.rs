@@ -123,7 +123,7 @@ impl ClosedSynchronization {
             caller,
             interrupts: inventory.interrupts,
             callbacks: CallbackReview::Inventory(false),
-            checked_fences: true,
+            checked_fences: false,
             admission: Admission::Publication,
             providers: &pub_providers,
         };
@@ -147,7 +147,8 @@ impl ClosedSynchronization {
             {
                 result.preparation = Some((0, tag));
             }
-            if result.publication.is_none()
+            if same_root
+                && result.publication.is_none()
                 && !review_sync_row(module, None, row, &pub_policy, get_portable, get_dormant)
             {
                 result.publication = Some((0, tag));
@@ -222,7 +223,8 @@ impl ClosedSynchronization {
                             {
                                 prep_reject = Some((owner.id.get(), tag));
                             }
-                            if pub_reject.is_none()
+                            if same_root
+                                && pub_reject.is_none()
                                 && !review_sync_row(
                                     module,
                                     Some(owner),
@@ -263,11 +265,15 @@ impl ClosedSynchronization {
             if same_root && result.preparation.is_none() {
                 result.preparation = prep_reject;
             }
-            if result.publication.is_none() {
+            if same_root && result.publication.is_none() {
                 result.publication = pub_reject;
             }
         }
         if !same_root {
+            // Entryless components use a representative machine for membership.
+            // Check every body under the portable publication policy before streaming.
+            result.publication =
+                admission::first_unreviewed_hardware_row(module, root, Admission::Publication);
             let providers = prep_providers.expect("initialized when root != entry");
             let prep_caller = matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
             let prep_portable = std::sync::OnceLock::new();

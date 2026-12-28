@@ -40,6 +40,8 @@ public data EnvelopeSlices [copy] {
     has_pub_evidence: bool8;
     pub_evidence_start: u64;
     pub_evidence_len: u64;
+    // Only a fully validated Section 6 contributes bytes. Zero means absent.
+    proof_ledger_len: u64;
 }
 
 public data EnvelopeDecodeResult [copy] {
@@ -80,7 +82,8 @@ machine empty_slices(
         pub_metadata_len: 0u64,
         has_pub_evidence: false,
         pub_evidence_start: 0u64,
-        pub_evidence_len: 0u64
+        pub_evidence_len: 0u64,
+        proof_ledger_len: 0u64
     }
 }
 
@@ -113,6 +116,20 @@ machine check_artifact_magic(
     let slice: @[u8] = @bytes[start..start + 8u64];
     slice[0u64] == 80u8 && slice[1u64] == 83u8 && slice[2u64] == 73u8 && slice[3u64] == 65u8 && slice[4u64] == 82u8 && slice[5u64] == 84u8 && slice[6u64] == 0u8
         && slice[7u64] == 0u8
+}
+
+// Select the retained prefix before target comparison and the output quota.
+// The decoder supplies the suffix length so payload bytes are never scanned for magic.
+public machine portable_output_length(
+    written: u64,
+    proof_ledger_len: u64,
+    omit_proof_certificates: bool8
+) -> u64 {
+    transition {
+        proof_ledger_len > written -> 0u64,
+        omit_proof_certificates -> written - proof_ledger_len,
+        _ -> written
+    }
 }
 
 public machine envelope_encoded_len(
@@ -622,7 +639,8 @@ public machine envelope_decode_within(
                             dbg_len,
                             has_pub,
                             pub_start,
-                            pub_len
+                            pub_len,
+                            remaining
                         )
                 }
             }
@@ -643,7 +661,8 @@ public machine envelope_decode_within(
         dbg_len: u64,
         has_pub: bool8,
         pub_start: u64,
-        pub_len: u64
+        pub_len: u64,
+        proof_ledger_len: u64
     ) -> EnvelopeDecodeResult {
         let outcome: EnvelopeDecodeResult = match !has_pub {
             true ->
@@ -669,7 +688,8 @@ public machine envelope_decode_within(
                         pub_metadata_len: 0u64,
                         has_pub_evidence: false,
                         pub_evidence_start: 0u64,
-                        pub_evidence_len: 0u64
+                        pub_evidence_len: 0u64,
+                        proof_ledger_len: proof_ledger_len
                     }
                 },
             _ ->
@@ -715,7 +735,8 @@ public machine envelope_decode_within(
                                                         pub_metadata_len: metadata_length_result.value,
                                                         has_pub_evidence: has_ev,
                                                         pub_evidence_start: ev_start,
-                                                        pub_evidence_len: ev_remaining
+                                                        pub_evidence_len: ev_remaining,
+                                                        proof_ledger_len: proof_ledger_len
                                                     }
                                                 }
                                             },

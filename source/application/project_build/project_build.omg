@@ -8898,6 +8898,7 @@ public machine plan_target(
                         directory,
                         slot,
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
+                        request.psi.omit_proof_certificates,
                         |page_slabs|::slice_bytes(@slabs.pages.root.bound_pool)
                     );
                     match published && request.compare_tests {
@@ -9177,6 +9178,7 @@ machine build_returned_product(
                                 directory,
                                 bound_slot,
                                 request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
+                                request.psi.omit_proof_certificates,
                                 |page_slabs|::slice_bytes(@slabs.root.bound_pool)
                             );
                             let emit_t1: u64 = match project.timings.enabled {
@@ -9479,6 +9481,7 @@ machine emit_source(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
+    omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
@@ -9548,6 +9551,7 @@ machine emit_source(
                                 directory,
                                 slot,
                                 portable,
+                                omit_proof_certificates,
                                 bound_pool
                             );
                             |page_slabs|::release_installed_policy(move policy_storage);
@@ -9593,6 +9597,7 @@ machine emit_source_with_policy(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
+    omit_proof_certificates: bool8,
     bound_pool: @[u8]
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory
@@ -9608,6 +9613,7 @@ machine emit_source_with_policy(
                 staged,
                 slot,
                 true,
+                omit_proof_certificates,
                 installed_policy,
                 emission,
                 artifact_buffer,
@@ -9722,6 +9728,7 @@ machine emit_native_source(
             let product: |executable|::Outcome = |executable|::finish_staged_application(
                 staged,
                 slot,
+                false,
                 false,
                 installed_policy,
                 emission,

@@ -1,6 +1,7 @@
 use {omega}/language/core/collections/slice.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
+use {psi_artifact_codec}/envelope.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
@@ -113,7 +114,7 @@ public machine verify_checked_default_application(
                 @mutable workspace.publication,
                 artifact_buf
             );
-            verify_portable_application(published, slot.owner, workspace, artifact_buf) in Outcome::Portable
+            verify_portable_application(published, slot.owner, false, workspace, artifact_buf) in Outcome::Portable
         }
     };
     outcome
@@ -131,7 +132,7 @@ public machine verify_checked_bound_application(
     crashes? Trap
 {
     let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
-    verify_portable_application(published, slot.owner, workspace, artifact_buf) in Outcome::Portable
+    verify_portable_application(published, slot.owner, false, workspace, artifact_buf) in Outcome::Portable
 }
 
 public machine emit_default_application(
@@ -150,7 +151,7 @@ public machine emit_default_application(
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application("main", slot.owner, checked, @mutable workspace.publication);
-            finish_staged_application(staged, slot, portable, installed_policy, workspace, artifact_buf, image)
+            finish_staged_application(staged, slot, portable, false, installed_policy, workspace, artifact_buf, image)
         }
     };
     outcome
@@ -220,13 +221,14 @@ public machine emit_bound_application(
     crashes? Trap
 {
     let staged: |frontend|::ApplicationPublication = stage_bound_application(checked, slot, name, expected, @mutable workspace.publication);
-    finish_staged_application(staged, slot, portable, installed_policy, workspace, artifact_buf, image)
+    finish_staged_application(staged, slot, portable, false, installed_policy, workspace, artifact_buf, image)
 }
 
 public machine finish_staged_application(
     staged: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
+    omit_proof_certificates: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     artifact_buf: @mutable [u8],
@@ -252,7 +254,7 @@ public machine finish_staged_application(
             mutable imports: |native|::ExternalImports = |native|::no_imports();
             match {
                 !published.ok -> Outcome::PublicationFailed,
-                portable -> verify_portable_application(published, slot.owner, workspace, artifact_buf),
+                portable -> verify_portable_application(published, slot.owner, omit_proof_certificates, workspace, artifact_buf),
                 !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
                     Outcome::EmissionFailed {
                         stage: |native|::BRIDGE_STAGE_DECODE,
@@ -632,6 +634,7 @@ machine grow_inspection(
 public machine verify_portable_application(
     published: |frontend|::ApplicationPublication,
     target: u8,
+    omit_proof_certificates: bool8,
     workspace: @mutable Workspace,
     artifact_buf: @[u8]
 ) -> Outcome {
@@ -651,7 +654,7 @@ public machine verify_portable_application(
                     match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint) {
                         true -> {
                             Outcome::Portable {
-                                length: published.written,
+                                length: |envelope|::portable_output_length(published.written, summary.proof_ledger_len, omit_proof_certificates),
                                 manifest: summary.artifact_identity
                             }
                         },

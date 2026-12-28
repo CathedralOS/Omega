@@ -616,6 +616,7 @@ machine build_usage_error(
         |compile|::BuildRefusal::InvalidQuota -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonempty value, not an option"),
         |compile|::BuildRefusal::QuotaNumber -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonnegative integer byte count"),
         |compile|::BuildRefusal::QuotaNeedsPsi -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires --emit-psi"),
+        |compile|::BuildRefusal::OmissionNeedsPsi -> |stderr|::ErrorConsole::write_line("--omit-proof-certificates requires --emit-psi"),
         |compile|::BuildRefusal::PsiWithDirectory ->
             |stderr|::ErrorConsole::write_line("--emit-psi saves one file for one source compilation; supply the output path directly"),
         |compile|::BuildRefusal::PsiWithCheck ->

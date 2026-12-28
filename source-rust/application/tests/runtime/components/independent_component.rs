@@ -223,7 +223,7 @@ fn require_native_suppliers(consumer: &Path, output: &Path, expected: usize) {
             .expect("published executable"),
     );
     let run = || {
-        Command::new(&executable)
+        Command::new(executable)
             .env_remove("LD_LIBRARY_PATH")
             .output()
             .unwrap()
@@ -464,7 +464,7 @@ fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
                 "expected an independent native supplier: {suppliers}"
             );
             project::assert_native_returns(
-                &application.join("out/reader"),
+                &application.join("out/viewer"),
                 &format!("{provider}, {value}"),
             );
         }

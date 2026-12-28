@@ -14,9 +14,20 @@ Temporary files require a concrete implementation need. They live in invocation-
 
 ## Modular proof reuse
 
-When publishing a `.psi` file, the compiler may read that exact output as
-a prior product and append an optional Section 6 proof ledger to the new
-artifact. An ordinary source check needs no prior product and writes no
+By default, `--emit-psi` appends a Section 6 proof ledger to the checked
+program. It may read that exact output as a prior product. With
+[`--omit-proof-certificates`](command_line.md#command-vocabulary), skip
+that prior and omit the ledger. In-memory scripts may likewise keep only
+the checked program. Both modes enforce the same source obligations and
+preserve Section 4 publication evidence.
+
+If a saved program lacks Section 6, certificate verification (including
+native proof verification) must fail and Tier 6A must reuse zero machines
+from it. Host trust, Section 4 evidence and a matching program identity
+cannot supply the missing certificates. A compiler with source available
+may instead check the source afresh.
+
+An ordinary source check needs no prior product and writes no
 proof state. Never search for a prior by project, machine name or digest.
 This rule forbids implicit `.cache` directories, databases and temporary
 proof sidecars, including files under `$TEMP`.

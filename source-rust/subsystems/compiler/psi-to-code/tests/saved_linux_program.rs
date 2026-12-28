@@ -132,6 +132,25 @@ fn published_target_entry_emits_linux_image() {
 }
 
 #[test]
+fn host_authorization_and_publication_seals_cannot_replace_section_six() {
+    let sections = terminal_codec::EncodedPsiSections::parse(SAVED, Default::default()).unwrap();
+    assert!(!sections.ledger().is_empty());
+    let minimal = &SAVED[..SAVED.len() - sections.ledger().len()];
+    let artifact = CanonicalTerminalArtifact::from_bytes(minimal).unwrap();
+    assert!(!artifact.published_evidence().unwrap().seals.is_empty());
+    assert!(CanonicalTerminalArtifact::decode_proof_ledger(minimal).is_none());
+    let Err(errors) = emit(artifact) else {
+        panic!("native emission accepted saved Psi without Section 6");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("requires Section 6 proof certificates")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn pre_namespace_publication_does_not_supply_the_current_physical_entry() {
     let old = include_bytes!(
         "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.pre_namespace.psi"

@@ -8,7 +8,7 @@ Compilation and execution stay flat top-level commands. All other tools use `ome
 
 ```text
 omega build [--validator <ExactName>]... [--every-validator] <root.omg>
-omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
+omega --emit-psi <file.psi> [--omit-proof-certificates] [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
 omega build --list-profiles <root.omg>
@@ -35,6 +35,8 @@ Publishing native output from Omega source requires the `build` command. A sourc
 These forms show command routing rather than an exhaustive list of options. See [Build profiles](#build-profiles) and [argument forwarding](#build-arguments) for project-defined input. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. The Build itself supplies destination peers and payload limits in Omega code. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke executables from its [mapped Build directories](program_launch.md#grant-and-delegation) (or an embedding host's explicit launch table). `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 `--emit-psi` writes the compiled Psi artifact within the destination's capacity. Pass `--max-psi-output-bytes` to set an inclusive output byte limit, and pass `--max-psi-input-bytes` on the receiving host to set an inclusive input byte limit when it [loads the artifact](embedding.md#loading-and-preparation). Both flags take a nonnegative decimal byte count; omitting a flag leaves that limit uncapped.
+
+`--emit-psi` includes the [modular proof ledger](compiler_storage.md#modular-proof-reuse) by default. For a one-shot script, `omega --emit-psi script.psi --omit-proof-certificates script.omg` saves the same checked program without the trailing ledger. The output limit applies to the bytes actually saved. The flag may appear once and requires `--emit-psi`. The resulting file supports inspection and interpretation under the usual host policy. A verifier that needs proof certificates must refuse it.
 
 `omega source analyze` inspects a checked product or a saved Psi module. Source input runs the usual Build and compile-time evaluations without invoking the application. Findings are advisory. A source or portable publication refusal retains its compiler diagnostic and exit status. Target-only checks performed during native admission still require a native build. The default lists up to three examples per selected rule. Use `--summary` for counts, `--details` for every finding or `--finding <number>` for one. Use `--timings` for stage progress and measurements on standard error. The optional `--wire` file always contains the complete selected report. See the [analysis guide](../../../source-rust/subsystems/source/analysis/README.md) for thresholds, coverage and binary encoding.
 

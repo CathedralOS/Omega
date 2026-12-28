@@ -677,6 +677,15 @@ public machine test_positive_psiart_v4_modules(
         @mutable buffers.workspace
     );
     require_true(trusted in |refusals|::ArtifactVerifyOutcome::Verified);
+    // A matching manifest permits normal admission but cannot replace missing certificates.
+    host_policy.require_proof_certificates = true;
+    let no_certificates: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..arith_length],
+        @host_policy,
+        @mutable buffers.workspace
+    );
+    require_true(outcome_refusal_code(no_certificates) == |refusals|::REFUSAL_PROOF_CERTIFICATES_REQUIRED);
+    host_policy.require_proof_certificates = false;
 
     // The same verified bytes have a callable root but no target contract.
     host_policy.entry = |verify|::target_entry("linux_x86_64");

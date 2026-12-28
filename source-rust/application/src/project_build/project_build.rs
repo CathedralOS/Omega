@@ -72,6 +72,8 @@ pub enum ProjectBuildMode {
     EmitPsi {
         path: PathBuf,
         max_bytes: Option<u64>,
+        /// Skip the prior product and the trailing Section 6 ledger for a one-shot script.
+        omit_proof_certificates: bool,
     },
 }
 
@@ -168,6 +170,7 @@ impl ProjectBuildRequest {
         self.mode = ProjectBuildMode::EmitPsi {
             path: path.into(),
             max_bytes,
+            omit_proof_certificates: false,
         };
         self
     }
@@ -895,7 +898,9 @@ fn compile_subject(
     }
 
     if failures.is_empty()
-        && let ProjectBuildMode::EmitPsi { path, max_bytes } = &request.mode
+        && let ProjectBuildMode::EmitPsi {
+            path, max_bytes, ..
+        } = &request.mode
     {
         let mut products: Vec<_> = portable.iter_mut().collect();
         CompletedProduct::save_shared_psi_with_quota(&mut products, path, *max_bytes).map_err(
@@ -1019,27 +1024,43 @@ fn compile_target(
                 stage.deployment_targets(),
                 |_| "a portable Psi publication produces no native target operations",
             )?;
-            let ProjectBuildMode::EmitPsi { path, .. } = &request.mode else {
+            let ProjectBuildMode::EmitPsi {
+                path,
+                omit_proof_certificates,
+                ..
+            } = &request.mode
+            else {
                 return Err(output_error(
                     "portable publication requires a Psi destination",
                 ));
             };
-            let prior = terminal_codec::MappedPsiFile::open(path)
-                .ok()
-                .and_then(|mapped| {
-                    terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(
-                        mapped.as_bytes(),
-                    )
-                });
             let stdlib_ledgers = stage.stdlib_proof_ledgers(profile.target_name());
-            let session =
-                compiler::ProofSession::new(compiler_identity::compiler_identity(), prior)
-                    .with_stdlib_ledgers(stdlib_ledgers);
+            let session = if *omit_proof_certificates {
+                // Keep verified library inputs without indexing or recording this product.
+                (!stdlib_ledgers.is_empty()).then(|| {
+                    compiler::ProofSession::for_stdlib_reuse(
+                        compiler_identity::compiler_identity(),
+                        stdlib_ledgers,
+                    )
+                })
+            } else {
+                let prior = terminal_codec::MappedPsiFile::open(path)
+                    .ok()
+                    .and_then(|mapped| {
+                        terminal_codec::CanonicalTerminalArtifact::decode_proof_ledger(
+                            mapped.as_bytes(),
+                        )
+                    });
+                Some(
+                    compiler::ProofSession::new(compiler_identity::compiler_identity(), prior)
+                        .with_stdlib_ledgers(stdlib_ledgers),
+                )
+            };
             let compiled = observer.record_timeline("compile_psi", || {
                 compiler::compile_with_timings(
                     CompileRequest::Psi(stage.source_consuming()),
                     compiler::CompileOptions {
-                        proof_session: Some(&session),
+                        proof_session: session.as_ref(),
                         advisories: Some(&mut advisories),
                         declaration_usage: Some(declaration_usage),
                         ..Default::default()

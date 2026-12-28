@@ -249,6 +249,13 @@ machine check_proof_ledger()
     sign(@mutable artifact);
     let good: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..], |closed_module|::default_load_limits());
     require_ok(good.status == |env|::ENV_OK && good.slices.semantic_len == 12);
+    require_ok(good.slices.proof_ledger_len == 450);
+    require_ok(|env|::portable_output_length(artifact.length, good.slices.proof_ledger_len, false) == artifact.length);
+    let minimal: u64 = |env|::portable_output_length(artifact.length, good.slices.proof_ledger_len, true);
+    require_ok(minimal == bare.written);
+    let stripped: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..47], |closed_module|::default_load_limits());
+    require_ok(stripped.status == |env|::ENV_OK && stripped.slices.proof_ledger_len == 0);
+    require_ok(|env|::portable_output_length(minimal, stripped.slices.proof_ledger_len, true) == minimal);
     let short: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..496], |closed_module|::default_load_limits());
     require_ok(short.status == |env|::ENV_TRAILING_BYTES);
     mutable limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();

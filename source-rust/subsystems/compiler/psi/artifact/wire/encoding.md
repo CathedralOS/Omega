@@ -3863,9 +3863,14 @@ domain digest includes the `u64` byte length followed by the bytes being hashed.
 
 Format 330 permits one optional trailing Section 6 after the last declared
 section of a marker 4 artifact. The six packed semantic tables, program
-fingerprint, manifest and execution authority are unchanged. The ledger is
-a source-checking input only. A reader must consume it exactly or reject
-the envelope. A compiler that cannot use a prior reruns the checker.
+fingerprint, manifest and execution authority are unchanged. By default
+`--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
+ends exactly at the last declared section, with no padding, sentinel or
+empty ledger. Inspection and interpretation allow that boundary. A proof
+verifier must reject a saved artifact missing Section 6, and a reuse reader
+must return no candidates. A compiler with source reruns the checker.
+Any nonempty suffix must decode as one complete ledger and pass its
+commitment check. A malformed suffix invalidates the envelope.
 
 All integers are little endian. The 146-byte fixed header contains `PSIALN\0\0`,
 revision `u32` 4, a `u32` machine count, the 32-byte compiler binary identity

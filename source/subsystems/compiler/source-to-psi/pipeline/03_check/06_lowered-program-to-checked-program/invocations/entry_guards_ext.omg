@@ -3354,7 +3354,7 @@ public machine prove_param_negated_conjunctions(
             op == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
             op == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
             op == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
-            _ -> 0u8
+            _ -> |lowered_program|::OP_NONE
         };
         outcome
     }
@@ -3685,7 +3685,7 @@ public machine prove_param_negated_conjunctions(
             op == |lowered_program|::OP_LE -> |lowered_program|::OP_GT,
             op == |lowered_program|::OP_GT -> |lowered_program|::OP_LE,
             op == |lowered_program|::OP_GE -> |lowered_program|::OP_LT,
-            _ -> 0u8
+            _ -> |lowered_program|::OP_NONE
         };
         outcome
     }

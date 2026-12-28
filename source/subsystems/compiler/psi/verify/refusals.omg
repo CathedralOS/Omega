@@ -11,6 +11,7 @@ public data VerifyRefusal [copy] {
     case ResourceLimitExceeded(status: u8);
     case UnsupportedArtifactFormat(marker: u16);
     case PublicationSectionRequired;
+    case ProofCertificatesRequired;
     case UnsupportedDebugSection;
     case VocabularyMarkerUnsupported(marker: u16);
     case ManifestCustodyMismatch;
@@ -61,6 +62,7 @@ public data VerifiedArtifactSummary [copy] {
     artifact_identity: [u8; 32];
     has_publication: bool8;
     has_evidence: bool8;
+    proof_ledger_len: u64;
     portable_scope: bool8;
     admitted_contained: bool8;
     machine_count: u64;
@@ -127,6 +129,7 @@ public const REFUSAL_CALLABLE_PACKAGE_CONTENT: u8 = 42u8;
 public const REFUSAL_LINEAR_SYNC_FLOW: u8 = 43u8;
 public const REFUSAL_BOUNDED_PROOF_RULE: u8 = 44u8;
 public const REFUSAL_MATHEMATICAL_PROOF: u8 = 45u8;
+public const REFUSAL_PROOF_CERTIFICATES_REQUIRED: u8 = 46u8;
 
 public machine refusal_code(
     reason: VerifyRefusal
@@ -136,6 +139,7 @@ public machine refusal_code(
         VerifyRefusal::ResourceLimitExceeded { .. } -> REFUSAL_RESOURCE_LIMIT,
         VerifyRefusal::UnsupportedArtifactFormat { .. } -> REFUSAL_UNSUPPORTED_FORMAT,
         VerifyRefusal::PublicationSectionRequired -> REFUSAL_PUBLICATION_REQUIRED,
+        VerifyRefusal::ProofCertificatesRequired -> REFUSAL_PROOF_CERTIFICATES_REQUIRED,
         VerifyRefusal::UnsupportedDebugSection -> REFUSAL_UNSUPPORTED_DEBUG,
         VerifyRefusal::VocabularyMarkerUnsupported { .. } -> REFUSAL_VOCABULARY_MARKER,
         VerifyRefusal::ManifestCustodyMismatch -> REFUSAL_MANIFEST_CUSTODY,
