@@ -1408,3 +1408,201 @@ fn red_team_balanced_intra_span_sp_transit_enforced_fail_closed() {
         );
     }
 }
+
+#[test]
+fn regression_large_spans_exceeding_64kib_verify_and_reject_tamper_on_arm64_and_x86_64() {
+    let artifact = build_two_machine_artifact(true);
+
+    // 1. AArch64 function with a single body span >= 65,536 bytes (exact Stage 2 ARM64
+    //    `68792 - 3256 = 65536` wrap scenario) followed by a 4-byte `ret`.
+    {
+        let mut text = Vec::with_capacity(65_544);
+        // 0..4: sub x0, x0, x1 (`cb010000`) -> op 10
+        text.extend_from_slice(&0xcb01_0000u32.to_le_bytes());
+        // 4..65540: 16,384 AArch64 `nop` words (`d503201f`) = exact 65,536-byte span!
+        for _ in 0..16_384 {
+            text.extend_from_slice(&0xd503_201fu32.to_le_bytes());
+        }
+        // 65540..65544: ret (`d65f03c0`)
+        text.extend_from_slice(&0xd65f_03c0u32.to_le_bytes());
+        assert_eq!(text.len(), 65_544);
+
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            artifact.view().identity().vocabulary_marker.get(),
+            *artifact.view().identity().program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: text.len() as u32,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 10,
+                        code_offset: 0,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_BODY_OP,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 4,
+                        code_len: 65_536,
+                        flags: OP_SPAN_FLAG_CONTROL,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 65_540,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[HomeEntry {
+                    psi_value_id: 12,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 0,
+                    live_start: 0,
+                    live_end: text.len() as u32,
+                }],
+                &[ObligationEntry {
+                    obligation_id: 20,
+                    kind: ObligationKind::PsiSection6Certificate,
+                    flags: 0,
+                    owner_machine_id: 0,
+                    cert_or_trap_offset: 0,
+                    psi_op_id: 10,
+                }],
+            )
+            .unwrap();
+        let witness = builder.finish(&text).unwrap();
+        let report = verify_native_body(&artifact, &text, &witness)
+            .expect("65,536-byte AArch64 span must verify cleanly");
+        assert_eq!(report.verified_instructions, 16_386);
+
+        // Corrupt an instruction at the end of the 65,536-byte span (offset 65,536) with
+        // an invalid AArch64 word `0x0000_0000` + rehash -> MUST REJECT fail-closed!
+        let mut bad_text = text.clone();
+        let mut bad_witness = witness.clone();
+        bad_text[65_536..65_540].copy_from_slice(&0u32.to_le_bytes());
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::Aarch64DecodeFailed {
+                    machine_id: 2,
+                    offset: 65_536,
+                    ..
+                }
+            ),
+            "expected Aarch64DecodeFailed at offset 65536, got {err:?}"
+        );
+    }
+
+    // 2. x86_64 function with a 65,540-byte single body OpSpan (> u16::MAX) + `ret`.
+    {
+        let mut text = Vec::with_capacity(65_544);
+        // 0..3: mov rax, rdi (`48 89 f8`) -> op 10 result v12 in rax
+        text.extend_from_slice(&[0x48, 0x89, 0xf8]);
+        // 3..65543: 65,540 single-byte `nop` (`0x90`)
+        text.resize(65_543, 0x90);
+        // 65543..65544: ret (`0xc3`)
+        text.push(0xc3);
+
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::SystemVAmd64,
+            artifact.view().identity().vocabulary_marker.get(),
+            *artifact.view().identity().program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: text.len() as u32,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 10,
+                        code_offset: 0,
+                        code_len: 3,
+                        flags: OP_SPAN_FLAG_BODY_OP,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 3,
+                        code_len: 65_540,
+                        flags: OP_SPAN_FLAG_CONTROL,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 65_543,
+                        code_len: 1,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[HomeEntry {
+                    psi_value_id: 12,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 0,
+                    live_start: 0,
+                    live_end: text.len() as u32,
+                }],
+                &[ObligationEntry {
+                    obligation_id: 20,
+                    kind: ObligationKind::PsiSection6Certificate,
+                    flags: 0,
+                    owner_machine_id: 0,
+                    cert_or_trap_offset: 0,
+                    psi_op_id: 10,
+                }],
+            )
+            .unwrap();
+        let witness = builder.finish(&text).unwrap();
+        let report = verify_native_body(&artifact, &text, &witness)
+            .expect("65,540-byte x86_64 span must verify cleanly");
+        assert_eq!(report.verified_instructions, 65_542);
+
+        // Corrupt byte 65,540 to invalid x86-64 opcode `0x06` + rehash -> MUST REJECT!
+        let mut bad_text = text.clone();
+        let mut bad_witness = witness.clone();
+        bad_text[65_540] = 0x06;
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::X86DecodeFailed {
+                    machine_id: 2,
+                    offset: 65_540,
+                    ..
+                }
+            ),
+            "expected X86DecodeFailed at offset 65540, got {err:?}"
+        );
+    }
+}
