@@ -340,42 +340,44 @@ public machine supply_within(
     state: Supply,
     limit: u64
 ) -> Supply {
-    let outcome: Supply = match
-    state.kind == SUPPLY_DIRECT {
-        true -> supply_direct(reached_within(state.reached, limit)), false -> match
-        state.kind == SUPPLY_BOUNDARY {
-            true -> supply_boundary(state.value_id, min_u64(state.depth, limit)), false -> Supply {
-                kind: SUPPLY_TRANSFER,
-                reached: state.reached,
-                value_id: state.value_id,
-                source_eq: state.source_eq,
-                depth: min_u64(state.depth, limit),
-                loses_identity: state.loses_identity
+    let outcome: Supply = match state.kind == SUPPLY_DIRECT {
+        true -> supply_direct(reached_within(state.reached, limit)),
+        false ->
+            match state.kind == SUPPLY_BOUNDARY {
+                true -> supply_boundary(state.value_id, min_u64(state.depth, limit)),
+                false ->
+                    Supply {
+                        kind: SUPPLY_TRANSFER,
+                        reached: state.reached,
+                        value_id: state.value_id,
+                        source_eq: state.source_eq,
+                        depth: min_u64(state.depth, limit),
+                        loses_identity: state.loses_identity
+                    }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
 public machine supply_without_identity(
     state: Supply
 ) -> Supply {
-    let outcome: Supply = match
-    state.kind == SUPPLY_DIRECT {
-        true -> supply_direct(reached_without_identity(state.reached)), false -> match
-        state.kind == SUPPLY_BOUNDARY {
-            true -> supply_direct(reached_unknown()), false -> Supply {
-                kind: SUPPLY_TRANSFER,
-                reached: state.reached,
-                value_id: state.value_id,
-                source_eq: state.source_eq,
-                depth: state.depth,
-                loses_identity: true
+    let outcome: Supply = match state.kind == SUPPLY_DIRECT {
+        true -> supply_direct(reached_without_identity(state.reached)),
+        false ->
+            match state.kind == SUPPLY_BOUNDARY {
+                true -> supply_direct(reached_unknown()),
+                false ->
+                    Supply {
+                        kind: SUPPLY_TRANSFER,
+                        reached: state.reached,
+                        value_id: state.value_id,
+                        source_eq: state.source_eq,
+                        depth: state.depth,
+                        loses_identity: true
+                    }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1535,4 +1537,229 @@ public machine entry_parameter_fast_supply(
             }
     };
     outcome
+}
+
+// ============================================================================
+// #29711 Lazy Single-Entry Reaching Key Table (zero hash/buckets for 1-key case)
+// ============================================================================
+
+public data ReachingKeySlot [copy] {
+    occupied: bool8;
+    key: u64;
+    equation_id: u64;
+}
+
+public data ReachingKeyTableState [copy] {
+    count: u64;
+    inline_key: u64;
+    inline_equation_id: u64;
+    upgraded: bool8;
+}
+
+public data ReachingKeyLookupOutcome [copy] {
+    found: bool8;
+    equation_id: u64;
+}
+
+public data ReachingKeyInsertOutcome [copy] {
+    ok: bool8;
+    inserted: bool8;
+    state: ReachingKeyTableState;
+    equation_id: u64;
+}
+
+public machine empty_reaching_key_table(
+) -> ReachingKeyTableState {
+    ReachingKeyTableState {
+        count: 0u64,
+        inline_key: 0u64,
+        inline_equation_id: NO_ID,
+        upgraded: false
+    }
+}
+
+public machine reaching_key_lookup_lazy(
+    state: ReachingKeyTableState,
+    buckets: @[ReachingKeySlot],
+    key: u64
+) -> ReachingKeyLookupOutcome {
+    let outcome: ReachingKeyLookupOutcome = match {
+        state.count == 0u64 -> ReachingKeyLookupOutcome { found: false, equation_id: NO_ID },
+        !state.upgraded ->
+            match state.inline_key == key {
+                true -> ReachingKeyLookupOutcome { found: true, equation_id: state.inline_equation_id },
+                false -> ReachingKeyLookupOutcome { found: false, equation_id: NO_ID }
+            },
+        buckets.length == 0u64 -> ReachingKeyLookupOutcome { found: false, equation_id: NO_ID },
+        _ -> probe_buckets(buckets, key, mix_init_u64(14695981039346656037u64, key) % buckets.length, buckets.length)
+    };
+    outcome
+
+    machine probe_buckets(
+        buckets: @[ReachingKeySlot],
+        key: u64,
+        slot: u64,
+        remaining: u64
+    ) -> ReachingKeyLookupOutcome
+        requires slot < buckets.length
+        terminates by remaining
+    {
+        let outcome: ReachingKeyLookupOutcome = match remaining == 0u64 {
+            true -> ReachingKeyLookupOutcome { found: false, equation_id: NO_ID },
+            false -> {
+                let row: ReachingKeySlot = buckets[slot];
+                match {
+                    !row.occupied -> ReachingKeyLookupOutcome { found: false, equation_id: NO_ID },
+                    row.key == key -> ReachingKeyLookupOutcome { found: true, equation_id: row.equation_id },
+                    _ -> {
+                        let next_slot: u64 = match slot + 1u64 < buckets.length {
+                            true -> slot + 1u64,
+                            false -> 0u64
+                        };
+                        probe_buckets(buckets, key, next_slot, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine reaching_key_insert_lazy(
+    state: ReachingKeyTableState,
+    buckets: @mutable [ReachingKeySlot],
+    key: u64,
+    equation_id: u64
+) -> ReachingKeyInsertOutcome {
+    let outcome: ReachingKeyInsertOutcome = match {
+        state.count == 0u64 ->
+            ReachingKeyInsertOutcome {
+                ok: true,
+                inserted: true,
+                state: ReachingKeyTableState {
+                    count: 1u64,
+                    inline_key: key,
+                    inline_equation_id: equation_id,
+                    upgraded: false
+                },
+                equation_id: equation_id
+            },
+        !state.upgraded && state.inline_key == key ->
+            ReachingKeyInsertOutcome {
+                ok: true,
+                inserted: false,
+                state: state,
+                equation_id: state.inline_equation_id
+            },
+        buckets.length == 0u64 -> ReachingKeyInsertOutcome { ok: false, inserted: false, state: state, equation_id: NO_ID },
+        !state.upgraded -> {
+            clear_buckets(buckets, buckets.length);
+            let seed_ok: bool8 = insert_bucket_raw(buckets, state.inline_key, state.inline_equation_id);
+            match !seed_ok {
+                true -> ReachingKeyInsertOutcome { ok: false, inserted: false, state: state, equation_id: NO_ID },
+                false -> {
+                    let second_ok: bool8 = insert_bucket_raw(buckets, key, equation_id);
+                    match !second_ok {
+                        true -> ReachingKeyInsertOutcome { ok: false, inserted: false, state: state, equation_id: NO_ID },
+                        false ->
+                            ReachingKeyInsertOutcome {
+                                ok: true,
+                                inserted: true,
+                                state: ReachingKeyTableState {
+                                    count: 2u64,
+                                    inline_key: state.inline_key,
+                                    inline_equation_id: state.inline_equation_id,
+                                    upgraded: true
+                                },
+                                equation_id: equation_id
+                            }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let existing: ReachingKeyLookupOutcome = reaching_key_lookup_lazy(state, @buckets[..], key);
+            match existing.found {
+                true -> ReachingKeyInsertOutcome {
+                        ok: true,
+                        inserted: false,
+                        state: state,
+                        equation_id: existing.equation_id
+                    },
+                false ->
+                    match insert_bucket_raw(buckets, key, equation_id) {
+                        false -> ReachingKeyInsertOutcome { ok: false, inserted: false, state: state, equation_id: NO_ID },
+                        true ->
+                            ReachingKeyInsertOutcome {
+                                ok: true,
+                                inserted: true,
+                                state: ReachingKeyTableState {
+                                    count: state.count +| 1u64,
+                                    inline_key: state.inline_key,
+                                    inline_equation_id: state.inline_equation_id,
+                                    upgraded: true
+                                },
+                                equation_id: equation_id
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine clear_buckets(
+        buckets: @mutable [ReachingKeySlot],
+        remaining: u64
+    )
+        requires remaining <= buckets.length
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                buckets[remaining - 1u64] = ReachingKeySlot { occupied: false, key: 0u64, equation_id: NO_ID };
+                clear_buckets(buckets, remaining - 1u64)
+            }
+        };
+    }
+
+    machine insert_bucket_raw(
+        buckets: @mutable [ReachingKeySlot],
+        key: u64,
+        equation_id: u64
+    ) -> bool8
+        requires buckets.length > 0u64
+    {
+        probe_insert(buckets, key, equation_id, mix_init_u64(14695981039346656037u64, key) % buckets.length, buckets.length)
+    }
+
+    machine probe_insert(
+        buckets: @mutable [ReachingKeySlot],
+        key: u64,
+        equation_id: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires slot < buckets.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false ->
+                match !buckets[slot].occupied {
+                    true -> {
+                        buckets[slot] = ReachingKeySlot { occupied: true, key: key, equation_id: equation_id };
+                        true
+                    },
+                    false -> {
+                        let next_slot: u64 = match slot + 1u64 < buckets.length {
+                            true -> slot + 1u64,
+                            false -> 0u64
+                        };
+                        probe_insert(buckets, key, equation_id, next_slot, remaining - 1u64)
+                    }
+                }
+        };
+        outcome
+    }
 }

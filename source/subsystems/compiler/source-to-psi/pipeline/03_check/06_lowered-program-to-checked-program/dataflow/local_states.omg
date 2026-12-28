@@ -186,7 +186,7 @@ machine tighten_param_ranges_from_comparisons(
     states: @mutable |check_workspace|::LocalStateTable
 ) {
     tighten_immutable_param_comparisons(program, facts, machine_idx, states);
-    tighten_from_linear_guards(program, machine_idx, states, 0u64);
+    tighten_from_linear_guards(program, machine_idx, states);
     tighten_immutable_param_comparisons(program, facts, machine_idx, states)
 }
 
@@ -632,26 +632,23 @@ machine tighten_immutable_dominator_branches(
         requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
         terminates by limit - slot
     {
-        let outcome: bool8 = match slot == limit {
+        let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+        let next_slot: u64 = |branch_bounds|::next_dominating_branch(@dominators.positive, @dominators.negative, slot, limit);
+        let outcome: bool8 = match next_slot >= limit {
             true -> changed,
             false -> {
-                let positive_dominates: bool8 = |check_workspace|::dominator_positive_has(workspace, block_local_slot, slot);
-                let negative_dominates: bool8 = |check_workspace|::dominator_negative_has(workspace, block_local_slot, slot);
-                let step_changed: bool8 = match positive_dominates != negative_dominates {
-                    true ->
-                        apply_branch(
-                            program,
-                            facts,
-                            workspace,
-                            block_local_slot,
-                            limit,
-                            |check_workspace|::branches_at(workspace, slot),
-                            positive_dominates,
-                            states
-                        ),
-                    false -> false
-                };
-                scan(program, facts, block_local_slot, limit, slot + 1u64, changed || step_changed, workspace, states)
+                let positive_dominates: bool8 = |branch_bounds|::has_block(@dominators.positive, next_slot);
+                let step_changed: bool8 = apply_branch(
+                    program,
+                    facts,
+                    workspace,
+                    block_local_slot,
+                    limit,
+                    |check_workspace|::branches_at(workspace, next_slot),
+                    positive_dominates,
+                    states
+                );
+                scan(program, facts, block_local_slot, limit, next_slot + 1u64, changed || step_changed, workspace, states)
             }
         };
         outcome
@@ -1207,64 +1204,105 @@ machine merge_predecessor_local_states(
 machine tighten_from_linear_guards(
     program: @|lowered_program|::LoweredProgram,
     machine_idx: u32,
-    states: @mutable |check_workspace|::LocalStateTable,
-    slot: u64
-)
-    requires slot <= program.guards.length
-    terminates by program.guards.length - slot
-{
-    match machine_idx == 0u32 || slot >= program.guard_count || slot >= program.guards.length {
+    states: @mutable |check_workspace|::LocalStateTable
+) {
+    match machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
         true -> {},
-        false -> {
-            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
-            match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
-                true ->
-                    match guard.predicate {
-                        |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
-                            match left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0 && !left_a.is_length
-                                    && !left_b.is_length && !right.is_length {
-                                true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
-                                false ->
-                                    match left_a.local != 0 && left_b.local == 0 && right.local != 0 && left_a.field == 0 && right.field == 0
-                                            && !left_a.is_length && !right.is_length {
-                                        true -> apply_single_linear_shift(states, left_a.local, right.local, right_const, equal),
-                                        false -> {}
-                                    }
-                            },
-                        |lowered_program|::ScalarGuard::Ordered { .. } -> {},
-                        |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
-                            match value.local != 0u32 && upper.local != 0u32 && value.field == 0u32 && upper.field == 0u32 && !value.is_length
-                                    && !upper.is_length && delta > 0u64 {
-                                true -> apply_sub_const_upper(states, value.local, upper.local, delta),
-                                false -> {}
-                            },
-                        |lowered_program|::ScalarGuard::QuotientUpper { .. } -> {},
-                        |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                            match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
-                                    && !second.is_length {
-                                true -> {
-                                    let capacity_u64: u64 = match first_max >= second_max {
-                                        true -> first_max,
-                                        false -> second_max
-                                    };
-                                    intersect_local(states, first.local, 0i128, capacity_u64 as i128);
-                                },
-                                false -> {}
-                            }
-                        },
-                        |lowered_program|::ScalarGuard::Affine { .. } -> {},
-                        |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> {},
-                        |lowered_program|::ScalarGuard::LengthBound { .. } -> {},
-                        |lowered_program|::ScalarGuard::Window { .. } -> {},
-                        |lowered_program|::ScalarGuard::DifferenceBound { .. } -> {},
-                        |lowered_program|::ScalarGuard::NotEqual { .. } -> {},
-                        |lowered_program|::ScalarGuard::NoWrap { .. } -> {}
-                    },
-                false -> {}
-            };
-            tighten_from_linear_guards(program, machine_idx, states, slot + 1u64)
-        }
+        false ->
+            match |lowered_program|::guard_index_ready(program) {
+                true -> walk_guard_chain(program, machine_idx, states, |lowered_program|::first_guard_for_machine(program, machine_idx), program.guard_count),
+                false -> walk_guard_linear(program, machine_idx, states, 0u64, program.guard_count)
+            }
     };
+
+    machine apply_one_guard(
+        guard: |lowered_program|::EntryGuard,
+        machine_idx: u32,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) {
+        match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
+            true ->
+                match guard.predicate {
+                    |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+                        match left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0 && !left_a.is_length
+                                && !left_b.is_length && !right.is_length {
+                            true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
+                            false ->
+                                match left_a.local != 0 && left_b.local == 0 && right.local != 0 && left_a.field == 0 && right.field == 0 && !left_a.is_length
+                                        && !right.is_length {
+                                    true -> apply_single_linear_shift(states, left_a.local, right.local, right_const, equal),
+                                    false -> {}
+                                }
+                        },
+                    |lowered_program|::ScalarGuard::Ordered { .. } -> {},
+                    |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                        match value.local != 0u32 && upper.local != 0u32 && value.field == 0u32 && upper.field == 0u32 && !value.is_length && !upper.is_length
+                                && delta > 0u64 {
+                            true -> apply_sub_const_upper(states, value.local, upper.local, delta),
+                            false -> {}
+                        },
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> {},
+                    |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+                        match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
+                                && !second.is_length {
+                            true -> {
+                                let capacity_u64: u64 = match first_max >= second_max {
+                                    true -> first_max,
+                                    false -> second_max
+                                };
+                                intersect_local(states, first.local, 0i128, capacity_u64 as i128);
+                            },
+                            false -> {}
+                        }
+                    },
+                    |lowered_program|::ScalarGuard::Affine { .. } -> {},
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> {},
+                    |lowered_program|::ScalarGuard::LengthBound { .. } -> {},
+                    |lowered_program|::ScalarGuard::Window { .. } -> {},
+                    |lowered_program|::ScalarGuard::DifferenceBound { .. } -> {},
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> {},
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> {}
+                },
+            false -> {}
+        };
+    }
+
+    machine walk_guard_chain(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        states: @mutable |check_workspace|::LocalStateTable,
+        slot_one_based: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+            true -> {},
+            false -> {
+                apply_one_guard(|lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, states);
+                walk_guard_chain(program, machine_idx, states, |lowered_program|::next_guard_for_machine(program, slot_one_based), remaining - 1u64)
+            }
+        };
+    }
+
+    machine walk_guard_linear(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        states: @mutable |check_workspace|::LocalStateTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot
+    {
+        match slot >= limit {
+            true -> {},
+            false -> {
+                apply_one_guard(|lowered_program|::guards_at(program, slot), machine_idx, states);
+                walk_guard_linear(program, machine_idx, states, slot + 1u64, limit)
+            }
+        };
+    }
 
     machine apply_sub_const_upper(
         states: @mutable |check_workspace|::LocalStateTable,

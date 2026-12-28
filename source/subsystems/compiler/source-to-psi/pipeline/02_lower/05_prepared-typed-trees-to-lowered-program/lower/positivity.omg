@@ -10,8 +10,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 // that fills it is visited again with room for every possible row.
 public const SMALL_PENDING_ROWS: u64 = 128;
 
-// A zero key marks a vacant row. Used rows form a queue in arrival order.
+// A mismatched epoch or zero key marks a vacant row. Used rows form a queue in arrival order.
 data PendingRow [copy] {
+    epoch: u32;
     subject: u32;
     input: bool8;
     next: u64;
@@ -19,6 +20,7 @@ data PendingRow [copy] {
 
 // Row positions are one-based. Zero ends the queue.
 data Pending {
+    epoch: u32;
     last: u64;
     recursive_result: bool8;
     table_full: bool8;
@@ -36,16 +38,22 @@ machine enqueue(
             false -> 1u64
         }
     );
-    let slot: u64 = find_row(@rows[..], key, subject, input);
+    let current_epoch: u32 = pending.epoch;
+    let slot: u64 = find_row(@rows[..], current_epoch, key, subject, input);
     let outcome: bool8 = match {
         subject == 0 -> false,
         slot >= rows.length -> {
             pending.table_full = true;
             false
         },
-        rows[slot].subject == subject && rows[slot].input == input -> true,
+        rows[slot].epoch == current_epoch && rows[slot].subject == subject && rows[slot].input == input -> true,
         _ -> {
-            rows[slot] = PendingRow { subject: subject, input: input, next: 0 };
+            rows[slot] = PendingRow {
+                epoch: current_epoch,
+                subject: subject,
+                input: input,
+                next: 0
+            };
             let previous: u64 = pending.last -| 1u64;
             match pending.last != 0 && previous < rows.length {
                 true -> {
@@ -64,17 +72,19 @@ machine enqueue(
 // without the key returns the table length.
 machine find_row(
     rows: @[PendingRow],
+    current_epoch: u32,
     key: u64,
     subject: u32,
     input: bool8
 ) -> u64 {
     transition rows.length > 0 {
         false -> 0,
-        true -> probe(rows, subject, input, (key -| 1u64) % rows.length, rows.length)
+        true -> probe(rows, current_epoch, subject, input, (key -| 1u64) % rows.length, rows.length)
     }
 
     machine probe(
         rows: @[PendingRow],
+        current_epoch: u32,
         subject: u32,
         input: bool8,
         index: u64,
@@ -84,9 +94,9 @@ machine find_row(
     {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
-            rows[index].subject == 0 || (rows[index].subject == subject && rows[index].input == input) -> index,
-            index + 1u64 == rows.length -> probe(rows, subject, input, 0, remaining - 1u64),
-            _ -> probe(rows, subject, input, index + 1u64, remaining - 1u64)
+            rows[index].epoch != current_epoch || rows[index].subject == 0 || (rows[index].subject == subject && rows[index].input == input) -> index,
+            index + 1u64 == rows.length -> probe(rows, current_epoch, subject, input, 0, remaining - 1u64),
+            _ -> probe(rows, current_epoch, subject, input, index + 1u64, remaining - 1u64)
         }
     }
 }
@@ -263,7 +273,7 @@ machine inspect(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable rows: [PendingRow; SMALL_PENDING_ROWS];
-    mutable pending: Pending;
+    mutable pending: Pending = Pending { epoch: 1u32, .. };
     let result: Occurrences = begin(kinds, data_a, data_b, data_c, args, pool_count, args_count, @mutable rows[..], @mutable pending, owner, field_type);
     transition pending.table_full {
         true -> inspect_all_types(kinds, data_a, data_b, data_c, args, pool_count, args_count, owner, field_type),
@@ -296,7 +306,7 @@ machine inspect(
             |dynamic_buffer|::CreateOutcome::Failed -> Occurrences { refusal: |lowered_program|::LOWER_REFUSAL_CAPACITY, .. },
             |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
                 mutable rows: |dynamic_buffer|::DynamicBuffer<PendingRow> = move buffer;
-                mutable pending: Pending;
+                mutable pending: Pending = Pending { epoch: 1u32, .. };
                 let outcome: Occurrences = begin(
                     kinds,
                     data_a,
@@ -436,6 +446,7 @@ data NegEdgeRow [copy] {
 }
 
 data VisitRow [copy] {
+    epoch: u32;
     data_sym: u32;
     next: u32;
 }
@@ -443,6 +454,8 @@ data VisitRow [copy] {
 data GraphState {
     edge_count: u64;
     neg_count: u64;
+    pending_epoch: u32;
+    visit_epoch: u32;
     changed: bool8;
     full: bool8;
     overflow: bool8;
@@ -550,15 +563,17 @@ machine find_data_head_slot(
 
 machine find_visit_slot(
     rows: @[VisitRow],
+    current_epoch: u32,
     data_sym: u32
 ) -> u64 {
     transition rows.length > 0 && data_sym != 0 {
         false -> rows.length,
-        true -> probe(rows, data_sym, ((data_sym as u64) -| 1u64) % rows.length, rows.length)
+        true -> probe(rows, current_epoch, data_sym, ((data_sym as u64) -| 1u64) % rows.length, rows.length)
     }
 
     machine probe(
         rows: @[VisitRow],
+        current_epoch: u32,
         data_sym: u32,
         index: u64,
         remaining: u64
@@ -567,9 +582,9 @@ machine find_visit_slot(
     {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
-            rows[index].data_sym == data_sym || rows[index].data_sym == 0 -> index,
-            index + 1u64 == rows.length -> probe(rows, data_sym, 0, remaining - 1u64),
-            _ -> probe(rows, data_sym, index + 1u64, remaining - 1u64)
+            rows[index].epoch != current_epoch || rows[index].data_sym == data_sym || rows[index].data_sym == 0 -> index,
+            index + 1u64 == rows.length -> probe(rows, current_epoch, data_sym, 0, remaining - 1u64),
+            _ -> probe(rows, current_epoch, data_sym, index + 1u64, remaining - 1u64)
         }
     }
 }
@@ -686,7 +701,7 @@ machine field_needs_cross_check(
         field_type: u32
     ) -> bool8 {
         mutable rows: [PendingRow; SMALL_PENDING_ROWS];
-        mutable pending: Pending;
+        mutable pending: Pending = Pending { epoch: 1u32, .. };
         let found: bool8 = run_scan(resolved, pool, @mutable rows[..], @mutable pending, owner, field_type);
         transition pending.table_full {
             true -> true,
@@ -842,7 +857,7 @@ machine visit_param_polarity_field(
     rows: @mutable [PendingRow],
     field_type: u32
 ) {
-    mutable pending: Pending;
+    mutable pending: Pending = Pending { epoch: advance_pending_epoch(rows, state), .. };
     let kinds: @[u8] = |types|::pool_kind_slice(pool);
     let data_a: @[u32] = |types|::pool_data_a_slice(pool);
     let data_b: @[u32] = |types|::pool_data_b_slice(pool);
@@ -1035,6 +1050,22 @@ machine clear_pending_rows(
     };
 }
 
+machine advance_pending_epoch(
+    rows: @mutable [PendingRow],
+    state: @mutable GraphState
+) -> u32 {
+    match state.pending_epoch == 4294967295u32 {
+        true -> {
+            clear_pending_rows(rows, 0u64, rows.length);
+            state.pending_epoch = 1u32;
+        },
+        false -> {
+            state.pending_epoch = state.pending_epoch + 1u32;
+        }
+    };
+    state.pending_epoch
+}
+
 machine clear_visit_rows(
     rows: @mutable [VisitRow],
     index: u64,
@@ -1045,10 +1076,26 @@ machine clear_visit_rows(
     match remaining == 0 || index >= rows.length {
         true -> {},
         false -> {
-            rows[index] = VisitRow { data_sym: 0u32, next: 0u32 };
+            rows[index] = VisitRow { epoch: 0u32, data_sym: 0u32, next: 0u32 };
             clear_visit_rows(rows, index + 1u64, remaining - 1u64)
         }
     };
+}
+
+machine advance_visit_epoch(
+    rows: @mutable [VisitRow],
+    state: @mutable GraphState
+) -> u32 {
+    match state.visit_epoch == 4294967295u32 {
+        true -> {
+            clear_visit_rows(rows, 0u64, rows.length);
+            state.visit_epoch = 1u32;
+        },
+        false -> {
+            state.visit_epoch = state.visit_epoch + 1u32;
+        }
+    };
+    state.visit_epoch
 }
 
 machine collect_field_edges(
@@ -1064,7 +1111,7 @@ machine collect_field_edges(
     field_slot: u32,
     field_type: u32
 ) -> u8 {
-    mutable pending: Pending;
+    mutable pending: Pending = Pending { epoch: advance_pending_epoch(rows, state), .. };
     let kinds: @[u8] = |types|::pool_kind_slice(pool);
     let data_a: @[u32] = |types|::pool_data_a_slice(pool);
     let data_b: @[u32] = |types|::pool_data_b_slice(pool);
@@ -1261,8 +1308,8 @@ machine reaches_owner(
     start_data: u32,
     target_owner: u32
 ) -> bool8 {
-    clear_visit_rows(visited, 0u64, visited.length);
-    let start_slot: u64 = find_visit_slot(@visited[..], start_data);
+    let visit_epoch: u32 = advance_visit_epoch(visited, state);
+    let start_slot: u64 = find_visit_slot(@visited[..], visit_epoch, start_data);
     let outcome: bool8 = match {
         start_data == target_owner -> true,
         start_slot >= visited.length || start_slot >= 4294967295u64 -> {
@@ -1274,7 +1321,7 @@ machine reaches_owner(
                 true -> visited.length,
                 false -> 4294967295u64
             };
-            visited[start_slot] = VisitRow { data_sym: start_data, next: 0u32 };
+            visited[start_slot] = VisitRow { epoch: visit_epoch, data_sym: start_data, next: 0u32 };
             let start_position: u32 = (start_slot + 1u64) as u32;
             bfs(heads, edges, visited, state, target_owner, start_position, start_position, safe_length)
         }
@@ -1341,20 +1388,26 @@ machine reaches_owner(
                 match destination == target_owner {
                     true -> 18446744073709551615u64,
                     false -> {
-                        let v_slot: u64 = find_visit_slot(@visited[..], destination);
+                        let visit_epoch: u32 = state.visit_epoch;
+                        let v_slot: u64 = find_visit_slot(@visited[..], visit_epoch, destination);
                         match {
                             v_slot >= visited.length || v_slot >= 4294967295u64 -> {
                                 state.full = true;
                                 tail_pos as u64
                             },
-                            visited[v_slot].data_sym == destination -> expand(edges, visited, state, target_owner, next_e, tail_pos, remaining - 1u64),
+                            visited[v_slot].epoch == visit_epoch && visited[v_slot].data_sym == destination ->
+                                expand(edges, visited, state, target_owner, next_e, tail_pos, remaining - 1u64),
                             _ -> {
-                                visited[v_slot] = VisitRow { data_sym: destination, next: 0u32 };
+                                visited[v_slot] = VisitRow { epoch: visit_epoch, data_sym: destination, next: 0u32 };
                                 let new_position: u32 = (v_slot + 1u64) as u32;
                                 let t_slot: u64 = (tail_pos as u64) -| 1u64;
                                 match tail_pos != 0 && t_slot < visited.length {
                                     true -> {
-                                        visited[t_slot] = VisitRow { data_sym: visited[t_slot].data_sym, next: new_position };
+                                        visited[t_slot] = VisitRow {
+                                            epoch: visited[t_slot].epoch,
+                                            data_sym: visited[t_slot].data_sym,
+                                            next: new_position
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -1459,7 +1512,6 @@ machine run_mutual_and_generic(
                         let owner: u32 = data_parent(resolved, |symbols|::symbol_parent_get(resolved, slot));
                         match owner != 0 {
                             true -> {
-                                clear_pending_rows(rows, 0u64, rows.length);
                                 visit_param_polarity_field(resolved, @typed.pool, params, state, rows, |types|::sym_types_get(typed, slot));
                             },
                             false -> {}
@@ -1497,7 +1549,6 @@ machine run_mutual_and_generic(
                         match owner != 0 {
                             false -> |lowered_program|::LOWER_REFUSAL_NONE,
                             true -> {
-                                clear_pending_rows(rows, 0u64, rows.length);
                                 collect_field_edges(
                                     resolved,
                                     @typed.pool,

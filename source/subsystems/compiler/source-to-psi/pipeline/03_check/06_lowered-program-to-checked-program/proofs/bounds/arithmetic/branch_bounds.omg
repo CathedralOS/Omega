@@ -9,6 +9,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
+use {omega}/language/core/numeric/integer.omg;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
 
 const F32_INF_KEY: i128 = 2139095040i128;
@@ -999,6 +1000,83 @@ public machine has_block(
 ) -> bool8 {
     let word: u64 = slot >> 6u64;
     slot < set.limit && word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+}
+
+// Return the smallest block slot in `[start_slot, limit)` where exactly one of
+// `positive` or `negative` dominates (i.e. `has_block(positive, s) != has_block(negative, s)`),
+// jumping 64 blocks per word via hardware `trailing_zeros_u64`. Returns `limit` if none.
+public machine next_dominating_branch(
+    positive: @BlockSet,
+    negative: @BlockSet,
+    start_slot: u64,
+    limit: u64
+) -> u64
+    requires start_slot <= limit
+    ensures result >= start_slot && result <= limit
+{
+    let outcome: u64 = match start_slot >= limit {
+        true -> limit,
+        false -> {
+            let word_limit: u64 = word_count(limit);
+            let first_word: u64 = start_slot >> 6u64;
+            match first_word >= word_limit {
+                true -> limit,
+                false -> scan_words(positive, negative, first_word, start_slot & 63u64, start_slot, limit, word_limit)
+            }
+        }
+    };
+    outcome
+
+    machine masked_word(
+        set: @BlockSet,
+        word_index: u64
+    ) -> u64 {
+        let word_start: u64 = word_index <<% 6u64;
+        let in_range: bool8 = word_index < set.words.length && word_index < word_count(set.limit);
+        let raw: u64 = match in_range {
+            true -> set.words[word_index],
+            false -> 0u64
+        };
+        let remaining: u64 = set.limit -| word_start;
+        transition {
+            !in_range || remaining == 0u64 -> 0u64,
+            remaining >= 64u64 -> raw,
+            _ -> raw & ((1u64 <<% remaining) -% 1u64)
+        }
+    }
+
+    machine scan_words(
+        positive: @BlockSet,
+        negative: @BlockSet,
+        word_index: u64,
+        bit_offset: u64,
+        floor_slot: u64,
+        limit: u64,
+        word_limit: u64
+    ) -> u64
+        requires bit_offset < 64u64 && word_index <= word_limit && floor_slot <= limit
+        ensures result >= floor_slot && result <= limit
+        terminates by word_limit - word_index
+    {
+        let outcome: u64 = match word_index >= word_limit {
+            true -> limit,
+            false -> {
+                let diff: u64 = (masked_word(positive, word_index) ^ masked_word(negative, word_index)) & (18446744073709551615u64 <<% bit_offset);
+                match diff == 0u64 {
+                    true -> scan_words(positive, negative, word_index + 1u64, 0u64, floor_slot, limit, word_limit),
+                    false -> {
+                        let bit: u64 = |integer|::trailing_zeros_u64(diff) & 63u64;
+                        let candidate: u64 = (word_index <<% 6u64) | bit;
+                        match candidate >= floor_slot && candidate < limit {
+                            true -> candidate,
+                            false -> limit
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine has_working_block(

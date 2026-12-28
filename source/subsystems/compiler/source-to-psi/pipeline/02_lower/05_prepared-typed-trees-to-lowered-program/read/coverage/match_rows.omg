@@ -822,7 +822,7 @@ machine collect_small(
     terminates by remaining
 {
     let outcome: u8 = match remaining == 0 {
-        true -> |coverage|::complete_small(matrix, typed, resolved.symbol_count as u64, budget),
+        true -> |coverage|::complete_small(matrix, resolved, typed, budget),
         false -> {
             read_small(tables, resolved, typed, dispatch, remaining - 1, row);
             match !row.state.finite && dispatch.subjects.count == 0 {
@@ -867,7 +867,7 @@ machine collect_large(
     terminates by remaining
 {
     let outcome: u8 = match remaining == 0 {
-        true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64, budget),
+        true -> |coverage|::complete(matrix, resolved, typed, budget),
         false -> {
             read_into(tables, resolved, typed, dispatch, remaining - 1, selectors, state);
             match !state.finite && dispatch.subjects.count == 0 {

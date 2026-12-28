@@ -1544,3 +1544,24 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
         };
     }
 }
+
+public machine test_changed_dominance_filter_and_pending_join_guard()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    let subtrees: [|inference|::ChangedDominanceInterval; 2] = [
+        |inference|::ChangedDominanceInterval { start: 2u64, end: 5u64 },
+        |inference|::ChangedDominanceInterval { start: 10u64, end: 14u64 }
+    ];
+    assert_true(|inference|::block_in_changed_dominance_subtrees(@subtrees[..], 2u64, 3u64, 4u64));
+    assert_true(|inference|::block_in_changed_dominance_subtrees(@subtrees[..], 2u64, 10u64, 14u64));
+    assert_true(!|inference|::block_in_changed_dominance_subtrees(@subtrees[..], 2u64, 6u64, 9u64));
+    assert_true(!|inference|::block_in_changed_dominance_subtrees(@subtrees[..], 2u64, 4u64, 6u64));
+
+    let staged: |inference|::PendingJoinPublication = |inference|::pending_join_begin(7u64, 3u64);
+    assert_true(|inference|::pending_join_visible_count(staged) == 0u64);
+    let ok_pub: |inference|::PendingJoinPublication = |inference|::pending_join_commit(staged, true);
+    assert_true(|inference|::pending_join_visible_count(ok_pub) == 3u64);
+    let dropped_pub: |inference|::PendingJoinPublication = |inference|::pending_join_commit(staged, false);
+    assert_true(|inference|::pending_join_visible_count(dropped_pub) == 0u64 && dropped_pub.discarded);
+}

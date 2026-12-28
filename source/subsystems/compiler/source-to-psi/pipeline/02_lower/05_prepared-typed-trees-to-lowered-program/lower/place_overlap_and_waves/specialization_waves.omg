@@ -439,3 +439,52 @@ public machine should_run_specialization_fixpoint(
 ) -> bool8 {
     staged_count > 0u64
 }
+
+// Mirrors `#29723` sparse unsettled-wave compaction: pack only indices whose
+// settled flag is false into `unsettled_indices`, preserving order and avoiding
+// full-wave scans over already-settled specializations in subsequent passes.
+public machine compact_unsettled_wave_entries(
+    settled: @[bool8],
+    count: u64,
+    unsettled_indices: @mutable [u64]
+) -> u64
+    requires count <= settled.length
+    ensures result <= unsettled_indices.length
+{
+    scan_unsettled(settled, count, unsettled_indices, 0u64, 0u64)
+
+    machine scan_unsettled(
+        settled: @[bool8],
+        count: u64,
+        unsettled_indices: @mutable [u64],
+        index: u64,
+        written: u64
+    ) -> u64
+        requires count <= settled.length && index <= count && written <= unsettled_indices.length
+        ensures result <= unsettled_indices.length
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count {
+            true -> written,
+            false ->
+                match !settled[index] && written < unsettled_indices.length {
+                    true -> {
+                        unsettled_indices[written] = index;
+                        scan_unsettled(settled, count, unsettled_indices, index + 1u64, written + 1u64)
+                    },
+                    false -> scan_unsettled(settled, count, unsettled_indices, index + 1u64, written)
+                }
+        };
+        outcome
+    }
+}
+
+// Mirrors `#29723` fused storage convergence gate: skip storage convergence
+// passes completely when a wave touches zero storage-bearing specializations
+// and no unresolved storage-effect dependencies remain.
+public machine should_skip_zero_storage_convergence(
+    storage_bearing_count: u64,
+    unresolved_storage_dependency_count: u64
+) -> bool8 {
+    storage_bearing_count == 0u64 && unresolved_storage_dependency_count == 0u64
+}

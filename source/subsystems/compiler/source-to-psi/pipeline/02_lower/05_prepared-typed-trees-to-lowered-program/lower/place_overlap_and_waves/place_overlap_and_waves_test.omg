@@ -319,3 +319,25 @@ public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 5u32, 1u32) == 555u64, true);
     assert_equal_bool(|specialization_waves|::lookup_template_commitment(@entries[..], fifth_template_insert_outcome.new_count, 4u32, 0u32) == 0u64, true);
 }
+
+public machine test_sparse_unsettled_wave_and_fused_storage_gate()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+{
+    // Positive twin: settled slots are skipped and order of unsettled slots is preserved.
+    let settled: [bool8; 5] = [true, false, true, false, false];
+    mutable unsettled: [u64; 5];
+    let kept: u64 = |specialization_waves|::compact_unsettled_wave_entries(@settled[..], 5u64, @mutable unsettled[..]);
+    assert_equal_bool(kept == 3u64, true);
+    assert_equal_bool(unsettled[0u64] == 1u64, true);
+    assert_equal_bool(unsettled[1u64] == 3u64, true);
+    assert_equal_bool(unsettled[2u64] == 4u64, true);
+
+    // Negative twin: all-settled wave compacts to zero entries, and any storage dependency blocks skip.
+    let all_settled: [bool8; 2] = [true, true];
+    let kept_none: u64 = |specialization_waves|::compact_unsettled_wave_entries(@all_settled[..], 2u64, @mutable unsettled[..]);
+    assert_equal_bool(kept_none == 0u64, true);
+    assert_equal_bool(|specialization_waves|::should_skip_zero_storage_convergence(0u64, 0u64), true);
+    assert_equal_bool(|specialization_waves|::should_skip_zero_storage_convergence(1u64, 0u64), false);
+    assert_equal_bool(|specialization_waves|::should_skip_zero_storage_convergence(0u64, 1u64), false);
+}

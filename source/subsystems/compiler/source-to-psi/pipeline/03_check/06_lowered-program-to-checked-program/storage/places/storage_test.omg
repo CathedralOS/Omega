@@ -1669,3 +1669,37 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
         };
     }
 }
+
+public machine test_root_of_place_zero_segment_and_cycle_rejection()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    let places: [|lineage|::PlaceOrigin; 4] = [
+        |lineage|::PlaceOrigin {
+            kind: |lineage|::PLACE_ROOT,
+            root_or_parent: 42u64,
+            segment: |lineage|::seg_any_element()
+        },
+        |lineage|::PlaceOrigin {
+            kind: |lineage|::PLACE_PROJECTION,
+            root_or_parent: 0u64,
+            segment: |lineage|::seg_field(1u64)
+        },
+        |lineage|::PlaceOrigin {
+            kind: |lineage|::PLACE_PROJECTION,
+            root_or_parent: 1u64,
+            segment: |lineage|::seg_field(2u64)
+        },
+        |lineage|::PlaceOrigin {
+            kind: |lineage|::PLACE_PROJECTION,
+            root_or_parent: 3u64,
+            segment: |lineage|::seg_field(3u64)
+        }
+    ];
+    let ok: |lineage|::RootResult = |lineage|::root_of_place(@places[..], 2u64);
+    assert_true(ok.status == |lineage|::STATUS_OK && ok.root == 42u64 && ok.depth == 2u64);
+    let cyc: |lineage|::RootResult = |lineage|::root_of_place(@places[..], 3u64);
+    assert_true(cyc.status == |lineage|::STATUS_FOREIGN_IDENTITY);
+    let oob: |lineage|::RootResult = |lineage|::root_of_place(@places[..], 9u64);
+    assert_true(oob.status == |lineage|::STATUS_FOREIGN_IDENTITY);
+}

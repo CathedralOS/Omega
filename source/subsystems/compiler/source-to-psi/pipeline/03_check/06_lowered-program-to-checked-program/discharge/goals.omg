@@ -518,3 +518,57 @@ public machine resolve_hypothesis_rows_for_certificate(
         resolved
     }
 }
+
+// Mirrors `#29711` 8-shard goal routing: use top 3 hash bits (`hash >> 61`).
+public machine goal_shard_index(
+    goal_hash: u64
+) -> u64 {
+    goal_hash >> 61u64
+}
+
+// Mirrors `#29711`/`#29722` pending arrival publication guard: speculative or
+// discarded proof arrivals never leak into the shared arrival table.
+public data PendingArrivalPublication [copy] {
+    arrival_key: u64;
+    goal_prop: u32;
+    committed: bool8;
+    discarded: bool8;
+}
+
+public machine pending_arrival_open(
+    arrival_key: u64,
+    goal_prop: u32
+) -> PendingArrivalPublication {
+    PendingArrivalPublication {
+        arrival_key: arrival_key,
+        goal_prop: goal_prop,
+        committed: false,
+        discarded: false
+    }
+}
+
+public machine pending_arrival_commit(
+    pending: PendingArrivalPublication,
+    proved: bool8
+) -> PendingArrivalPublication {
+    transition !pending.discarded && proved && pending.goal_prop != |graph|::INVALID {
+        true -> PendingArrivalPublication {
+                arrival_key: pending.arrival_key,
+                goal_prop: pending.goal_prop,
+                committed: true,
+                discarded: false
+            },
+        false -> PendingArrivalPublication {
+                arrival_key: pending.arrival_key,
+                goal_prop: |graph|::INVALID,
+                committed: false,
+                discarded: true
+            }
+    }
+}
+
+public machine pending_arrival_is_published(
+    pending: PendingArrivalPublication
+) -> bool8 {
+    pending.committed && !pending.discarded && pending.goal_prop != |graph|::INVALID
+}

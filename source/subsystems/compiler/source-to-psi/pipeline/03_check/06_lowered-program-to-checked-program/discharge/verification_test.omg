@@ -87,3 +87,50 @@ public machine projection_substitution()
     expect(extent(@mutable state, @mutable cells[..], 3, 1).subject == |graph|::INVALID);
     expect(state.failed);
 }
+
+public machine test_trivial_and_direct_fast_discharge_and_goal_shards()
+    satisfies VerificationTests::run
+    crashes? Trap
+{
+    // Shard routing uses top 3 hash bits (`0..7`).
+    expect(|goals|::goal_shard_index(0u64) == 0u64);
+    expect(|goals|::goal_shard_index(16140901064495857664u64) == 7u64);
+
+    // Pending arrival publication guard: discarded probes never publish.
+    let open_pub: |goals|::PendingArrivalPublication = |goals|::pending_arrival_open(99u64, 4u32);
+    expect(!|goals|::pending_arrival_is_published(open_pub));
+    let committed_pub: |goals|::PendingArrivalPublication = |goals|::pending_arrival_commit(open_pub, true);
+    expect(|goals|::pending_arrival_is_published(committed_pub));
+    let discarded_pub: |goals|::PendingArrivalPublication = |goals|::pending_arrival_commit(open_pub, false);
+    expect(!|goals|::pending_arrival_is_published(discarded_pub) && discarded_pub.discarded);
+
+    // Reflexive and shifted goals discharge in O(1); invalid rows still fail closed!
+    mutable cells: [|graph|::Cell; 8];
+    mutable rows: [|knowledge|::IndexedRow; 2];
+    mutable goal_state: |goals|::Goals;
+    mutable index: |knowledge|::SharedKnowledgeIndex;
+    let doms: [|knowledge|::DominanceInterval; 1] = [|knowledge|::DominanceInterval { start: 0u64, end: 1u64,.. }];
+    let point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 0u32, position: 0u32, .. };
+    let subject: |graph|::Endpoint = |bindings|::bind(
+        @mutable goal_state,
+        @mutable cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32, .. },
+        64u32
+    );
+    let refl_eq: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_EQUAL, subject, subject);
+    let refl_lt: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_LESS_THAN, subject, subject);
+    let shifted_lt: u32 = |goals|::relation(@mutable goal_state, @mutable cells[..], |tables|::PROP_LESS_THAN, subject, |graph|::shift(subject, 1i64, false));
+
+    expect(|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_eq));
+    expect(|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], shifted_lt));
+    expect(!|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_lt));
+
+    // Negative twin: a malformed TERM row still makes `verify` fail closed even for reflexive goals.
+    |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: subject.subject,.. });
+    let used_rows: u64 = index.count as u64;
+    match used_rows <= 2u64 {
+        true -> expect(|knowledge|::has_bad_indexed_rows(@cells[..], @rows[..], used_rows)),
+        false -> expect(false)
+    };
+    expect(!|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_eq));
+}

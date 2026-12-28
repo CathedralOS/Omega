@@ -146,7 +146,16 @@ public machine value_equality_transport(
                     goal.right
                 ) {
                 true -> true,
-                false -> |graph|::proves_order(rows, goal.left, goal.right, false) && |graph|::proves_order(rows, goal.right, goal.left, false)
+                false -> {
+                    let edge_count: u64 = |graph|::collect_edges(rows);
+                    edge_count > 0u64 && |graph|::proves_order_collected(rows, edge_count, goal.left, goal.right, false) && |graph|::proves_order_collected(
+                        rows,
+                        edge_count,
+                        goal.right,
+                        goal.left,
+                        false
+                    )
+                }
             }
     };
     outcome
@@ -160,25 +169,62 @@ public machine contradictory(
     remaining: u64
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining
 {
-    let outcome: bool8 = match remaining > 0u64 {
-        false -> false,
-        true -> {
-            let row: |graph|::Cell = rows[remaining - 1u64];
-            let conflict: bool8 = match !row.pruned && row.level != 0u64 && |graph|::relation(row.node.kind) {
-                false -> false,
-                true -> {
-                    let subject: u32 = row.node.left.subject;
-                    let path: |order|::OptI64 = |graph|::distance(rows, subject, subject);
-                    path.present && path.value > 0i64
-                }
-            };
-            match conflict {
-                true -> true,
-                false -> contradictory(rows, remaining - 1u64)
-            }
+    let edge_count: u64 = |graph|::collect_edges(rows);
+    let outcome: bool8 = match edge_count == 0u64 || remaining == 0u64 {
+        true -> false,
+        false -> {
+            clear_seen_subjects(rows, rows.length);
+            scan_contradictions(rows, edge_count, remaining)
         }
     };
     outcome
+
+    machine clear_seen_subjects(
+        rows: @mutable [|graph|::Cell],
+        count: u64
+    )
+        requires count <= rows.length
+        terminates by count
+    {
+        match count > 0u64 {
+            false -> {},
+            true -> {
+                rows[count - 1u64].links.pending = 0u32;
+                clear_seen_subjects(rows, count - 1u64)
+            }
+        };
+    }
+
+    machine scan_contradictions(
+        rows: @mutable [|graph|::Cell],
+        edge_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        terminates by cursor
+    {
+        let outcome: bool8 = match cursor > 0u64 {
+            false -> false,
+            true -> {
+                let row: |graph|::Cell = rows[cursor - 1u64];
+                let subject: u32 = row.node.left.subject;
+                let subject_slot: u64 = subject as u64;
+                let conflict: bool8 = match !row.pruned && row.level != 0u64 && |graph|::relation(row.node.kind) && subject_slot < rows.length
+                        && rows[subject_slot].links.pending == 0u32 {
+                    false -> false,
+                    true -> {
+                        rows[subject_slot].links.pending = 1u32;
+                        let path: |order|::OptI64 = |graph|::distance_collected(rows, edge_count, subject, subject);
+                        path.present && path.value > 0i64
+                    }
+                };
+                match conflict {
+                    true -> true,
+                    false -> scan_contradictions(rows, edge_count, cursor - 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }

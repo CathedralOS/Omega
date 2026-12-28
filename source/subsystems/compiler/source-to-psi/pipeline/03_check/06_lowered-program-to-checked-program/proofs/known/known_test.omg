@@ -805,3 +805,50 @@ public machine test_application_literal_known_registration_prefix_and_discharge(
     );
     assert_true(!second_application_discharge_result.discharged);
 }
+
+public machine test_worklist_bitset_and_ordinal_transport_step()
+    satisfies KnownTests::run
+    crashes? Trap
+{
+    mutable words: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable last_ord: [u64; 140];
+    mutable queue: [u64; 8];
+
+    // Positive twin: insert deduplicates O(1), tzcnt jumps across empty word 0 -> word 2.
+    assert_true(|norm|::worklist_bitset_insert(@mutable words[..], 130u64));
+    assert_true(!|norm|::worklist_bitset_insert(@mutable words[..], 130u64));
+    assert_true(|norm|::worklist_bitset_contains(@words[..], 130u64));
+    assert_true(|norm|::worklist_bitset_next_set(@words[..], 0u64, 140u64) == 130u64);
+    assert_true(|norm|::worklist_bitset_remove(@mutable words[..], 130u64));
+    assert_true(|norm|::worklist_bitset_next_set(@words[..], 0u64, 140u64) == 140u64);
+
+    // Ordinal-tracked transport step: new ordinal enqueues; stale or duplicate declines.
+    let first_step: |norm|::TransportWorklistStep = |norm|::transport_worklist_step(
+        @mutable words[..],
+        @mutable last_ord[..],
+        @mutable queue[..],
+        0u64,
+        5u64,
+        10u64
+    );
+    assert_true(first_step.enqueued && first_step.new_tail == 1u64 && queue[0u64] == 5u64);
+    let dup_step: |norm|::TransportWorklistStep = |norm|::transport_worklist_step(
+        @mutable words[..],
+        @mutable last_ord[..],
+        @mutable queue[..],
+        first_step.new_tail,
+        5u64,
+        12u64
+    );
+    assert_true(!dup_step.enqueued && dup_step.new_tail == 1u64);
+    assert_true(|norm|::worklist_bitset_remove(@mutable words[..], 5u64));
+    let stale_step: |norm|::TransportWorklistStep = |norm|::transport_worklist_step(
+        @mutable words[..],
+        @mutable last_ord[..],
+        @mutable queue[..],
+        dup_step.new_tail,
+        5u64,
+        10u64
+    );
+    assert_true(!stale_step.enqueued && stale_step.new_tail == 1u64);
+}

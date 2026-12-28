@@ -1338,3 +1338,113 @@ public machine finalize_unreached_view_roots(
         };
     }
 }
+
+// ============================================================================
+// #29711 / #29722 Changed-Entry Dominance Filter & Pending-Publish Guard
+// ============================================================================
+
+public data ChangedDominanceInterval [copy] {
+    start: u64;
+    end: u64;
+}
+
+// O(log K) filter checking whether a candidate block lies inside any canonical
+// sorted disjoint changed-entry dominance subtree.
+public machine block_in_changed_dominance_subtrees(
+    changed_subtrees: @[ChangedDominanceInterval],
+    subtree_count: u64,
+    block_start: u64,
+    block_end: u64
+) -> bool8
+    requires subtree_count <= changed_subtrees.length
+{
+    let outcome: bool8 = match subtree_count == 0u64 || block_start > block_end {
+        true -> false,
+        false -> {
+            let pos: u64 = upper_bound(changed_subtrees, 0u64, subtree_count, block_start);
+            pos > 0u64 && changed_subtrees[pos - 1u64].start <= block_start && block_end <= changed_subtrees[pos - 1u64].end
+        }
+    };
+    outcome
+
+    machine upper_bound(
+        subtrees: @[ChangedDominanceInterval],
+        low: u64,
+        high: u64,
+        target_start: u64
+    ) -> u64
+        requires low <= high && high <= subtrees.length
+        ensures result <= high
+        terminates by high - low
+    {
+        let outcome: u64 = match low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + (high - low) / 2u64;
+                match subtrees[midpoint].start <= target_start {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high - next_low < high - low {
+                            true -> upper_bound(subtrees, next_low, high, target_start),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match midpoint - low < high - low {
+                            true -> upper_bound(subtrees, low, midpoint, target_start),
+                            false -> low
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data PendingJoinPublication [copy] {
+    block_id: u64;
+    staged_count: u64;
+    committed: bool8;
+    discarded: bool8;
+}
+
+public machine pending_join_begin(
+    block_id: u64,
+    staged_count: u64
+) -> PendingJoinPublication {
+    PendingJoinPublication {
+        block_id: block_id,
+        staged_count: staged_count,
+        committed: false,
+        discarded: false
+    }
+}
+
+public machine pending_join_commit(
+    pending: PendingJoinPublication,
+    probe_succeeded: bool8
+) -> PendingJoinPublication {
+    transition !pending.discarded && probe_succeeded && pending.staged_count > 0u64 {
+        true -> PendingJoinPublication {
+                block_id: pending.block_id,
+                staged_count: pending.staged_count,
+                committed: true,
+                discarded: false
+            },
+        false -> PendingJoinPublication {
+                block_id: pending.block_id,
+                staged_count: 0u64,
+                committed: false,
+                discarded: true
+            }
+    }
+}
+
+public machine pending_join_visible_count(
+    pending: PendingJoinPublication
+) -> u64 {
+    transition pending.committed && !pending.discarded {
+        true -> pending.staged_count,
+        false -> 0u64
+    }
+}

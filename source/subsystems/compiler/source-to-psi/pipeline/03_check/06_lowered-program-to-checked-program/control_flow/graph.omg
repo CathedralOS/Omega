@@ -1817,3 +1817,192 @@ machine dominates_from_edge(
     };
     outcome
 }
+
+// ============================================================================
+// #29711 Sorted Disjoint Entry-Dominance Interval Set (`O(log K)` coverage)
+// ============================================================================
+
+machine dom_interval_less(
+    left: DominanceInterval,
+    right: DominanceInterval
+) -> bool8 {
+    transition left.start != right.start {
+        true -> left.start < right.start,
+        false -> left.end > right.end
+    }
+}
+
+machine sift_down_dom_intervals(
+    intervals: @mutable [DominanceInterval],
+    heap_length: u64,
+    root_index: u64
+)
+    requires heap_length <= intervals.length && root_index < heap_length
+    terminates by heap_length - root_index
+{
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match dom_interval_less(intervals[left_child], intervals[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match heap_length - largest_child < heap_length - root_index && dom_interval_less(intervals[root_index], intervals[largest_child]) {
+                false -> {},
+                true -> {
+                    let saved_root: DominanceInterval = intervals[root_index];
+                    intervals[root_index] = intervals[largest_child];
+                    intervals[largest_child] = saved_root;
+                    sift_down_dom_intervals(intervals, heap_length, largest_child)
+                }
+            }
+        }
+    };
+}
+
+machine build_dom_heap(
+    intervals: @mutable [DominanceInterval],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= intervals.length && next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_dom_intervals(intervals, heap_length, root_index);
+            build_dom_heap(intervals, heap_length, root_index)
+        }
+    };
+}
+
+machine extract_dom_heap(
+    intervals: @mutable [DominanceInterval],
+    heap_length: u64
+)
+    requires heap_length <= intervals.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_interval: DominanceInterval = intervals[0u64];
+            intervals[0u64] = intervals[last_index];
+            intervals[last_index] = top_interval;
+            sift_down_dom_intervals(intervals, last_index, 0u64);
+            extract_dom_heap(intervals, last_index)
+        }
+    };
+}
+
+// Sort dominance intervals by ascending `start` (widest `end` first on ties)
+// and drop any interval already nested inside an earlier interval, producing
+// a canonical disjoint prefix for O(log K) binary search.
+public machine build_entry_dominance(
+    intervals: @mutable [DominanceInterval],
+    count: u64
+) -> u64
+    requires count <= intervals.length
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
+        true -> count,
+        false -> {
+            build_dom_heap(intervals, count, count / 2u64);
+            extract_dom_heap(intervals, count);
+            dedup_nested(intervals, count, 1u64, 1u64)
+        }
+    };
+    outcome
+
+    machine dedup_nested(
+        intervals: @mutable [DominanceInterval],
+        count: u64,
+        read_index: u64,
+        written: u64
+    ) -> u64
+        requires count <= intervals.length && read_index <= count && written > 0u64 && written <= read_index
+        ensures result <= count
+        terminates by count - read_index
+    {
+        let outcome: u64 = match read_index >= count {
+            true -> written,
+            false -> {
+                let candidate: DominanceInterval = intervals[read_index];
+                let prior: DominanceInterval = intervals[written - 1u64];
+                match interval_dominates(prior, candidate) {
+                    true -> dedup_nested(intervals, count, read_index + 1u64, written),
+                    false -> {
+                        intervals[written] = candidate;
+                        dedup_nested(intervals, count, read_index + 1u64, written + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// O(log K) binary search testing whether any interval in a canonicalized
+// `build_entry_dominance` prefix dominates `target`.
+public machine entry_dominance_covers(
+    intervals: @[DominanceInterval],
+    count: u64,
+    target: DominanceInterval
+) -> bool8
+    requires count <= intervals.length
+{
+    let outcome: bool8 = match count == 0u64 {
+        true -> false,
+        false -> {
+            let pos: u64 = upper_bound_start(intervals, 0u64, count, target.start);
+            pos > 0u64 && interval_dominates(intervals[pos - 1u64], target)
+        }
+    };
+    outcome
+
+    machine upper_bound_start(
+        intervals: @[DominanceInterval],
+        low: u64,
+        high: u64,
+        target_start: u64
+    ) -> u64
+        requires low <= high && high <= intervals.length
+        ensures result <= high
+        terminates by high - low
+    {
+        let outcome: u64 = match low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + (high - low) / 2u64;
+                match intervals[midpoint].start <= target_start {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high - next_low < high - low {
+                            true -> upper_bound_start(intervals, next_low, high, target_start),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match midpoint - low < high - low {
+                            true -> upper_bound_start(intervals, low, midpoint, target_start),
+                            false -> low
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
