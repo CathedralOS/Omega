@@ -1026,53 +1026,113 @@ impl CachedLinearSystem {
     }
 
     fn reduce_target(&self, target: Form) -> Option<(Vec<i128>, i128)> {
-        let mut row = Row {
-            form: target,
-            uses: vec![0; self.equations.len()],
-        };
-        let mut target_scale: i128 = 1;
-        for &(pivot, ref previous) in &self.basis {
-            let Some(value) = row.form.get(pivot) else {
-                continue;
-            };
-            let leading = previous.form.get(pivot)?;
-            let (mut gcd_left, mut gcd_right) = (leading.unsigned_abs(), value.unsigned_abs());
-            while gcd_right != 0 {
-                (gcd_left, gcd_right) = (gcd_right, gcd_left % gcd_right);
-            }
-            let divisor = i128::try_from(gcd_left).ok()?;
-            let scale = leading.checked_div(divisor)?;
-            let subtract = value.checked_div(divisor)?;
-            row.form.scale_in_place(scale)?;
-            row.form
-                .add_scaled_in_place(&previous.form, subtract.checked_neg()?)?;
-            target_scale = target_scale.checked_mul(scale)?;
-            for (count, other) in row.uses.iter_mut().zip(&previous.uses) {
-                *count = count
-                    .checked_mul(scale)?
-                    .checked_sub(other.checked_mul(subtract)?)?;
-            }
-        }
-        if !row.form.atoms.is_empty() {
+        reduce_target_with_basis(&self.basis, self.equations.len(), target)
+    }
+
+    /// When the full greedy basis expands through unrelated deep sub-equations
+    /// and exceeds `MAX_CHAIN_EQUATIONS`, rebuild a small goal-centered basis
+    /// expanding outward from `target`'s atoms (placing closed equations before
+    /// frontier equations at each hop) so short local derivations succeed.
+    fn solve_goal_local(
+        &self,
+        target: Form,
+        accepts: impl Fn(i128) -> bool,
+    ) -> Option<Vec<(Equation, i128)>> {
+        let atom_count = self.interner.atoms.len();
+        if atom_count == 0 || self.equations.is_empty() {
             return None;
         }
-        if target_scale == 0 || row.form.constant.checked_rem(target_scale)? != 0 {
-            return None;
+        let mut forms: Vec<Option<Form>> = Vec::with_capacity(self.equations.len());
+        for equation in &self.equations {
+            let mut overlay = OverlayInterner::new(&self.interner);
+            let form = Form::of(&mut overlay, &equation.left).and_then(|mut form| {
+                form.add_term(&mut overlay, &equation.right, -1)?;
+                let known = atom_count as u32;
+                (!form.atoms.iter().any(|&(id, _)| id.0 >= known)).then_some(form)
+            });
+            forms.push(form);
         }
-        let residual = row.form.constant.checked_div(target_scale)?;
-        let divisor = target_scale.checked_neg()?;
-        let coefficients = row
-            .uses
-            .into_iter()
-            .map(|count| {
-                if count.checked_rem(divisor)? == 0 {
-                    count.checked_div(divisor)
-                } else {
-                    None
+        let mut active = vec![false; atom_count];
+        for &(atom, _) in &target.atoms {
+            let slot = atom.0 as usize;
+            if slot < active.len() {
+                active[slot] = true;
+            }
+        }
+        let mut picked = vec![false; self.equations.len()];
+        let mut local_indices: Vec<usize> = Vec::new();
+        let mut local_forms: Vec<Form> = Vec::new();
+        let mut closed_batch: Vec<usize> = Vec::new();
+        let mut frontier_batch: Vec<usize> = Vec::new();
+        for _hop in 0..4 {
+            closed_batch.clear();
+            frontier_batch.clear();
+            for (equation_index, form_opt) in forms.iter().enumerate() {
+                if picked[equation_index] {
+                    continue;
                 }
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((coefficients, residual))
+                let Some(form) = form_opt else {
+                    continue;
+                };
+                if form.atoms.is_empty() {
+                    continue;
+                }
+                let mut touches_active = false;
+                let mut all_active = true;
+                for &(atom, _) in &form.atoms {
+                    if active[atom.0 as usize] {
+                        touches_active = true;
+                    } else {
+                        all_active = false;
+                    }
+                }
+                if touches_active {
+                    if all_active {
+                        closed_batch.push(equation_index);
+                    } else {
+                        frontier_batch.push(equation_index);
+                    }
+                }
+            }
+            if closed_batch.is_empty() && frontier_batch.is_empty() {
+                break;
+            }
+            for &equation_index in closed_batch.iter().chain(frontier_batch.iter()) {
+                picked[equation_index] = true;
+                local_indices.push(equation_index);
+                local_forms.push(forms[equation_index].clone().expect("validated form"));
+            }
+            if let Some(basis) = build_basis(local_forms.clone())
+                && let Some((coefficients, residual)) =
+                    reduce_target_with_basis(&basis, local_forms.len(), target.clone())
+                && accepts(residual)
+            {
+                let used = coefficients
+                    .iter()
+                    .filter(|&&coefficient| coefficient != 0)
+                    .count();
+                if (1..=MAX_CHAIN_EQUATIONS).contains(&used) {
+                    return Some(
+                        local_indices
+                            .iter()
+                            .zip(coefficients)
+                            .filter(|(_, coefficient)| *coefficient != 0)
+                            .map(|(&equation_index, coefficient)| {
+                                (self.equations[equation_index].clone(), coefficient)
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            for &equation_index in &frontier_batch {
+                if let Some(form) = &forms[equation_index] {
+                    for &(atom, _) in &form.atoms {
+                        active[atom.0 as usize] = true;
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn constant_value(&self, context: &PropositionContext, subject: &ScalarTerm) -> Option<i128> {
@@ -1163,11 +1223,13 @@ impl CachedLinearSystem {
         if target.is_zero() {
             return None;
         }
-        let (coefficients, residual) = self.reduce_target(target)?;
+        let (coefficients, residual) = self.reduce_target(target.clone())?;
         if residual != 0 {
             return None;
         }
-        let selected = self.selected_equations(coefficients)?;
+        let selected = self
+            .selected_equations(coefficients)
+            .or_else(|| self.solve_goal_local(target, |local_residual| local_residual == 0))?;
         Some((transported, left, right, selected, self.values.clone()))
     }
 
@@ -1244,7 +1306,7 @@ impl CachedLinearSystem {
             | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let target = self.difference_form(&left, &right)?;
-        let (coefficients, residual) = self.reduce_target(target)?;
+        let (coefficients, residual) = self.reduce_target(target.clone())?;
         if strict {
             if residual >= 0 {
                 return None;
@@ -1252,9 +1314,71 @@ impl CachedLinearSystem {
         } else if residual > 0 {
             return None;
         }
-        let selected = self.selected_equations(coefficients)?;
+        let selected = self.selected_equations(coefficients).or_else(|| {
+            self.solve_goal_local(target, |local_residual| {
+                if strict {
+                    local_residual < 0
+                } else {
+                    local_residual <= 0
+                }
+            })
+        })?;
         Some((transported, left, right, selected, self.values.clone()))
     }
+}
+
+fn reduce_target_with_basis(
+    basis: &[(AtomId, Row)],
+    equation_count: usize,
+    target: Form,
+) -> Option<(Vec<i128>, i128)> {
+    let mut row = Row {
+        form: target,
+        uses: vec![0; equation_count],
+    };
+    let mut target_scale: i128 = 1;
+    for &(pivot, ref previous) in basis {
+        let Some(value) = row.form.get(pivot) else {
+            continue;
+        };
+        let leading = previous.form.get(pivot)?;
+        let (mut gcd_left, mut gcd_right) = (leading.unsigned_abs(), value.unsigned_abs());
+        while gcd_right != 0 {
+            (gcd_left, gcd_right) = (gcd_right, gcd_left % gcd_right);
+        }
+        let divisor = i128::try_from(gcd_left).ok()?;
+        let scale = leading.checked_div(divisor)?;
+        let subtract = value.checked_div(divisor)?;
+        row.form.scale_in_place(scale)?;
+        row.form
+            .add_scaled_in_place(&previous.form, subtract.checked_neg()?)?;
+        target_scale = target_scale.checked_mul(scale)?;
+        for (count, other) in row.uses.iter_mut().zip(&previous.uses) {
+            *count = count
+                .checked_mul(scale)?
+                .checked_sub(other.checked_mul(subtract)?)?;
+        }
+    }
+    if !row.form.atoms.is_empty() {
+        return None;
+    }
+    if target_scale == 0 || row.form.constant.checked_rem(target_scale)? != 0 {
+        return None;
+    }
+    let residual = row.form.constant.checked_div(target_scale)?;
+    let divisor = target_scale.checked_neg()?;
+    let coefficients = row
+        .uses
+        .into_iter()
+        .map(|count| {
+            if count.checked_rem(divisor)? == 0 {
+                count.checked_div(divisor)
+            } else {
+                None
+            }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((coefficients, residual))
 }
 
 /// Build the upper-triangular row-echelon basis of `equations` once so every
@@ -1915,6 +2039,9 @@ impl Prover<'_> {
                 .ok()
         };
         let equations = self.linear_equations(&denoted, &values);
+        if equations.len() > MAX_EQUATIONS {
+            return None;
+        }
         if equations.is_empty() {
             return None;
         }

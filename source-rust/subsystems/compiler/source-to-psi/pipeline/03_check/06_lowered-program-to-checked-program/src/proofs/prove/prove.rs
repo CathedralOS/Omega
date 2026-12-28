@@ -471,29 +471,40 @@ fn compared_literals(
     proposition: &Proposition,
     subject: &ScalarTerm,
     found: &mut Vec<IntegerValue>,
+    compared_values: &mut Option<&mut Vec<ValueId>>,
 ) {
     match proposition {
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             for part in parts {
-                compared_literals(part, subject, found);
+                compared_literals(part, subject, found, compared_values);
             }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            compared_literals(premise, subject, found);
-            compared_literals(conclusion, subject, found);
+            compared_literals(premise, subject, found, compared_values);
+            compared_literals(conclusion, subject, found, compared_values);
         }
         Proposition::LessOrEqual(left, right)
         | Proposition::LessThan(left, right)
         | Proposition::Equal(left, right) => {
-            for (value, literal) in [(left, right), (right, left)] {
-                if value == subject
-                    && let Some((_, literal)) = literal.integer_value()
-                    && !found.contains(&literal)
-                {
-                    found.push(literal);
+            for (value, other) in [(left, right), (right, left)] {
+                if value == subject {
+                    if let Some((_, literal)) = other.integer_value() {
+                        if !found.contains(&literal) {
+                            found.push(literal);
+                        }
+                    } else if let Some(values) = compared_values.as_deref_mut()
+                        && let ScalarTerm::Value {
+                            id: other_id,
+                            scalar_type,
+                        } = other
+                        && *scalar_type == subject.scalar_type()
+                        && !values.contains(other_id)
+                    {
+                        values.push(*other_id);
+                    }
                 }
             }
         }
@@ -2192,13 +2203,32 @@ impl<'a> Prover<'a> {
         try_upper |= has_disjunction_bounds;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
         let mut compared = Vec::new();
+        let mut compared_values = Vec::new();
         if try_lower || try_upper {
+            let mut value_sink = Some(&mut compared_values);
             for &fact_index in self.bound_facts().all_disjunctions() {
                 compared_literals(
                     self.facts[fact_index].proposition(),
                     &subject,
                     &mut compared,
+                    &mut value_sink,
                 );
+            }
+        }
+        for other_id in compared_values {
+            if try_lower
+                && let Some(bound) =
+                    narrower(self.bound_literal(other_id, Direction::Lower), minimum)
+                && !compared.contains(&bound)
+            {
+                compared.push(bound);
+            }
+            if try_upper
+                && let Some(bound) =
+                    narrower(self.bound_literal(other_id, Direction::Upper), maximum)
+                && !compared.contains(&bound)
+            {
+                compared.push(bound);
             }
         }
         if compared.is_empty() {
@@ -2411,11 +2441,13 @@ impl<'a> Prover<'a> {
             return None;
         }
         let mut compared = Vec::new();
+        let mut no_values = None;
         for &fact_index in self.bound_facts().all_disjunctions() {
             compared_literals(
                 self.facts[fact_index].proposition(),
                 &subject,
                 &mut compared,
+                &mut no_values,
             );
         }
         if compared.is_empty() {

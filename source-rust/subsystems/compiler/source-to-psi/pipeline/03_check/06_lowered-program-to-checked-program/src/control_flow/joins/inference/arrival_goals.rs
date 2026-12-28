@@ -74,7 +74,7 @@ pub(super) fn is_pure_scalar_term_for_join(
     }
 }
 
-pub(super) fn is_pure_scalar_renameable(
+pub(in crate::control_flow::joins) fn is_pure_scalar_renameable(
     proposition: &Proposition,
     join_structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
     tables: &MachineTables,

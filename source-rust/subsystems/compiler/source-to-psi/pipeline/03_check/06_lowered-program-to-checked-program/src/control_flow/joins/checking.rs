@@ -798,7 +798,7 @@ pub(crate) fn check<'a>(
                 if target_can_weaken {
                     will_weaken.insert(block_position(target));
                 }
-                failed.push((target, row));
+                failed.push((target, row, slot));
             }
             if let Some(verdicts) = decided.as_deref_mut() {
                 let verdict = verdict.map(|join_verdict| match join_verdict {
@@ -1227,9 +1227,9 @@ pub(crate) fn check<'a>(
         }
         changed_since = weakened.len();
         if failed.len() > 1 {
-            failed.sort_unstable_by_key(|&(target, _)| block_position(target));
+            failed.sort_unstable_by_key(|&(target, _, _)| block_position(target));
         }
-        for (target, row) in failed {
+        for (target, row, failing_slot) in failed {
             let predicate = tables
                 .knowledge
                 .get(row)
@@ -1254,6 +1254,19 @@ pub(crate) fn check<'a>(
                     })
                     .or_else(|| {
                         multi_arrival_parameter_fallback(machine, target, &current, &required)
+                    })
+                    .or_else(|| non_disjunction_fallback(&current, &required))
+                    .or_else(|| {
+                        conjunct_survival_fallback(
+                            machine,
+                            tables,
+                            target,
+                            failing_slot,
+                            &current,
+                            &required,
+                            &mut sequential_knowledge,
+                            activity,
+                        )
                     })
             });
             let id = fallback.map_or(required, |fallback| tables.propositions.intern(fallback));
@@ -1680,6 +1693,208 @@ fn multi_arrival_parameter_fallback(
         kept_clauses.push(required.clone());
     }
     let fallback = connective(kept_clauses, true);
+    (fallback != *current && fallback != *required && fallback != Proposition::Truth)
+        .then_some(fallback)
+}
+
+/// Final inferred-predicate fallback before dropping to `required`: when a join
+/// carries both an arrival disjunction and top-level non-disjunction conclusions
+/// (such as `common_parameter_literal_bounds`, `monotone_bounds`, `view_extents`,
+/// or `byte_predicates`), drop the unproved disjunctions and retain only the
+/// top-level non-disjunction facts. Every arrival re-checks the weakened
+/// predicate on the next wave; if any top-level fact also fails, the next wave
+/// drops to `required`.
+pub(super) fn non_disjunction_fallback(
+    current: &Proposition,
+    required: &Proposition,
+) -> Option<Proposition> {
+    use super::scope::connective;
+
+    let Proposition::Conjunction(parts) = current else {
+        return None;
+    };
+    let required_clauses: &[Proposition] = match required {
+        Proposition::Conjunction(clauses) => clauses,
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
+    };
+    let mut dropped_disjunction = false;
+    let mut kept = Vec::new();
+    for part in parts {
+        if matches!(part, Proposition::Disjunction(_)) && !required_clauses.contains(part) {
+            dropped_disjunction = true;
+        } else {
+            kept.push(part.clone());
+        }
+    }
+    if !dropped_disjunction {
+        return None;
+    }
+    if *required != Proposition::Truth {
+        kept.push(required.clone());
+    }
+    let fallback = connective(kept, true);
+    (fallback != *current && fallback != *required && fallback != Proposition::Truth)
+        .then_some(fallback)
+}
+
+/// Per-conjunct survival fallback for a failed flat conjunction: when an
+/// upstream join weakens (e.g., relaxing a lower bound) while sibling top-level
+/// inferred conjuncts (e.g., an upper bound `v <= u32::MAX`) still hold on the
+/// failing arrival edge, drop only the unprovable conjuncts instead of
+/// discarding the entire conjunction to `required`. Every surviving conjunct is
+/// still re-verified on every incoming edge on the next wave.
+#[allow(clippy::too_many_arguments)]
+fn conjunct_survival_fallback(
+    machine: &Machine<'_, '_>,
+    tables: &MachineTables,
+    target: BlockId,
+    failing_slot: usize,
+    current: &Proposition,
+    required: &Proposition,
+    sequential_knowledge: &mut Option<crate::KnowledgeIndex>,
+    activity: &mut crate::ProofSearchActivity,
+) -> Option<Proposition> {
+    use super::scope::{connective, rename};
+
+    const MAX_CONJUNCT_PROBES: usize = 16;
+
+    let Proposition::Conjunction(parts) = current else {
+        return None;
+    };
+    let required_clauses: &[Proposition] = match required {
+        Proposition::Conjunction(clauses) => clauses,
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(other),
+    };
+    let inferred_parts: Vec<&Proposition> = parts
+        .iter()
+        .filter(|part| !required_clauses.contains(*part))
+        .collect();
+    if inferred_parts.len() < 2 || inferred_parts.len() > MAX_CONJUNCT_PROBES {
+        return None;
+    }
+    let join = machine.lowered.blocks.get(block_position(target))?;
+    let &(_, obligation, edge, point) = machine.plan.obligations.get(failing_slot)?;
+    let concerns = Construct::Obligation(obligation);
+    let (arrival_target, arguments, _) = machine.storage.arrival(edge, concerns).ok()?;
+    if arrival_target != target || join.parameters.len() != arguments.len() {
+        return None;
+    }
+    let actual: Vec<(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)> = join
+        .parameters
+        .iter()
+        .zip(arguments)
+        .map(|(formal, &argument)| (formal.id, argument))
+        .collect();
+    let knowledge = match sequential_knowledge.as_mut() {
+        Some(existing) => existing,
+        None => {
+            let built =
+                crate::KnowledgeIndex::checkout_from(&mut activity.scratch, machine.graph, tables)
+                    .ok()?;
+            sequential_knowledge.insert(built)
+        }
+    };
+    let mut kept_inferred = Vec::new();
+    for &part in &inferred_parts {
+        if !super::inference::is_pure_scalar_renameable(part, &join.structural_parameters, tables) {
+            continue;
+        }
+        let Ok(goal) = rename(part.clone(), |value| {
+            actual
+                .iter()
+                .find_map(|&(formal, arg)| (formal == value).then_some(arg))
+                .unwrap_or(value)
+        }) else {
+            continue;
+        };
+        if goal == Proposition::Truth {
+            kept_inferred.push(part.clone());
+            continue;
+        }
+        let Ok(available) =
+            knowledge.narrowed_or_full(machine.graph, tables, machine.id, concerns, point, &goal)
+        else {
+            continue;
+        };
+        let hyps = match &available {
+            crate::discharge::NarrowedKnowledge::Narrowed(rows)
+            | crate::discharge::NarrowedKnowledge::All(rows) => rows,
+        };
+        let mut probe = activity.continuation();
+        let proved = crate::discharge::search_proof_evidence_speculative_status(
+            machine.context,
+            &tables.values,
+            machine.id,
+            obligation,
+            &goal,
+            crate::prove::PropositionSlice::Borrowed(&hyps.assumptions),
+            hyps.axioms_for(&goal).slice(),
+            machine.unreached,
+            &mut probe,
+        )
+        .is_ok();
+        activity.record_continuation_work(&mut probe);
+        if proved {
+            kept_inferred.push(part.clone());
+        }
+    }
+    if kept_inferred.is_empty() || kept_inferred.len() == inferred_parts.len() {
+        return None;
+    }
+    if *required != Proposition::Truth {
+        kept_inferred.push(required.clone());
+    }
+    let fallback = connective(kept_inferred, true);
     (fallback != *current && fallback != *required && fallback != Proposition::Truth)
         .then_some(fallback)
 }

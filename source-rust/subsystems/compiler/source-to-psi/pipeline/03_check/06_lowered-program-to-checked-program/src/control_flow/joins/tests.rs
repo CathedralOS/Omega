@@ -1263,3 +1263,256 @@ fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_d
         connective(vec![true_arm, expected_false_arm], false)
     );
 }
+
+#[test]
+fn chained_nested_match_after_position_cast() {
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine parse_fast(
+    limit: u64,
+    current_position: u64
+) -> u32
+    requires limit <= 1000000000u64 && current_position < limit
+{
+    let c1: u64 = current_position + 1u64;
+    let colon_position: u64 = match c1 < limit {
+        true -> c1,
+        false -> match c1 + 1u64 < limit {
+            true -> c1 + 1u64,
+            false -> limit
+        }
+    };
+    let t1: u64 = match colon_position < limit {
+        true -> colon_position + 1u64,
+        false -> limit
+    };
+    let type_position: u64 = match t1 < limit {
+        true -> t1,
+        false -> match t1 + 1u64 < limit {
+            true -> t1 + 1u64,
+            false -> limit
+        }
+    };
+    let s1: u64 = match type_position < limit {
+        true -> type_position + 1u64,
+        false -> limit
+    };
+    let semi_position: u64 = match s1 < limit {
+        true -> s1,
+        false -> match s1 + 1u64 < limit {
+            true -> s1 + 1u64,
+            false -> limit
+        }
+    };
+    let out: u32 = match semi_position < limit {
+        false -> 0u32,
+        true -> {
+            let a1: u64 = semi_position + 1u64;
+            let after_position: u64 = match a1 < limit {
+                true -> a1,
+                false -> match a1 + 1u64 < limit {
+                    true -> a1 + 1u64,
+                    false -> limit
+                }
+            };
+            after_position as u32
+        }
+    };
+    out
+}
+"#,
+    );
+    let results = crate::discharge(&mut input, &mut crate::ProofSearchActivity::default()).unwrap();
+    let failed: Vec<_> = results
+        .machines
+        .iter()
+        .flat_map(|(mid, d)| d.verdicts.iter().map(move |(oid, v)| (mid, oid, v)))
+        .filter(|(_, _, v)| v.is_err())
+        .collect();
+    assert!(failed.is_empty(), "failed verdicts: {failed:?}");
+
+    // Negative twin: when `limit` may exceed `u32::MAX`, the cast must fail.
+    let mut negative = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine parse_fast_unbounded(
+    limit: u64,
+    current_position: u64
+) -> u32
+    requires limit <= 4294967296u64 && current_position < limit
+{
+    let c1: u64 = current_position + 1u64;
+    let colon_position: u64 = match c1 < limit {
+        true -> c1,
+        false -> match c1 + 1u64 < limit {
+            true -> c1 + 1u64,
+            false -> limit
+        }
+    };
+    let t1: u64 = match colon_position < limit {
+        true -> colon_position + 1u64,
+        false -> limit
+    };
+    let type_position: u64 = match t1 < limit {
+        true -> t1,
+        false -> match t1 + 1u64 < limit {
+            true -> t1 + 1u64,
+            false -> limit
+        }
+    };
+    let s1: u64 = match type_position < limit {
+        true -> type_position + 1u64,
+        false -> limit
+    };
+    let semi_position: u64 = match s1 < limit {
+        true -> s1,
+        false -> match s1 + 1u64 < limit {
+            true -> s1 + 1u64,
+            false -> limit
+        }
+    };
+    let out: u32 = match semi_position < limit {
+        false -> 0u32,
+        true -> {
+            let a1: u64 = semi_position + 1u64;
+            let after_position: u64 = match a1 < limit {
+                true -> a1,
+                false -> match a1 + 1u64 < limit {
+                    true -> a1 + 1u64,
+                    false -> limit
+                }
+            };
+            after_position as u32
+        }
+    };
+    out
+}
+"#,
+    );
+    let negative_results =
+        crate::discharge(&mut negative, &mut crate::ProofSearchActivity::default()).unwrap();
+    let negative_failed = negative_results
+        .machines
+        .iter()
+        .flat_map(|(_, d)| d.verdicts.iter().map(|(_, v)| v))
+        .any(|v| v.is_err());
+    assert!(
+        negative_failed,
+        "unbounded limit must still refuse narrowing cast to u32"
+    );
+}
+
+#[test]
+fn non_disjunction_fallback_keeps_top_level_bounds_when_disjunction_drops() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let unsigned_type = ScalarType::Integer(integer);
+    let param = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_type);
+    let lit = |number: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
+
+    let upper_bound = Proposition::LessOrEqual(param.clone(), lit(1_000_000_000));
+    let arm_disjunction = Proposition::Disjunction(vec![
+        Proposition::Equal(param.clone(), lit(7)),
+        Proposition::Equal(param.clone(), lit(42)),
+    ]);
+    let current = Proposition::Conjunction(vec![arm_disjunction, upper_bound.clone()]);
+
+    assert_eq!(
+        super::checking::non_disjunction_fallback(&current, &Proposition::Truth),
+        Some(upper_bound.clone())
+    );
+    assert_eq!(
+        super::checking::non_disjunction_fallback(&upper_bound, &Proposition::Truth),
+        None
+    );
+}
+
+#[test]
+fn entry_bound_element_view_read_proves_exact_arithmetic_twins() {
+    let positive_source = r#"
+public data Pair {
+    first: u64;
+    second: u64;
+}
+
+public machine sum_within_bound(items: @[Pair], index: u64) -> u64
+    requires index < items.length
+    requires items[index].first <= 1000u64 && items[index].second <= 1000u64
+{
+    items[index].first + items[index].second
+}
+"#;
+    let positive = judged_with_core(positive_source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let negative = judged_with_core(&positive_source.replace("1000u64", "18446744073709551615u64"));
+    assert!(
+        negative
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{negative:?}"
+    );
+}
+
+#[test]
+fn nested_case_split_preserves_arrival_transport_after_normal_definition() {
+    let positive_source = r#"
+machine copy_bytes(rel_len: u64, destination_offset: u64) -> u64
+    requires destination_offset <= 4096u64
+    requires rel_len <= 4096u64 - destination_offset
+{ destination_offset + rel_len }
+machine join_relative(path_length: u64, needs_separator: bool8, rel_len: u64) -> u64
+    requires path_length <= 4096u64
+{
+    let separator_bytes: u64 = match needs_separator {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let available_for_relative: u64 = 4096u64 - path_length;
+    let out: u64 = match separator_bytes > available_for_relative {
+        true -> 0u64,
+        false -> match rel_len > available_for_relative - separator_bytes {
+            true -> 0u64,
+            false -> {
+                let relative_offset: u64 = match needs_separator {
+                    true -> path_length + 1u64,
+                    false -> path_length
+                };
+                copy_bytes(rel_len, relative_offset)
+            }
+        }
+    };
+    out
+}
+"#;
+    let mut positive = crate::test_pipeline::lower_entry_with_core(positive_source);
+    let results =
+        crate::discharge(&mut positive, &mut crate::ProofSearchActivity::default()).unwrap();
+    let failed: Vec<_> = results
+        .machines
+        .iter()
+        .flat_map(|(mid, d)| d.verdicts.iter().map(move |(oid, v)| (mid, oid, v)))
+        .filter(|(_, _, v)| v.is_err())
+        .collect();
+    assert!(failed.is_empty(), "failed verdicts: {failed:?}");
+
+    // Negative twin: adding 2 instead of 1 when separator_bytes is 1 can exceed remaining space.
+    let mut negative = crate::test_pipeline::lower_entry_with_core(
+        &positive_source.replace("true -> path_length + 1u64", "true -> path_length + 2u64"),
+    );
+    let negative_results =
+        crate::discharge(&mut negative, &mut crate::ProofSearchActivity::default()).unwrap();
+    let negative_failed = negative_results
+        .machines
+        .iter()
+        .flat_map(|(_, d)| d.verdicts.iter())
+        .any(|(_, v)| v.is_err());
+    assert!(
+        negative_failed,
+        "offset exceeding separator_bytes must fail call requirement"
+    );
+}
