@@ -2,15 +2,17 @@
 use terminal_semantics::descriptor_results::DescriptorSlotKind;
 pub(super) fn has_inline_views(
     types: &abstract_operations::StructuralTypeCatalog,
+    index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     result: &terminal_psi::StructuralOperationResult,
 ) -> Option<bool> {
-    use terminal_semantics::descriptor_lifetimes::{
-        DescriptorPathSegment, descriptor_location_type,
-    };
+    use terminal_semantics::descriptor_lifetimes::DescriptorPathSegment;
     use terminal_semantics::descriptor_results::UnknownContentsKind;
 
-    let inventory =
-        DescriptorSlotKind::Views.owned_inventory(types, result.place, result.structural_type)?;
+    let inventory = DescriptorSlotKind::Views.owned_inventory_indexed(
+        index,
+        result.place,
+        result.structural_type,
+    )?;
     // A checked execution owner carries its stack address. Any views retained
     // inside that stack stay there when the caller copies its result record.
     let owners = types.storage_inputs().execution_owners;
@@ -19,7 +21,7 @@ pub(super) fn has_inline_views(
             .location
             .path
             .strip_suffix(&[DescriptorPathSegment::UnknownContents])?;
-        let value_type = descriptor_location_type(types, result.structural_type, path)?;
+        let value_type = index.descriptor_location_type(result.structural_type, path)?;
         if contents.kind != UnknownContentsKind::Value
             || !owners.iter().any(|home| home.ty() == value_type)
         {
@@ -143,7 +145,8 @@ fn only_a_checked_worker_home_can_hide_views_outside_the_result() {
         outcome.owns_linear_claim = true;
         let types = abstract_operations::StructuralTypeCatalog::from(vec![owner.clone(), outcome])
             .with_execution_owners(homes);
-        has_inline_views(&types, &result)
+        let index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        has_inline_views(&types, &index, &result)
     };
     assert_eq!(classify(&fields, vec![]), None);
     assert_eq!(classify(&fields, vec![home]), Some(false));

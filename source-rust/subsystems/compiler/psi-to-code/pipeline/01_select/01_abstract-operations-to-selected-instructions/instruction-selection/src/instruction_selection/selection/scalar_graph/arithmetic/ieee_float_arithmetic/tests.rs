@@ -312,7 +312,7 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
     let call_instruction = LegalizedScalarInstruction {
         operation: OperationId::new(1).unwrap(),
         result: Some(def(2, 1, 0, f64_ty())),
-        kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+        kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(LegalizedScalarCall {
             suspension_crossing: None,
             source: target_vocabulary::NativeCallOrigin::Authored,
             target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
@@ -332,7 +332,7 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
             claim_transfers: std::sync::Arc::from([]),
             requirement_obligations: std::sync::Arc::from([]),
             crash_continuations: std::sync::Arc::from([]),
-        }),
+        })),
         work: vec![].into(),
         effect: EffectLink {
             input: 0,
@@ -599,29 +599,31 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
                     LegalizedScalarInstruction {
                         operation: OperationId::new(2).unwrap(),
                         result: Some(def(4, 2, 1, f64_ty())),
-                        kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
-                            suspension_crossing: None,
-                            descriptor_origins: std::sync::Arc::from([]),
-                            access_bindings: std::sync::Arc::from([]),
-                            source: target_vocabulary::NativeCallOrigin::Authored,
-                            target: target_vocabulary::NativeCallTarget::Machine(
-                                MachineId::new(2).unwrap(),
-                            ),
-                            call_plan: callee_plan.clone(),
-                            arguments: vec![LegalizedScalarArgument::Scalar {
-                                source: operation_operands::values::AbstractResult {
-                                    value: v_sum,
-                                    scalar_type: f64_ty().as_checking(),
-                                },
-                                placement: callee_plan.parameters[0].clone(),
-                            }]
-                            .into(),
-                            result_placement: callee_plan.result.clone(),
-                            structural_result: None,
-                            claim_transfers: std::sync::Arc::from([]),
-                            requirement_obligations: std::sync::Arc::from([]),
-                            crash_continuations: std::sync::Arc::from([]),
-                        }),
+                        kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
+                            LegalizedScalarCall {
+                                suspension_crossing: None,
+                                descriptor_origins: std::sync::Arc::from([]),
+                                access_bindings: std::sync::Arc::from([]),
+                                source: target_vocabulary::NativeCallOrigin::Authored,
+                                target: target_vocabulary::NativeCallTarget::Machine(
+                                    MachineId::new(2).unwrap(),
+                                ),
+                                call_plan: callee_plan.clone(),
+                                arguments: vec![LegalizedScalarArgument::Scalar {
+                                    source: operation_operands::values::AbstractResult {
+                                        value: v_sum,
+                                        scalar_type: f64_ty().as_checking(),
+                                    },
+                                    placement: callee_plan.parameters[0].clone(),
+                                }]
+                                .into(),
+                                result_placement: callee_plan.result.clone(),
+                                structural_result: None,
+                                claim_transfers: std::sync::Arc::from([]),
+                                requirement_obligations: std::sync::Arc::from([]),
+                                crash_continuations: std::sync::Arc::from([]),
+                            },
+                        )),
                         work: vec![].into(),
                         effect: EffectLink {
                             input: 0,
@@ -717,7 +719,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
     for block in &mut win_x64_func.blocks {
         for instruction in &mut block.instructions {
             if let LegalizedScalarInstructionKind::Call(call) = &mut instruction.kind {
-                call.call_plan = win_callee_plan.clone();
+                std::sync::Arc::make_mut(call).call_plan = win_callee_plan.clone();
             }
         }
     }
@@ -746,7 +748,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
     for block in &mut win_sysv_func.blocks {
         for instruction in &mut block.instructions {
             if let LegalizedScalarInstructionKind::Call(call) = &mut instruction.kind {
-                call.call_plan = sysv_callee_plan.clone();
+                std::sync::Arc::make_mut(call).call_plan = sysv_callee_plan.clone();
             }
         }
     }

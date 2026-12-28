@@ -419,7 +419,7 @@ pub(crate) fn lower_terminator(
                 (
                     target_operations::ExternalCompletionBinding::Checked {
                         callee: selected.callee,
-                        origin: selected.origin.clone(),
+                        origin: selected.origin.clone().into(),
                         call_plan: call_plan.clone(),
                     },
                     call_plan,
@@ -443,7 +443,7 @@ pub(crate) fn lower_terminator(
                     _ => native_plan()?,
                 };
                 (
-                    target_operations::ExternalCompletionBinding::Boundary(binding),
+                    target_operations::ExternalCompletionBinding::Boundary(binding.into()),
                     call_plan,
                 )
             };

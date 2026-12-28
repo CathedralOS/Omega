@@ -20,7 +20,7 @@ pub(super) fn analyze<S: crate::SelectedProgramView>(
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &environment.selected_keys_ref().rows,
         &catalog,
     )
     .map_err(MachineEffectStageError::Analysis)
@@ -38,7 +38,7 @@ pub(super) fn derive<'a, S: crate::SelectedProgramView>(
         environment.physical(),
         environment.constraints(),
         environment.reservations(),
-        &environment.allocation_constraint_keys(),
+        &environment.selected_keys_ref().rows,
         catalog,
     )
     .map_err(MachineEffectStageError::Analysis)

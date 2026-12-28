@@ -56,7 +56,12 @@ pub enum BlockSlotEvent {
 }
 
 #[derive(Clone, Debug, Default)]
-struct SparseBitSet(Vec<(u32, u64)>);
+enum SparseBitSet {
+    #[default]
+    Empty,
+    Single((u32, u64)),
+    Multiple(Box<[(u32, u64)]>),
+}
 
 /// Fast dense bitset accumulator for `BlockLookup` and `BlockSlotSummary`
 /// construction. Dense words (`word < 1024`, covering IDs `0..65_536`) take
@@ -67,6 +72,9 @@ struct SparseBitSet(Vec<(u32, u64)>);
 /// `finish()`.
 #[derive(Default)]
 struct BitSetBuilder {
+    // A short block typically touches just one word, even at a high ID.
+    first_word: u32,
+    first_bits: u64,
     dense: Vec<u64>, // Direct-indexed bitset words for `word < MAX_DENSE_WORDS` (IDs `0..65_536`).
     overflow_words: Vec<(u32, u64)>, // Open-addressed table for `word >= MAX_DENSE_WORDS`; `word == 0` marks empty.
     overflow_occupied: usize,
@@ -109,8 +117,18 @@ impl BitSetBuilder {
     #[inline]
     fn set(&mut self, id: u32) {
         let word = id >> 6;
-        let word_index = word as usize;
         let bit_mask = 1u64 << (id & 63);
+        if word == self.first_word || self.first_bits == 0 {
+            self.first_word = word;
+            self.first_bits |= bit_mask;
+            return;
+        }
+        self.add_word(word, bit_mask);
+    }
+
+    #[inline]
+    fn add_word(&mut self, word: u32, bit_mask: u64) {
+        let word_index = word as usize;
         if word_index < Self::MAX_DENSE_WORDS {
             if word_index >= self.dense.len() {
                 self.dense.resize(word_index + 1, 0);
@@ -148,7 +166,9 @@ impl BitSetBuilder {
         let word = id >> 6;
         let word_index = word as usize;
         let bit_mask = 1u64 << (id & 63);
-        if word_index < Self::MAX_DENSE_WORDS {
+        if word == self.first_word {
+            self.first_bits & bit_mask != 0
+        } else if word_index < Self::MAX_DENSE_WORDS {
             self.dense
                 .get(word_index)
                 .is_some_and(|&bits| (bits & bit_mask) != 0)
@@ -175,7 +195,14 @@ impl BitSetBuilder {
         self.test(register.0)
     }
 
-    fn finish(self) -> SparseBitSet {
+    fn finish(mut self) -> SparseBitSet {
+        if self.first_bits == 0 {
+            return SparseBitSet::Empty;
+        }
+        if self.dense.is_empty() && self.overflow_occupied == 0 {
+            return SparseBitSet::Single((self.first_word, self.first_bits));
+        }
+        self.add_word(self.first_word, self.first_bits);
         let dense_active = self.dense.iter().filter(|&&bits| bits != 0).count();
         let mut out = Vec::with_capacity(dense_active + self.overflow_occupied);
         for (word, bits) in self.dense.into_iter().enumerate() {
@@ -194,18 +221,22 @@ impl BitSetBuilder {
                 out[overflow_start..].sort_unstable_by_key(|&(word, _)| word);
             }
         }
-        SparseBitSet(out)
+        SparseBitSet::Multiple(out.into_boxed_slice())
     }
 }
 
 impl SparseBitSet {
     #[inline]
     fn find_word(&self, word: u32) -> Option<usize> {
-        let distance = word.checked_sub(self.0.first()?.0)? as usize;
-        if self.0.get(distance).is_some_and(|&(id, _)| id == word) {
+        let distance = word.checked_sub(self.words().first()?.0)? as usize;
+        if self
+            .words()
+            .get(distance)
+            .is_some_and(|&(id, _)| id == word)
+        {
             Some(distance)
         } else {
-            self.0.binary_search_by_key(&word, |&(id, _)| id).ok()
+            self.words().binary_search_by_key(&word, |&(id, _)| id).ok()
         }
     }
 
@@ -214,7 +245,7 @@ impl SparseBitSet {
         let Some(word_index) = self.find_word(id >> 6) else {
             return false;
         };
-        (self.0[word_index].1 & (1u64 << (id & 63))) != 0
+        (self.words()[word_index].1 & (1u64 << (id & 63))) != 0
     }
 
     #[inline]
@@ -227,21 +258,25 @@ impl SparseBitSet {
     #[inline]
     fn word_and_rank(&self, register: VirtualRegisterId) -> Option<(usize, usize)> {
         let index = self.find_word(register.0 >> 6)?;
-        let bits = self.0[index].1;
+        let bits = self.words()[index].1;
         let mask = 1u64 << (register.0 & 63);
         (bits & mask != 0).then(|| (index, (bits & (mask - 1)).count_ones() as usize))
     }
 
     #[inline]
     fn max_word_count(&self) -> usize {
-        self.0
+        self.words()
             .last()
             .map_or(0, |&(word_index, _)| word_index as usize + 1)
     }
 
     #[inline]
     fn words(&self) -> &[(u32, u64)] {
-        &self.0
+        match self {
+            Self::Empty => &[],
+            Self::Single(word) => std::slice::from_ref(word),
+            Self::Multiple(words) => words,
+        }
     }
 }
 
@@ -334,6 +369,51 @@ impl RegisterSpans {
     }
 }
 
+// Allocation normally consumes the four masks directly. Expand the lists
+// only for an out-of-mask ID or a caller explicitly requesting slices.
+#[derive(Default)]
+struct UnitLists {
+    implicit_use_units: Vec<RegisterUnitId>,
+    upward_unit_uses: Vec<RegisterUnitId>,
+    unit_kills: Vec<RegisterUnitId>,
+    fixed_views: Vec<register_model::RegisterViewId>,
+}
+
+impl UnitLists {
+    fn including_masks(
+        mut self,
+        uses: RegisterMask,
+        upward: RegisterMask,
+        kills: RegisterMask,
+        views: RegisterMask,
+    ) -> Self {
+        self.implicit_use_units
+            .extend(uses.iter_ones().map(RegisterUnitId));
+        dedup_sorted_after_prefix(&mut self.implicit_use_units, uses.count_ones() as usize);
+        self.upward_unit_uses
+            .extend(upward.iter_ones().map(RegisterUnitId));
+        self.unit_kills
+            .extend(kills.iter_ones().map(RegisterUnitId));
+        self.fixed_views
+            .extend(views.iter_ones().map(register_model::RegisterViewId));
+        dedup_sorted_after_prefix(&mut self.fixed_views, views.count_ones() as usize);
+        self
+    }
+}
+
+impl BlockLookup {
+    fn lists(&self) -> &UnitLists {
+        self.lists.get_or_init(|| {
+            UnitLists::default().including_masks(
+                self.implicit_use_mask,
+                self.upward_unit_uses_mask,
+                self.unit_kills_mask,
+                self.fixed_views_mask,
+            )
+        })
+    }
+}
+
 struct BlockLookup {
     fixed_definition_bits: SparseBitSet,
     materialize_definition_bits: SparseBitSet,
@@ -346,11 +426,8 @@ struct BlockLookup {
     fixed_views_mask: RegisterMask,
     has_high_units: bool,
     has_high_views: bool,
-    implicit_use_units: Vec<RegisterUnitId>,
-    upward_unit_uses: Vec<RegisterUnitId>,
-    unit_kills: Vec<RegisterUnitId>,
+    lists: OnceLock<UnitLists>,
     unit_writer_indices: Vec<usize>,
-    fixed_views: Vec<register_model::RegisterViewId>,
     instruction_bits: SparseBitSet,
     instruction_ids: Vec<u32>,
     referenced_register_bits: SparseBitSet,
@@ -638,32 +715,23 @@ impl BlockEntry {
             if copy_affinities.len() > 1 && !copy_affinities.is_sorted() {
                 copy_affinities.sort_unstable();
             }
-            scratch
-                .implicit_use_units
-                .extend(scratch.implicit_use_mask.iter_ones().map(RegisterUnitId));
-            dedup_sorted_after_prefix(
-                &mut scratch.implicit_use_units,
-                scratch.implicit_use_mask.count_ones() as usize,
-            );
-            scratch.upward_unit_uses.extend(
-                scratch
-                    .upward_unit_uses_mask
-                    .iter_ones()
-                    .map(RegisterUnitId),
-            );
-            scratch
-                .unit_kills
-                .extend(scratch.unit_kills_mask.iter_ones().map(RegisterUnitId));
-            scratch.fixed_views.extend(
-                scratch
-                    .fixed_views_mask
-                    .iter_ones()
-                    .map(register_model::RegisterViewId),
-            );
-            dedup_sorted_after_prefix(
-                &mut scratch.fixed_views,
-                scratch.fixed_views_mask.count_ones() as usize,
-            );
+            let lists = OnceLock::new();
+            if has_high_units || has_high_views {
+                lists.get_or_init(|| {
+                    UnitLists {
+                        implicit_use_units: scratch.implicit_use_units,
+                        upward_unit_uses: scratch.upward_unit_uses,
+                        unit_kills: scratch.unit_kills,
+                        fixed_views: scratch.fixed_views,
+                    }
+                    .including_masks(
+                        scratch.implicit_use_mask,
+                        scratch.upward_unit_uses_mask,
+                        scratch.unit_kills_mask,
+                        scratch.fixed_views_mask,
+                    )
+                });
+            }
             BlockLookup {
                 fixed_definition_bits: scratch.fixed_definition_bits.finish(),
                 materialize_definition_bits: materialize_definition_bits.finish(),
@@ -676,11 +744,8 @@ impl BlockEntry {
                 fixed_views_mask: scratch.fixed_views_mask,
                 has_high_units,
                 has_high_views,
-                implicit_use_units: scratch.implicit_use_units,
-                upward_unit_uses: scratch.upward_unit_uses,
-                unit_kills: scratch.unit_kills,
+                lists,
                 unit_writer_indices,
-                fixed_views: scratch.fixed_views,
                 instruction_bits: instruction_bits.finish(),
                 instruction_ids,
                 referenced_register_bits: scratch.referenced_register_bits.finish(),
@@ -860,8 +925,14 @@ impl fmt::Debug for BlockEntry {
 // entries drop their lazy lookup and slot summaries before mutation.
 fn detach(entry: &mut Arc<BlockEntry>) -> &mut SelectedBlock {
     let entry = Arc::make_mut(entry);
-    entry.lookup.take();
-    entry.slot_summary.take();
+    // Most rewrites run before either analysis. Avoid moving the storage
+    // for a large, uninitialized lookup out of the block on each mutation.
+    if entry.lookup.get().is_some() {
+        entry.lookup = OnceLock::new();
+    }
+    if entry.slot_summary.get().is_some() {
+        entry.slot_summary = OnceLock::new();
+    }
     &mut entry.block
 }
 
@@ -1082,7 +1153,8 @@ impl SelectedBlocks {
         block_index: usize,
     ) -> Option<(&[RegisterUnitId], &[register_model::RegisterViewId])> {
         let lookup = self.0.get(block_index)?.lookup();
-        Some((&lookup.implicit_use_units, &lookup.fixed_views))
+        let lists = lookup.lists();
+        Some((&lists.implicit_use_units, &lists.fixed_views))
     }
 
     pub fn block_unit_masks(
@@ -1117,7 +1189,8 @@ impl SelectedBlocks {
         block_index: usize,
     ) -> Option<(&[RegisterUnitId], &[RegisterUnitId])> {
         let lookup = self.0.get(block_index)?.lookup();
-        Some((&lookup.upward_unit_uses, &lookup.unit_kills))
+        let lists = lookup.lists();
+        Some((&lists.upward_unit_uses, &lists.unit_kills))
     }
 
     pub fn block_virtual_transfer(
@@ -1458,6 +1531,15 @@ mod span_tests {
 
     #[test]
     fn bit_set_builder_handles_dense_and_sparse_registers() {
+        for first in [0, 64, 8192, 65_536, u32::MAX - 63] {
+            let mut builder = BitSetBuilder::default();
+            builder.set(first);
+            builder.set(first + 63);
+            assert!(builder.test(first));
+            assert!(!builder.test(first + 1));
+            assert_eq!(builder.finish().words(), &[(first >> 6, 1 | (1 << 63))]);
+        }
+
         let mut builder = BitSetBuilder::default();
         for reg in [0_u32, 63, 64, 65_535, 65_536, 131_072, u32::MAX] {
             builder.set_register(VirtualRegisterId(reg));
@@ -1466,7 +1548,7 @@ mod span_tests {
         builder.set_register(VirtualRegisterId(64));
         builder.set_register(VirtualRegisterId(131_072));
         let set = builder.finish();
-        assert_eq!(set.0.len(), set.0.capacity());
+        assert_eq!(set.words().len(), 6);
         assert_eq!(set.word_and_rank(VirtualRegisterId(0)), Some((0, 0)));
         assert_eq!(set.word_and_rank(VirtualRegisterId(63)), Some((0, 1)));
         assert_eq!(set.word_and_rank(VirtualRegisterId(64)), Some((1, 0)));
@@ -1487,7 +1569,7 @@ mod span_tests {
             assert!(!overflow_only.test_register(VirtualRegisterId(reg + 1)));
         }
         let overflow_set = overflow_only.finish();
-        assert_eq!(overflow_set.0.len(), overflow_set.0.capacity());
+        assert_eq!(overflow_set.words().len(), 40);
         assert!(overflow_set.words().is_sorted_by_key(|&(word, _)| word));
         for offset in 0..40u32 {
             let reg = 131_072 + offset * 128;
@@ -1688,6 +1770,7 @@ mod span_tests {
             let (uses, upward, kills, views, high_units, high_views) =
                 changed.block_unit_masks(0).unwrap();
             assert_eq!((high_units, high_views), (index >= 256, index >= 256));
+            assert_eq!(changed.0[0].lookup().lists.get().is_some(), index >= 256);
             assert_eq!(uses.contains(usize::from(index)), index < 256);
             assert_eq!(kills, uses);
             assert_eq!(views, uses);
@@ -1695,6 +1778,9 @@ mod span_tests {
             let (units, fixed) = changed.block_implicit_units_and_fixed_views(0).unwrap();
             assert_eq!(units, [unit]);
             assert_eq!(fixed, [view]);
+            let (upward_units, killed_units) = changed.block_unit_transfer(0).unwrap();
+            assert!(upward_units.is_empty());
+            assert_eq!(killed_units, [unit]);
         }
 
         // Borrowed structural-case dispatch pointer must be recorded as a non-load register use.

@@ -159,7 +159,7 @@ pub(crate) fn build(
     super::super::call_arguments::emit_call(
         builder,
         owner,
-        call,
+        std::sync::Arc::clone(call),
         *effect,
         ownership.to_vec(),
         SelectedInstructionKind::InvokeNoNormal {

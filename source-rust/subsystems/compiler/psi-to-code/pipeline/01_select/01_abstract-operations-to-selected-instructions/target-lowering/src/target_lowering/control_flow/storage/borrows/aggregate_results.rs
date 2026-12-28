@@ -125,10 +125,9 @@ pub(crate) fn value_home_layout(
         declaration.shape,
         terminal_psi::sum_or_mixed_shape_pattern!()
     ) {
-        return Ok(TargetStructuralHomeLayout::Sum(sum_layout(
-            structural_type,
-            types,
-        )?));
+        return Ok(TargetStructuralHomeLayout::Sum(
+            sum_layout(structural_type, types)?.into(),
+        ));
     }
     Ok(TargetStructuralHomeLayout::Aggregate(
         crate::target_lowering::structural_layout::structural_shape(structural_type, types)?,

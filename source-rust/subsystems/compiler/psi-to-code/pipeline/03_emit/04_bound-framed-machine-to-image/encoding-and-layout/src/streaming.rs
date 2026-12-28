@@ -168,7 +168,6 @@ pub struct EmissionWorkerScratch {
     jt_exits: Vec<JumpDestination>,
     pgo_scratch: PgoScratch,
     post_alloc_scratch: PostAllocScratch,
-    clean_footprint_addrs: Box<[usize; 2048]>,
 }
 
 impl EmissionWorkerScratch {
@@ -184,7 +183,6 @@ impl EmissionWorkerScratch {
             jt_exits: Vec::new(),
             pgo_scratch: PgoScratch::default(),
             post_alloc_scratch: PostAllocScratch::default(),
-            clean_footprint_addrs: Box::new([0usize; 2048]),
         }
     }
 }
@@ -611,7 +609,6 @@ impl PreparedEmissionSession {
             frame_layout,
             private_windows_x64,
             self.layout_rules.relax_conditional_branches,
-            scratch.clean_footprint_addrs.as_mut_slice(),
         )
         .map_err(|error| {
             Ok(StreamedEmissionError::Layout(

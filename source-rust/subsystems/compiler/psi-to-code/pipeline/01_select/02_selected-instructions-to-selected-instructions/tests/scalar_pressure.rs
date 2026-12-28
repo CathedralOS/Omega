@@ -25,8 +25,8 @@ fn scalar_loop_eliminates_stack_spills() {
     let fixture = manifest.join("tests/fixtures/pressure_order/positive/scalar_loop/build.omg");
     let scratch = root.join(format!("target/pressure-{}", std::process::id()));
     std::fs::create_dir(&scratch).unwrap();
-    let compile = |scheduled: bool| {
-        let directory = scratch.join(if scheduled { "scheduled" } else { "baseline" });
+    let compile = |name: &str, disabled: &[&str]| {
+        let directory = scratch.join(name);
         let mut build = Command::new(&compiler);
         build
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
@@ -38,8 +38,8 @@ fn scalar_loop_eliminates_stack_spills() {
                 "--build-dir",
             ])
             .arg(&directory);
-        if !scheduled {
-            build.args(["--disable-optimization", "SelectedPressureAwareScheduling"]);
+        for optimization in disabled {
+            build.args(["--disable-optimization", optimization]);
         }
         checked(build.arg(&fixture));
         let image = directory.join("scalar_loop");
@@ -58,8 +58,19 @@ fn scalar_loop_eliminates_stack_spills() {
                 .arg(image),
         )
     };
-    let baseline = compile(false);
-    let scheduled = compile(true);
+    // The default vector and graph rewrites can already interleave the definitions
+    // of the XOR operands with their uses. Keep that production path covered,
+    // then isolate the pressure scheduler by disabling those peers on both sides.
+    let production = compile("production", &[]);
+    let peers = [
+        "SelectedPackedVectorPromotion",
+        "SelectedBoundedExactExtraction",
+        "SelectedPlacementRevisiting",
+    ];
+    let scheduled = compile("scheduled", &peers);
+    let mut without_scheduler = peers.to_vec();
+    without_scheduler.push("SelectedPressureAwareScheduling");
+    let baseline = compile("baseline", &without_scheduler);
     std::fs::remove_dir_all(scratch).unwrap();
     // The loop has no source memory. The baseline spills intermediate
     // words, then consumes them directly as XOR memory operands.
@@ -75,6 +86,8 @@ fn scalar_loop_eliminates_stack_spills() {
             .any(|line| line.contains("xor") && line.contains("[rsp")),
         "{baseline}"
     );
+    assert!(!production.contains("[rsp"), "{production}");
+    assert!(production.matches("xor ").count() >= 19, "{production}");
     assert!(!scheduled.contains("[rsp"), "{scheduled}");
     assert!(scheduled.matches("xor ").count() >= 19, "{scheduled}");
 }

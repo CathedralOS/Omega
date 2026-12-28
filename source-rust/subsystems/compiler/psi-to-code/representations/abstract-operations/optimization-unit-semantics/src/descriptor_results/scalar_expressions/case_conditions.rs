@@ -31,12 +31,12 @@ impl ScalarExpressions<'_> {
                     .is_some_and(|selected| std::ptr::eq(selected, *block))
         });
         for block in block_iter {
-            for (index, node) in block.nodes.iter().enumerate() {
+            for (index, node) in block.nodes().enumerate() {
                 let O::Conditional {
                     condition,
                     when_true,
                     when_false,
-                } = &node.operation
+                } = node.operation
                 else {
                     continue;
                 };
@@ -97,7 +97,7 @@ impl ScalarExpressions<'_> {
         active.push(key);
         let result = (|| {
             if let Some(definition) = self.definition(value) {
-                let node = definition.node;
+                let operation = definition.operation;
                 let (block, index) = definition.position;
                 if block != position.0
                     || index >= position.1
@@ -113,7 +113,7 @@ impl ScalarExpressions<'_> {
                 }
                 return if let O::StructuralCaseMembership {
                     source, path, case, ..
-                } = &node.operation
+                } = operation
                 {
                     let subject = terminal_semantics::descriptor_lifetimes::descriptor_location(
                         types,
@@ -130,7 +130,7 @@ impl ScalarExpressions<'_> {
                         },
                         truth: true,
                     })
-                } else if let O::BooleanNot { operand, .. } = &node.operation {
+                } else if let O::BooleanNot { operand, .. } = operation {
                     let mut test = self.case_test(
                         types,
                         graph,
@@ -191,7 +191,7 @@ impl ScalarExpressions<'_> {
     ) -> bool {
         let Some(nodes) = self
             .block(block)
-            .and_then(|block| block.nodes.get(start..end))
+            .and_then(|block| block.metadata.get(start..end))
         else {
             return false;
         };

@@ -68,7 +68,7 @@ impl Selector<'_> {
         event: AtomicAccessEvent,
         outcome: Option<&(
             terminal_psi::StructuralOperationResult,
-            ConventionalSumLayout,
+            std::sync::Arc<ConventionalSumLayout>,
         )>,
         result_value: Option<ValueId>,
     ) -> Result<(), String> {

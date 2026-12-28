@@ -520,13 +520,13 @@ mod tests {
             vec![const_inst(1, 1, 7), const_inst(2, 2, 99)],
             LegalizedScalarTerminator::InvokeNoNormal {
                 psi_edge: EdgeId::new(1).unwrap(),
-                call: mk_call(
+                call: std::sync::Arc::new(mk_call(
                     NativeCallTarget::Callable {
                         callee: selector_val,
                         contract: CallableContractId::new(1).unwrap(),
                     },
                     None,
-                ),
+                )),
                 declared_result: operation_operands::values::AbstractFunctionResult::Unit,
                 work: Vec::new().into(),
                 effect: EffectLink {

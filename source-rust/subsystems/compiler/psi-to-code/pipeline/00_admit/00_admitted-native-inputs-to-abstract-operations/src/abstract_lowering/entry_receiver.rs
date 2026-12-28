@@ -35,7 +35,10 @@ pub fn admit_executable_entry(
         .map_err(|error| entry_error("ProgramEntry installed arguments", error))?;
     if selected_entry != plan.entry
         || plan.psi != artifact.view().identity()
-        || terminal != artifact.semantic_module()
+        // The ordinary deployment path retains the same frozen module. Only
+        // distinct allocations need a structural comparison of the whole program.
+        || (!std::ptr::eq(terminal, artifact.semantic_module())
+            && terminal != artifact.semantic_module())
         || input
             .optimization_input()
             .target_context()

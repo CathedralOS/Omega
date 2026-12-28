@@ -605,18 +605,22 @@ fn land_result<'a>(
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            TargetCallResult::Structural {
-                result: result.clone(),
-                callee_result,
-                result_home: Some(result_home),
-                reference_results,
-                descriptor_origins: types.call_origins(
-                    function.machine,
-                    call.psi_operation,
-                    result.place,
-                    inlined_origins,
-                )?,
-            }
+            TargetCallResult::Structural(std::sync::Arc::new(
+                target_operations::TargetStructuralCallResult {
+                    result: result.clone(),
+                    callee_result,
+                    result_home: Some(result_home),
+                    reference_results: reference_results.into_boxed_slice(),
+                    descriptor_origins: types
+                        .call_origins(
+                            function.machine,
+                            call.psi_operation,
+                            result.place,
+                            inlined_origins,
+                        )?
+                        .into_boxed_slice(),
+                },
+            ))
         }
     })
 }

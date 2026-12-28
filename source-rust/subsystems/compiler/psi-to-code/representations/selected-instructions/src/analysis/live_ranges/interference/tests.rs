@@ -44,6 +44,23 @@ fn check(rows: &[VirtualInterference]) {
             assert_eq!(compact.binary_search(&target), rows.binary_search(&target));
         }
     }
+    for keep_mask in 0..4 {
+        let mut filtered = compact.clone();
+        let keep = |edge: VirtualInterference| {
+            (edge.higher.0 & 1) & keep_mask != 0 || ((edge.lower.0 & 1) << 1) & keep_mask != 0
+        };
+        filtered.retain(keep);
+        let expected = rows
+            .iter()
+            .copied()
+            .filter(|&edge| keep(edge))
+            .collect::<Vec<_>>();
+        assert_eq!(filtered.iter().collect::<Vec<_>>(), expected);
+        assert!(filtered.lower_ids.windows(2).all(|pair| pair[0] != pair[1]));
+        for (index, &edge) in expected.iter().enumerate() {
+            assert_eq!(filtered.get(index), Some(edge));
+        }
+    }
     let mut changed = compact.clone();
     changed.push(pair(7, 8));
     assert_ne!(changed, compact);

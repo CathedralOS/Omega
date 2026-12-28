@@ -63,6 +63,39 @@ impl VirtualInterferences {
         }
     }
 
+    /// Filter the graph in place. Each kept run ends at or before its
+    /// original end, so no unread endpoint or register can be overwritten.
+    pub fn retain(&mut self, mut keep: impl FnMut(VirtualInterference) -> bool) {
+        let mut first = 0;
+        let mut kept_pairs = 0;
+        let mut kept_runs = 0;
+        for run in 0..self.lower_ids.len() {
+            let lower = self.lower_ids[run];
+            let end = self.run_ends[run];
+            let start = kept_pairs;
+            for position in first..end {
+                let higher = self.higher_ids[position];
+                if keep(VirtualInterference { lower, higher }) {
+                    if kept_pairs != position {
+                        self.higher_ids[kept_pairs] = higher;
+                    }
+                    kept_pairs += 1;
+                }
+            }
+            if kept_pairs != start {
+                if kept_runs == 0 || self.lower_ids[kept_runs - 1] != lower {
+                    self.lower_ids[kept_runs] = lower;
+                    kept_runs += 1;
+                }
+                self.run_ends[kept_runs - 1] = kept_pairs;
+            }
+            first = end;
+        }
+        self.lower_ids.truncate(kept_runs);
+        self.run_ends.truncate(kept_runs);
+        self.higher_ids.truncate(kept_pairs);
+    }
+
     pub fn get(&self, index: usize) -> Option<VirtualInterference> {
         let higher = *self.higher_ids.get(index)?;
         let run = self.run_ends.partition_point(|end| *end <= index);

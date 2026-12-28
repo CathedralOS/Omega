@@ -52,56 +52,50 @@ pub(crate) fn project_call<'facts>(
             target: argument.clone(),
         });
     }
-    let structural_result = match result {
-        target_operations::TargetCallResult::Structural { result, .. } => Some(result.clone()),
+    let (structural_result, mut descriptor_origins, reference_results) = match result {
+        target_operations::TargetCallResult::Structural(contract) => (
+            Some(contract.result.clone()),
+            contract.descriptor_origins.to_vec(),
+            contract.reference_results.as_ref(),
+        ),
         target_operations::TargetCallResult::Unit
-        | target_operations::TargetCallResult::Scalar(_) => None,
-    };
-    let mut descriptor_origins = match result {
-        target_operations::TargetCallResult::Structural {
-            descriptor_origins, ..
-        } => descriptor_origins.clone(),
-        target_operations::TargetCallResult::Unit
-        | target_operations::TargetCallResult::Scalar(_) => Vec::new(),
+        | target_operations::TargetCallResult::Scalar(_) => (None, Vec::new(), &[][..]),
     };
     // Reference-typed call results carry their own origin envelopes; fold them into
     // `descriptor_origins` so downstream aliasing/escape checks see one unified list,
     // failing closed to `Opaque` when an origin has no concrete storage envelope.
-    if let target_operations::TargetCallResult::Structural {
-        reference_results, ..
-    } = result
-    {
-        descriptor_origins.extend(reference_results.iter().flat_map(|reference| {
-            reference.origins.iter().map(|origin| {
-                let Some((root, path, exact, indirect)) = origin.storage_envelope() else {
-                    return legalized_operations::LegalizedDescriptorOrigin::Opaque;
-                };
-                legalized_operations::LegalizedDescriptorOrigin::Argument {
-                    source: terminal_psi::StructuralArgument {
-                        place: root,
-                        path,
-                        access: terminal_psi::StructuralAccess::SharedBorrow,
-                    },
-                    exact,
-                    indirect,
-                }
-            })
-        }));
-    }
-    Ok(LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
-        suspension_crossing: *suspension_crossing,
-        descriptor_origins: descriptor_origins.into(),
-        access_bindings: std::sync::Arc::clone(access_bindings),
-        target: *target,
-        arguments: lowered.into(),
-        structural_result,
-        result_placement: call_plan.result.clone(),
-        call_plan: call_plan.clone(),
-        source: origin.clone(),
-        claim_transfers: std::sync::Arc::clone(claim_transfers),
-        requirement_obligations: std::sync::Arc::clone(requirement_obligations),
-        crash_continuations: std::sync::Arc::clone(crash_continuations),
-    }))
+    descriptor_origins.extend(reference_results.iter().flat_map(|reference| {
+        reference.origins.iter().map(|origin| {
+            let Some((root, path, exact, indirect)) = origin.storage_envelope() else {
+                return legalized_operations::LegalizedDescriptorOrigin::Opaque;
+            };
+            legalized_operations::LegalizedDescriptorOrigin::Argument {
+                source: terminal_psi::StructuralArgument {
+                    place: root,
+                    path,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                },
+                exact,
+                indirect,
+            }
+        })
+    }));
+    Ok(LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
+        LegalizedScalarCall {
+            suspension_crossing: *suspension_crossing,
+            descriptor_origins: descriptor_origins.into(),
+            access_bindings: std::sync::Arc::clone(access_bindings),
+            target: *target,
+            arguments: lowered.into(),
+            structural_result,
+            result_placement: call_plan.result.clone(),
+            call_plan: call_plan.clone(),
+            source: origin.clone(),
+            claim_transfers: std::sync::Arc::clone(claim_transfers),
+            requirement_obligations: std::sync::Arc::clone(requirement_obligations),
+            crash_continuations: std::sync::Arc::clone(crash_continuations),
+        },
+    )))
 }
 
 pub(crate) fn project_normalized_foreign_call<'facts>(
@@ -134,11 +128,11 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
         .cloned()
         .collect::<Vec<_>>();
     Ok(LegalizedScalarInstructionKind::NormalizedForeignCall(
-        legalized_operations::LegalizedNormalizedForeignCall {
+        std::sync::Arc::new(legalized_operations::LegalizedNormalizedForeignCall {
             suspension_crossing: *suspension_crossing,
             boundary: *boundary,
             provider_execution: *provider_execution,
-            binding: binding.clone(),
+            binding: binding.as_ref().clone(),
             scalar_arguments: std::sync::Arc::clone(scalar_arguments),
             structural_indices: structural_arguments
                 .iter()
@@ -157,6 +151,6 @@ pub(crate) fn project_normalized_foreign_call<'facts>(
             result: result.clone(),
             callbacks: callbacks.into(),
             descriptor_input: *descriptor_input,
-        },
+        }),
     ))
 }

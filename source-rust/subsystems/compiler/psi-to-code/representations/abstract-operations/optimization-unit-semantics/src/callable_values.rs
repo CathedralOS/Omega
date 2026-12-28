@@ -186,7 +186,7 @@ fn project_range<'function>(
                     )?;
                 }
             }
-            for (index, node) in block.nodes.iter().enumerate() {
+            for (index, node) in block.nodes().enumerate() {
                 let position = (
                     block.id,
                     u32::try_from(index).map_err(|_| "callable Abstract position overflow")?,
@@ -196,7 +196,7 @@ fn project_range<'function>(
                     instantiated,
                     fields,
                     ..
-                } = &node.operation
+                } = node.operation
                 {
                     for (field, actual) in instantiated.fields() {
                         if let Some(reference) = actual.as_structural()
@@ -238,7 +238,7 @@ fn project_range<'function>(
                     opened_callable: Some(opened),
                     value,
                     ..
-                } = &node.operation
+                } = node.operation
                 {
                     let actual = semantic_vocabulary::ScalarType::Callable(*opened);
                     if value.scalar_type != actual {
@@ -256,7 +256,7 @@ fn project_range<'function>(
                     callee: AbstractCallTarget::Callable { contract, .. },
                     opening: Some(opening),
                     ..
-                } = &node.operation
+                } = node.operation
                 {
                     body.package_sites.opened_call(
                         catalog,
@@ -270,7 +270,7 @@ fn project_range<'function>(
                     body.retain_structural_result(position, result.place);
                 }
                 let mut is_primary_invocation = false;
-                if let Some(call_info) = invocation(&node.operation)? {
+                if let Some(call_info) = invocation(node.operation)? {
                     let site = CallableInvocationSite::Invocation(call_info.site);
                     let projected = project_callable_invocation_indexed(
                         structural_types,
@@ -287,9 +287,9 @@ fn project_range<'function>(
                     body.retain_invocation(site, position, projected)?;
                 }
                 for result in &node.definitions {
-                    let definition = if let O::SelectMachine { descriptor, .. } = &node.operation {
+                    let definition = if let O::SelectMachine { descriptor, .. } = node.operation {
                         CallableDefinition::Constructed(*descriptor)
-                    } else if let O::PrimitiveScalarRead { storage_scalar, .. } = &node.operation
+                    } else if let O::PrimitiveScalarRead { storage_scalar, .. } = node.operation
                         && *storage_scalar != result.scalar_type
                     {
                         // An opened read narrows a public stored callable contract to a concrete
@@ -358,9 +358,9 @@ fn project_range<'function>(
                 if is_minimal {
                     continue;
                 }
-                if let O::Return { value, .. } = &node.operation {
+                if let O::Return { value, .. } = node.operation {
                     body.scalar_returns.push(*value);
-                } else if let O::ReturnStructural { source, .. } = &node.operation {
+                } else if let O::ReturnStructural { source, .. } = node.operation {
                     body.structural_returns.push((position, *source));
                 }
             }
@@ -368,10 +368,10 @@ fn project_range<'function>(
         scratch.validate()?;
         if !control_only {
             body.retain_unexposed_call_inputs(&flow, catalog, |(id, index)| {
-                let node = function.block(id)?.nodes.get(index as usize)?;
+                let node = function.block(id)?.node(index as usize)?;
                 let mut operands = Vec::new();
                 crate::unit_validation::function_structure::visit_operation_place_inputs(
-                    &node.operation,
+                    node.operation,
                     |place| operands.push(place),
                 );
                 for edge in &node.successors {
@@ -438,8 +438,8 @@ impl ProjectionScratch {
         self.actuals.clear();
         self.definitions.clear();
         self.cleanup_edges.clear();
-        for node in function.block_nodes() {
-            if let Some(call) = invocation(&node.operation)? {
+        for operation in function.operations() {
+            if let Some(call) = invocation(operation)? {
                 self.actuals.extend_from_slice(call.scalar);
             }
         }

@@ -181,7 +181,7 @@ impl<T: PartialEq> PartialEq<&[T]> for InlineList<T> {
 pub struct ValueUse {
     pub value: ValueId,
     pub block: BlockId,
-    pub node: u32, // Zero-based index within `block.nodes`.
+    pub node: u32, // Zero-based index within `block.operations()`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,9 +213,25 @@ pub enum OptimizationFact {
     },
 }
 
+/// Borrowed view of one operation and the evidence at its block ordinal.
+/// Keeping the two columns separate lets the inliner take a complete operation
+/// buffer without moving its payloads or manufacturing placeholder operations.
+#[derive(Debug, Clone, Copy)]
+pub struct OptimizationNode<'block> {
+    pub operation: &'block AbstractOperation,
+    pub metadata: &'block OptimizationNodeMetadata,
+}
+
+impl std::ops::Deref for OptimizationNode<'_> {
+    type Target = OptimizationNodeMetadata;
+
+    fn deref(&self) -> &Self::Target {
+        self.metadata
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OptimizationNode {
-    pub operation: AbstractOperation,
+pub struct OptimizationNodeMetadata {
     pub provenance: InlineList<PsiProvenance>,
     pub work: InlineList<WorkSettlement>,
     pub effect: EffectLink,
@@ -255,7 +271,7 @@ impl OptimizationEdge {
     }
 }
 
-impl OptimizationNode {
+impl OptimizationNodeMetadata {
     pub fn edge(&self, psi_edge: EdgeId) -> Option<&OptimizationEdge> {
         self.successors
             .iter()
@@ -268,22 +284,74 @@ pub struct OptimizationBlock {
     pub id: BlockId,
     pub structural_parameters: Vec<StructuralParameterDeclaration>,
     pub parameters: Vec<ValueDefinition>,
-    pub nodes: Vec<OptimizationNode>,
+    pub(crate) operations: Vec<AbstractOperation>,
+    pub metadata: Box<[OptimizationNodeMetadata]>,
 }
 
 structural_parameter_accessor!(OptimizationBlock);
 
 impl OptimizationBlock {
+    pub fn new(
+        id: BlockId,
+        structural_parameters: Vec<StructuralParameterDeclaration>,
+        parameters: Vec<ValueDefinition>,
+        operations: Vec<AbstractOperation>,
+        metadata: Box<[OptimizationNodeMetadata]>,
+    ) -> Self {
+        assert_eq!(
+            operations.len(),
+            metadata.len(),
+            "operation metadata roster"
+        );
+        Self {
+            id,
+            structural_parameters,
+            parameters,
+            operations,
+            metadata,
+        }
+    }
+
+    pub fn operations(&self) -> &[AbstractOperation] {
+        &self.operations
+    }
+
+    pub fn nodes(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = OptimizationNode<'_>> + ExactSizeIterator {
+        assert_eq!(
+            self.operations.len(),
+            self.metadata.len(),
+            "operation metadata roster"
+        );
+        self.operations
+            .iter()
+            .zip(&self.metadata)
+            .map(|(operation, metadata)| OptimizationNode {
+                operation,
+                metadata,
+            })
+    }
+
+    pub fn node(&self, position: usize) -> Option<OptimizationNode<'_>> {
+        Some(OptimizationNode {
+            operation: self.operations.get(position)?,
+            metadata: self.metadata.get(position)?,
+        })
+    }
+
     pub fn definitions(&self) -> impl Iterator<Item = &ValueDefinition> + '_ {
-        self.nodes.iter().flat_map(|node| node.definitions.iter())
+        self.metadata
+            .iter()
+            .flat_map(|node| node.definitions.iter())
     }
 
     pub fn uses(&self) -> impl Iterator<Item = &ValueUse> + '_ {
-        self.nodes.iter().flat_map(|node| node.uses.iter())
+        self.metadata.iter().flat_map(|node| node.uses.iter())
     }
 
     pub fn successors(&self) -> impl Iterator<Item = &OptimizationEdge> + '_ {
-        self.nodes.iter().flat_map(|node| node.successors.iter())
+        self.metadata.iter().flat_map(|node| node.successors.iter())
     }
 }
 
@@ -341,12 +409,16 @@ impl PsiOptimizationFunction {
         self.blocks.binary_search_by_key(&id, |row| row.id).ok()
     }
 
-    pub fn block_nodes(&self) -> impl Iterator<Item = &OptimizationNode> + '_ {
-        self.blocks.iter().flat_map(|block| &block.nodes)
+    pub fn operation_count(&self) -> usize {
+        self.blocks.iter().map(|block| block.operations.len()).sum()
+    }
+
+    pub fn block_nodes(&self) -> impl Iterator<Item = OptimizationNode<'_>> + '_ {
+        self.blocks.iter().flat_map(OptimizationBlock::nodes)
     }
 
     pub fn block_edges(&self) -> impl Iterator<Item = &OptimizationEdge> + '_ {
-        self.block_nodes().flat_map(|node| &node.successors)
+        self.blocks.iter().flat_map(OptimizationBlock::successors)
     }
 
     pub fn block_parameters(&self) -> impl Iterator<Item = &ValueDefinition> + '_ {
@@ -354,7 +426,7 @@ impl PsiOptimizationFunction {
     }
 
     pub fn operations(&self) -> impl Iterator<Item = &AbstractOperation> + '_ {
-        self.block_nodes().map(|node| &node.operation)
+        self.blocks.iter().flat_map(OptimizationBlock::operations)
     }
 
     pub fn block_structural_parameters(

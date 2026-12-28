@@ -20,7 +20,7 @@ pub struct FromFlowScratch {
     block_first_pos: Vec<u32>,
     register_index: Vec<u32>,
     occ_events: Vec<(u32, VirtualOccurrence)>,
-    csr_cursors: Vec<u32>,
+    csr_heads: Vec<u32>,
     fixed_events: Vec<(u32, VirtualFixedConstraint)>,
     scratch_live: Vec<VirtualRegisterId>,
     edge_parameters: Vec<(selected_instructions::SelectedBlockId, usize)>,
@@ -52,70 +52,50 @@ fn lookup_reg(
     }
 }
 
-fn scatter_csr_ordered<T: Copy>(
-    row_count: usize,
-    events: &[(u32, T)],
-    sort_order: &[u32],
-    cursors: &mut Vec<u32>,
+/// Consume the row IDs in `events` to form one linked list per row.
+/// Prepending in reverse preserves program order within each row, even when
+/// architectural units are published in a different order from discovery.
+/// The output slab receives each payload once, with no placeholder copies.
+fn gather_csr<T: Copy>(
+    rows: impl ExactSizeIterator<Item = usize>,
+    events: &mut [(u32, T)],
+    heads: &mut Vec<u32>,
     mut assign: impl FnMut(usize, LiveRangeSlice),
 ) -> Box<[T]> {
     if events.is_empty() {
         return Box::new([]);
     }
-    cursors.clear();
-    cursors.resize(row_count, 0u32);
-    for &(orig_row, _) in events {
-        cursors[orig_row as usize] += 1;
+    const END: u32 = u32::MAX;
+    if heads.len() < rows.len() {
+        heads.resize(rows.len(), END);
     }
-    let mut offset = 0usize;
-    for (sorted_pos, &orig_row) in sort_order.iter().enumerate() {
-        let orig_row = orig_row as usize;
-        let len = cursors[orig_row] as usize;
-        cursors[orig_row] = offset as u32;
-        if len != 0 {
-            assign(sorted_pos, LiveRangeSlice::from_parts(offset, len));
+    let heads = &mut heads[..rows.len()];
+    let event_count = u32::try_from(events.len()).expect("live-range event indices fit in u32");
+    for (index, (row, _)) in (0..event_count).zip(events.iter_mut()).rev() {
+        *row = std::mem::replace(&mut heads[*row as usize], index);
+    }
+    let mut output = Vec::with_capacity(events.len());
+    for (destination, source) in rows.enumerate() {
+        let head = &mut heads[source];
+        if *head == END {
+            continue;
         }
-        offset += len;
-    }
-    let mut out = vec![events[0].1; events.len()];
-    for &(orig_row, item) in events {
-        let slot = cursors[orig_row as usize] as usize;
-        out[slot] = item;
-        cursors[orig_row as usize] = (slot + 1) as u32;
-    }
-    out.into_boxed_slice()
-}
-
-fn scatter_csr<T: Copy>(
-    row_count: usize,
-    events: &[(u32, T)],
-    cursors: &mut Vec<u32>,
-    mut assign: impl FnMut(usize, LiveRangeSlice),
-) -> Box<[T]> {
-    if events.is_empty() {
-        return Box::new([]);
-    }
-    cursors.clear();
-    cursors.resize(row_count, 0u32);
-    for &(row, _) in events {
-        cursors[row as usize] += 1;
-    }
-    let mut offset = 0usize;
-    for (row, slot) in cursors.iter_mut().enumerate() {
-        let len = *slot as usize;
-        *slot = offset as u32;
-        if len != 0 {
-            assign(row, LiveRangeSlice::from_parts(offset, len));
+        // Restore only occupied heads. Subsequent slabs and functions reuse
+        // the same worker storage, including when their row count shrinks.
+        let mut current = std::mem::replace(head, END);
+        let start = output.len();
+        while current != END {
+            let (next, value) = events[current as usize];
+            output.push(value);
+            current = next;
         }
-        offset += len;
+        assign(
+            destination,
+            LiveRangeSlice::from_parts(start, output.len() - start),
+        );
     }
-    let mut out = vec![events[0].1; events.len()];
-    for &(row, item) in events {
-        let slot = cursors[row as usize] as usize;
-        out[slot] = item;
-        cursors[row as usize] = (slot + 1) as u32;
-    }
-    out.into_boxed_slice()
+    debug_assert_eq!(output.len(), events.len());
+    output.into_boxed_slice()
 }
 
 #[cfg(test)]
@@ -264,10 +244,10 @@ impl FromFlowScratch {
             register_count,
             regs_identity,
         );
-        let virtual_fragments = scatter_csr(
-            register_count,
-            &scratch.frag_events,
-            &mut scratch.csr_cursors,
+        let virtual_fragments = gather_csr(
+            0..register_count,
+            &mut scratch.frag_events,
+            &mut scratch.csr_heads,
             |register_slot, slice| {
                 virtual_rows[register_slot].fragments = slice;
             },
@@ -519,10 +499,10 @@ impl FromFlowScratch {
             super::copy_affinities::finalize_affinities(&mut copy_affinities);
             super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
             observed_definitions.clear();
-            let virtual_occurrences = scatter_csr(
-                register_count,
+            let virtual_occurrences = gather_csr(
+                0..register_count,
                 occ_events,
-                &mut scratch.csr_cursors,
+                &mut scratch.csr_heads,
                 |register_slot, slice| {
                     virtual_rows[register_slot].occurrences = slice;
                 },
@@ -601,33 +581,26 @@ impl FromFlowScratch {
                 }
             }
         }
-        let virtual_edge_connectors = scatter_csr(
-            register_count,
-            &scratch.edge_events,
-            &mut scratch.csr_cursors,
+        let virtual_edge_connectors = gather_csr(
+            0..register_count,
+            &mut scratch.edge_events,
+            &mut scratch.csr_heads,
             |register_slot, slice| {
                 virtual_rows[register_slot].edge_connectors = slice;
             },
         );
 
+        let canonical_fixed = gather_csr(
+            0..register_count,
+            &mut scratch.fixed_events,
+            &mut scratch.csr_heads,
+            |register_slot, slice| {
+                virtual_rows[register_slot].fixed_constraints = slice;
+            },
+        );
         let virtual_fixed_constraints = if !has_duplicate_register_ids {
-            scatter_csr(
-                register_count,
-                &scratch.fixed_events,
-                &mut scratch.csr_cursors,
-                |register_slot, slice| {
-                    virtual_rows[register_slot].fixed_constraints = slice;
-                },
-            )
+            canonical_fixed
         } else {
-            let canonical_fixed = scatter_csr(
-                register_count,
-                &scratch.fixed_events,
-                &mut scratch.csr_cursors,
-                |register_slot, slice| {
-                    virtual_rows[register_slot].fixed_constraints = slice;
-                },
-            );
             let mut fixed_slab = Vec::with_capacity(canonical_fixed.len());
             for (register_position, register) in selected.virtual_registers.iter().enumerate() {
                 let canonical_idx = scratch.register_index[register.id.0 as usize] as usize;
@@ -1048,7 +1021,7 @@ impl FromFlowScratch {
         let frag_events = &mut self.frag_events;
         let action_events = &mut self.arch_action_events;
         let edge_events = &mut self.edge_events;
-        let cursors = &mut self.csr_cursors;
+        let heads = &mut self.csr_heads;
         if unit_indices.len() < RegisterMask::CAPACITY {
             unit_indices.resize(RegisterMask::CAPACITY, u32::MAX);
         }
@@ -1512,54 +1485,68 @@ impl FromFlowScratch {
                 }
             }
         }
-        let unit_count = rows.len();
-        for row in &rows {
-            unit_indices[usize::from(row.unit.0)] = u32::MAX;
+        // Each unit has one row. Reuse the now-dead open ends for the
+        // permutation from sorted rows to the original event row numbers.
+        rows.sort_unstable_by_key(|row| row.unit);
+        let source_rows = open_unit_end;
+        for (source, row) in source_rows.iter_mut().zip(&rows) {
+            *source = std::mem::replace(&mut unit_indices[usize::from(row.unit.0)], u32::MAX);
         }
-        if unit_count == 0 {
-            return Ok((rows, Box::new([]), Box::new([]), Box::new([])));
-        }
-        // Reuse `open_unit_end` (dead once block scanning completes) as the unit sort order.
-        let sort_order = open_unit_end;
-        sort_order.clear();
-        sort_order.extend(0..unit_count as u32);
-        sort_order.sort_unstable_by_key(|&slot| rows[slot as usize].unit);
-        let mut sorted_rows = Vec::with_capacity(unit_count);
-        for &orig_slot in sort_order.iter() {
-            sorted_rows.push(rows[orig_slot as usize]);
-        }
-        let arch_actions = scatter_csr_ordered(
-            unit_count,
+        let source_rows = source_rows.iter().map(|&slot| slot as usize);
+        let arch_actions = gather_csr(
+            source_rows.clone(),
             action_events,
-            sort_order,
-            cursors,
-            |sorted_idx, slice| {
-                sorted_rows[sorted_idx].actions = slice;
+            heads,
+            |sorted_index, slice| {
+                rows[sorted_index].actions = slice;
             },
         );
-        let arch_fragments = scatter_csr_ordered(
-            unit_count,
+        let arch_fragments = gather_csr(
+            source_rows.clone(),
             frag_events,
-            sort_order,
-            cursors,
-            |sorted_idx, slice| {
-                sorted_rows[sorted_idx].fragments = slice;
+            heads,
+            |sorted_index, slice| {
+                rows[sorted_index].fragments = slice;
             },
         );
-        let arch_edge_connectors = scatter_csr_ordered(
-            unit_count,
-            edge_events,
-            sort_order,
-            cursors,
-            |sorted_idx, slice| {
-                sorted_rows[sorted_idx].edge_connectors = slice;
-            },
-        );
-        Ok((
-            sorted_rows,
-            arch_actions,
-            arch_fragments,
-            arch_edge_connectors,
-        ))
+        let arch_edge_connectors =
+            gather_csr(source_rows, edge_events, heads, |sorted_index, slice| {
+                rows[sorted_index].edge_connectors = slice;
+            });
+        Ok((rows, arch_actions, arch_fragments, arch_edge_connectors))
+    }
+}
+
+#[test]
+fn live_range_slabs_keep_program_order_across_row_permutations_and_worker_reuse() {
+    let mut heads = Vec::new();
+    for row_count in [257usize, 1, 0, 11, 257] {
+        let mut order: Vec<_> = (0..row_count).collect();
+        order.rotate_left(row_count / 3);
+        let mut events: Vec<_> = (0..row_count * 3)
+            .map(|ordinal| (((ordinal * 7) % row_count / 2 * 2) as u32, ordinal))
+            .collect();
+        let mut expected = Vec::new();
+        let mut expected_slices = vec![LiveRangeSlice::EMPTY; row_count];
+        for (destination, &source) in order.iter().enumerate() {
+            let start = expected.len();
+            expected.extend(
+                events
+                    .iter()
+                    .filter(|&&(row, _)| row as usize == source)
+                    .map(|&(_, ordinal)| ordinal),
+            );
+            if expected.len() != start {
+                expected_slices[destination] =
+                    LiveRangeSlice::from_parts(start, expected.len() - start);
+            }
+        }
+
+        let mut slices = vec![LiveRangeSlice::EMPTY; row_count];
+        let slab = gather_csr(order.into_iter(), &mut events, &mut heads, |row, slice| {
+            slices[row] = slice;
+        });
+        assert_eq!(slab.as_ref(), expected.as_slice());
+        assert_eq!(slices, expected_slices);
     }
 }

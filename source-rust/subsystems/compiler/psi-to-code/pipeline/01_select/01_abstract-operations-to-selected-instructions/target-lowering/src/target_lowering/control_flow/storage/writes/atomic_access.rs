@@ -191,7 +191,7 @@ pub(crate) fn lower<'a>(
                 operation,
                 result: outcome.clone(),
             },
-            layout: target_operations::TargetStructuralHomeLayout::Sum(layout),
+            layout: target_operations::TargetStructuralHomeLayout::Sum(layout.into()),
         };
         if live
             .structural_homes

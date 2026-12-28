@@ -1,12 +1,12 @@
 // Reconstructs scalar expressions, constant literals, and native-address origins across a `PsiOptimizationFunction`.
 
 use super::{O, kernel};
-use optimization_unit::{OptimizationEdge, OptimizationNode, PsiOptimizationFunction};
+use optimization_unit::{OptimizationEdge, PsiOptimizationFunction};
 use semantic_vocabulary::{BlockId, IntegerValue, ScalarTerm as T, ScalarType, ValueId};
 
 mod case_conditions;
 struct ScalarDefinition<'function> {
-    node: &'function OptimizationNode,
+    operation: &'function O,
     position: (BlockId, usize),
 }
 
@@ -97,22 +97,22 @@ fn storage_home(
     // Recognize a fresh reference established immediately before the address
     // observation so native-borrow tracing can look through it to its source.
     if let Some(previous) = at.1.checked_sub(1)
-        && let Some(node) = function
+        && let Some(operation) = function
             .block(at.0)
-            .and_then(|block| block.nodes.get(previous as usize))
+            .and_then(|block| block.operations().get(previous as usize))
         && let O::EstablishReference {
             result,
             source,
             storage: None,
             ..
-        } = &node.operation
+        } = operation
         && result.place == place
     {
         return StorageHome::FreshReference(source, (at.0, previous));
     }
     function
-        .block_nodes()
-        .find_map(|node| {
+        .operations()
+        .find_map(|operation| {
             if let O::EstablishPrimitiveLocal { result, .. }
             | O::EstablishStructuralLocal { result, .. }
             | O::EstablishZeroedStructural { result, .. }
@@ -123,7 +123,7 @@ fn storage_home(
             | O::CallStructural {
                 result: abstract_operations::AbstractStructuralCallResult::Structural { result, .. },
                 ..
-            } = &node.operation
+            } = operation
                 && result.place == place
             {
                 Some(StorageHome::Local(result.structural_type))
@@ -180,7 +180,7 @@ impl<'function> ScalarExpressions<'function> {
                 let mut total_nodes = 0usize;
                 let mut total_block_params = 0usize;
                 for block in self.blocks {
-                    total_nodes += block.nodes.len();
+                    total_nodes += block.operations().len();
                     total_block_params += block.parameters.len();
                 }
                 let mut types: Vec<(ValueId, ScalarType)> = Vec::with_capacity(
@@ -193,7 +193,7 @@ impl<'function> ScalarExpressions<'function> {
                     for parameter in &block.parameters {
                         types.push((parameter.value, parameter.scalar_type));
                     }
-                    for node in &block.nodes {
+                    for node in &block.metadata {
                         for definition in &node.definitions {
                             types.push((definition.value, definition.scalar_type));
                         }
@@ -218,7 +218,7 @@ impl<'function> ScalarExpressions<'function> {
             let mut total_nodes = 0usize;
             let mut total_block_params = 0usize;
             for block in self.blocks {
-                total_nodes += block.nodes.len();
+                total_nodes += block.operations().len();
                 total_block_params += block.parameters.len();
             }
             let build_types = self.types.get().is_none();
@@ -244,7 +244,7 @@ impl<'function> ScalarExpressions<'function> {
                     }
                     owners.push((parameter.value, block.id));
                 }
-                for (index, node) in block.nodes.iter().enumerate() {
+                for (index, node) in block.nodes().enumerate() {
                     for definition in &node.definitions {
                         if build_types {
                             types.push((definition.value, definition.scalar_type));
@@ -252,19 +252,19 @@ impl<'function> ScalarExpressions<'function> {
                         definitions.push((
                             definition.value,
                             ScalarDefinition {
-                                node,
+                                operation: node.operation,
                                 position: (block.id, index),
                             },
                         ));
                     }
-                    if let O::BooleanConstant { result, value, .. } = node.operation {
+                    if let O::BooleanConstant { result, value, .. } = *node.operation {
                         booleans.push((result, value));
                     } else if let O::IntegerConstant {
                         result,
                         scalar_type,
                         value,
                         ..
-                    } = node.operation
+                    } = *node.operation
                     {
                         integers.push((result, (scalar_type, value)));
                     }
@@ -299,7 +299,7 @@ impl<'function> ScalarExpressions<'function> {
         let incoming = self.incoming.get_or_init(|| {
             let mut rows = Vec::with_capacity(self.blocks.len().saturating_mul(2));
             for block in self.blocks {
-                for (index, node) in block.nodes.iter().enumerate() {
+                for (index, node) in block.metadata.iter().enumerate() {
                     for edge in &node.successors {
                         rows.push((
                             edge.target,
@@ -376,9 +376,9 @@ impl<'function> ScalarExpressions<'function> {
                 // turning every callee hop from O(total_functions) into an O(1) slot probe.
                 let callee = find_function(id)?;
                 let results = callee
-                    .block_nodes()
-                    .filter_map(|node| {
-                        let O::Return { value, .. } = &node.operation else {
+                    .operations()
+                    .filter_map(|operation| {
+                        let O::Return { value, .. } = operation else {
                             return None;
                         };
                         Some(*value)
@@ -411,7 +411,7 @@ impl<'function> ScalarExpressions<'function> {
     > {
         use terminal_semantics::storage::native_borrows::{AddressCall, AddressDefinition};
         if let Some(definition) = self.definition(value) {
-            if let Some(call) = definition.node.operation.module_invocation() {
+            if let Some(call) = definition.operation.module_invocation() {
                 let (block, index) = definition.position;
                 let Ok(index) = u32::try_from(index) else {
                     return AddressDefinition::Opaque;
@@ -423,7 +423,7 @@ impl<'function> ScalarExpressions<'function> {
                     at: (block, index),
                 });
             }
-            return match &definition.node.operation {
+            return match definition.operation {
                 O::ObserveStorageLocation {
                     query: terminal_psi::StorageLocationQuery::Address,
                     source,
@@ -629,8 +629,8 @@ impl<'function> ScalarExpressions<'function> {
                 let term = |value| Some(Box::new(T::value(value, self.scalar_type(value)?)));
                 let integer = |value| self.scalar_type(value)?.as_integer();
                 let denotation = self.definition(value).and_then(|definition| {
-                    let node = definition.node;
-                    Some(match &node.operation {
+                    let operation = definition.operation;
+                    Some(match operation {
                         O::IntegerArithmetic {
                             arithmetic,
                             scalar_type,

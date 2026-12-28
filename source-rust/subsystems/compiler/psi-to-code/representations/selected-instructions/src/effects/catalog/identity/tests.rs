@@ -445,6 +445,25 @@ fn catalog() -> MachineEffectCatalog {
 }
 
 #[test]
+fn prepared_catalog_checks_call_roster_and_environment_independently() {
+    let mut source = catalog();
+    let keys = &source.selected_keys.rows;
+    let prepared = crate::PreparedMachineEffectCatalog::new(
+        source.clone(),
+        machine_effect_catalog_identity(&source),
+    );
+    assert!(prepared.matches_constraint_keys(keys));
+    let mut changed = keys.clone();
+    changed.call_scalar.clear();
+    assert!(!prepared.matches_constraint_keys(&changed));
+
+    source.selected_keys.invoke_no_normal.clear();
+    let identity = machine_effect_catalog_identity(&source);
+    let malformed = crate::PreparedMachineEffectCatalog::new(source, identity);
+    assert!(!malformed.matches_constraint_keys(&prepared.catalog().selected_keys.rows));
+}
+
+#[test]
 fn byte_copy_catalog_identity_binds_key_and_both_dynamic_pointers() {
     let source = catalog();
     let baseline = machine_effect_catalog_identity(&source);

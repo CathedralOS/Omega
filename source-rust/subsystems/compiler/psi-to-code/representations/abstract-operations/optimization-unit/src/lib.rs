@@ -71,8 +71,8 @@ pub(crate) use dominance::DominatorSets;
 pub(crate) use graph::ValueUse;
 pub use graph::{
     EffectLink, InlineList, OptimizationBlock, OptimizationEdge, OptimizationFact,
-    OptimizationNode, OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition,
-    ValueDefinitionSite, WorkSettlement,
+    OptimizationNode, OptimizationNodeMetadata, OwnershipEvent, PsiOptimizationFunction,
+    PsiProvenance, ValueDefinition, ValueDefinitionSite, WorkSettlement,
 };
 pub(crate) use identity::recompute_psi_optimization_unit_identity;
 pub use optimization_core::function_ranges;
@@ -179,7 +179,7 @@ impl PsiOptimizationUnit {
         self.functions.iter().flat_map(|function| &function.blocks)
     }
 
-    pub fn block_nodes(&self) -> impl Iterator<Item = &OptimizationNode> + '_ {
+    pub fn block_nodes(&self) -> impl Iterator<Item = OptimizationNode<'_>> + '_ {
         self.functions
             .iter()
             .flat_map(|function| function.block_nodes())

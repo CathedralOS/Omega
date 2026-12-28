@@ -296,7 +296,11 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     };
     drop(unit_functions_by_machine);
     drop(boundary_calls);
-    let publication = crate::preparation::capture_source_publication_from_unit(plan, unit);
+    // Publication and lowering visit the same operation roster. Equal function
+    // counts leave one worker carrying entire runs of large generated bodies.
+    let ranges = crate::operation_ranges::<Workers>(unit);
+    let publication =
+        crate::preparation::capture_source_publication_from_unit::<Workers>(plan, unit, &ranges);
     let mut target_plan = TargetOperationPlan {
         publication: publication.map_err(|reason| LoweringError::Publication {
             machine: plan.entry,
@@ -376,41 +380,45 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     };
     let projection = Projection::new(&target_plan, evidence, preparation)
         .map_err(super::optimized::preparation_error)?;
-    let parts = legalized_operations::function_ranges::map_chunks_mut::<Workers, _, _>(
-        &mut jobs,
-        |chunk| {
-            let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
-            let mut scratch = super::control_flow::GraphScratch::default();
-            let mut projector = projection.range(&plan.structural_types);
-            let mut originals = Vec::new();
-            for ((index, source), mixed) in chunk {
-                let optimized = match source {
-                    FunctionInput::Retained(row) => *row,
-                    FunctionInput::Owned(row) => &**row,
-                };
-                let function = lower_one(
-                    &types,
-                    &mut scratch,
-                    mixed.take(),
-                    (&plan.functions[*index], optimized),
-                )?;
-                scratch.reset();
-                if let FunctionInput::Owned(row) = source {
-                    row.blocks = Vec::new();
-                    row.facts = Vec::new();
-                }
-                // Lowering errors take precedence over projection errors, even
-                // when the earlier projection failed in a different range.
-                if let Ok(range) = &mut projector {
-                    match range.push(function, retain_original) {
-                        Ok(original) => originals.extend(original),
-                        Err(error) => projector = Err(error),
-                    }
+    let mut remaining = jobs.as_mut_slice();
+    let chunks = ranges.into_iter().map(|range| {
+        let (chunk, tail) = std::mem::take(&mut remaining).split_at_mut(range.len());
+        remaining = tail;
+        chunk
+    });
+    let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(chunks, |chunk| {
+        let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+        let mut scratch = super::control_flow::GraphScratch::default();
+        let mut projector = projection.range(&plan.structural_types);
+        let mut originals = Vec::new();
+        for ((index, source), mixed) in chunk {
+            let optimized = match source {
+                FunctionInput::Retained(row) => *row,
+                FunctionInput::Owned(row) => &**row,
+            };
+            let function = lower_one(
+                &types,
+                &mut scratch,
+                mixed.take(),
+                (&plan.functions[*index], optimized),
+            )?;
+            scratch.reset();
+            if let FunctionInput::Owned(row) = source {
+                row.blocks = Vec::new();
+                row.facts = Vec::new();
+            }
+            // Lowering errors take precedence over projection errors, even
+            // when the earlier projection failed in a different range.
+            if let Ok(range) = &mut projector {
+                match range.push(function, retain_original) {
+                    Ok(original) => originals.extend(original),
+                    Err(error) => projector = Err(error),
                 }
             }
-            Ok::<_, LoweringError>((originals, projector.map(|range| range.output)))
-        },
-    );
+        }
+        Ok::<_, LoweringError>((originals, projector.map(|range| range.output)))
+    });
+    assert!(remaining.is_empty(), "lowering omitted functions");
     drop(jobs);
     let mut originals = Vec::new();
     let mut ranges = Vec::with_capacity(parts.len());

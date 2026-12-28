@@ -1210,7 +1210,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::IntegerExactCast { operand, .. }
             | Kind::ScalarRepresentationView { operand, .. }
             | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
-            Kind::Call(call) => remap_call_scalars(call, map),
+            Kind::Call(call) => remap_call_scalars(std::sync::Arc::make_mut(call), map),
             Kind::SaturatingBinary { left, right, .. }
             | Kind::TrappingBinary { left, right, .. }
             | Kind::ExactBinary { left, right, .. }
@@ -1361,7 +1361,9 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 }
             });
         }
-        Terminator::InvokeNoNormal { call, .. } => remap_call_scalars(call, map),
+        Terminator::InvokeNoNormal { call, .. } => {
+            remap_call_scalars(std::sync::Arc::make_mut(call), map)
+        }
         Terminator::StructuralCase { cases, .. } => {
             mutate_arc_slice(cases, |cases| {
                 for case in cases {

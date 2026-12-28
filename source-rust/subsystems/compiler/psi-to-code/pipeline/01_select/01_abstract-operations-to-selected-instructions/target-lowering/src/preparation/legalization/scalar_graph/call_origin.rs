@@ -158,7 +158,7 @@ impl BoundaryOriginValidation {
             ..
         } = &block.terminator
         {
-            match origin {
+            match origin.as_ref() {
                 NativeCallOrigin::Authored => {
                     // External completions cross a module boundary, so they must trace back to a
                     // selected provider.

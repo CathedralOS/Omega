@@ -57,12 +57,12 @@ pub fn root_producer(
     let StructuralPlaceKind::OperationResult { producer, .. } = declaration.kind else {
         return RootProducer::None;
     };
-    for node in function.block_nodes() {
+    for operation in function.operations() {
         if let O::EstablishRecord {
             psi_operation,
             result,
             ..
-        } = &node.operation
+        } = operation
             && *psi_operation == producer
             && result.place == declaration.id
         {
@@ -72,7 +72,7 @@ pub fn root_producer(
             result,
             result_case,
             ..
-        } = &node.operation
+        } = operation
             && *psi_operation == producer
             && result.place == declaration.id
         {
@@ -80,7 +80,7 @@ pub fn root_producer(
         } else if let O::EstablishZeroedStructural {
             psi_operation,
             result,
-        } = &node.operation
+        } = operation
             && *psi_operation == producer
             && result.place == declaration.id
         {

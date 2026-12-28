@@ -674,6 +674,7 @@ fn compute_home_layouts(
             layouts
                 .sum_layout(declaration.id)
                 .ok()
+                .map(Arc::new)
                 .map(TargetStructuralHomeLayout::Sum)
         } else {
             layouts

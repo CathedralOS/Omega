@@ -664,7 +664,7 @@ pub(super) fn rewrite_instruction_places(
     renumbered_positions: &DenseIdMap<PlaceId, u32>,
 ) {
     match &mut instr.kind {
-        Kind::Call(call) => rewrite_call_places(call, resolved),
+        Kind::Call(call) => rewrite_call_places(std::sync::Arc::make_mut(call), resolved),
         Kind::ByteSequenceRead { source, .. }
         | Kind::ByteSequenceLength { source, .. }
         | Kind::ByteSequenceWrite {
@@ -921,7 +921,9 @@ pub(super) fn rewrite_terminator_places(
                 });
             }
         }
-        Terminator::InvokeNoNormal { call, .. } => rewrite_call_places(call, resolved),
+        Terminator::InvokeNoNormal { call, .. } => {
+            rewrite_call_places(std::sync::Arc::make_mut(call), resolved)
+        }
         Terminator::ReturnCleanup { returned, calls } => {
             if let LegalizedScalarReturnValue::Structural { source } = &mut returned.value {
                 rewrite_case_source(source, resolved, renumbered_positions);

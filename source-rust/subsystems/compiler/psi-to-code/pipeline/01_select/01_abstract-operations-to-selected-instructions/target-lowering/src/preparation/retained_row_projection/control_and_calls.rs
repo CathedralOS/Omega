@@ -43,7 +43,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
     );
     let unit = reconstruct_psi_optimization_unit_seed(&plan, WorkScheduleIdentity::new(1).unwrap())
         .unwrap();
-    let node = &unit.functions[0].blocks[0].nodes[0];
+    let node = &unit.functions[0].blocks[0].metadata[0];
     let instruction = &target.functions[0].graph.blocks[0].operations[0];
     let source = instruction.source.as_ref().unwrap();
     let geometry =
@@ -106,11 +106,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
     );
     let audit = |instruction: &target_operations::TargetInstruction| {
         let mut candidate = target.clone();
-        mutate_arc(&mut candidate.functions[0].graph.blocks, |blocks| {
-            mutate_arc(&mut blocks[0].operations, |ops| {
-                ops[0] = instruction.clone();
-            });
-        });
+        candidate.functions[0].graph.blocks[0].operations[0] = instruction.clone();
         crate::preparation::legalization::audit_target_operation_plan(
             &candidate,
             &plan,
@@ -138,22 +134,22 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
         }
     ));
     let mut annotated_cleanup = target.functions[0].graph.blocks[0].clone();
-    mutate_arc(&mut annotated_cleanup.operations, |ops| {
-        ops.push(target_operations::TargetInstruction {
-            source: Some(source.clone()),
-            kind: TargetUnitOperation::CleanupCall {
-                owner: target_operations::CallSiteOwner::CleanupAction {
-                    edge: edge(1),
-                    action_ordinal: 0,
-                },
-                callee: machine(),
-                call_plan: target.functions[0].graph.call_plan.clone(),
-                arguments: Vec::new().into(),
-                claim_transfers: Vec::new().into(),
-                requirement_obligations: Vec::new().into(),
+    let mut operations = annotated_cleanup.operations.into_vec();
+    operations.push(target_operations::TargetInstruction {
+        source: Some(source.clone()),
+        kind: TargetUnitOperation::CleanupCall {
+            owner: target_operations::CallSiteOwner::CleanupAction {
+                edge: edge(1),
+                action_ordinal: 0,
             },
-        });
+            callee: machine(),
+            call_plan: target.functions[0].graph.call_plan.clone(),
+            arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+        },
     });
+    annotated_cleanup.operations = operations.into_boxed_slice();
     let failure = crate::preparation::legalization::control::project(
         machine(),
         &annotated_cleanup,
@@ -416,7 +412,7 @@ fn retained_terminator_projects_without_a_body_and_audit_refuses_changed_evidenc
     assert_eq!(returned.edge, edge(1));
     assert_eq!(
         returned.work.as_ref(),
-        unit.functions[0].blocks[0].nodes[0].work.as_slice()
+        unit.functions[0].blocks[0].metadata[0].work.as_slice()
     );
     crate::preparation::legalization::audit_target_operation_plan(
         &target,
@@ -623,7 +619,7 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
     assert!(call.stored_plan_placements(policy).is_some());
     // An argument placed somewhere the stored plan does not put it is refused,
     // even where that placement is what a recomputed plan would choose.
-    let mut moved = call.clone();
+    let mut moved = call.as_ref().clone();
     let mut moved_args = moved.arguments.to_vec();
     let legalized_operations::LegalizedScalarArgument::Scalar { placement, .. } =
         &mut moved_args[0]
@@ -633,7 +629,7 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
     *placement = evaluated.parameters[0].clone();
     moved.arguments = moved_args.into();
     assert!(moved.stored_plan_placements(policy).is_none());
-    let mut missing = call.clone();
+    let mut missing = call.as_ref().clone();
     let mut missing_arguments = missing.arguments.to_vec();
     missing_arguments.pop();
     missing.arguments = missing_arguments.into();
@@ -843,13 +839,15 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
             },
         )
         .unwrap(),
-        result: TargetCallResult::Structural {
-            result,
-            callee_result: TargetStructuralResultContract::Machine(declaration),
-            result_home: None,
-            reference_results: Vec::new(),
-            descriptor_origins: expected.clone(),
-        },
+        result: TargetCallResult::Structural(std::sync::Arc::new(
+            target_operations::TargetStructuralCallResult {
+                result,
+                callee_result: TargetStructuralResultContract::Machine(declaration),
+                result_home: None,
+                reference_results: Box::default(),
+                descriptor_origins: expected.clone().into_boxed_slice(),
+            },
+        )),
         scalar_arguments: Vec::new().into(),
         arguments: Vec::new().into(),
         access_bindings: Vec::new().into(),

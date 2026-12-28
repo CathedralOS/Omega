@@ -156,7 +156,7 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
             instructions: vec![LegalizedScalarInstruction {
                 operation,
                 result: None,
-                kind: I::NormalizedForeignCall(call),
+                kind: I::NormalizedForeignCall(call.into()),
                 work: Vec::new().into(),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,
@@ -182,7 +182,7 @@ fn call(function: &mut LegalizedScalarFunction) -> &mut LegalizedNormalizedForei
     let I::NormalizedForeignCall(call) = &mut function.blocks[0].instructions[0].kind else {
         panic!("foreign result fixture");
     };
-    call
+    std::sync::Arc::make_mut(call)
 }
 
 fn origins(

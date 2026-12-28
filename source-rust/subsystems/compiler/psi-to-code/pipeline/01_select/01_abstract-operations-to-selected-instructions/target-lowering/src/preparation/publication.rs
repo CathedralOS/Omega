@@ -66,10 +66,9 @@ impl<'a> FunctionOperations<'a> {
             Self::Abstract(function) => function.blocks.iter().try_fold(0usize, |count, block| {
                 count.checked_add(block.operations.len())
             }),
-            Self::Unit(function) => function
-                .blocks
-                .iter()
-                .try_fold(0usize, |count, block| count.checked_add(block.nodes.len())),
+            Self::Unit(function) => function.blocks.iter().try_fold(0usize, |count, block| {
+                count.checked_add(block.operations().len())
+            }),
         }
     }
 
@@ -131,9 +130,9 @@ impl<'a> Iterator for FunctionOperationsIter<'a> {
                 node_index,
             } => {
                 while let Some(block) = blocks.get(*block_index) {
-                    if let Some(node) = block.nodes.get(*node_index) {
+                    if let Some(operation) = block.operations().get(*node_index) {
                         *node_index += 1;
-                        return Some(&node.operation);
+                        return Some(operation);
                     }
                     *block_index += 1;
                     *node_index = 0;
@@ -153,12 +152,19 @@ pub fn capture_source_publication(
         .iter()
         .map(|function| (function, FunctionOperations::Abstract(function)))
         .collect();
-    capture_source_publication_with_sources(plan, &sources)
+    capture_source_publication_with_sources::<optimization_core::function_ranges::SingleRange>(
+        plan,
+        &sources,
+        std::slice::from_ref(&(0..sources.len())),
+    )
 }
 
-pub fn capture_source_publication_from_unit(
+pub fn capture_source_publication_from_unit<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
+    ranges: &[std::ops::Range<usize>],
 ) -> Result<NativePublicationFacts, String> {
     if plan.functions.len() != unit.functions.len() {
         return Err("publication function roster differs from its unit".into());
@@ -174,15 +180,18 @@ pub fn capture_source_publication_from_unit(
             Ok((header, FunctionOperations::Unit(unit_fn)))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    capture_source_publication_with_sources(plan, &sources)
+    capture_source_publication_with_sources::<Workers>(plan, &sources, ranges)
 }
 
-fn capture_source_publication_with_sources(
+fn capture_source_publication_with_sources<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     plan: &AbstractOperationPlan,
     sources: &[(&AbstractFunction, FunctionOperations<'_>)],
+    ranges: &[std::ops::Range<usize>],
 ) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let escape_facts = analyze_shared_borrow_escapes(sources);
+    let escape_facts = analyze_shared_borrow_escapes::<Workers>(sources, ranges);
     let capture_one = |layouts: Option<&StructuralLayouts<'_>>,
                        function: &AbstractFunction,
                        ops: FunctionOperations<'_>|
@@ -289,18 +298,30 @@ fn capture_source_publication_with_sources(
             owns_boundary,
         ))
     };
-    let captured: Vec<(NativeFunctionPublication, bool)> = sources
-        .iter()
-        .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
-        .collect::<Result<Vec<_>, String>>()?;
-    let mut functions = Vec::with_capacity(captured.len());
+    let captured = optimization_core::function_ranges::ordered::<Workers, _, _>(
+        ranges.iter().cloned(),
+        |range| {
+            sources[range]
+                .iter()
+                .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
+                .collect::<Result<Vec<_>, String>>()
+        },
+    );
+    let mut functions = Vec::with_capacity(sources.len());
     let mut boundary_owners = Vec::new();
-    for (publication, owns_boundary) in captured {
-        if owns_boundary {
-            boundary_owners.push(publication.machine);
+    for rows in captured {
+        for (publication, owns_boundary) in rows? {
+            if owns_boundary {
+                boundary_owners.push(publication.machine);
+            }
+            functions.push(publication);
         }
-        functions.push(publication);
     }
+    assert_eq!(
+        functions.len(),
+        sources.len(),
+        "publication omitted functions"
+    );
     let catalogs = target_vocabulary::NativeCodeCatalogs::seal(plan.callables.clone())
         .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
     NativePublicationFacts::seal_with_boundary_owners(functions, catalogs, boundary_owners)
@@ -350,7 +371,9 @@ fn verify_source_publication_with_sources(
         return Err("publication function roster differs from its source");
     }
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let escape_facts = analyze_shared_borrow_escapes(sources);
+    let escape_facts = analyze_shared_borrow_escapes::<
+        optimization_core::function_ranges::SingleRange,
+    >(sources, std::slice::from_ref(&(0..sources.len())));
     for (&(source, ops), current) in sources.iter().zip(facts.functions()) {
         let operation_count = ops
             .operation_count()

@@ -75,9 +75,9 @@ pub(super) fn steal_result_vectors(kind: &mut Target) -> Option<StolenResultVect
         | Target::ElementViewSubslice { result, .. }
         | Target::EstablishByteSequenceConcatenation { result, .. } => Some(result),
         Target::Call {
-            result: TargetCallResult::Structural { result, .. },
+            result: TargetCallResult::Structural(contract),
             ..
-        } => Some(result),
+        } => Some(&mut std::sync::Arc::make_mut(contract).result),
         Target::Call {
             result: TargetCallResult::Unit | TargetCallResult::Scalar(_),
             ..
@@ -229,7 +229,7 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
             ..
         } => None,
         Legalized::StaticInterrupt { result, .. } => result.as_mut(),
-        Legalized::Call(call) => call.structural_result.as_mut(),
+        Legalized::Call(call) => std::sync::Arc::make_mut(call).structural_result.as_mut(),
         Legalized::AtomicAccess { outcome, .. } => outcome.as_mut().map(|(result, _)| result),
         Legalized::NormalizedForeignCall(_)
         | Legalized::ReleaseActivationClaim { .. }

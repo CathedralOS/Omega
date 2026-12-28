@@ -164,7 +164,9 @@ pub(crate) fn no_normal_result<'source>(
             ..
         } = &block.terminator
             && *psi_edge == edge
-            && found.replace((retained, declared_result)).is_some()
+            && found
+                .replace((retained.as_ref(), declared_result))
+                .is_some()
         {
             return None;
         }

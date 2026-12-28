@@ -926,7 +926,7 @@ pub enum LegalizedScalarInstructionKind {
         backing_type: semantic_vocabulary::StructuralTypeId,
         established_case: semantic_vocabulary::StructuralCaseId,
         rejected_case: semantic_vocabulary::StructuralCaseId,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
     },
     ReleaseActivationClaim {
         source: terminal_psi::StructuralArgument,
@@ -940,7 +940,7 @@ pub enum LegalizedScalarInstructionKind {
         committed_at: ValueId,
         covered_case: semantic_vocabulary::StructuralCaseId,
         rejected_case: semantic_vocabulary::StructuralCaseId,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
     },
     MergeActivationClaim {
         result: terminal_psi::StructuralOperationResult,
@@ -950,7 +950,7 @@ pub enum LegalizedScalarInstructionKind {
         upper_claim: semantic_vocabulary::ClaimId,
         covered_case: semantic_vocabulary::StructuralCaseId,
         rejected_case: semantic_vocabulary::StructuralCaseId,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
     },
     CoreResidentStore {
         result: terminal_psi::StructuralOperationResult,
@@ -1038,7 +1038,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     AccessorScalarAccess {
         boundary: semantic_vocabulary::BoundaryMachineId,
-        realization: target_vocabulary::AccessorScalarAccessRealization,
+        realization: std::sync::Arc<target_vocabulary::AccessorScalarAccessRealization>,
         location: terminal_psi::StructuralArgument,
         indices: std::sync::Arc<[LegalizedRuntimeIndexOperand]>,
         transfer: target_vocabulary::storage::AccessorTransfer<
@@ -1065,7 +1065,7 @@ pub enum LegalizedScalarInstructionKind {
         event: terminal_psi::AtomicAccessEvent,
         outcome: Option<(
             terminal_psi::StructuralOperationResult,
-            calling_conventions::ConventionalSumLayout,
+            std::sync::Arc<calling_conventions::ConventionalSumLayout>,
         )>,
     },
     IeeeFloatCompare {
@@ -1079,7 +1079,7 @@ pub enum LegalizedScalarInstructionKind {
         format: semantic_vocabulary::IeeeFloatFormat,
         argument: ValueId,
         result: terminal_psi::StructuralOperationResult,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
     },
     NearestIeeeFloatArithmetic {
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -1157,7 +1157,7 @@ pub enum LegalizedScalarInstructionKind {
         result: terminal_psi::StructuralOperationResult,
         result_case: semantic_vocabulary::StructuralCaseId,
         fields: std::sync::Arc<[terminal_psi::RecordFieldInitializer]>,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
     },
     EstablishAccessReference {
         result: terminal_psi::StructuralOperationResult,
@@ -1441,9 +1441,11 @@ pub enum LegalizedScalarInstructionKind {
         obligation: ObligationId,
         accepted_fact: optimization_core::AcceptedObligationFactIdentity,
     },
-    Call(LegalizedScalarCall),
+    // Calls carry large ABI and provider records. Keep them off the ordinary
+    // instruction row and share the settled call with instruction selection.
+    Call(std::sync::Arc<LegalizedScalarCall>),
     BoundarySettlement(crate::LegalizedBoundarySettlement),
-    NormalizedForeignCall(LegalizedNormalizedForeignCall),
+    NormalizedForeignCall(std::sync::Arc<LegalizedNormalizedForeignCall>),
     SaturatingBinary {
         operator: LegalizedSaturatingOperator,
         left: ValueId,
@@ -1747,7 +1749,7 @@ pub enum LegalizedScalarTerminator {
     },
     InvokeNoNormal {
         psi_edge: EdgeId,
-        call: LegalizedScalarCall,
+        call: std::sync::Arc<LegalizedScalarCall>,
         declared_result: operation_operands::values::AbstractFunctionResult, // Declared ABI result mechanics without a semantic receiving value.
         work: std::sync::Arc<[WorkSettlement]>,
         effect: EffectLink,
@@ -1793,7 +1795,7 @@ pub enum LegalizedScalarTerminator {
         indices: std::sync::Arc<[crate::LegalizedRuntimeIndexOperand]>,
         root_shape: calling_conventions::ValueShape,
         byte_offset: u32,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
         /// Pointer slots and referent-region byte size from the target case row.
         ///
         /// After dereferencing a pointer, `region_byte_size` is the pointed-to
@@ -1844,7 +1846,7 @@ impl LegalizedScalarTerminator {
             suspension_crossing: None,
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
-            source: origin.clone(),
+            source: origin.as_ref().clone(),
             target: target_vocabulary::NativeCallTarget::Machine(*callee),
             call_plan: call_plan.clone(),
             arguments: arguments
@@ -2077,6 +2079,19 @@ mod operand_visitor_tests {
         assert!(size_of::<LegalizedScalarInstruction>() < size_of::<[LegalizedScalarCall; 2]>());
     }
 
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn instruction_and_terminator_slots_exclude_large_call_payloads() {
+        assert!(size_of::<LegalizedScalarInstruction>() < size_of::<LegalizedScalarCall>());
+        assert!(
+            size_of::<LegalizedScalarTerminator>()
+                < size_of::<(
+                    LegalizedScalarCall,
+                    operation_operands::values::AbstractFunctionResult,
+                )>()
+        );
+    }
+
     #[test]
     fn references_value_tracks_invoke_callable_selector_cleanup_calls_and_install_calls() {
         let callee_val = ValueId::new(10).unwrap();
@@ -2087,13 +2102,13 @@ mod operand_visitor_tests {
 
         let invoke_term = LegalizedScalarTerminator::InvokeNoNormal {
             psi_edge: EdgeId::new(1).unwrap(),
-            call: dummy_call(
+            call: std::sync::Arc::new(dummy_call(
                 target_vocabulary::NativeCallTarget::Callable {
                     callee: callee_val,
                     contract: CallableContractId::new(1).unwrap(),
                 },
                 None,
-            ),
+            )),
             declared_result: operation_operands::values::AbstractFunctionResult::Unit,
             work: Vec::new().into(),
             effect: EffectLink {

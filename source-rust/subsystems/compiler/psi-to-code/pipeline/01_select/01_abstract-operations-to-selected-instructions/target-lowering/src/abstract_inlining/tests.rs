@@ -2095,6 +2095,85 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
 }
 
 #[test]
+fn inlining_transfers_operation_buffers_and_refreshes_only_changed_evidence() {
+    use optimization_core::function_ranges::SingleRange;
+    use optimization_unit::{
+        OptimizationPlanSource, OptimizationUnitRequest, reconstruct_psi_optimization_unit,
+        reconstruct_psi_optimization_unit_seed, refresh_functions_after_abstract_inlining_taking,
+        take_plan_blocks_for_inlining,
+    };
+    use test_support::{edge, entry, function_with_body, op, val};
+
+    let make_function = |machine| {
+        let mut function = function_with_body(
+            vec![],
+            vec![entry(
+                1,
+                vec![
+                    AbstractOperation::BooleanConstant {
+                        psi_operation: op(1),
+                        result: val(1),
+                        result_type: ScalarType::Boolean,
+                        value: false,
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: edge(1),
+                        cleanup_actions: vec![],
+                    },
+                ],
+            )],
+        );
+        function.machine = machine;
+        function
+    };
+    let changed = MachineId::new(3).unwrap();
+    let mut plan = test_support::plan(
+        Default::default(),
+        vec![],
+        make_function(test_support::machine()),
+    );
+    plan.functions.push(make_function(changed));
+    let original_storage = plan.functions[0].blocks[0].operations.as_ptr();
+    let schedule = semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap();
+    let mut unit = reconstruct_psi_optimization_unit(
+        OptimizationPlanSource::Taking(&mut plan),
+        OptimizationUnitRequest::seed(schedule),
+    )
+    .unwrap();
+    let original_identity = unit.identity;
+    assert_eq!(
+        unit.functions[0].blocks[0].operations().as_ptr(),
+        original_storage
+    );
+    take_plan_blocks_for_inlining::<SingleRange>(&mut plan, &mut unit);
+    assert_eq!(
+        plan.functions[0].blocks[0].operations.as_ptr(),
+        original_storage
+    );
+    let rewritten = &mut plan.functions[1].blocks[0].operations;
+    rewritten.remove(0);
+    let changed_storage = rewritten.as_ptr();
+    let expected = reconstruct_psi_optimization_unit_seed(&plan, schedule).unwrap();
+    refresh_functions_after_abstract_inlining_taking::<SingleRange>(
+        &mut unit,
+        &mut plan,
+        &[changed],
+    )
+    .unwrap();
+
+    assert_ne!(unit.identity, original_identity);
+    assert_eq!(unit, expected);
+    assert_eq!(
+        unit.functions[0].blocks[0].operations().as_ptr(),
+        original_storage
+    );
+    assert_eq!(
+        unit.functions[1].blocks[0].operations().as_ptr(),
+        changed_storage
+    );
+}
+
+#[test]
 fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges() {
     use test_support::{block_id, edge, entry, function_with_body, op, val};
     struct TwoRanges;

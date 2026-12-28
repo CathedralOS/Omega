@@ -18,7 +18,7 @@ fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {
     LegalizedScalarInstruction {
         operation: id(18),
         result: None,
-        kind: Kind::Call(LegalizedScalarCall {
+        kind: Kind::Call(std::sync::Arc::new(LegalizedScalarCall {
             suspension_crossing: None,
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
@@ -31,7 +31,7 @@ fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {
             claim_transfers: std::sync::Arc::from([]),
             requirement_obligations: vec![id(3), id(7)].into(),
             crash_continuations: std::sync::Arc::from([]),
-        }),
+        })),
         work: Vec::new().into(),
         effect: EffectLink {
             input: 8,

@@ -21,13 +21,12 @@ pub(crate) fn instructions(
         block: block.id,
         reason,
     };
-    let (_, body) = block
-        .nodes
-        .split_last()
+    let mut body = block.nodes();
+    body.next_back()
         .ok_or_else(|| invalid("instruction block has no terminator"))?;
     // Lowering appends synthesized cleanup calls after the block's authored
     // operations, so the first `CleanupCall` marks the end of the 1:1 prefix
-    // that maps back to `block.nodes`.
+    // that maps back to `block.nodes()`.
     let ordinary_count = operations
         .iter()
         .position(|operation| matches!(operation, TargetUnitOperation::CleanupCall { .. }))
@@ -38,7 +37,9 @@ pub(crate) fn instructions(
     let mut instructions = Vec::with_capacity(operations.len());
     for (operation_position, kind) in operations.into_iter().enumerate() {
         let source = if operation_position < ordinary_count {
-            let node = &body[operation_position];
+            let node = body
+                .next()
+                .ok_or_else(|| invalid("missing source instruction"))?;
             let result = match node.definitions.as_slice() {
                 [] => None,
                 [result] => Some(*result),
@@ -99,7 +100,7 @@ mod tests {
     use abstract_operations::AbstractOperation;
     use arena::NumericId;
     use optimization_unit::{
-        EffectLink, OptimizationBlock, OptimizationNode, PsiProvenance, WorkSettlement,
+        EffectLink, OptimizationBlock, OptimizationNodeMetadata, PsiProvenance, WorkSettlement,
     };
     use semantic_vocabulary::{MachineId, OperationId, PlaceId, ScalarType};
     use target_operations::TargetUnitOperation;
@@ -109,7 +110,7 @@ mod tests {
         T::new(raw).unwrap()
     }
 
-    fn node(operation: AbstractOperation) -> OptimizationNode {
+    fn metadata(operation: &AbstractOperation) -> OptimizationNodeMetadata {
         let work = operation
             .psi_operation()
             .map(|operation| WorkSettlement {
@@ -118,8 +119,7 @@ mod tests {
             })
             .into_iter()
             .collect();
-        OptimizationNode {
-            operation,
+        OptimizationNodeMetadata {
             provenance: optimization_unit::InlineList::Empty,
             work,
             effect: EffectLink {
@@ -144,36 +144,34 @@ mod tests {
         let following = id::<OperationId>(3);
         let value = id(11);
         let block_id = id(1);
-        let mut scalar = node(AbstractOperation::BooleanConstant {
-            result_type: ScalarType::Boolean,
-            psi_operation: following,
-            result: value,
-            value: true,
-        });
-        scalar.definitions.push(optimization_unit::ValueDefinition {
-            value,
-            scalar_type: ScalarType::Boolean,
-            site: optimization_unit::ValueDefinitionSite::Node {
-                block: block_id,
-                node: 1,
+        let operations = vec![
+            AbstractOperation::DecomposeStructuralValue {
+                psi_operation: operation,
+                subject: subject.clone(),
             },
-        });
-        let block = OptimizationBlock {
-            id: block_id,
-            structural_parameters: vec![],
-            parameters: vec![],
-            nodes: vec![
-                node(AbstractOperation::DecomposeStructuralValue {
-                    psi_operation: operation,
-                    subject: subject.clone(),
-                }),
-                scalar,
-                node(AbstractOperation::ReturnUnit {
-                    psi_edge: id(4),
-                    cleanup_actions: vec![],
-                }),
-            ],
-        };
+            AbstractOperation::BooleanConstant {
+                result_type: ScalarType::Boolean,
+                psi_operation: following,
+                result: value,
+                value: true,
+            },
+            AbstractOperation::ReturnUnit {
+                psi_edge: id(4),
+                cleanup_actions: vec![],
+            },
+        ];
+        let mut annotations: Box<[_]> = operations.iter().map(metadata).collect();
+        annotations[1]
+            .definitions
+            .push(optimization_unit::ValueDefinition {
+                value,
+                scalar_type: ScalarType::Boolean,
+                site: optimization_unit::ValueDefinitionSite::Node {
+                    block: block_id,
+                    node: 1,
+                },
+            });
+        let block = OptimizationBlock::new(block_id, vec![], vec![], operations, annotations);
         let rows = vec![
             TargetUnitOperation::DecomposeStructuralValue {
                 psi_operation: operation,
@@ -193,16 +191,16 @@ mod tests {
         assert!(partition.result.is_none());
         assert_eq!(
             partition.metadata.work.as_ref(),
-            block.nodes[0].work.as_slice()
+            block.metadata[0].work.as_slice()
         );
-        assert_eq!(partition.metadata.effect, block.nodes[0].effect);
+        assert_eq!(partition.metadata.effect, block.metadata[0].effect);
         assert_eq!(
             partition.metadata.ownership.as_ref(),
-            block.nodes[0].ownership.as_slice()
+            block.metadata[0].ownership.as_slice()
         );
         let scalar = retained[1].source.as_ref().unwrap();
         assert_eq!(scalar.operation, following);
-        assert_eq!(scalar.result, Some(block.nodes[1].definitions[0]));
+        assert_eq!(scalar.result, Some(block.metadata[1].definitions[0]));
         assert_eq!(retained[0].kind, rows[0]);
         assert_eq!(retained[1].kind, rows[1]);
 

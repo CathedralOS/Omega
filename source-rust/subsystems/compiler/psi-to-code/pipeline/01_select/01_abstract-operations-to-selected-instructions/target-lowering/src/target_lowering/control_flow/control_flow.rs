@@ -1147,9 +1147,8 @@ pub(crate) fn lower(
             entry_position = Some(position);
         }
         let terminator = entry
-            .nodes
+            .operations()
             .last()
-            .map(|node| &node.operation)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -1261,8 +1260,7 @@ pub(crate) fn lower(
         for parameter in &entries[block_idx].structural_parameters {
             reference_storage_scope.record_block_site(parameter.place, position, true);
         }
-        for node in &entries[block_idx].nodes {
-            let operation = &node.operation;
+        for operation in entries[block_idx].operations() {
             if let Some((_, result)) = operation.structural_result() {
                 reference_storage_scope.record_block_site(result.place, position, false);
             }
@@ -1499,16 +1497,14 @@ pub(crate) fn lower(
                     }
                 }
             }
-            let (terminal_node, body) = entries[position]
-                .nodes
+            let (terminal, body) = entries[position]
+                .operations()
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let terminal = &terminal_node.operation;
             let mut operations = Vec::with_capacity(body.len());
             block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
-            for (operation_index, node) in body.iter().enumerate() {
-                let operation = &node.operation;
+            for (operation_index, operation) in body.iter().enumerate() {
                 live.reference_position = (
                     entries[position].id,
                     u32::try_from(operation_index)
@@ -1699,7 +1695,7 @@ pub(crate) fn lower(
                 reason: "instruction metadata has no source block",
             })?;
         let source_terminal = source
-            .nodes
+            .metadata
             .last()
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let retain_work = |target: &mut std::sync::Arc<[optimization_unit::WorkSettlement]>,

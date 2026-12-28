@@ -31,7 +31,7 @@ pub(crate) fn structural_source_contract(
     for node in caller.block_nodes() {
         if let Some(metadata) = node.operation.structural_result_metadata()
             && metadata.result.place == place
-            && let Some(contract) = structural_operation_result_contract(caller, &node.operation)
+            && let Some(contract) = structural_operation_result_contract(caller, node.operation)
         {
             return Some(contract);
         }
@@ -39,7 +39,7 @@ pub(crate) fn structural_source_contract(
             place: declaration,
             structural_type,
             ..
-        } = &node.operation
+        } = node.operation
             && declaration.id == place
             && trivial_affine_type.is_none()
         {
@@ -48,7 +48,7 @@ pub(crate) fn structural_source_contract(
             place: declaration,
             structural_type,
             ..
-        } = &node.operation
+        } = node.operation
             && declaration.id == place
             && byte_literal_type.is_none()
         {
@@ -146,8 +146,8 @@ fn view_access(caller: &PsiOptimizationFunction, operation: &O) -> Option<Struct
         let recorded = caller
             .block_nodes()
             .find(|node| node.operation.psi_operation() == Some(producer))?;
-        let operation = current.take().unwrap_or(&recorded.operation);
-        if operation != &recorded.operation {
+        let operation = current.take().unwrap_or(recorded.operation);
+        if operation != recorded.operation {
             return None;
         }
         let (actual_producer, result) = operation.structural_result()?;

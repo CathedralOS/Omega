@@ -102,6 +102,9 @@ impl VerifiedPsiOptimizationInput {
             owned_activation_boundaries.sort_unstable();
             owned_activation_boundaries.dedup();
         }
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &plan.structural_types,
+        );
         let scanned = optimization_unit::function_ranges::map_ranges::<Workers, _>(
             plan.functions.len(),
             |range| {
@@ -206,7 +209,11 @@ impl VerifiedPsiOptimizationInput {
                             {
                                 Some(&existing) => existing,
                                 None => {
-                                    let computed = has_inline_views(&plan.structural_types, result);
+                                    let computed = has_inline_views(
+                                        &plan.structural_types,
+                                        &type_index,
+                                        result,
+                                    );
                                     inline_views_by_type.insert(result.structural_type, computed);
                                     computed
                                 }
@@ -234,6 +241,7 @@ impl VerifiedPsiOptimizationInput {
                 ))
             },
         );
+        drop(type_index);
         let mut pending = Vec::new();
         let mut has_borrow_at = false;
         let mut call_graph_offsets = Vec::with_capacity(plan.functions.len() + 1);
@@ -290,7 +298,7 @@ impl VerifiedPsiOptimizationInput {
             )
             .map_err(str::to_owned)?;
         let plan = &self.plan;
-        let compute_views = || -> Result<Vec<(usize, Vec<DescriptorCallOrigin>)>, String> {
+        let compute_views = || -> Result<_, String> {
             if pending.is_empty() {
                 return Ok(Vec::new());
             }
@@ -302,177 +310,91 @@ impl VerifiedPsiOptimizationInput {
                     pending.iter().map(|&index| calls.results[index].key.0),
                 )
             };
-            let graph = match scoped.as_deref() {
-                Some(subset) => {
-                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
-                        Workers,
-                    >(
-                        subset.iter().copied(),
-                        &plan.boundary_machines,
-                        &plan.structural_types,
-                        &plan.callables,
-                        |function, node| {
-                            if let AbstractOperation::BoundaryCall {
-                                psi_operation,
-                                boundary,
-                                ..
-                            } = &node.operation
-                                && let Ok(index) = calls.bindings.binary_search_by_key(
-                                    &(function.machine, *psi_operation, *boundary),
-                                    |row| row.key,
-                                )
-                            {
-                                return checked_call(
-                                    &node.operation,
-                                    plan.function(calls.bindings[index].machine)?,
-                                )
-                                .map(Cow::Owned);
-                            }
-                            Some(Cow::Borrowed(&node.operation))
-                        },
-                        // `reachable_descriptor_functions` only returns `Some`
-                        // when zero functions contain `BorrowAt`.
-                        Some(false),
-                    )
-                }
-                None => optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
-                    Workers,
-                >(
-                    seed.functions.iter(),
-                    &plan.boundary_machines,
-                    &plan.structural_types,
-                    &plan.callables,
-                    |function, node| {
-                        if let AbstractOperation::BoundaryCall {
-                            psi_operation,
-                            boundary,
-                            ..
-                        } = &node.operation
-                            && let Ok(index) = calls.bindings.binary_search_by_key(
-                                &(function.machine, *psi_operation, *boundary),
-                                |row| row.key,
-                            )
-                        {
-                            return checked_call(
-                                &node.operation,
-                                plan.function(calls.bindings[index].machine)?,
-                            )
+            // The scan above already classified BorrowAt on every function.
+            // Move the chosen roster into the descriptor graph builder.
+            let functions = scoped.unwrap_or_else(|| seed.functions.iter().collect());
+            let graph = optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
+                Workers,
+            >(
+                functions,
+                &plan.boundary_machines,
+                &plan.structural_types,
+                &plan.callables,
+                |function, node| {
+                    if let AbstractOperation::BoundaryCall {
+                        psi_operation,
+                        boundary,
+                        ..
+                    } = node.operation
+                        && let Some(callee) =
+                            calls.checked_body(function.machine, *psi_operation, *boundary)
+                    {
+                        return checked_call(node.operation, plan.function(callee)?)
                             .map(Cow::Owned);
-                        }
-                        Some(Cow::Borrowed(&node.operation))
-                    },
-                    None,
-                ),
-            }
+                    }
+                    Some(Cow::Borrowed(node.operation))
+                },
+                Some(has_borrow_at),
+            )
             .ok_or("descriptor backing graph is unresolved")?;
-            let mut by_machine: Vec<(MachineId, usize)> = pending
-                .iter()
-                .map(|&index| (calls.results[index].key.0, index))
-                .collect();
-            by_machine.sort_unstable_by_key(|&(machine, index)| (machine, index));
-            let worker_count = Workers::workers();
-            let resolved = if worker_count <= 1 || by_machine.len() <= 1 {
-                let mut analysis =
-                    DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
-                let mut rows = Vec::with_capacity(by_machine.len());
-                for &(_, index) in &by_machine {
-                    let row = &calls.results[index];
-                    let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
-                    rows.push((index, origins));
-                }
-                rows
-            } else {
-                // Group queries by machine so every query on a machine shares its
-                // worker-local prepared dataflow snapshots. Weight each machine by
-                // its single dataflow-preparation cost plus linear query cost, then
-                // schedule each lane bottom-up (post-order callees before callers)
-                // so workers warm shared `OnceLock` summaries before heavy roots
-                // query them instead of racing on the same shared callees.
-                let postorder_ranks = call_graph.postorder_ranks(&seed);
-                let mut groups: Vec<(usize, usize, usize, u32)> = Vec::new();
-                let mut start = 0usize;
-                while start < by_machine.len() {
-                    let machine = by_machine[start].0;
-                    let mut end = start + 1;
-                    while end < by_machine.len() && by_machine[end].0 == machine {
-                        end += 1;
-                    }
-                    let flow_weight = graph
-                        .binary_search_by_key(&machine, |row| row.id)
-                        .ok()
-                        .map_or(1, |position| graph[position].flow.len().max(1));
-                    let rank = lookup_function_slot(&seed.functions, machine)
-                        .and_then(|slot| postorder_ranks.get(slot).copied())
-                        .unwrap_or(u32::MAX);
-                    let weight = flow_weight.saturating_add((end - start).saturating_mul(4));
-                    groups.push((start, end, weight, rank));
-                    start = end;
-                }
-                if groups.len() <= 1 {
-                    let mut analysis = DescriptorAnalysis::for_native_returned_views(
-                        &plan.structural_types,
-                        &graph,
-                    );
-                    let mut rows = Vec::with_capacity(by_machine.len());
-                    for &(_, index) in &by_machine {
-                        let row = &calls.results[index];
-                        let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
-                        rows.push((index, origins));
-                    }
-                    rows
-                } else {
-                    groups.sort_unstable_by_key(|group| std::cmp::Reverse(group.2));
-                    let lane_count = worker_count.min(groups.len());
-                    let mut lanes: Vec<Vec<(usize, usize, usize, u32)>> =
-                        vec![Vec::new(); lane_count];
-                    let mut lane_loads: Vec<usize> = vec![0; lane_count];
-                    for group in groups {
-                        let mut lightest_lane = 0usize;
-                        for candidate in 1..lane_count {
-                            if lane_loads[candidate] < lane_loads[lightest_lane] {
-                                lightest_lane = candidate;
-                            }
+            // Each machine prepares its storage states once for all requested
+            // results. Keep contiguous postorder groups together so a caller
+            // can also reuse its callees' prepared states while computing
+            // summaries. Count flow positions and result queries, never
+            // split a machine across workers.
+            let ranks = call_graph.postorder_ranks(&seed);
+            // The ordered function scan appended each caller's indices together.
+            let machine = |index: &usize| calls.results[*index].key.0;
+            let mut groups = Vec::new();
+            for indices in pending.chunk_by(|left, right| machine(left) == machine(right)) {
+                let caller = machine(&indices[0]);
+                let slot = lookup_function_slot(&seed.functions, caller)
+                    .ok_or("missing descriptor caller")?;
+                let rank = *ranks.get(slot).ok_or("missing descriptor caller rank")?;
+                let position = graph
+                    .binary_search_by_key(&caller, |row| row.id)
+                    .map_err(|_| "caller descriptor graph is absent")?;
+                let weight = graph[position].flow.len().saturating_add(indices.len());
+                groups.push((rank, indices, weight));
+            }
+            groups.sort_unstable_by_key(|group| group.0);
+            let ranges = optimization_unit::function_ranges::instruction_ranges(
+                groups.iter().map(|group| group.2),
+                Workers::workers(),
+            );
+            let shared =
+                DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
+            let results = optimization_unit::function_ranges::ordered::<Workers, _, _>(
+                ranges.into_iter(),
+                |(range, _)| {
+                    let mut analysis =
+                        DescriptorAnalysis::for_native_returned_views_shared(&shared, &graph);
+                    let batch = &groups[range];
+                    let mut resolved =
+                        Vec::with_capacity(batch.iter().map(|group| group.1.len()).sum());
+                    for &(_, indices, _) in batch {
+                        for &index in indices {
+                            let row = &calls.results[index];
+                            let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
+                            resolved.push((index, origins));
                         }
-                        lanes[lightest_lane].push(group);
-                        lane_loads[lightest_lane] =
-                            lane_loads[lightest_lane].saturating_add(group.2);
                     }
-                    for lane in &mut lanes {
-                        lane.sort_unstable_by_key(|&(_, _, weight, rank)| (rank, weight));
-                    }
-                    let shared_table =
-                        DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
-                    let lane_results = Workers::map(lanes, |lane| {
-                        let mut analysis = DescriptorAnalysis::for_native_returned_views_shared(
-                            &shared_table,
-                            &graph,
-                        );
-                        let mut local_rows = Vec::new();
-                        for (group_start, group_end, _, _) in lane {
-                            for &(_, index) in &by_machine[group_start..group_end] {
-                                let row = &calls.results[index];
-                                let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
-                                local_rows.push((index, origins));
-                            }
-                        }
-                        Ok::<_, &'static str>(local_rows)
-                    });
-                    let mut rows = Vec::with_capacity(by_machine.len());
-                    for lane in lane_results {
-                        rows.extend(lane?);
-                    }
-                    rows
-                }
-            };
+                    Ok::<_, &'static str>(resolved)
+                },
+            );
+            drop(shared);
             optimization_unit_semantics::descriptor_results::release_reference_graph::<Workers>(
                 graph,
             );
-            Ok(resolved)
+            results
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(str::to_owned)
         };
-        let view_origins = compute_views();
+        let view_origins = compute_views()?;
         let (reference_slots, reusable_reference_graph) =
             crate::reference_slots::catalog::<Workers>(self, &seed, &calls, &call_graph);
-        for (index, origins) in view_origins? {
+        for (index, origins) in view_origins.into_iter().flatten() {
             calls.results[index].origins = origins;
         }
         if calls.results.len() > 1 && !calls.results.is_sorted_by_key(|row| row.key) {

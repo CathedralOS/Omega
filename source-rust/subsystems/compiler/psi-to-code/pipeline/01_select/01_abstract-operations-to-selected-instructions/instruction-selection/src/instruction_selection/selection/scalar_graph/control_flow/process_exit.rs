@@ -80,22 +80,22 @@ pub(crate) fn build(
             &operands,
             SelectedInstructionError::custody,
         )?;
+        let target = selected_instructions::SelectedCallTarget::from_native(call.target);
+        let obligations = call.requirement_obligations.to_vec();
         super::super::call_arguments::emit_call(
             builder,
             target_vocabulary::CallSiteOwner::ExternalCompletion(*psi_edge),
-            &call,
+            std::sync::Arc::new(call),
             *effect,
             ownership.to_vec(),
-            SelectedInstructionKind::CallUnit {
-                target: selected_instructions::SelectedCallTarget::from_native(call.target),
-            },
+            SelectedInstructionKind::CallUnit { target },
             key,
             &operands,
             SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     edges: vec![*psi_edge],
                     values: vec![source],
-                    obligations: call.requirement_obligations.to_vec(),
+                    obligations,
                     work: work.to_vec(),
                     ..Default::default()
                 },

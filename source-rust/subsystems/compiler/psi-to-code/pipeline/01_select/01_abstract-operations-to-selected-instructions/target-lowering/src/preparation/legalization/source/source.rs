@@ -224,18 +224,7 @@ fn project_function_taking(
     validation: Option<RosterValidation<'_>>,
     dominance: &mut invariant_block_parameters::CfgDominance,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
-    let Some(blocks_mut) = std::sync::Arc::get_mut(&mut function.graph.blocks) else {
-        return project_function_borrowed(
-            target_meta,
-            evidence,
-            types,
-            geometries,
-            function,
-            eliminate_invariant_block_parameters,
-            validation,
-            dominance,
-        );
-    };
+    let blocks_mut = &mut function.graph.blocks;
     let geometry = geometries
         .get(
             &function.graph.structural_types,
@@ -255,81 +244,43 @@ fn project_function_taking(
                 .check_block_terminator(function.machine, block)?;
         }
         let mut instructions = Vec::with_capacity(block.operations.len());
-        if let Some(ops_mut) = std::sync::Arc::get_mut(&mut block.operations) {
-            for row in ops_mut {
-                if let Some(checks) = validation {
-                    checks
-                        .interrupts
-                        .check_operation(function.machine, &row.kind)?;
-                    if let Some(numeric) = checks
-                        .boundary_origins
-                        .check_operation(function.machine, &row.kind)?
-                    {
-                        numeric_rows.push(numeric);
-                    }
+        for row in &mut block.operations {
+            if let Some(checks) = validation {
+                checks
+                    .interrupts
+                    .check_operation(function.machine, &row.kind)?;
+                if let Some(numeric) = checks
+                    .boundary_origins
+                    .check_operation(function.machine, &row.kind)?
+                {
+                    numeric_rows.push(numeric);
                 }
-                if matches!(
-                    row.kind,
-                    target_operations::TargetUnitOperation::CleanupCall { .. }
-                ) {
-                    continue;
-                }
-                let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
-                let mut projected = scalar_graph::instruction::project(
+            }
+            if matches!(
+                row.kind,
+                target_operations::TargetUnitOperation::CleanupCall { .. }
+            ) {
+                continue;
+            }
+            let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
+            let mut projected = scalar_graph::instruction::project(
+                function.machine,
+                obligation_facts,
+                types,
+                target_meta,
+                geometry,
+                row,
+            )
+            .map_err(|error| {
+                error.attributed(
                     function.machine,
-                    obligation_facts,
-                    types,
-                    target_meta,
-                    geometry,
-                    row,
+                    row.source.as_ref().map(|source| source.operation),
                 )
-                .map_err(|error| {
-                    error.attributed(
-                        function.machine,
-                        row.source.as_ref().map(|source| source.operation),
-                    )
-                })?;
-                if let Some(stolen) = stolen_result {
-                    result_transfer::restore_result_vectors(&mut projected.kind, stolen);
-                }
-                instructions.push(projected);
+            })?;
+            if let Some(stolen) = stolen_result {
+                result_transfer::restore_result_vectors(&mut projected.kind, stolen);
             }
-        } else {
-            for row in block.operations.iter() {
-                if let Some(checks) = validation {
-                    checks
-                        .interrupts
-                        .check_operation(function.machine, &row.kind)?;
-                    if let Some(numeric) = checks
-                        .boundary_origins
-                        .check_operation(function.machine, &row.kind)?
-                    {
-                        numeric_rows.push(numeric);
-                    }
-                }
-                if matches!(
-                    row.kind,
-                    target_operations::TargetUnitOperation::CleanupCall { .. }
-                ) {
-                    continue;
-                }
-                instructions.push(
-                    scalar_graph::instruction::project(
-                        function.machine,
-                        obligation_facts,
-                        types,
-                        target_meta,
-                        geometry,
-                        row,
-                    )
-                    .map_err(|error| {
-                        error.attributed(
-                            function.machine,
-                            row.source.as_ref().map(|source| source.operation),
-                        )
-                    })?,
-                );
-            }
+            instructions.push(projected);
         }
         let parameters = block
             .parameters

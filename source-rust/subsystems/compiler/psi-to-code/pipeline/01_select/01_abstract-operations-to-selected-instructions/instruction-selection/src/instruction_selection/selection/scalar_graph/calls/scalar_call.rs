@@ -63,7 +63,7 @@ pub(crate) fn emit(
     super::super::call_arguments::emit_call(
         builder,
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
-        call,
+        std::sync::Arc::clone(call),
         operation.effect,
         operation.ownership.to_vec(),
         SelectedInstructionKind::CallScalar {

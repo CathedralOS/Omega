@@ -80,15 +80,11 @@ pub fn target_plan(
         .unwrap();
     for block in &mut blocks {
         let source = unit.functions[0].block(block.block).expect("source block");
-        for (position, instruction) in std::sync::Arc::get_mut(&mut block.operations)
-            .expect("uniquely owned test operations")
-            .iter_mut()
-            .enumerate()
-        {
+        for (position, instruction) in block.operations.iter_mut().enumerate() {
             if matches!(&instruction.kind, TargetUnitOperation::CleanupCall { .. }) {
                 continue;
             }
-            let node = &source.nodes[position];
+            let node = source.node(position).expect("source instruction");
             instruction.source = Some(target_operations::TargetInstructionSource {
                 operation: node.operation.psi_operation().expect("source instruction"),
                 result: node.definitions.first().copied(),
@@ -102,7 +98,7 @@ pub fn target_plan(
         let terminal = unit.functions[0]
             .block(block.block)
             .unwrap()
-            .nodes
+            .metadata
             .last()
             .unwrap();
         block.terminator_metadata = target_operations::TargetOperationMetadata {

@@ -374,7 +374,8 @@ mod tests {
                 payload_byte_offset: 8,
                 cases: Vec::new(),
                 discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
-            },
+            }
+            .into(),
             pointer_slots: Vec::new().into(),
             region_byte_size: 8,
             cases: vec![LegalizedStructuralCaseSuccessor {
@@ -448,7 +449,7 @@ mod tests {
             arguments: Vec::new().into(),
             binding: target_vocabulary::ExternalCompletionBinding::Checked {
                 callee: MachineId::new(2).unwrap(),
-                origin: target_vocabulary::NativeCallOrigin::Authored,
+                origin: target_vocabulary::NativeCallOrigin::Authored.into(),
                 call_plan: ext_call_plan,
             },
             structural_arguments: vec![StructuralArgument {

@@ -544,6 +544,9 @@ fn produce_inner(
             Ok(product)
         }
         target::MachineModel::Register => {
+            // Admission finishes descriptor dataflow before target construction.
+            // Release its per-worker graphs before allocating the target rows.
+            worker_budget::purge_phase_memory();
             let planned = {
                 let planning = image::plan_callables::NativeProgramPlanningRequest {
                     clock,

@@ -88,6 +88,119 @@ fn result_vreg(
 }
 
 #[test]
+fn dce_never_removes_a_store_that_shares_a_dead_instruction_id() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let materialize = environment.constraint(keys.materialize_i64).unwrap();
+    let class = materialize.operands[0].class;
+    let store_key = keys.store.unwrap();
+    let store = mk_inst(
+        0,
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        },
+        store_key,
+        environment.constraint(store_key).unwrap(),
+        &[1, 2],
+    );
+    // Deliberately duplicate the ID. The removal belongs to the first
+    // position alone, even when the two instructions share an identity.
+    let dead = mk_inst(
+        0,
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Signed(0),
+        },
+        keys.materialize_i64,
+        materialize,
+        &[0],
+    );
+    let mut function = base_function(
+        Vec::new(),
+        vec![
+            result_vreg(0, class, dead.id),
+            entry_param_vreg(1, class, 0),
+            entry_param_vreg(2, class, 1),
+        ],
+        vec![dead, store.clone()],
+        SelectedInstructionId(1),
+        keys.return_unit,
+    );
+    assert!(cleanup::dce_and_copy_prop(
+        &mut function,
+        &SlotMap::new(),
+        &FlatSet::new(),
+        &FlatMap::new(),
+        |_| false,
+        |_| false,
+    ));
+    assert_eq!(function.blocks[0].instructions.as_slice(), &[store]);
+}
+
+#[test]
+fn dce_revisits_a_shared_origin_when_its_last_abi_read_disappears() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let materialize = environment.constraint(keys.materialize_i64).unwrap();
+    let add = environment.constraint(keys.add_i64).unwrap();
+    let class = materialize.operands[0].class;
+    let anchor = SelectedInstructionId(0);
+    let view = environment.physical().model().view_named("rdi").unwrap().id;
+    let mut registers = vec![
+        result_vreg(0, class, anchor),
+        entry_abi_transport_vreg(1, class, anchor, view),
+    ];
+    let mut instructions = vec![mk_inst(
+        0,
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Signed(1),
+        },
+        keys.materialize_i64,
+        materialize,
+        &[0],
+    )];
+    // The final instruction reads the anchor's explicit result. Its other
+    // input keeps the ABI transport alive through a long chain of repeated
+    // reads. Only the last round can remove the anchor.
+    let depth = 1024;
+    for position in 1..=depth {
+        let result = position + 1;
+        registers.push(result_vreg(result, class, SelectedInstructionId(position)));
+        let other = if position == depth { 0 } else { position };
+        instructions.push(mk_inst(
+            position,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            add,
+            &[position, other, result],
+        ));
+    }
+    let mut function = base_function(
+        Vec::new(),
+        registers,
+        instructions,
+        SelectedInstructionId(depth + 1),
+        keys.return_unit,
+    );
+    verify_selected_function_invariants(&function).unwrap();
+    assert!(cleanup::dce_and_copy_prop(
+        &mut function,
+        &SlotMap::new(),
+        &FlatSet::new(),
+        &FlatMap::new(),
+        |_| false,
+        |_| false,
+    ));
+    assert!(function.blocks[0].instructions.is_empty());
+    selected_instructions::compaction::compact_with_ranges(&mut function, None);
+    verify_selected_function_invariants(&function).unwrap();
+}
+
+#[test]
 fn dce_retires_repeated_reads_by_round_and_keeps_the_usedef_anchor() {
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
     use semantic_vocabulary::{BoundaryMachineId, OperationId};

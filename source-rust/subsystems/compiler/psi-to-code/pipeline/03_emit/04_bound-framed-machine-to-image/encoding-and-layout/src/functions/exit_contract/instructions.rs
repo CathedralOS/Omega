@@ -28,24 +28,61 @@ pub(super) fn frame_permissions(
     ))
 }
 
-/// Register preservation and stack-write rules shared by exit-contract
-/// construction (`produce.rs`) and independent validation (`validate.rs`).
-#[derive(Clone, Copy)]
-pub(super) struct PreservationWritePolicy<'a> {
-    pub callee_saved: &'a UnitSet,
-    pub link_units: &'a UnitSet,
-    pub stack_units: Option<&'a UnitSet>,
-    pub allowed_callee_saved: &'a UnitSet,
-    pub allow_link_write: bool,
-    pub fast_restricted_low: Option<u128>,
+/// The same register can be a preserved unit and a link or stack unit.
+/// Classify the dense register domain once per frame and keep checks in
+/// operand order so failures name the first offending write.
+pub(super) struct PreservationWritePolicy<'frame> {
+    effects: [WriteEffect; 128],
+    callee_saved: &'frame UnitSet,
+    link_units: &'frame UnitSet,
+    stack_units: &'frame UnitSet,
+    allowed_callee_saved: &'frame UnitSet,
+    allow_link_write: bool,
 }
 
-impl PreservationWritePolicy<'_> {
-    /// Validates explicit and implicit register writes against callee-saved and
-    /// link-register rules, and reports whether any write touches `stack_units`.
-    /// When `fast_restricted_low` is set and `clean_footprint_addrs` is non-empty,
-    /// `clean_footprint_addrs` caches footprints whose implicit defs/clobbers are
-    /// all `< 128` and disjoint from `callee_saved | link_units | stack_units`.
+#[derive(Clone, Copy, Default)]
+struct WriteEffect {
+    saved: bool,
+    missing_save: bool,
+    denied_link: bool,
+    stack: bool,
+}
+
+impl<'frame> PreservationWritePolicy<'frame> {
+    pub(super) fn new(
+        callee_saved: &'frame UnitSet,
+        link_units: &'frame UnitSet,
+        stack_units: &'frame UnitSet,
+        allowed_callee_saved: &'frame UnitSet,
+        allow_link_write: bool,
+    ) -> Self {
+        let mut policy = Self {
+            effects: [WriteEffect::default(); 128],
+            callee_saved,
+            link_units,
+            stack_units,
+            allowed_callee_saved,
+            allow_link_write,
+        };
+        let mut restricted = callee_saved.low | link_units.low | stack_units.low;
+        while restricted != 0 {
+            let index = restricted.trailing_zeros();
+            restricted &= restricted - 1;
+            policy.effects[index as usize] = policy.classify(RegisterUnitId(index as u16));
+        }
+        policy
+    }
+
+    fn classify(&self, unit: RegisterUnitId) -> WriteEffect {
+        let saved = self.callee_saved.contains(&unit);
+        WriteEffect {
+            saved,
+            missing_save: saved && !self.allowed_callee_saved.contains(&unit),
+            denied_link: !self.allow_link_write && self.link_units.contains(&unit),
+            stack: self.stack_units.contains(&unit),
+        }
+    }
+
     #[inline]
     pub(super) fn check_writes(
         &self,
@@ -54,78 +91,38 @@ impl PreservationWritePolicy<'_> {
         unit_clobbers: &[RegisterUnitId],
         footprint: Option<&machine_code::SelectedFormDecodedFootprint>,
         modified_callee_saved: &mut UnitSet,
-        clean_footprint_addrs: &mut [usize],
     ) -> Result<bool, WholeFunctionExitContractError> {
         let mut touches_stack = false;
-        let mut validate = |unit: &RegisterUnitId| {
-            if let Some(restricted_low) = self.fast_restricted_low
-                && (unit.0 as usize) < 128
-                && (restricted_low & (1u128 << unit.0)) == 0
-            {
-                return Ok(());
-            }
-            if let Some(stack_units) = self.stack_units
-                && stack_units.contains(unit)
-            {
-                touches_stack = true;
-            }
-            if self.callee_saved.contains(unit) {
-                if !self.allowed_callee_saved.contains(unit) {
+        let mut check = |writes: &[RegisterUnitId]| {
+            for &unit in writes {
+                let effect = self
+                    .effects
+                    .get(usize::from(unit.0))
+                    .copied()
+                    .unwrap_or_else(|| self.classify(unit));
+                touches_stack |= effect.stack;
+                if effect.missing_save {
                     return Err(WholeFunctionExitContractError::CalleeSavedWrite {
                         instruction,
-                        unit: *unit,
+                        unit,
                     });
                 }
-                modified_callee_saved.insert(*unit);
-            }
-            if self.link_units.contains(unit) && !self.allow_link_write {
-                return Err(WholeFunctionExitContractError::LinkRegisterWrite(
-                    instruction,
-                ));
+                if effect.saved {
+                    modified_callee_saved.insert(unit);
+                }
+                if effect.denied_link {
+                    return Err(WholeFunctionExitContractError::LinkRegisterWrite(
+                        instruction,
+                    ));
+                }
             }
             Ok(())
         };
-        for unit in unit_defs {
-            validate(unit)?;
-        }
-        for unit in unit_clobbers {
-            validate(unit)?;
-        }
+        check(unit_defs)?;
+        check(unit_clobbers)?;
         if let Some(footprint) = footprint {
-            if footprint.implicit_defs.is_empty() && footprint.implicit_clobbers.is_empty() {
-                return Ok(touches_stack);
-            }
-            if let Some(restricted_low) = self.fast_restricted_low
-                && !clean_footprint_addrs.is_empty()
-            {
-                let address = std::ptr::from_ref(footprint) as usize;
-                let slot = (address >> 4) & (clean_footprint_addrs.len() - 1);
-                if clean_footprint_addrs[slot] == address {
-                    return Ok(touches_stack);
-                }
-                let mut all_clean_low = true;
-                for unit in footprint
-                    .implicit_defs
-                    .iter()
-                    .chain(&footprint.implicit_clobbers)
-                {
-                    if (unit.0 as usize) >= 128 || (restricted_low & (1u128 << unit.0)) != 0 {
-                        all_clean_low = false;
-                    }
-                    validate(unit)?;
-                }
-                if all_clean_low {
-                    clean_footprint_addrs[slot] = address;
-                }
-                return Ok(touches_stack);
-            }
-            for unit in footprint
-                .implicit_defs
-                .iter()
-                .chain(&footprint.implicit_clobbers)
-            {
-                validate(unit)?;
-            }
+            check(&footprint.implicit_defs)?;
+            check(&footprint.implicit_clobbers)?;
         }
         Ok(touches_stack)
     }

@@ -40,7 +40,7 @@ pub(super) fn structural_call_mut(plan: &mut LegalizedOperationPlan) -> &mut Leg
     else {
         panic!("structural call fixture");
     };
-    call
+    std::sync::Arc::make_mut(call)
 }
 
 pub(super) fn scalar_argument_mut(
@@ -243,39 +243,41 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                 instructions: vec![LegalizedScalarInstruction {
                     operation: call,
                     result: None,
-                    kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
-                        suspension_crossing: None,
-                        descriptor_origins: std::sync::Arc::from([]),
-                        access_bindings: std::sync::Arc::from([]),
-                        structural_result: None,
-                        call_plan,
-                        result_placement: None,
-                        source: NativeCallOrigin::Authored,
-                        target: target_vocabulary::NativeCallTarget::Machine(id(2)),
-                        arguments: arguments.into(),
-                        claim_transfers: vec![
-                            ClaimTransfer {
-                                claim: id(1),
-                                argument_index: 0,
-                                path: Vec::new(),
-                            },
-                            ClaimTransfer {
-                                claim: id(2),
-                                argument_index: 1,
-                                path: Vec::new(),
-                            },
-                        ]
-                        .into(),
-                        requirement_obligations: vec![
-                            semantic_vocabulary::ObligationId::new(1).unwrap(),
-                        ]
-                        .into(),
-                        crash_continuations: vec![terminal_psi::CrashRouteBucket {
-                            cause: terminal_psi::CrashCause::Trap,
-                            alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
-                        }]
-                        .into(),
-                    }),
+                    kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
+                        LegalizedScalarCall {
+                            suspension_crossing: None,
+                            descriptor_origins: std::sync::Arc::from([]),
+                            access_bindings: std::sync::Arc::from([]),
+                            structural_result: None,
+                            call_plan,
+                            result_placement: None,
+                            source: NativeCallOrigin::Authored,
+                            target: target_vocabulary::NativeCallTarget::Machine(id(2)),
+                            arguments: arguments.into(),
+                            claim_transfers: vec![
+                                ClaimTransfer {
+                                    claim: id(1),
+                                    argument_index: 0,
+                                    path: Vec::new(),
+                                },
+                                ClaimTransfer {
+                                    claim: id(2),
+                                    argument_index: 1,
+                                    path: Vec::new(),
+                                },
+                            ]
+                            .into(),
+                            requirement_obligations: vec![
+                                semantic_vocabulary::ObligationId::new(1).unwrap(),
+                            ]
+                            .into(),
+                            crash_continuations: vec![terminal_psi::CrashRouteBucket {
+                                cause: terminal_psi::CrashCause::Trap,
+                                alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
+                            }]
+                            .into(),
+                        },
+                    )),
                     work: vec![WorkSettlement {
                         site: PsiProvenance::Operation(call),
                         units: 2,
@@ -382,7 +384,7 @@ pub(super) fn installed_provider_plan() -> LegalizedOperationPlan {
         panic!("call fixture");
     };
     node.ownership = vec![OwnershipEvent::ClaimCompletion(completion_receipts.clone())].into();
-    call.source = NativeCallOrigin::InstalledProvider {
+    std::sync::Arc::make_mut(call).source = NativeCallOrigin::InstalledProvider {
         boundary,
         provider,
         completion_claim_sources,
@@ -438,7 +440,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
         ownership: Vec::new().into(),
     };
     let call = |sources: [ValueId; 2]| {
-        LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+        LegalizedScalarInstructionKind::Call(std::sync::Arc::new(LegalizedScalarCall {
             suspension_crossing: None,
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
@@ -461,7 +463,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
                 .collect(),
             requirement_obligations: std::sync::Arc::from([]),
             crash_continuations: std::sync::Arc::from([]),
-        })
+        }))
     };
     plan.scalar_functions.push(LegalizedScalarFunction {
         structural: None,
@@ -790,7 +792,7 @@ fn call(plan: &mut LegalizedOperationPlan) -> &mut LegalizedScalarCall {
         .iter_mut()
         .find_map(|operation| {
             if let LegalizedScalarInstructionKind::Call(call) = &mut operation.kind {
-                Some(call)
+                Some(std::sync::Arc::make_mut(call))
             } else {
                 None
             }

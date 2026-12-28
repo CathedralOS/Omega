@@ -881,7 +881,7 @@ mod coordinate_bucket_tests {
         let destination = call_plan.parameters[0].clone();
         LegalizedScalarInstruction {
             operation: OperationId::new(1).unwrap(),
-            kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+            kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(LegalizedScalarCall {
                 suspension_crossing: None,
                 descriptor_origins: std::sync::Arc::from([]),
                 access_bindings: std::sync::Arc::from([]),
@@ -922,7 +922,7 @@ mod coordinate_bucket_tests {
                 claim_transfers: std::sync::Arc::from([]),
                 requirement_obligations: std::sync::Arc::from([]),
                 crash_continuations: std::sync::Arc::from([]),
-            }),
+            })),
             result: None,
             work: Vec::new().into(),
             effect: operation_evidence::provenance::EffectLink {

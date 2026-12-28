@@ -1046,3 +1046,52 @@ fn reordered_and_sparse_layouts_use_function_local_ids_and_fall_back_on_conflict
         ))
     ));
 }
+
+#[test]
+fn frame_write_permissions_cover_implicit_and_high_units_in_order() {
+    let instruction = SelectedInstructionId(27);
+    let saved = UnitSet::from_slice(&[RegisterUnitId(1), RegisterUnitId(128)]);
+    let allowed = UnitSet::from_slice(&[RegisterUnitId(128)]);
+    let link = UnitSet::from_slice(&[RegisterUnitId(7), RegisterUnitId(129)]);
+    let stack = UnitSet::from_slice(&[RegisterUnitId(127)]);
+    let policy = PreservationWritePolicy::new(&saved, &link, &stack, &allowed, false);
+    let mut modified = UnitSet::default();
+    let mut footprint = SelectedFormDecodedFootprint {
+        register_reads: Vec::new(),
+        register_writes: Vec::new(),
+        implicit_defs: vec![RegisterUnitId(127)],
+        implicit_clobbers: vec![RegisterUnitId(128)],
+        encoded: MachineEncodedEffects {
+            external_operand_reads: Vec::new(),
+            external_operand_writes: Vec::new(),
+            implicit_state: selected_instructions::ImplicitMachineState::None,
+            implicit_unit_uses: Vec::new(),
+            implicit_unit_defs: Vec::new(),
+            implicit_unit_clobbers: Vec::new(),
+            memory: MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::DirectRelativeCallV1,
+        },
+    };
+    assert!(
+        policy
+            .check_writes(instruction, &[], &[], Some(&footprint), &mut modified)
+            .unwrap()
+    );
+    assert_eq!(modified.to_sorted_vec(), [RegisterUnitId(128)]);
+    footprint.implicit_clobbers[0] = RegisterUnitId(1);
+    assert!(matches!(
+        policy.check_writes(instruction, &[], &[], Some(&footprint), &mut modified),
+        Err(WholeFunctionExitContractError::CalleeSavedWrite {
+            unit: RegisterUnitId(1),
+            ..
+        })
+    ));
+    for unit in [RegisterUnitId(7), RegisterUnitId(129)] {
+        assert!(matches!(
+            policy.check_writes(instruction, &[], &[unit], Some(&footprint), &mut modified),
+            Err(WholeFunctionExitContractError::LinkRegisterWrite(_))
+        ));
+    }
+}

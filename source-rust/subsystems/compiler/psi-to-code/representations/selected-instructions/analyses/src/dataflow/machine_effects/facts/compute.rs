@@ -309,10 +309,7 @@ fn validate_catalog_roots(
     if catalog.catalog().register_constraints != constraints.identity() {
         return Err(MachineEffectError::CatalogConstraintMismatch);
     }
-    let catalog_keys = &catalog.catalog().selected_keys;
-    if catalog_keys.rows != *selected_keys
-        || catalog_keys.invoke_no_normal != catalog_keys.ordinary_call_constraints()
-    {
+    if !catalog.matches_constraint_keys(selected_keys) {
         return Err(MachineEffectError::CatalogSelectedKeysMismatch);
     }
     Ok(())

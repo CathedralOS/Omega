@@ -44,6 +44,9 @@ where
             crate::unit_validation::function_structure::visit_operation_place_inputs(
                 operation,
                 |place| {
+                    if step.inputs.is_empty() {
+                        step.inputs.reserve_exact(1);
+                    }
                     step.inputs
                         .push((Some(DescriptorLocation::whole(place)), None))
                 },
@@ -651,7 +654,7 @@ where
         }
         let is_compactable_inert = self.compact_flow
             && index > 0
-            && index + 1 < block.nodes.len()
+            && index + 1 < block.operations().len()
             && node.successors.is_empty()
             && node.ownership.is_empty()
             && step.definitions.is_empty()
@@ -844,6 +847,7 @@ where
             return None;
         }
         let destination = DescriptorLocation::whole(result.place);
+        step.definitions.reserve_exact(1);
         step.definitions.push(destination.clone());
         if !kernel::is_descriptor_indexed(self.type_index, result.structural_type)
             && !self

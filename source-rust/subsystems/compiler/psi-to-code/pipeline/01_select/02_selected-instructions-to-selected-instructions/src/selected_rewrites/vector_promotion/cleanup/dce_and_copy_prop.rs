@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::selected_rewrites::carries_exact_token;
+use selected_instructions::compaction::RegisterReference;
 
 /// Offsets prove non-overlap only relative to the very same address.
 /// A different pointer can alias any byte of the stored interval.
@@ -29,6 +30,27 @@ fn disjoint_frame_range(
             || u64::from(write_offset) + u64::from(write_width) <= u64::from(load_offset))
 }
 
+/// All forwarding substitutions and removals target reads in the census.
+#[inline]
+fn retire_read(counts: &mut StampMap<usize>, register: VirtualRegisterId) -> bool {
+    let count = counts
+        .get_mut(register.0)
+        .expect("removed read was counted");
+    *count = count.checked_sub(1).expect("removed read was still live");
+    *count == 0
+}
+
+#[inline]
+fn forward_read(
+    counts: &mut StampMap<usize>,
+    operand: &mut SelectedOperand,
+    replacement: VirtualRegisterId,
+) {
+    retire_read(counts, operand.virtual_register);
+    *counts.get_or_insert_with(replacement.0, || 0) += 1;
+    operand.virtual_register = replacement;
+}
+
 enum DeadInstruction {
     Register { scalar: bool },
     Load,
@@ -39,6 +61,7 @@ struct DceVregMeta {
     class: RegisterClassId,
     scalar_type: ScalarType,
     source_value: Option<semantic_vocabulary::ValueId>,
+    origin: Option<SelectedInstructionId>,
 }
 
 const VREG_FLAG_HARD_FIXED: u8 = 1;
@@ -53,6 +76,33 @@ fn record_vreg_block(map: &mut StampMap<usize>, register: VirtualRegisterId, blo
     let entry = map.get_or_insert_with(register.0, || block);
     if *entry != block {
         *entry = usize::MAX;
+    }
+}
+
+/// A register can keep two different instructions alive, its physical
+/// definition and the origin that carries its proof. Index both on the
+/// first cascading deletion. Positions stay valid until the final retain.
+#[derive(Default)]
+struct DeletionWorklist {
+    definitions: StampMap<(usize, usize)>,
+    locations: StampMap<(usize, usize)>,
+    pending: ScratchArena<(usize, usize)>,
+}
+
+impl DeletionWorklist {
+    fn index(&mut self, function: &SelectedFunction) {
+        self.definitions.clear();
+        self.locations.clear();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            for (position, instruction) in block.instructions.iter().enumerate() {
+                let site = (block_index, position);
+                self.locations.insert(instruction.id.0, site);
+                for register in instruction.vreg_defs() {
+                    // Multiple definitions are ineligible for removal.
+                    self.definitions.insert(register.0, site);
+                }
+            }
+        }
     }
 }
 
@@ -105,6 +155,11 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     known_view_loads: FlatMap<(semantic_vocabulary::PlaceId, u32), VirtualRegisterId>,
     known_byte_view_addrs: FlatMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     protected_origin_insts: StampSet,
+    live_origins: StampMap<usize>,
+    deletions: DeletionWorklist,
+    removed_offsets: ScratchArena<usize>,
+    removed_positions: ScratchArena<bool>,
+    changed_blocks: ScratchArena<usize>,
     last_use_in_block: StampMap<usize>,
     defined_in_block: StampSet,
     use_counts: StampMap<usize>,
@@ -224,6 +279,7 @@ fn run_dce_and_copy_prop(
                 class: r.class,
                 scalar_type: r.scalar_type,
                 source_value,
+                origin: r.origin.origin_instruction(),
             },
         );
         if r.entry_fixed_view.is_some() {
@@ -250,105 +306,112 @@ fn run_dce_and_copy_prop(
     let mut has_any_store_or_zero = false;
     let mut has_zero_or_copy = false;
     let mut has_foreign_call = false;
-    for (block_index, inst) in function
-        .blocks
-        .iter()
-        .enumerate()
-        .flat_map(|(index, block)| {
-            block_instructions(block).map(move |instruction| (index, instruction))
-        })
-    {
-        if !block_has_forward_work[block_index]
-            && matches!(
+    // Collect every read during the first operand visit. Forwarding and
+    // deletion update these counts, including repeated and UseDef reads.
+    let use_counts = &mut scratch.use_counts;
+    collect_spill_uses(function, use_counts);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        for (position, inst) in block_instructions(block).enumerate() {
+            if !block_has_forward_work[block_index]
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::SignExtendI32
+                        | SelectedInstructionKind::ZeroExtendU32
+                        | SelectedInstructionKind::SignExtendI16
+                        | SelectedInstructionKind::ZeroExtendU16
+                        | SelectedInstructionKind::SignExtendI8
+                        | SelectedInstructionKind::ZeroExtendU8
+                        | SelectedInstructionKind::Float32ToBits
+                        | SelectedInstructionKind::Float64ToBits
+                        | SelectedInstructionKind::BitsToFloat32
+                        | SelectedInstructionKind::BitsToFloat64
+                        | SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::PackedCopy128Reg
+                        | SelectedInstructionKind::PackedCopy256Reg
+                        | SelectedInstructionKind::PackedCopy512Reg
+                        | SelectedInstructionKind::ByteViewAddress
+                        | SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::PackedLoad128 { .. }
+                        | SelectedInstructionKind::PackedLoad256 { .. }
+                        | SelectedInstructionKind::PackedLoad512 { .. }
+                        | SelectedInstructionKind::Store64 { .. }
+                        | SelectedInstructionKind::Store { byte_size: 8, .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore256 { .. }
+                        | SelectedInstructionKind::PackedStore512 { .. }
+                )
+            {
+                block_has_forward_work[block_index] = true;
+            }
+            if matches!(
                 inst.kind,
-                SelectedInstructionKind::SignExtendI32
-                    | SelectedInstructionKind::ZeroExtendU32
-                    | SelectedInstructionKind::SignExtendI16
-                    | SelectedInstructionKind::ZeroExtendU16
-                    | SelectedInstructionKind::SignExtendI8
-                    | SelectedInstructionKind::ZeroExtendU8
-                    | SelectedInstructionKind::Float32ToBits
-                    | SelectedInstructionKind::Float64ToBits
-                    | SelectedInstructionKind::BitsToFloat32
-                    | SelectedInstructionKind::BitsToFloat64
-                    | SelectedInstructionKind::CopyI64
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                has_foreign_call = true;
+            }
+            has_descriptor_load |= matches!(inst.kind, SelectedInstructionKind::Load64 { .. });
+            if dse_enabled
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::CopyBytes
+                )
+            {
+                has_zero_or_copy = true;
+            }
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::PackedCopy128Reg
                     | SelectedInstructionKind::PackedCopy256Reg
                     | SelectedInstructionKind::PackedCopy512Reg
-                    | SelectedInstructionKind::ByteViewAddress
-                    | SelectedInstructionKind::Load64Frame { .. }
-                    | SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::PackedLoad128 { .. }
-                    | SelectedInstructionKind::PackedLoad256 { .. }
-                    | SelectedInstructionKind::PackedLoad512 { .. }
-                    | SelectedInstructionKind::Store64 { .. }
-                    | SelectedInstructionKind::Store { byte_size: 8, .. }
-                    | SelectedInstructionKind::PackedStore128 { .. }
-                    | SelectedInstructionKind::PackedStore256 { .. }
-                    | SelectedInstructionKind::PackedStore512 { .. }
-            )
-        {
-            block_has_forward_work[block_index] = true;
-        }
-        if matches!(
-            inst.kind,
-            SelectedInstructionKind::NormalizedForeignCall { .. }
-        ) {
-            has_foreign_call = true;
-        }
-        has_descriptor_load |= matches!(inst.kind, SelectedInstructionKind::Load64 { .. });
-        if dse_enabled
-            && matches!(
-                inst.kind,
-                SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::CopyBytes
-            )
-        {
-            has_zero_or_copy = true;
-        }
-        if matches!(
-            inst.kind,
-            SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::PackedCopy128Reg
-                | SelectedInstructionKind::PackedCopy256Reg
-                | SelectedInstructionKind::PackedCopy512Reg
-        ) {
-            has_any_copy = true;
-            blocks_with_copies[block_index] = true;
-            if let Some(src_op) = inst.operands.first()
-                && let Some(slot) = vreg_flags.get_mut(src_op.virtual_register.0 as usize)
-            {
-                *slot |= VREG_FLAG_COPY_SRC;
-            }
-        } else if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
-            has_any_frame_address = true;
-        } else if dse_enabled
-            && !has_any_store_or_zero
-            && (matches!(
-                inst.kind,
-                SelectedInstructionKind::ZeroBytes
-                    | SelectedInstructionKind::CopyBytes
-                    | SelectedInstructionKind::Store64 { .. }
-            ) || direct_frame_access(&inst.kind).is_some_and(|(_, writes, ..)| writes)
-                || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
-                || packed_op_spec(&inst.kind).is_some())
-        {
-            has_any_store_or_zero = true;
-        }
-        for op in &inst.operands {
-            record_block(op.virtual_register, block_index);
-            if let Some(flags) = vreg_flags.get_mut(op.virtual_register.0 as usize) {
-                if op.fixed_view.is_some() || op.tied_to.is_some() {
-                    *flags |= VREG_FLAG_HARD_FIXED | VREG_FLAG_FIXED_ENTRY;
+            ) {
+                has_any_copy = true;
+                blocks_with_copies[block_index] = true;
+                if let Some(src_op) = inst.operands.first()
+                    && let Some(slot) = vreg_flags.get_mut(src_op.virtual_register.0 as usize)
+                {
+                    *slot |= VREG_FLAG_COPY_SRC;
                 }
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    *flags |= if *flags & VREG_FLAG_DEFINED == 0 {
-                        VREG_FLAG_DEFINED
-                    } else {
-                        VREG_FLAG_MULTIPLE
-                    };
+            } else if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
+                has_any_frame_address = true;
+            } else if dse_enabled
+                && !has_any_store_or_zero
+                && (matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ZeroBytes
+                        | SelectedInstructionKind::CopyBytes
+                        | SelectedInstructionKind::Store64 { .. }
+                ) || direct_frame_access(&inst.kind).is_some_and(|(_, writes, ..)| writes)
+                    || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                    || packed_op_spec(&inst.kind).is_some())
+            {
+                has_any_store_or_zero = true;
+            }
+            for op in &inst.operands {
+                let reference = if position < block.instructions.len() {
+                    RegisterReference::Instruction(op.access)
+                } else {
+                    RegisterReference::Terminator(op.access)
+                };
+                if counts_as_use(reference) {
+                    *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                }
+                record_block(op.virtual_register, block_index);
+                if let Some(flags) = vreg_flags.get_mut(op.virtual_register.0 as usize) {
+                    if op.fixed_view.is_some() || op.tied_to.is_some() {
+                        *flags |= VREG_FLAG_HARD_FIXED | VREG_FLAG_FIXED_ENTRY;
+                    }
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        *flags |= if *flags & VREG_FLAG_DEFINED == 0 {
+                            VREG_FLAG_DEFINED
+                        } else {
+                            VREG_FLAG_MULTIPLE
+                        };
+                    }
                 }
             }
         }
@@ -377,6 +440,9 @@ fn run_dce_and_copy_prop(
                 may_have_et_binding = true;
             }
             successor_registers(succ, |role, register| {
+                if counts_as_use(RegisterReference::Edge(role)) {
+                    *use_counts.get_or_insert_with(register.0, || 0) += 1;
+                }
                 record_block(register, block_index);
                 if matches!(
                     role,
@@ -469,7 +535,6 @@ fn run_dce_and_copy_prop(
     last_use_in_block.clear();
     let defined_in_block = &mut scratch.defined_in_block;
     defined_in_block.clear();
-    let use_counts = &mut scratch.use_counts;
     let dropped_reads = scratch.dropped_reads.reset();
     let const_u64 = &mut scratch.const_u64;
     const_u64.clear();
@@ -1587,7 +1652,7 @@ fn run_dce_and_copy_prop(
                                     || source_value_of(op.virtual_register) == source_value_of(rep))
                             {
                                 let old_reg = op.virtual_register;
-                                op.virtual_register = rep;
+                                forward_read(use_counts, op, rep);
                                 if is_prot(old_reg) || is_prot(rep) {
                                     touched_protected = true;
                                 }
@@ -1638,7 +1703,7 @@ fn run_dce_and_copy_prop(
                                 && reg_class_of(raw_src) == reg_class_of(op.virtual_register)
                             {
                                 let old_reg = op.virtual_register;
-                                op.virtual_register = raw_src;
+                                forward_read(use_counts, op, raw_src);
                                 if is_prot(old_reg) || is_prot(raw_src) {
                                     touched_protected = true;
                                 }
@@ -1651,42 +1716,45 @@ fn run_dce_and_copy_prop(
             }
         }
 
-        // Forwarding may replace operands. Count the rewritten graph once,
-        // including storage, terminators and successor transports. The inner
-        // loop only removes ordinary instructions and transfers provenance.
-        collect_vreg_use_counts_into(function, use_counts);
-
-        // Protect origin instructions of still-used virtual registers so
-        // `prune_dead_metadata` never drops a live register whose origin
-        // instruction was removed. Once a register is unused, its defining
-        // CopyI64/Load/Store is free to be eliminated.
+        // One origin can support several live virtual registers. Count
+        // them separately, including registers without a local definition.
+        let live_origins = &mut scratch.live_origins;
+        live_origins.clear();
+        for register in &function.virtual_registers {
+            if let Some(instruction) = register.origin.origin_instruction()
+                && use_counts
+                    .get(register.id.0)
+                    .is_some_and(|&count| count != 0)
+            {
+                *live_origins.get_or_insert_with(instruction.0, || 0) += 1;
+            }
+        }
+        protected_origin_insts.clear();
+        // FrameAddress anchors for established views survive internal calls.
+        if !function.calls.is_empty() {
+            for access in &function.memory_accesses {
+                if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. })
+                    && access.byte_offset == 0
+                {
+                    protected_origin_insts.insert(access.instruction.0);
+                }
+            }
+        }
+        let deletions = &mut scratch.deletions;
+        deletions.pending.reset();
+        // Only changed blocks need removal flags. Use original positions:
+        // even a malformed duplicate ID must never remove another instruction.
+        let removed_offsets = scratch.removed_offsets.filled(num_blocks, usize::MAX);
+        let removed_positions = scratch.removed_positions.reset();
+        let changed_blocks = scratch.changed_blocks.reset();
+        let mut first_round = true;
         loop {
             let is_used = |register: VirtualRegisterId| {
                 use_counts.get(register.0).is_some_and(|&count| count != 0)
             };
-            protected_origin_insts.clear();
-            for register in &function.virtual_registers {
-                if is_used(register.id)
-                    && let Some(instruction) = register.origin.origin_instruction()
-                {
-                    protected_origin_insts.insert(instruction.0);
-                }
-            }
-            // Stage 03 `established_views` resolves established and block-parameter
-            // view homes for internal calls through `AddressLocal` memory accesses;
-            // keep those `FrameAddress` anchors alive whenever the function has calls.
-            if !function.calls.is_empty() {
-                for access in &function.memory_accesses {
-                    if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. })
-                        && access.byte_offset == 0
-                    {
-                        protected_origin_insts.insert(access.instruction.0);
-                    }
-                }
-            }
-
             let removal_kind = |inst: &SelectedInstruction| {
-                if protected_origin_insts.contains(inst.id.0)
+                if live_origins.contains_key(inst.id.0)
+                    || protected_origin_insts.contains(inst.id.0)
                     || obligation_read_insts.contains(inst.id.0)
                     || (!protected_foreign_ops.is_empty()
                         && inst.provenance.operations.iter().any(|operation| {
@@ -1732,12 +1800,20 @@ fn run_dce_and_copy_prop(
             };
 
             let drop_transfer = scratch.drop_transfer.reset();
-            for b_idx in 0..num_blocks {
+            let mut all_blocks = 0..num_blocks;
+            let mut pending = deletions
+                .pending
+                .as_slice()
+                .chunk_by(|left, right| left.0 == right.0);
+            while let Some((b_idx, sites)) = if first_round {
+                all_blocks.next().map(|index| (index, &[][..]))
+            } else {
+                pending.next().map(|sites| (sites[0].0, sites))
+            } {
                 let block = &function.blocks[b_idx];
                 if has_settlements && settled_blocks.contains(block.id.0) {
                     continue;
                 }
-                let orig_len = block.instructions.len();
                 let can_transfer_to_term = !matches!(
                     block.terminator,
                     SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -1750,21 +1826,35 @@ fn run_dce_and_copy_prop(
                     && matches!(block.terminator, SelectedTerminator::Jump { .. });
                 // A transfer host must survive this same deletion round.
                 // Test both decisions against the same snapshot of register uses.
+                let offset = removed_offsets[b_idx];
+                let removed =
+                    |position: usize| offset != usize::MAX && removed_positions[offset + position];
                 let mut has_transfer_host_checked: Option<bool> = None;
                 let mut compute_has_transfer_host = |instructions: &[SelectedInstruction]| -> bool {
                     *has_transfer_host_checked.get_or_insert_with(|| {
-                        instructions.iter().any(|inst| {
-                            is_provenance_transfer_host(
-                                inst,
-                                protected_foreign_ops,
-                                protected_foreign_return_insts,
-                            ) && removal_kind(inst).is_none()
+                        instructions.iter().enumerate().any(|(position, inst)| {
+                            !removed(position)
+                                && is_provenance_transfer_host(
+                                    inst,
+                                    protected_foreign_ops,
+                                    protected_foreign_return_insts,
+                                )
+                                && removal_kind(inst).is_none()
                         })
                     })
                 };
                 drop_indices.clear();
                 drop_transfer.clear();
-                for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                let scan_end = if first_round {
+                    block.instructions.len()
+                } else {
+                    0
+                };
+                for inst_idx in (0..scan_end).chain(sites.iter().map(|site| site.1)) {
+                    let inst = &block.instructions[inst_idx];
+                    if removed(inst_idx) {
+                        continue;
+                    }
                     let Some(removal) = removal_kind(inst) else {
                         continue;
                     };
@@ -1814,27 +1904,23 @@ fn run_dce_and_copy_prop(
                 if !drop_indices.is_empty() {
                     transferred_provs.clear();
                     let block = &mut function.blocks[b_idx];
+                    if offset == usize::MAX {
+                        changed_blocks.push(b_idx);
+                        removed_offsets[b_idx] = removed_positions.len();
+                        removed_positions
+                            .resize(removed_positions.len() + block.instructions.len(), false);
+                    }
+                    let offset = removed_offsets[b_idx];
+                    let removed = &mut removed_positions[offset..offset + block.instructions.len()];
                     for (&inst_idx, &transfer_provenance) in
                         drop_indices.iter().zip(drop_transfer.iter())
                     {
+                        removed[inst_idx] = true;
                         if transfer_provenance {
                             transferred_provs
                                 .push(std::mem::take(&mut block.instructions[inst_idx].provenance));
                         }
                     }
-                    let mut drop_pos = 0usize;
-                    let mut write = 0usize;
-                    for read in 0..orig_len {
-                        if drop_pos < drop_indices.len() && drop_indices[drop_pos] == read {
-                            drop_pos += 1;
-                        } else {
-                            if write != read {
-                                block.instructions.swap(write, read);
-                            }
-                            write += 1;
-                        }
-                    }
-                    block.instructions.truncate(write);
                     if !transferred_provs.is_empty() {
                         let is_conditional_branch_term = matches!(
                             block.terminator,
@@ -1868,35 +1954,43 @@ fn run_dce_and_copy_prop(
                             };
                             frame_slot.is_some_and(|slot| non_escaping_slots.contains(&slot))
                         };
-                        let host_index = block
-                            .instructions
-                            .iter()
-                            .rposition(|inst| {
-                                is_provenance_transfer_host(
-                                    inst,
-                                    protected_foreign_ops,
-                                    protected_foreign_return_insts,
-                                ) && !is_removable_local_store(inst)
-                                    && !inst.kind.is_pure_flag_setter()
-                            })
-                            .or_else(|| {
-                                block.instructions.iter().rposition(|inst| {
-                                    is_provenance_transfer_host(
-                                        inst,
-                                        protected_foreign_ops,
-                                        protected_foreign_return_insts,
-                                    ) && !is_removable_local_store(inst)
-                                })
-                            })
-                            .or_else(|| {
-                                block.instructions.iter().rposition(|inst| {
-                                    is_provenance_transfer_host(
+                        // Do not search for a host if every transfer belongs to
+                        // the terminator, even when an instruction survives.
+                        let wants_host = transferred_provs.iter().any(|provenance| {
+                            if provenance.edges.is_empty() {
+                                !can_transfer_to_term
+                                    || (is_conditional_branch_term
+                                        && provenance.has_any_obligations())
+                            } else {
+                                !can_transfer_edges_to_term
+                            }
+                        });
+                        let host_index = if wants_host {
+                            let is_host = |(position, inst): (usize, &SelectedInstruction)| {
+                                !removed[position]
+                                    && is_provenance_transfer_host(
                                         inst,
                                         protected_foreign_ops,
                                         protected_foreign_return_insts,
                                     )
+                            };
+                            let mut candidates = block.instructions.iter().enumerate();
+                            candidates
+                                .clone()
+                                .rposition(|(position, inst)| {
+                                    is_host((position, inst))
+                                        && !is_removable_local_store(inst)
+                                        && !inst.kind.is_pure_flag_setter()
                                 })
-                            });
+                                .or_else(|| {
+                                    candidates.clone().rposition(|(position, inst)| {
+                                        is_host((position, inst)) && !is_removable_local_store(inst)
+                                    })
+                                })
+                                .or_else(|| candidates.rposition(is_host))
+                        } else {
+                            None
+                        };
                         let to_term = scratch.to_term.reset();
                         let to_host = scratch.to_host.reset();
                         for p in transferred_provs.drain(..) {
@@ -1933,21 +2027,44 @@ fn run_dce_and_copy_prop(
             }
             // Apply removals after every block has picked its transfer host.
             // Each Use or UseDef contributes once, including repeated operands.
-            let mut lost_last_read = false;
-            for register in dropped_reads.drain(..) {
-                let count = use_counts
-                    .get_mut(register.0)
-                    .expect("removed operand was counted after forwarding");
-                *count = count
-                    .checked_sub(1)
-                    .expect("removed operand was still live");
-                lost_last_read |= *count == 0;
-            }
-            // Origins and definitions depend on whether a register has any
-            // reads. Losing a non-final read cannot expose another deletion.
-            if !lost_last_read {
+            dropped_reads.retain(|&register| retire_read(use_counts, register));
+            if dropped_reads.is_empty() {
                 break;
             }
+            if first_round {
+                deletions.index(function);
+                first_round = false;
+            }
+            let pending = deletions.pending.reset();
+            for register in dropped_reads.drain(..) {
+                if let Some(&definition) = deletions.definitions.get(register.0) {
+                    pending.push(definition);
+                }
+                if let Some(origin) = vreg_meta.get(register.0).and_then(|entry| entry.origin) {
+                    let users = live_origins
+                        .get_mut(origin.0)
+                        .expect("live register protects its origin");
+                    *users -= 1;
+                    if *users == 0 {
+                        live_origins.remove(origin.0);
+                        if let Some(&site) = deletions.locations.get(origin.0) {
+                            pending.push(site);
+                        }
+                    }
+                }
+            }
+            if pending.is_empty() {
+                break;
+            }
+            // Source order within a round determines provenance transfer order.
+            pending.sort_unstable();
+            pending.dedup();
+        }
+        for &block_index in changed_blocks.iter() {
+            let instructions = &mut function.blocks[block_index].instructions;
+            let offset = removed_offsets[block_index];
+            let mut removed = removed_positions[offset..offset + instructions.len()].iter();
+            instructions.retain(|_| !*removed.next().expect("one removal flag per instruction"));
         }
         if deleted_memory_instruction {
             any_deleted_mem_or_addr = true;
@@ -1991,6 +2108,13 @@ fn run_dce_and_copy_prop(
                         });
                 let run_dse = !non_escaping_slots.is_empty();
                 if run_dse || entry_has_candidate_writes {
+                    for register in &function.virtual_registers {
+                        if let Some(origin) = register.origin.origin_instruction()
+                            && live_origins.contains_key(origin.0)
+                        {
+                            protected_origin_insts.insert(origin.0);
+                        }
+                    }
                     if has_zero_or_copy {
                         collect_const_u64_into(function, is_multi_def, const_u64);
                     }
@@ -2063,6 +2187,11 @@ fn run_dce_and_copy_prop(
             need_escaped_rebuild = true;
         }
         need_single_block_rebuild = operands_changed;
+        // Store elimination and edge cleanup can remove reads outside the
+        // instruction queue. Recount only when those passes changed the graph.
+        if dse_changed || et_changed_outer {
+            collect_vreg_use_counts_into(function, use_counts);
+        }
         if !changed
             || (!operands_changed
                 && !deleted_memory_instruction

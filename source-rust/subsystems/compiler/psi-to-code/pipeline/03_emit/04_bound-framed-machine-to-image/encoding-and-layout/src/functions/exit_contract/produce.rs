@@ -241,16 +241,6 @@ pub(crate) fn check_exits(
     } else {
         (None, None)
     };
-    let global_restricted_low = if callee_saved.high.is_empty()
-        && link_units.high.is_empty()
-        && stack_units.high.is_empty()
-    {
-        Some(callee_saved.low | link_units.low | stack_units.low)
-    } else {
-        None
-    };
-
-    let mut clean_footprint_addrs = [0usize; 2048];
     let mut enc_cursor = 0usize;
     let mut functions = if retain {
         Vec::with_capacity(source.functions.len())
@@ -293,12 +283,13 @@ pub(crate) fn check_exits(
             physical,
             &callee_saved,
         )?;
-        let fast_restricted_low = global_restricted_low.filter(|&mask| {
-            callee_saved.high.is_empty()
-                && link_units.high.is_empty()
-                && stack_units.high.is_empty()
-                && ((callee_saved.low | link_units.low | stack_units.low) & !mask) == 0
-        });
+        let write_policy = PreservationWritePolicy::new(
+            &callee_saved,
+            &link_units,
+            &stack_units,
+            &allowed_callee_saved,
+            allow_link_write,
+        );
         let mut modified_callee_saved = UnitSet::default();
         let machine_function = match &machine_functions {
             None => machine_rows.at(function_index),
@@ -463,21 +454,12 @@ pub(crate) fn check_exits(
                     == MachineEncodedControlEffect::PrivilegedStopV1;
                 let enc_footprint = encoded.footprint(enc_row.footprint);
                 let touches_stack = if !exact_control_privileged_exit {
-                    let write_policy = PreservationWritePolicy {
-                        callee_saved: &callee_saved,
-                        link_units: &link_units,
-                        stack_units: (!is_privileged_stop).then_some(&stack_units),
-                        allowed_callee_saved: &allowed_callee_saved,
-                        allow_link_write,
-                        fast_restricted_low,
-                    };
                     write_policy.check_writes(
                         instruction.id,
                         machine_instruction.unit_defs.as_slice(),
                         machine_instruction.unit_clobbers.as_slice(),
                         enc_footprint,
                         &mut modified_callee_saved,
-                        &mut clean_footprint_addrs,
                     )?
                 } else {
                     false
@@ -889,7 +871,6 @@ pub(crate) struct StreamedExitCheckContext {
     private_x64_callee_saved: Option<UnitSet>,
     stack_units: UnitSet,
     link_units: UnitSet,
-    global_restricted_low: Option<u128>,
 }
 
 impl StreamedExitCheckContext {
@@ -946,14 +927,6 @@ impl StreamedExitCheckContext {
             })
             .transpose()?
             .unwrap_or_default();
-        let global_restricted_low = if callee_saved.high.is_empty()
-            && link_units.high.is_empty()
-            && stack_units.high.is_empty()
-        {
-            Some(callee_saved.low | link_units.low | stack_units.low)
-        } else {
-            None
-        };
         Ok(Self {
             target,
             abi,
@@ -965,7 +938,6 @@ impl StreamedExitCheckContext {
             private_x64_callee_saved,
             stack_units,
             link_units,
-            global_restricted_low,
         })
     }
 }
@@ -1004,7 +976,6 @@ pub(crate) fn check_streamed_function_exits(
     function_frame: &FunctionTargetFrameLayout,
     private_windows_x64: bool,
     relax_conditional_branches: bool,
-    clean_footprint_addrs: &mut [usize],
 ) -> Result<(), WholeFunctionExitContractError> {
     use WholeFunctionExitContractError::{
         BlockRosterMismatch, FunctionRosterMismatch, InstructionRosterMismatch, MissingInstruction,
@@ -1028,12 +999,13 @@ pub(crate) fn check_streamed_function_exits(
     } else {
         &ctx.callee_saved
     };
-    let fast_restricted_low = ctx.global_restricted_low.filter(|&mask| {
-        callee_saved.high.is_empty()
-            && ctx.link_units.high.is_empty()
-            && ctx.stack_units.high.is_empty()
-            && ((callee_saved.low | ctx.link_units.low | ctx.stack_units.low) & !mask) == 0
-    });
+    let write_policy = PreservationWritePolicy::new(
+        callee_saved,
+        &ctx.link_units,
+        &ctx.stack_units,
+        &allowed_callee_saved,
+        allow_link_write,
+    );
     let mut modified_callee_saved = UnitSet::default();
 
     let machine_blocks = if matches_positional_unique(
@@ -1199,21 +1171,12 @@ pub(crate) fn check_streamed_function_exits(
                 == MachineEncodedControlEffect::PrivilegedStopV1;
             let enc_footprint = encoded.footprint(enc_row.footprint);
             let touches_stack = if !exact_control_privileged_exit {
-                let write_policy = PreservationWritePolicy {
-                    callee_saved,
-                    link_units: &ctx.link_units,
-                    stack_units: (!is_privileged_stop).then_some(&ctx.stack_units),
-                    allowed_callee_saved: &allowed_callee_saved,
-                    allow_link_write,
-                    fast_restricted_low,
-                };
                 write_policy.check_writes(
                     instruction.id,
                     machine_instruction.unit_defs.as_slice(),
                     machine_instruction.unit_clobbers.as_slice(),
                     enc_footprint,
                     &mut modified_callee_saved,
-                    clean_footprint_addrs,
                 )?
             } else {
                 false

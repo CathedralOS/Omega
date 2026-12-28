@@ -556,13 +556,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
     // Inspect every use of every `local_addr` register and every terminator
     // structural binding/case to determine which slots stay strictly non-escaping,
     // and collect all read ranges `(start, end)` per slot.
-    let max_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|block| block.instructions.iter())
-        .map(|instruction| instruction.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
+    let max_inst_id = usage.instruction_bound;
     let recognized_slot_inst = &mut scratch.recognized_slot_inst;
     recognized_slot_inst.clear();
     recognized_slot_inst.resize(max_inst_id, false);

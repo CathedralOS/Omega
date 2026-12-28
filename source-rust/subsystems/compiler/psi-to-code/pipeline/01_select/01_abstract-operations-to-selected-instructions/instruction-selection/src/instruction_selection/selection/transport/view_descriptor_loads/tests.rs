@@ -2818,3 +2818,44 @@ fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
         "v0 must not be substituted into block 1 alongside tied parameter v1"
     );
 }
+
+#[test]
+fn cleanup_rebuilds_origin_references_and_instruction_bound_for_each_function() {
+    let registers = vec![
+        res_vreg(0, 5, 1),
+        res_vreg(1, 8, 2),
+        vreg(
+            2,
+            VirtualRegisterOrigin::SpillAddress {
+                instruction: SelectedInstructionId(9),
+                register: VirtualRegisterId(1),
+            },
+        ),
+    ];
+    let function = make_view_function(
+        vec![VIEW.unsigned(5, 42, 0), copy_i64(9, 0, 2)],
+        registers,
+        Vec::new(),
+        2,
+    );
+    let mut indexes = super::SharedCleanupIndexes::new(&function);
+    assert_eq!(indexes.usage.instruction_bound, 10);
+    let origins = indexes.origin_index(&function);
+    for id in [5, 8, 9] {
+        assert!(origins.has_any(SelectedInstructionId(id)));
+    }
+
+    let next = make_view_function(
+        vec![VIEW.unsigned(1, 7, 0)],
+        vec![res_vreg(0, 1, 1)],
+        Vec::new(),
+        0,
+    );
+    indexes.rebuild(&next);
+    assert_eq!(indexes.usage.instruction_bound, 2);
+    let origins = indexes.origin_index(&next);
+    assert!(origins.has_any(SelectedInstructionId(1)));
+    for id in [5, 8, 9] {
+        assert!(!origins.has_any(SelectedInstructionId(id)));
+    }
+}
