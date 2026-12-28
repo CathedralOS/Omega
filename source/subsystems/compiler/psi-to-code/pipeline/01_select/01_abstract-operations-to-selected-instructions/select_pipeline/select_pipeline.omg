@@ -9419,8 +9419,7 @@ machine collect_use_owners(
                     }
                 };
                 visit(operations, argument_values, argument_count, state, owner, index + 1, remaining - 1, b_use_owner, b_defined, b_count_block, b_use_counts)
-            },
-            false -> {}
+            }
         };
     }
 
