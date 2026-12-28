@@ -1,0 +1,30 @@
+data Span [copy] {
+    length: u64;
+}
+
+machine copy_span(
+    value: Span
+) -> Span
+    ensures result.length == value.length
+{
+    Span { length: value.length }
+}
+
+machine require_sum(
+    first: Span,
+    second: Span
+)
+    requires embed(first.length) + embed(second.length) <= 18446744073709551615
+{
+}
+
+machine pass_sum(
+    first: Span,
+    second: Span
+)
+    requires embed(first.length) + embed(second.length) <= 18446744073709551615
+{
+    let left: Span = copy_span(first);
+    let right: Span = copy_span(second);
+    require_sum(left, left);
+}

@@ -2625,7 +2625,9 @@ machine guard_subject_to_poly(
             match {
                 subject.is_length && subject.field == 0u32 ->
                     val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: subject.local, field: 0u32 }),
-                !subject.is_length -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: subject.local, field: subject.field }),
+                // Only single-step guard offsets have the same encoding as an embed path.
+                !subject.is_length && subject.field <= |lowered_program|::EMBED_FIELD_STEP_MASK ->
+                    val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: subject.local, field: subject.field }),
                 _ -> ValPoly { valid: false, .. }
             }
     };
@@ -7618,18 +7620,27 @@ public machine proves_subject_le(
                             false -> ValPoly { valid: false, .. }
                         }
                     },
-                    !is_length && field_one_based == 0u32 -> value_to_poly(program, facts, verdict, machine_idx, subject_val, 5u64),
-                    !is_length && field_one_based != 0u32 -> {
-                        let packed_field: u32 = |lowered_program|::embed_field_encode_1(field_one_based - 1u32);
-                        match packed_field != 0u32 {
-                            true -> value_field_to_poly(program, facts, verdict, machine_idx, subject_val, packed_field, 4u64),
-                            false -> ValPoly { valid: false, .. }
-                        }
-                    },
+                    !is_length -> value_or_field_poly(program, facts, verdict, machine_idx, subject_val, field_one_based),
                     _ -> ValPoly { valid: false, .. }
                 }
         };
         outcome
+    }
+}
+
+machine value_or_field_poly(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    value: u32,
+    field_one_based: u32
+) -> ValPoly {
+    transition {
+        value == 0u32 -> ValPoly { valid: false, .. },
+        field_one_based == 0u32 -> value_to_poly(program, facts, verdict, machine_idx, value, 5u64),
+        field_one_based <= |lowered_program|::EMBED_FIELD_STEP_MASK -> value_field_to_poly(program, facts, verdict, machine_idx, value, field_one_based, 4u64),
+        _ -> ValPoly { valid: false, .. }
     }
 }
 
@@ -8119,8 +8130,24 @@ public machine proves_no_wrap(
     len_val: u32,
     strict_u64: bool8
 ) -> bool8 {
-    let base_p: ValPoly = value_to_poly(program, facts, verdict, machine_idx, base_val, 5u64);
-    let len_p: ValPoly = value_to_poly(program, facts, verdict, machine_idx, len_val, 5u64);
+    proves_subject_no_wrap(program, facts, verdict, workspace, machine_idx, block_local_slot, base_val, 0u32, len_val, 0u32, strict_u64)
+}
+
+public machine proves_subject_no_wrap(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    base_val: u32,
+    base_field: u32,
+    len_val: u32,
+    len_field: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let base_p: ValPoly = value_or_field_poly(program, facts, verdict, machine_idx, base_val, base_field);
+    let len_p: ValPoly = value_or_field_poly(program, facts, verdict, machine_idx, len_val, len_field);
     let bound_const: i128 = match strict_u64 {
         true -> 18446744073709551615i128,
         false -> 18446744073709551616i128
