@@ -1478,6 +1478,7 @@ machine emit_hosted_image_impl(
                                 match call_start_ok {
                                     true -> {
                                         ws.current_frame = |hosted_stack|::frame(function.machine_id, frame_bytes, ws.call_patch_count);
+                                        ws.current_outgoing_bytes = function.outgoing_storage_bytes as u64;
                                     },
                                     false -> {}
                                 };

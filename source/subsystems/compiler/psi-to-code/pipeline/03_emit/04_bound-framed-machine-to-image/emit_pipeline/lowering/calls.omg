@@ -6,18 +6,6 @@ use x86/x86_memory_forms.omg as x86_bytes;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
-// The caller keeps the stack arguments above the shadow area at the
-// call. Pad above the final word to preserve the 16-byte alignment.
-machine outgoing_slots(
-    count: u64,
-    registers: u64
-) -> u64 {
-    transition registers < count && count <= |bound_ir|::MAX_PARAMETERS {
-        true -> ((count - registers + 1) >> 1) << 1,
-        false -> 0
-    }
-}
-
 machine append_x86_push_pop_reg(
     text_store: @mutable [u8],
     register: u8,
@@ -116,20 +104,88 @@ machine x86_pop_call_args_loop(
     outcome
 }
 
-// Stage all register arguments below the outgoing stack area before
-// overwriting any input register. Popping only this prefix leaves SP at
-// the first stack argument for the duration of BL.
+// Store register-resident x86-64 stack arguments directly into the caller's
+// pre-allocated outgoing area at `[rsp + shadow + (arg - bank) * 8]` before
+// register-argument marshaling touches any argument register.
+machine x86_store_reg_stack_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    shadow_slots: u64,
+    bank: u64,
+    index: u64,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires bank <= index && index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && shadow_slots <= 4u64
+    terminates by arguments.length - index
+{
+    let outcome: u64 = match index >= arguments.length || text_len > |text|::REL32_SPAN {
+        true -> text_len,
+        false -> {
+            let arg: |bound_ir|::CallArgument = arguments[index];
+            let next_len: u64 = match arg.preg < 16u8 {
+                true -> {
+                    let dst_slot: u16 = (shadow_slots + (index - bank) + 1u64) as u16;
+                    |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, arg.preg, dst_slot, text_len, workspace)
+                },
+                false -> text_len
+            };
+            x86_store_reg_stack_args_loop(text_store, arguments, shadow_slots, bank, index + 1u64, next_len, workspace)
+        }
+    };
+    outcome
+}
+
+// Store spill-resident x86-64 stack arguments via volatile scratch `r10` (never
+// an ABI argument register or indirect-result register on SysV or Win64) after
+// register arguments have been placed and RSP is back at delta 0.
+machine x86_store_spill_stack_args_loop(
+    text_store: @mutable [u8],
+    arguments: @[|bound_ir|::CallArgument],
+    spill_slot_count: u64,
+    shadow_slots: u64,
+    bank: u64,
+    index: u64,
+    text_len: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64
+    requires bank <= index && index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && shadow_slots <= 4u64
+    terminates by arguments.length - index
+{
+    let outcome: u64 = match index >= arguments.length || text_len > |text|::REL32_SPAN {
+        true -> text_len,
+        false -> {
+            let arg: |bound_ir|::CallArgument = arguments[index];
+            let next_len: u64 = match {
+                arg.preg < 16u8 -> text_len,
+                arg.preg == |bound_ir|::PHYS_REG_NONE && arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (arg.spill_slot as u64) <= spill_slot_count -> {
+                    let loaded: u64 = |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, arg.spill_slot, text_len, workspace);
+                    let dst_slot: u16 = (shadow_slots + (index - bank) + 1u64) as u16;
+                    |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, dst_slot, loaded, workspace)
+                },
+                _ -> |text|::INVALID_OFFSET
+            };
+            x86_store_spill_stack_args_loop(text_store, arguments, spill_slot_count, shadow_slots, bank, index + 1u64, next_len, workspace)
+        }
+    };
+    outcome
+}
+
+// Stage register arguments in a temporary `[sp, sp + prefix)` scratch window
+// while writing outgoing stack arguments directly into the pre-allocated
+// `[caller_sp + target.offset]` slots at `[sp + prefix + target.offset]`.
+// Popping `prefix` restores SP to caller_sp before BL (zero SP delta at BL).
 machine arm64_store_call_args_loop(
     text_store: @mutable [u8],
     arguments: @[|bound_ir|::CallArgument],
     spill_slot_count: u64,
     prefix: u16,
-    total: u16,
+    limit: u16,
     index: u64,
     position: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= total && total <= 640
+    requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= limit && limit <= 640
     terminates by arguments.length - index
 {
     let outcome: u64 = match index >= arguments.length || position > |text|::REL32_SPAN {
@@ -137,7 +193,7 @@ machine arm64_store_call_args_loop(
         false -> {
             let argument: |bound_ir|::CallArgument = arguments[index];
             let stacked: bool8 = argument.target.register == |bound_ir|::PHYS_REG_NONE;
-            let slot: u32 = (argument.spill_slot as u32) + ((total as u32) >> 3);
+            let slot: u32 = (argument.spill_slot as u32) + ((prefix as u32) >> 3);
             let offset: u32 = (prefix as u32) + (argument.target.offset as u32);
             let register_id: u8 = match argument.preg == |bound_ir|::PHYS_REG_NONE {
                 true -> 14,
@@ -150,12 +206,12 @@ machine arm64_store_call_args_loop(
                 _ -> |text|::INVALID_OFFSET
             };
             let next: u64 = match {
-                stacked && offset + (argument.target.bytes as u32) <= (total as u32) ->
+                stacked && offset + (argument.target.bytes as u32) <= (limit as u32) ->
                     |frames|::arm64_memory(text_store, false, argument.target.bytes, offset, 31, register_id, loaded),
                 !stacked && index < ((prefix >> 3) as u64) -> |frames|::arm64_memory(text_store, false, 8, (index as u32) << 3, 31, register_id, loaded),
                 _ -> |text|::INVALID_OFFSET
             };
-            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, index + 1, next, workspace)
+            arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, limit, index + 1, next, workspace)
         }
     };
     outcome
@@ -217,20 +273,13 @@ machine prepare_result_address(
 ) -> u64 {
     let hidden: u8 = |bound_ir|::indirect_result_register(layout, arch);
     let shadow: u64 = layout.shadow_bytes as u64;
-    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
-    let stack: u64 = outgoing_slots(instruction.call_arg_count as u64, bank.register_count);
+    let out_bytes: u64 = scratch.current_outgoing_bytes;
     let outcome: u64 = match {
         position > |text|::REL32_SPAN || instruction.opcode != |machine_forms|::OP_CALL_DIRECT || instruction.high_result.present -> |text|::INVALID_OFFSET,
-        slots > 510 || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow > slots * 8 -> |text|::INVALID_OFFSET,
-        arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 && stack <= |bound_ir|::MAX_PARAMETERS -> {
-            let delta: u64 = match stack > 0 {
-                true -> stack * 8 + shadow,
-                false -> 0
-            };
-            frame_address(text, arch, hidden, delta + shadow, position, scratch)
-        },
-        arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 && instruction.outgoing_bytes <= 512 ->
-            frame_address(text, arch, hidden, instruction.outgoing_bytes as u64, position, scratch),
+        out_bytes > 512 || slots > 510 || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow + out_bytes > slots * 8 ->
+            |text|::INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 -> frame_address(text, arch, hidden, shadow + out_bytes, position, scratch),
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 -> frame_address(text, arch, hidden, out_bytes, position, scratch),
         _ -> |text|::INVALID_OFFSET
     };
     outcome
@@ -262,39 +311,56 @@ machine emit_call_arg_marshaling(
                                 true -> bank,
                                 false -> arg_count
                             };
-                            let slots: u64 = outgoing_slots(arg_count, registers);
-                            match registers > 8 || slots > |bound_ir|::MAX_PARAMETERS - registers {
+                            let shadow_slots: u64 = (layout.shadow_bytes as u64) >> 3u64;
+                            let stack_count: u64 = arg_count - registers;
+                            let need_out_bytes: u64 = stack_count * 8u64;
+                            let out_fits: bool8 = stack_count == 0u64 || (need_out_bytes <= workspace.current_outgoing_bytes && shadow_slots + stack_count <= spill_slot_count);
+                            match registers > 8 || shadow_slots > 4u64 || !out_fits {
                                 true -> |text|::INVALID_OFFSET,
                                 false -> {
+                                    let after_reg_stack: u64 = match stack_count == 0u64 {
+                                        true -> text_len,
+                                        false -> x86_store_reg_stack_args_loop(text_store, arguments, shadow_slots, registers, registers, text_len, workspace)
+                                    };
                                     let after_push: u64 = x86_push_call_args_loop(
                                         text_store,
                                         arguments,
                                         spill_slot_count,
                                         0,
-                                        registers + slots,
-                                        slots,
-                                        text_len,
+                                        registers,
+                                        0,
+                                        after_reg_stack,
                                         workspace
                                     );
                                     let after_pop: u64 = x86_pop_call_args_loop(text_store, layout, registers, after_push, workspace);
-                                    // Without stack words the caller's frame already reserves shadow space.
-                                    match slots == 0 {
+                                    match stack_count == 0u64 {
                                         true -> after_pop,
-                                        false -> |frames|::emit_x86_adjust_rsp(text_store, false, layout.shadow_bytes as u64, after_pop)
+                                        false ->
+                                            x86_store_spill_stack_args_loop(
+                                                text_store,
+                                                arguments,
+                                                spill_slot_count,
+                                                shadow_slots,
+                                                registers,
+                                                registers,
+                                                after_pop,
+                                                workspace
+                                            )
                                     }
                                 }
                             }
                         },
-                        outgoing > 512 || (outgoing & 15) != 0 -> |text|::INVALID_OFFSET,
+                        outgoing > 512 || (outgoing & 15) != 0 || (outgoing > 0 && ((outgoing as u64) > workspace.current_outgoing_bytes || ((outgoing as u64) >> 3u64) > spill_slot_count)) ->
+                            |text|::INVALID_OFFSET,
                         _ -> {
                             let prefix: u16 = match {
                                 arg_count <= 4 -> 32,
                                 arg_count <= 8 -> 64,
                                 _ -> 128
                             };
-                            let total: u16 = prefix + outgoing;
-                            let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, total as u64, text_len);
-                            let stored: u64 = arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, 0, reserved, workspace);
+                            let limit: u16 = prefix + outgoing;
+                            let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, prefix as u64, text_len);
+                            let stored: u64 = arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, limit, 0, reserved, workspace);
                             let loaded: u64 = arm64_load_call_args_loop(text_store, arguments, 0, stored);
                             |frames|::arm64_adjust_sp(text_store, true, prefix as u64, loaded)
                         }

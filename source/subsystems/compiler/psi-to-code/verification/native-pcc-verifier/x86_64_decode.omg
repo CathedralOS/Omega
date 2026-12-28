@@ -729,6 +729,7 @@ data VexHeader [copy] {
     ext_b: u8;
     vvvv: u8;
     pp: u8;
+    vex_l: u8;
     is_evex: bool8;
 }
 
@@ -753,6 +754,7 @@ machine read_vex_or_evex_header(
                         ext_b: 0u8,
                         vvvv: 0u8,
                         pp: 0u8,
+                        vex_l: 0u8,
                         is_evex: false
                     },
                 ByteOutcome::Ok { value as byte1 } -> {
@@ -766,6 +768,7 @@ machine read_vex_or_evex_header(
                         ext_b: 0u8,
                         vvvv: (inv1 >> 3u8) & 15u8,
                         pp: byte1 & 3u8,
+                        vex_l: (byte1 >> 2u8) & 1u8,
                         is_evex: false
                     }
                 }
@@ -784,6 +787,7 @@ machine read_vex_or_evex_header(
                         ext_b: 0u8,
                         vvvv: 0u8,
                         pp: 0u8,
+                        vex_l: 0u8,
                         is_evex: false
                     },
                 ByteOutcome::Ok { value as byte1 } -> {
@@ -799,6 +803,7 @@ machine read_vex_or_evex_header(
                                 ext_b: 0u8,
                                 vvvv: 0u8,
                                 pp: 0u8,
+                                vex_l: 0u8,
                                 is_evex: false
                             },
                         ByteOutcome::Ok { value as byte2 } -> {
@@ -814,6 +819,7 @@ machine read_vex_or_evex_header(
                                         ext_b: 0u8,
                                         vvvv: 0u8,
                                         pp: 0u8,
+                                        vex_l: 0u8,
                                         is_evex: false
                                     },
                                 false -> {
@@ -828,6 +834,7 @@ machine read_vex_or_evex_header(
                                         ext_b: (inv1 >> 5u8) & 1u8,
                                         vvvv: (inv2 >> 3u8) & 15u8,
                                         pp: byte2 & 3u8,
+                                        vex_l: (byte2 >> 2u8) & 1u8,
                                         is_evex: false
                                     }
                                 }
@@ -850,6 +857,7 @@ machine read_vex_or_evex_header(
                         ext_b: 0u8,
                         vvvv: 0u8,
                         pp: 0u8,
+                        vex_l: 0u8,
                         is_evex: true
                     },
                 ByteOutcome::Ok { value as payload0 } -> {
@@ -865,6 +873,7 @@ machine read_vex_or_evex_header(
                                 ext_b: 0u8,
                                 vvvv: 0u8,
                                 pp: 0u8,
+                                vex_l: 0u8,
                                 is_evex: true
                             },
                         ByteOutcome::Ok { value as payload1 } -> {
@@ -880,6 +889,7 @@ machine read_vex_or_evex_header(
                                         ext_b: 0u8,
                                         vvvv: 0u8,
                                         pp: 0u8,
+                                        vex_l: 0u8,
                                         is_evex: true
                                     },
                                 ByteOutcome::Ok { value as payload2 } -> {
@@ -895,6 +905,7 @@ machine read_vex_or_evex_header(
                                                 ext_b: 0u8,
                                                 vvvv: 0u8,
                                                 pp: 0u8,
+                                                vex_l: 0u8,
                                                 is_evex: true
                                             },
                                         false -> {
@@ -911,6 +922,7 @@ machine read_vex_or_evex_header(
                                                 ext_b: (inv0 >> 5u8) & 1u8,
                                                 vvvv: vvvv,
                                                 pp: payload1 & 3u8,
+                                                vex_l: 0u8,
                                                 is_evex: true
                                             }
                                         }
@@ -932,6 +944,7 @@ machine read_vex_or_evex_header(
                 ext_b: 0u8,
                 vvvv: 0u8,
                 pp: 0u8,
+                vex_l: 0u8,
                 is_evex: false
             }
     };
@@ -957,9 +970,16 @@ machine decode_vex_or_evex(
                     match opcode_out {
                         ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
                         ByteOutcome::Ok { value as opcode } ->
-                            // VZEROUPPER / VZEROALL (`C5 F8 77` / `C5 FC 77`) have no ModRM byte.
+                            // VZEROUPPER (`vex_l == 0`, `C5 F8 77`) preserves lower XMM0..15 lanes;
+                            // VZEROALL (`vex_l == 1`, `C5 FC 77`) clears all 16 XMM/YMM registers.
                             match hdr.map == 1u8 && opcode == 0x77u8 && !hdr.is_evex {
-                                true -> finish_no_mem($cursor, X86InsnKind::VectorOrFloat, 0u16, 0u16, 0u32, 0xFFFFu32, 0i32, false, 0i32, false),
+                                true -> {
+                                    let vec_writes: u32 = match hdr.vex_l == 0u8 {
+                                        true -> 0u32,
+                                        false -> 0xFFFFu32
+                                    };
+                                    finish_no_mem($cursor, X86InsnKind::VectorOrFloat, 0u16, 0u16, 0u32, vec_writes, 0i32, false, 0i32, false)
+                                },
                                 false -> {
                                     let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, hdr.ext_r, hdr.ext_x, hdr.ext_b, 1i32);
                                     match modrm_out {

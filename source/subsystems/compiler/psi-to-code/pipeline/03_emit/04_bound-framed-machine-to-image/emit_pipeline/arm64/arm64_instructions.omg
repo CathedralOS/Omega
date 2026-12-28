@@ -1176,7 +1176,7 @@ machine encode_aarch64_instruction(
                 calls,
                 patch_offset,
                 instruction.call_target_id,
-                instruction.outgoing_bytes as u64
+                0u64
             ));
             match !recorded {
                 true -> |text|::EncodeCursor {
@@ -1186,12 +1186,12 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, instruction.outgoing_bytes as u64, after_call);
+                    let restored: u64 = after_call;
                     let next_length: u64 = match {
                         // AAPCS64 does not return the hidden pointer in X0. Re-form the
-                        // address of the result slot after restoring this frame's SP.
+                        // address of the result slot above pre-allocated outgoing storage.
                         instruction.result_storage_bytes != 0 && destination <= 30 ->
-                            |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ADD_X_IMM | (31u32 << 5) | (destination as u32), restored, text_store),
+                            |frames|::arm64_stack_immediate(text_store, |opcodes|::ARM64_OPC_ADD_X_IMM, destination, workspace.current_outgoing_bytes, restored),
                         instruction.result_storage_bytes != 0 -> |text|::INVALID_OFFSET,
                         destination <= 30u8 && destination != 0u8 -> {
                             let mv_word: u32 = |opcodes|::ARM64_OPC_ORR_X | (31u32 << 5u32) | (destination as u32);

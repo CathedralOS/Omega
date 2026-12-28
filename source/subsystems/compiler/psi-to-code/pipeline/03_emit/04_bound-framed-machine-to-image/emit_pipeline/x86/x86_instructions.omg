@@ -3,8 +3,6 @@ use {native_machine_forms}/entry.omg as publication;
 use emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use image/patches.omg;
-use lowering/frames.omg;
-use lowering/calls.omg;
 use x86/x86_memory_forms.omg as x86_bytes;
 use lowering/conditions.omg;
 use x86/x86_integer.omg;
@@ -1470,12 +1468,7 @@ machine encode_x86_64_instruction(
                             ),
                         false -> |text|::append_text_slice(@call_sequence[..], 6u64, cursor.text_len, text_store)
                     };
-                    let slots: u64 = |calls|::outgoing_slots(instruction.call_arg_count as u64, layout.register_count);
-                    let after_call: u64 = match {
-                        slots == 0 -> returned,
-                        slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
-                        _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
-                    };
+                    let after_call: u64 = returned;
                     match after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64 || import_index > 4294967295u64)) {
                         true ->
                             |text|::EncodeCursor {
@@ -1524,19 +1517,14 @@ machine encode_x86_64_instruction(
             let call_sequence: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
             let patch_offset: u64 = cursor.text_len +% 1u64;
             let returned: u64 = |text|::append_text_slice(@call_sequence[..], 5u64, cursor.text_len, text_store);
-            let slots: u64 = |calls|::outgoing_slots(instruction.call_arg_count as u64, layout.register_count);
-            let after_call: u64 = match {
-                slots == 0 -> returned,
-                slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
-                _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
-            };
+            let after_call: u64 = returned;
             let recorded: bool8 = after_call <= |text|::REL32_SPAN && |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
                 calls,
                 patch_offset,
                 instruction.call_target_id,
-                slots *% 8 +% (layout.shadow_bytes as u64) +% 8
+                8u64
             );
             match !recorded {
                 true -> |text|::EncodeCursor {
