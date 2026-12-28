@@ -119,7 +119,7 @@ public machine relation(
     left: |graph|::Endpoint,
     right: |graph|::Endpoint
 ) -> u32 {
-    let outcome: u32 = match left.subject < state.count && right.subject < state.count && (|graph|::relation(kind) || kind == |graph|::MODULAR_EQUAL) {
+    let outcome: u32 = match left.subject < state.count && right.subject < state.count && (|graph|::any_relation(kind) || kind == |graph|::MODULAR_EQUAL) {
         true -> append(state, cells, |graph|::Node { kind: kind, left: left, right: right,.. }),
         false -> {
             state.failed = true;
@@ -323,6 +323,134 @@ public machine proposition_equal(
     }
 }
 
+public data LiveHypothesisMatch [copy] {
+    found: bool8;
+    is_axiom: bool8;
+    row_slot: u32;
+}
+
+// Single-pass live row lookup with O(1) `node.kind` pre-filter across both
+// assumption (`flags == 0`) and axiom (`flags == ROW_AXIOM`) roles, preferring
+// assumptions over axioms identically to sequential assumption-then-axiom scans.
+public machine find_live_hypothesis_any_role(
+    cert_cells: @[|graph|::Cell],
+    cert_count: u32,
+    cert_prop: u32,
+    live_cells: @[|graph|::Cell],
+    live_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval]
+) -> LiveHypothesisMatch {
+    let row_limit: u64 = live_row_count as u64;
+    let cert_slot: u64 = cert_prop as u64;
+    let cert_limit: u64 = cert_count as u64;
+    let live_limit: u64 = live_count as u64;
+    let valid: bool8 = row_limit <= live_rows.length && live_limit <= live_cells.length && cert_limit <= cert_cells.length && cert_slot < cert_limit;
+    let outcome: LiveHypothesisMatch = match !valid {
+        true -> LiveHypothesisMatch { found: false, is_axiom: false, row_slot: |graph|::INVALID },
+        false -> {
+            let target_kind: u64 = cert_cells[cert_slot].node.kind;
+            scan_any_role(
+                cert_cells,
+                cert_count,
+                cert_prop,
+                target_kind,
+                live_cells,
+                live_count,
+                live_limit,
+                live_rows,
+                row_limit,
+                point,
+                doms,
+                0u64,
+                |graph|::INVALID
+            )
+        }
+    };
+    outcome
+
+    machine scan_any_role(
+        cert_cells: @[|graph|::Cell],
+        cert_count: u32,
+        cert_prop: u32,
+        target_kind: u64,
+        live_cells: @[|graph|::Cell],
+        live_count: u32,
+        live_limit: u64,
+        live_rows: @[|knowledge|::IndexedRow],
+        row_limit: u64,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        row_index: u64,
+        first_axiom_row: u32
+    ) -> LiveHypothesisMatch
+        requires row_limit <= live_rows.length && row_index <= row_limit && live_limit <= live_cells.length
+        terminates by row_limit - row_index
+    {
+        let outcome: LiveHypothesisMatch = match row_index < row_limit {
+            false ->
+                match first_axiom_row != |graph|::INVALID {
+                    true -> LiveHypothesisMatch { found: true, is_axiom: true, row_slot: first_axiom_row },
+                    false -> LiveHypothesisMatch { found: false, is_axiom: false, row_slot: |graph|::INVALID }
+                },
+            true -> {
+                let row: |knowledge|::IndexedRow = live_rows[row_index];
+                let is_asm: bool8 = row.flags == 0u8;
+                let is_axm: bool8 = row.flags == |knowledge|::ROW_AXIOM;
+                let prop_slot: u64 = row.prop as u64;
+                let kind_ok: bool8 = (is_asm || (is_axm && first_axiom_row == |graph|::INVALID)) && prop_slot < live_limit && live_cells[prop_slot].node.kind == target_kind;
+                let matched: bool8 = kind_ok && row_index < 4294967295u64 && |knowledge|::visible(row, point, doms) && proposition_equal(
+                    cert_cells,
+                    cert_count,
+                    cert_prop,
+                    live_cells,
+                    live_count,
+                    row.prop,
+                    64u32
+                );
+                match {
+                    matched && is_asm -> LiveHypothesisMatch { found: true, is_axiom: false, row_slot: row_index as u32 },
+                    matched && is_axm ->
+                        scan_any_role(
+                            cert_cells,
+                            cert_count,
+                            cert_prop,
+                            target_kind,
+                            live_cells,
+                            live_count,
+                            live_limit,
+                            live_rows,
+                            row_limit,
+                            point,
+                            doms,
+                            row_index + 1u64,
+                            row_index as u32
+                        ),
+                    _ ->
+                        scan_any_role(
+                            cert_cells,
+                            cert_count,
+                            cert_prop,
+                            target_kind,
+                            live_cells,
+                            live_count,
+                            live_limit,
+                            live_rows,
+                            row_limit,
+                            point,
+                            doms,
+                            row_index + 1u64,
+                            first_axiom_row
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Finds a dominating live knowledge row whose role (assumption vs axiom) and
 // proposition match `cert_prop`. Fails closed with `|graph|::INVALID` if no
 // dominating row with the required role matches.
@@ -339,17 +467,27 @@ public machine find_live_hypothesis_row(
     expect_axiom: bool8
 ) -> u32 {
     let row_limit: u64 = live_row_count as u64;
-    transition row_limit > live_rows.length || (live_count as u64) > live_cells.length || (cert_count as u64) > cert_cells.length {
+    let cert_slot: u64 = cert_prop as u64;
+    let cert_limit: u64 = cert_count as u64;
+    let live_limit: u64 = live_count as u64;
+    let valid: bool8 = row_limit <= live_rows.length && live_limit <= live_cells.length && cert_limit <= cert_cells.length && cert_slot < cert_limit;
+    let outcome: u32 = match !valid {
         true -> |graph|::INVALID,
-        false -> scan_rows(cert_cells, cert_count, cert_prop, live_cells, live_count, live_rows, row_limit, point, doms, expect_axiom, 0u64)
-    }
+        false -> {
+            let target_kind: u64 = cert_cells[cert_slot].node.kind;
+            scan_rows(cert_cells, cert_count, cert_prop, target_kind, live_cells, live_count, live_limit, live_rows, row_limit, point, doms, expect_axiom, 0u64)
+        }
+    };
+    outcome
 
     machine scan_rows(
         cert_cells: @[|graph|::Cell],
         cert_count: u32,
         cert_prop: u32,
+        target_kind: u64,
         live_cells: @[|graph|::Cell],
         live_count: u32,
+        live_limit: u64,
         live_rows: @[|knowledge|::IndexedRow],
         row_limit: u64,
         point: |knowledge|::UsePoint,
@@ -357,7 +495,7 @@ public machine find_live_hypothesis_row(
         expect_axiom: bool8,
         row_index: u64
     ) -> u32
-        requires row_limit <= live_rows.length && row_index <= row_limit
+        requires row_limit <= live_rows.length && row_index <= row_limit && live_limit <= live_cells.length
         terminates by row_limit - row_index
     {
         let result_id: u32 = match row_index < row_limit {
@@ -368,13 +506,28 @@ public machine find_live_hypothesis_row(
                     true -> |knowledge|::ROW_AXIOM,
                     false -> 0u8
                 };
-                let role_matches: bool8 = row.flags == expected_flags;
-                let row_visible: bool8 = role_matches && |knowledge|::visible(row, point, doms);
+                let prop_slot: u64 = row.prop as u64;
+                let kind_matches: bool8 = row.flags == expected_flags && prop_slot < live_limit && live_cells[prop_slot].node.kind == target_kind;
+                let row_visible: bool8 = kind_matches && |knowledge|::visible(row, point, doms);
                 let prop_matches: bool8 = row_visible && proposition_equal(cert_cells, cert_count, cert_prop, live_cells, live_count, row.prop, 64u32);
                 match prop_matches && row_index < 4294967295u64 {
                     true -> row_index as u32,
                     false ->
-                        scan_rows(cert_cells, cert_count, cert_prop, live_cells, live_count, live_rows, row_limit, point, doms, expect_axiom, row_index + 1u64)
+                        scan_rows(
+                            cert_cells,
+                            cert_count,
+                            cert_prop,
+                            target_kind,
+                            live_cells,
+                            live_count,
+                            live_limit,
+                            live_rows,
+                            row_limit,
+                            point,
+                            doms,
+                            expect_axiom,
+                            row_index + 1u64
+                        )
                 }
             }
         };

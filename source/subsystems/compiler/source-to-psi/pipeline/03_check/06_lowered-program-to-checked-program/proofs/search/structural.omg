@@ -19,7 +19,7 @@ machine valid(
         node.kind == |graph|::TERM -> !rows[index].premise && node.width <= 64u32,
         node.kind == |tables|::PROP_TRUTH || node.kind == |tables|::PROP_FALSEHOOD -> true,
         left >= index || right >= index -> false,
-        |graph|::relation(node.kind) || node.kind == |graph|::MODULAR_EQUAL -> |transport|::compatible(rows[left].node, rows[right].node, node.kind),
+        |graph|::any_relation(node.kind) || node.kind == |graph|::MODULAR_EQUAL -> |transport|::compatible(rows[left].node, rows[right].node, node.kind),
         node.kind == |tables|::PROP_CONJUNCTION || node.kind == |tables|::PROP_DISJUNCTION || node.kind == |tables|::PROP_IMPLICATION ->
             rows[left].node.kind != |graph|::TERM && rows[right].node.kind != |graph|::TERM && node.left.offset == 0i64 && node.right.offset == 0i64,
         _ -> false
@@ -111,10 +111,19 @@ machine relation_contradicted(
         false -> false,
         true ->
             match {
-                node.kind == |tables|::PROP_LESS_THAN -> |graph|::proves_order(rows, node.right, node.left, false),
-                node.kind == |tables|::PROP_LESS_OR_EQUAL -> |graph|::proves_order(rows, node.right, node.left, true),
-                node.kind == |tables|::PROP_EQUAL ->
-                    |graph|::proves_order(rows, node.left, node.right, true) || |graph|::proves_order(rows, node.right, node.left, true),
+                node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_MATH_LESS_THAN -> |graph|::proves_order(rows, node.right, node.left, false),
+                node.kind == |tables|::PROP_LESS_OR_EQUAL || node.kind == |tables|::PROP_MATH_LESS_OR_EQUAL ->
+                    |graph|::proves_order(rows, node.right, node.left, true),
+                node.kind == |tables|::PROP_EQUAL || node.kind == |tables|::PROP_MATH_EQUAL -> {
+                    let edge_count: u64 = |graph|::collect_edges(rows);
+                    |graph|::proves_order_collected(rows, edge_count, node.left, node.right, true) || |graph|::proves_order_collected(
+                        rows,
+                        edge_count,
+                        node.right,
+                        node.left,
+                        true
+                    )
+                },
                 _ -> false
             }
     };
@@ -158,7 +167,7 @@ machine refuted_walk(
                         false -> REFUTED_POP
                     }
                 },
-                node.kind == |tables|::PROP_LESS_THAN || node.kind == |tables|::PROP_LESS_OR_EQUAL || node.kind == |tables|::PROP_EQUAL -> {
+                |graph|::any_relation(node.kind) -> {
                     match relation_contradicted(rows, current, node) {
                         true -> REFUTED_STOP_TRUE,
                         false -> REFUTED_POP
@@ -233,7 +242,7 @@ machine step(
                 node.kind == |tables|::PROP_CONJUNCTION -> rows[left].level != 0u64 && rows[right].level != 0u64,
                 node.kind == |tables|::PROP_DISJUNCTION -> rows[left].level != 0u64 || rows[right].level != 0u64,
                 node.kind == |tables|::PROP_IMPLICATION -> rows[left].node.kind == |tables|::PROP_FALSEHOOD || rows[right].level != 0u64,
-                node.kind == |tables|::PROP_EQUAL -> |transport|::value_equality_transport(rows, node),
+                node.kind == |tables|::PROP_EQUAL || node.kind == |tables|::PROP_MATH_EQUAL -> |transport|::value_equality_transport(rows, node),
                 node.kind == |graph|::MODULAR_EQUAL -> modular_offset(rows, node),
                 _ -> false
             };

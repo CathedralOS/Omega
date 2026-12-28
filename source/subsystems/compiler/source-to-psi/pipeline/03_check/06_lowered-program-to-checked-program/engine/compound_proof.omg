@@ -110,17 +110,34 @@ public machine prove(
             let capacity: u64 = (count +| 1u64) *| 12u64 +| workspace.val_def_block.length;
             match query.block >= blocks || blocks > workspace.branches.length || capacity > 4294967295u64 {
                 true -> false,
-                false -> {
-                    match |dynamic_buffer|::allocate_zeroed::<|graph|::Cell>(capacity) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> false,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
-                            mutable arena: |dynamic_buffer|::DynamicBuffer<|graph|::Cell> = move storage;
-                            let proved: bool8 = with_index(program, facts, verdict, workspace, query, width, blocks, count, @mutable arena);
-                            |dynamic_buffer|::release::<|graph|::Cell>(move arena);
-                            proved
-                        }
+                false ->
+                    match capacity <= 128u64 && count <= 32u64 {
+                        true -> {
+                            mutable stack_cells: [|graph|::Cell; 128];
+                            mutable stack_rows: [|knowledge|::IndexedRow; 32];
+                            discharge(
+                                program,
+                                facts,
+                                verdict,
+                                workspace,
+                                query,
+                                width,
+                                blocks,
+                                @mutable stack_cells[0u64..capacity],
+                                @mutable stack_rows[0u64..count]
+                            )
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<|graph|::Cell>(capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                                    mutable arena: |dynamic_buffer|::DynamicBuffer<|graph|::Cell> = move storage;
+                                    let proved: bool8 = with_index(program, facts, verdict, workspace, query, width, blocks, count, @mutable arena);
+                                    |dynamic_buffer|::release::<|graph|::Cell>(move arena);
+                                    proved
+                                }
+                            }
                     }
-                }
             }
         }
     };

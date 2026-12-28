@@ -1,5 +1,8 @@
 use fact_tables.omg;
 use reach.omg;
+use translation.omg as graph;
+use known_bits_range.omg as tier4_bits;
+use fast_prover.omg;
 
 public machine search_mix_u64(
     accumulator: u64,
@@ -146,4 +149,35 @@ public machine search_select_integer_math_equal_strategy(
     availability: |reach|::MathEqualSearchAvailability
 ) -> u8 {
     |reach|::select_integer_math_equal_search_strategy(availability)
+}
+
+public machine search_prove_known_bits_range(
+    goal_kind: u64,
+    left_range: |tier4_bits|::UnsignedRange64,
+    left_bits: |tier4_bits|::KnownBits64,
+    right_range: |tier4_bits|::UnsignedRange64,
+    right_bits: |tier4_bits|::KnownBits64
+) -> bool8 {
+    |tier4_bits|::prove_relation_from_known_bits_and_range(goal_kind, left_range, left_bits, right_range, right_bits)
+}
+
+public machine search_batch_unsigned_range_le_8(
+    left: @|tier4_bits|::UnsignedRangeBatch8,
+    right: @|tier4_bits|::UnsignedRangeBatch8
+) -> u64 {
+    |tier4_bits|::batch_unsigned_range_le_mask_8(left, right)
+}
+
+public machine search_batch_unsigned_range_lt_8(
+    left: @|tier4_bits|::UnsignedRangeBatch8,
+    right: @|tier4_bits|::UnsignedRangeBatch8
+) -> u64 {
+    |tier4_bits|::batch_unsigned_range_lt_mask_8(left, right)
+}
+
+public machine search_fast_prove_goal(
+    rows: @mutable [|graph|::Cell],
+    goal: u32
+) -> u8 {
+    |fast_prover|::fast_prove_goal(rows, goal)
 }

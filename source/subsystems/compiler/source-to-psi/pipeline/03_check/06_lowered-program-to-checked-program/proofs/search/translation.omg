@@ -89,6 +89,74 @@ public machine relation(
     kind == |tables|::PROP_EQUAL || kind == |tables|::PROP_LESS_THAN || kind == |tables|::PROP_LESS_OR_EQUAL
 }
 
+public machine math_relation(
+    kind: u64
+) -> bool8 {
+    kind == |tables|::PROP_MATH_EQUAL || kind == |tables|::PROP_MATH_LESS_THAN || kind == |tables|::PROP_MATH_LESS_OR_EQUAL
+}
+
+public machine any_relation(
+    kind: u64
+) -> bool8 {
+    relation(kind) || math_relation(kind)
+}
+
+public machine is_equal_relation(
+    kind: u64
+) -> bool8 {
+    kind == |tables|::PROP_EQUAL || kind == |tables|::PROP_MATH_EQUAL
+}
+
+public machine is_strict_relation(
+    kind: u64
+) -> bool8 {
+    kind == |tables|::PROP_LESS_THAN || kind == |tables|::PROP_MATH_LESS_THAN
+}
+
+// Checked `a.offset - b.offset == c.offset - d.offset` without wrapping.
+public machine offset_deltas_equal(
+    first_left: Endpoint,
+    first_right: Endpoint,
+    second_left: Endpoint,
+    second_right: Endpoint
+) -> bool8 {
+    let first_delta: |order|::OptI64 = |order|::checked_sub_i64(first_left.offset, first_right.offset);
+    let second_delta: |order|::OptI64 = |order|::checked_sub_i64(second_left.offset, second_right.offset);
+    first_delta.present && second_delta.present && first_delta.value == second_delta.value
+}
+
+// Checked order/equality translation validity between identical subject endpoints:
+// `u + a R1 v + b` entails `u + c R2 v + d` when `required(R1) >= required(R2)`
+// (or exact equality when `R2` is an equality relation, requiring `R1` also equal).
+public machine order_translation_holds(
+    base_kind: u64,
+    base_left: Endpoint,
+    base_right: Endpoint,
+    conc_kind: u64,
+    conc_left: Endpoint,
+    conc_right: Endpoint
+) -> bool8 {
+    let both_scalar: bool8 = relation(base_kind) && relation(conc_kind);
+    let both_math: bool8 = math_relation(base_kind) && math_relation(conc_kind);
+    let domain_ok: bool8 = both_scalar || both_math;
+    let outcome: bool8 = match !domain_ok {
+        true -> false,
+        false -> {
+            let base_need: |order|::OptI64 = required(base_left, base_right, is_strict_relation(base_kind));
+            let conc_need: |order|::OptI64 = required(conc_left, conc_right, is_strict_relation(conc_kind));
+            match !base_need.present || !conc_need.present {
+                true -> false,
+                false ->
+                    match is_equal_relation(conc_kind) {
+                        true -> is_equal_relation(base_kind) && base_need.value == conc_need.value,
+                        false -> base_need.value >= conc_need.value
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 // left + a < right + b requires right - left >= a - b + 1.
 // An unrepresentable edge never supplies a bound.
 public machine required(
@@ -246,13 +314,13 @@ machine collect(
             let target: u64 = node.right.subject as u64;
             rows[index].links.start = 0u32;
             let next: u64 = match {
-                rows[index].pruned || !relation(node.kind) || source >= index || target >= index -> edge_count,
+                rows[index].pruned || !any_relation(node.kind) || source >= index || target >= index -> edge_count,
                 rows[source].pruned || rows[target].pruned -> edge_count,
                 rows[index].level != 0u64 && edge_count < rows.length -> {
                     rows[edge_count].links.second = index as u32;
                     edge_count + 1u64
                 },
-                group_goals && node.kind != |tables|::PROP_EQUAL -> {
+                group_goals && !is_equal_relation(node.kind) -> {
                     let head: u32 = rows[source].links.start;
                     rows[index].links.first = head;
                     rows[source].links.start = index as u32;
@@ -300,8 +368,8 @@ machine scan(
                 false -> false,
                 true -> {
                     let node: Node = rows[slot].node;
-                    let forward: bool8 = queue_edge(rows, batch, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN);
-                    let reverse: bool8 = node.kind == |tables|::PROP_EQUAL && queue_edge(rows, batch, node.right, node.left, false);
+                    let forward: bool8 = queue_edge(rows, batch, node.left, node.right, is_strict_relation(node.kind));
+                    let reverse: bool8 = is_equal_relation(node.kind) && queue_edge(rows, batch, node.right, node.left, false);
                     scan(rows, batch, index + 1u64, edge_count, changed || forward || reverse)
                 }
             }
@@ -409,7 +477,7 @@ machine compare_source(
             let added: bool8 = goals.count == 8u64 && flush(rows, goals, level);
             let lane: u64 = goals.count;
             match finish < rows.length && rows[finish].reached && lane < 8u64 {
-                true -> pack(goals, lane, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN, 0i64, rows[finish].distance, index),
+                true -> pack(goals, lane, node.left, node.right, is_strict_relation(node.kind), 0i64, rows[finish].distance, index),
                 false -> {}
             };
             match next < index {
@@ -440,7 +508,7 @@ machine compare_source_zero_edges(
             let added: bool8 = goals.count == 8u64 && flush(rows, goals, level);
             let lane: u64 = goals.count;
             match finish == source && lane < 8u64 {
-                true -> pack(goals, lane, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN, 0i64, 0i64, index),
+                true -> pack(goals, lane, node.left, node.right, is_strict_relation(node.kind), 0i64, 0i64, index),
                 false -> {}
             };
             match next < index {

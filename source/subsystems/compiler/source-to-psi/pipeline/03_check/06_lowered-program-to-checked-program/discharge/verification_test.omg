@@ -134,3 +134,289 @@ public machine test_trivial_and_direct_fast_discharge_and_goal_shards()
     };
     expect(!|verification|::verify(goal_state, @mutable cells[..], index, @rows[..], point, @doms[..], refl_eq));
 }
+
+public machine test_proof_dag_value_equality_transport_translation_and_pass2_grafting_twins()
+    satisfies VerificationTests::run
+    crashes? Trap
+{
+    let doms: [|knowledge|::DominanceInterval; 1] = [|knowledge|::DominanceInterval { start: 0u64, end: 1u64,.. }];
+    let point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 0u32, position: 0u32, .. };
+    mutable empty_invs: [|verification|::BooleanInversionDef; 1];
+    mutable empty_preds: [|verification|::PredicateDenotationBinding; 1];
+
+    // 1. Kernel verification of `PROOF_RULE_VALUE_EQUALITY_TRANSPORT`,
+    //    `PROOF_RULE_ORDER_TRANSLATION`, and `PROOF_RULE_IMPLICATION_INTRO`.
+    mutable cells: [|graph|::Cell; 32];
+    mutable g: |goals|::Goals;
+    mutable rows: [|knowledge|::IndexedRow; 8];
+    mutable idx: |knowledge|::SharedKnowledgeIndex;
+    let a: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32,.. }, 64u32);
+    let b: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2u32,.. }, 64u32);
+    let c: |graph|::Endpoint = |bindings|::bind(@mutable g, @mutable cells[..], |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3u32,.. }, 64u32);
+    // Live: `b + 2 <= c` (row 0) and `b == a + 1` (row 1) -> `a + 3 <= c` (transport) -> `a + 1 <= c` (translation)!
+    let p_base: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(b, 2i64, false), c);
+    let p_eq: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_EQUAL, b, |graph|::shift(a, 1i64, false));
+    let p_trans: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 3i64, false), c);
+    let p_weak: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 1i64, false), c);
+    let p_too_strong: u32 = |goals|::relation(@mutable g, @mutable cells[..], |tables|::PROP_MATH_LESS_OR_EQUAL, |graph|::shift(a, 4i64, false), c);
+    let p_false: u32 = |goals|::falsehood_prop(@mutable g, @mutable cells[..]);
+    let p_vac_imp: u32 = |goals|::compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_false, p_too_strong);
+    let p_bad_imp: u32 = |goals|::compound(@mutable g, @mutable cells[..], |tables|::PROP_IMPLICATION, p_weak, p_too_strong);
+    |knowledge|::register(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_base,.. });
+    |knowledge|::register(@mutable idx, @mutable rows[..], |knowledge|::IndexedRow { prop: p_eq,.. });
+
+    mutable dag: [|verification|::ProofDagNode; 5];
+    dag[0u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_ASSUMPTION,
+        conclusion_prop: p_base,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 0u32
+    };
+    dag[1u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_ASSUMPTION,
+        conclusion_prop: p_eq,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 1u32
+    };
+    dag[2u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_VALUE_EQUALITY_TRANSPORT,
+        conclusion_prop: p_trans,
+        child_a: 0u32,
+        child_b: 1u32,
+        hypothesis_slot: 0u32
+    };
+    dag[3u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_ORDER_TRANSLATION,
+        conclusion_prop: p_weak,
+        child_a: 2u32,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 0u32
+    };
+    dag[4u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_IMPLICATION_INTRO,
+        conclusion_prop: p_vac_imp,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 0u32
+    };
+
+    // Positive twins: transport, translation, and vacuous implication intro all verify!
+    expect(|verification|::verify_proof_dag(
+        @cells[..],
+        g.count,
+        @dag[..],
+        4u32,
+        3u32,
+        p_weak,
+        @cells[..],
+        g.count,
+        @rows[..],
+        idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+    expect(|verification|::verify_proof_dag(
+        @cells[..],
+        g.count,
+        @dag[..],
+        5u32,
+        4u32,
+        p_vac_imp,
+        @cells[..],
+        g.count,
+        @rows[..],
+        idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+
+    // Negative twin 1: forged translation strengthening `a + 3 <= c` to `a + 4 <= c` MUST fail closed!
+    dag[3u64].conclusion_prop = p_too_strong;
+    expect(!|verification|::verify_proof_dag(
+        @cells[..],
+        g.count,
+        @dag[..],
+        4u32,
+        3u32,
+        p_too_strong,
+        @cells[..],
+        g.count,
+        @rows[..],
+        idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+
+    // Negative twin 2: forged transport offset (`a + 4 <= c` instead of `a + 3 <= c`) MUST fail closed!
+    dag[2u64].conclusion_prop = p_too_strong;
+    expect(!|verification|::verify_proof_dag(
+        @cells[..],
+        g.count,
+        @dag[..],
+        3u32,
+        2u32,
+        p_too_strong,
+        @cells[..],
+        g.count,
+        @rows[..],
+        idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+
+    // Negative twin 3: non-vacuous implication intro with `child_a == INVALID` MUST fail closed!
+    dag[4u64].conclusion_prop = p_bad_imp;
+    expect(!|verification|::verify_proof_dag(
+        @cells[..],
+        g.count,
+        @dag[..],
+        5u32,
+        4u32,
+        p_bad_imp,
+        @cells[..],
+        g.count,
+        @rows[..],
+        idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+
+    // 2. Pass 2 jump-operand-only grafting twin:
+    //    Pass 1 cert assumes `a <= c`, Pass 2 live rows have `a_opt <= c` + `a == a_opt`.
+    //    `graft_live_subproofs` synthesizes `[live(a_opt <= c), live(a == a_opt), VALUE_EQUALITY_TRANSPORT(a <= c)]`!
+    mutable cert_cells: [|graph|::Cell; 16];
+    mutable cert_g: |goals|::Goals;
+    let ca: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_g,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 10u32, .. },
+        64u32
+    );
+    let cc: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_g,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 12u32, .. },
+        64u32
+    );
+    let cert_goal: u32 = |goals|::relation(@mutable cert_g, @mutable cert_cells[..], |tables|::PROP_LESS_OR_EQUAL, ca, cc);
+    let in_dag: [|verification|::ProofDagNode; 1] = [|verification|::ProofDagNode { rule: |verification|::PROOF_RULE_ASSUMPTION, conclusion_prop: cert_goal, child_a: |graph|::INVALID, child_b: |graph|::INVALID, hypothesis_slot: 0u32 }];
+
+    mutable live_cells: [|graph|::Cell; 16];
+    mutable live_g: |goals|::Goals;
+    mutable live_rows: [|knowledge|::IndexedRow; 4];
+    mutable live_idx: |knowledge|::SharedKnowledgeIndex;
+    let la: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_g,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 10u32, .. },
+        64u32
+    );
+    let la_opt: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_g,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::SSA, root: 11u32, .. },
+        64u32
+    );
+    let lc: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_g,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 12u32, .. },
+        64u32
+    );
+    let live_eq: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_EQUAL, la, la_opt);
+    let live_rel: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la_opt, lc);
+    let live_goal: u32 = |goals|::relation(@mutable live_g, @mutable live_cells[..], |tables|::PROP_LESS_OR_EQUAL, la, lc);
+    |knowledge|::register(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_eq,.. });
+    |knowledge|::register(@mutable live_idx, @mutable live_rows[..], |knowledge|::IndexedRow { prop: live_rel,.. });
+
+    mutable out_cells: [|graph|::Cell; 32];
+    mutable out_prop_count: u32 = 0u32;
+    mutable out_nodes: [|verification|::ProofDagNode; 8];
+    mutable memo: [u32; 4];
+    let grafted: |verification|::GraftOutcome = |verification|::graft_live_subproofs(
+        @cert_cells[..],
+        cert_g.count,
+        @in_dag[..],
+        1u32,
+        0u32,
+        @live_cells[..],
+        live_g.count,
+        @live_rows[..],
+        live_idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32,
+        @mutable out_cells[..],
+        @mutable out_prop_count,
+        @mutable out_nodes[..],
+        @mutable memo[..]
+    );
+    expect(grafted.ok && grafted.out_node_count == 3u32);
+    expect(|verification|::verify_proof_dag(
+        @out_cells[..],
+        out_prop_count,
+        @out_nodes[..],
+        grafted.out_node_count,
+        grafted.root_node,
+        live_goal,
+        @live_cells[..],
+        live_g.count,
+        @live_rows[..],
+        live_idx.count,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32
+    ));
+
+    // Negative twin: removing `a == a_opt` from live rows makes grafting fail closed!
+    let bad_graft: |verification|::GraftOutcome = |verification|::graft_live_subproofs(
+        @cert_cells[..],
+        cert_g.count,
+        @in_dag[..],
+        1u32,
+        0u32,
+        @live_cells[..],
+        live_g.count,
+        @live_rows[1u64..2u64],
+        1u32,
+        point,
+        @doms[..],
+        @empty_invs[0u64..0u64],
+        0u32,
+        @empty_preds[0u64..0u64],
+        0u32,
+        @mutable out_cells[..],
+        @mutable out_prop_count,
+        @mutable out_nodes[..],
+        @mutable memo[..]
+    );
+    expect(!bad_graft.ok);
+}

@@ -8697,8 +8697,7 @@ machine check_instruction(
             // store through an immutable reference binding (`*p = v`) carries the
             // pointee type rather than the reference local's type and must stay a
             // real write in `workspace.history` so prior deref bounds invalidate.
-            let store_target_valid: bool8 = operation_code == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length;
-            let immutable_local_store: bool8 = match store_target_valid {
+            let immutable_local_store: bool8 = match operation_code == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length {
                 true -> {
                     let target_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (instruction.arg_a as u64) - 1u64);
                     !target_local.is_mutable && !target_local.is_param && target_local.type_id == instruction.type_id

@@ -1,0 +1,957 @@
+// Stage 06 sound fast prover (Wave 4 `#183` parity).
+//
+// Discharges common Stage 06 goals in O(N) without full Bellman-Ford passes or
+// backtracking case-split trees:
+// - Direct value-equality transport (1-2 equality hops + shared-anchor offsets)
+// - Order translation and transport across scalar and `MathLe`/`MathLt`/`MathEq`
+//   relations with strict checked `i64` arithmetic and carrier compatibility
+// - Implication modus ponens (firing on fast-proved antecedents), vacuous
+//   implication introduction, and scoped implication introduction (always rewound)
+// - Multi-part (3-8+) conjunction trees with fail-fast short-circuiting
+// - 2-arm disjunction elimination (unit-refuting dead arms and 1-level fast split)
+// - Early fail-closed `Lt` pruning when premises are provably satisfiable by
+//   all-zeros and cannot entail a positive gap or reach the target endpoint.
+//
+// Invariant: every temporary assumption stamped at `FAST_BASE_LEVEL` (2) or
+// `FAST_HYP_LEVEL` (3) is unconditionally rewound before returning.
+
+use fact_tables.omg as tables;
+use reach.omg;
+use structural.omg;
+use translation.omg as graph;
+use transport.omg;
+use {stage06_proof_ordering}/premise_order.omg as order;
+
+public const FAST_UNKNOWN: u8 = 0u8;
+public const FAST_PROVED: u8 = 1u8;
+public const FAST_DEFINITELY_UNPROVABLE: u8 = 2u8;
+
+const FAST_BASE_LEVEL: u64 = 2u64;
+const FAST_HYP_LEVEL: u64 = 3u64;
+const FAST_CLOSURE_ROUNDS: u64 = 4u64;
+const FAST_CONJ_WALK_FUEL: u64 = 256u64;
+
+machine clear_reached_slots(
+    rows: @mutable [|graph|::Cell],
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            rows[remaining - 1u64].reached = false;
+            clear_reached_slots(rows, remaining - 1u64)
+        }
+    };
+}
+
+// Single linear relaxation pass over active exact equalities (`PROP_EQUAL` /
+// `PROP_MATH_EQUAL`) within the matching carrier domain (boolean vs integer).
+// When `tighten_lower_bounds` is false, records exact equality displacement
+// `node - left_subject` for newly reached terms. When true (trailing equality
+// sweep for order goals), tightens lower-bound distances monotonically.
+machine relax_equalities_pass(
+    rows: @mutable [|graph|::Cell],
+    cursor: u64,
+    bool_domain: bool8,
+    tighten_lower_bounds: bool8,
+    changed: bool8
+) -> bool8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    let outcome: bool8 = match cursor < rows.length {
+        false -> changed,
+        true -> {
+            let row: |graph|::Cell = rows[cursor];
+            let active_eq: bool8 = !row.pruned && row.level != 0u64 && |graph|::is_equal_relation(row.node.kind);
+            let step_changed: bool8 = match active_eq {
+                false -> false,
+                true -> {
+                    let left_slot: u64 = row.node.left.subject as u64;
+                    let right_slot: u64 = row.node.right.subject as u64;
+                    let endpoints_ok: bool8 = left_slot < rows.length && right_slot < rows.length && !rows[left_slot].pruned && !rows[right_slot].pruned
+                        && |transport|::compatible(rows[left_slot].node, rows[right_slot].node, row.node.kind) && (rows[left_slot].node.width == 0u32) == bool_domain
+                        && (rows[right_slot].node.width == 0u32) == bool_domain;
+                    match endpoints_ok {
+                        false -> false,
+                        true -> {
+                            mutable updated: bool8 = false;
+                            // Forward: left + oL == right + oR => right - left == oL - oR
+                            match rows[left_slot].reached {
+                                true -> {
+                                    let fwd_delta: |order|::OptI64 = |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset);
+                                    let fwd_cand: |order|::OptI64 = |order|::checked_add_i64(rows[left_slot].distance, fwd_delta.value);
+                                    let should_write_fwd: bool8 = fwd_delta.present && fwd_cand.present && (!rows[right_slot].reached || (tighten_lower_bounds
+                                        && fwd_cand.value > rows[right_slot].distance));
+                                    match should_write_fwd {
+                                        true -> {
+                                            rows[right_slot].reached = true;
+                                            rows[right_slot].distance = fwd_cand.value;
+                                            updated = true;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            // Reverse: right - left == oL - oR => left - right == oR - oL
+                            match rows[right_slot].reached {
+                                true -> {
+                                    let rev_delta: |order|::OptI64 = |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset);
+                                    let rev_cand: |order|::OptI64 = |order|::checked_add_i64(rows[right_slot].distance, rev_delta.value);
+                                    let should_write_rev: bool8 = rev_delta.present && rev_cand.present && (!rows[left_slot].reached || (tighten_lower_bounds
+                                        && rev_cand.value > rows[left_slot].distance));
+                                    match should_write_rev {
+                                        true -> {
+                                            rows[left_slot].reached = true;
+                                            rows[left_slot].distance = rev_cand.value;
+                                            updated = true;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            updated
+                        }
+                    }
+                }
+            };
+            relax_equalities_pass(rows, cursor + 1u64, bool_domain, tighten_lower_bounds, changed || step_changed)
+        }
+    };
+    outcome
+}
+
+// Single linear relaxation pass over active integer/math order and equality
+// edges (`<=`, `<`, `==`, `MathLe`, `MathLt`, `MathEq`), never `MODULAR_EQUAL`
+// and never boolean terms (`width == 0`).
+machine relax_integer_orders_pass(
+    rows: @mutable [|graph|::Cell],
+    cursor: u64
+)
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    match cursor < rows.length {
+        false -> {},
+        true -> {
+            let row: |graph|::Cell = rows[cursor];
+            let active_rel: bool8 = !row.pruned && row.level != 0u64 && |graph|::any_relation(row.node.kind);
+            match active_rel {
+                false -> {},
+                true -> {
+                    let left_slot: u64 = row.node.left.subject as u64;
+                    let right_slot: u64 = row.node.right.subject as u64;
+                    let endpoints_ok: bool8 = left_slot < rows.length && right_slot < rows.length && !rows[left_slot].pruned && !rows[right_slot].pruned
+                        && rows[left_slot].node.width > 0u32 && rows[right_slot].node.width > 0u32 && |transport|::compatible(
+                        rows[left_slot].node,
+                        rows[right_slot].node,
+                        row.node.kind
+                    );
+                    match endpoints_ok {
+                        false -> {},
+                        true -> {
+                            match rows[left_slot].reached {
+                                true -> {
+                                    let edge_weight: |order|::OptI64 = |graph|::required(
+                                        row.node.left,
+                                        row.node.right,
+                                        |graph|::is_strict_relation(row.node.kind)
+                                    );
+                                    let cand: |order|::OptI64 = |order|::checked_add_i64(rows[left_slot].distance, edge_weight.value);
+                                    match edge_weight.present && cand.present && (!rows[right_slot].reached || cand.value > rows[right_slot].distance) {
+                                        true -> {
+                                            rows[right_slot].reached = true;
+                                            rows[right_slot].distance = cand.value;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match |graph|::is_equal_relation(row.node.kind) && rows[right_slot].reached {
+                                true -> {
+                                    let rev_weight: |order|::OptI64 = |graph|::required(row.node.right, row.node.left, false);
+                                    let rev_cand: |order|::OptI64 = |order|::checked_add_i64(rows[right_slot].distance, rev_weight.value);
+                                    match rev_weight.present && rev_cand.present && (!rows[left_slot].reached || rev_cand.value > rows[left_slot].distance) {
+                                        true -> {
+                                            rows[left_slot].reached = true;
+                                            rows[left_slot].distance = rev_cand.value;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+            relax_integer_orders_pass(rows, cursor + 1u64)
+        }
+    };
+}
+
+machine modular_distance_matches(
+    width: u32,
+    distance_value: i64,
+    expected_value: i64
+) -> bool8 {
+    let valid_width: bool8 = width > 0u32 && width <= 64u32;
+    let outcome: bool8 = match !valid_width {
+        true -> false,
+        false -> {
+            let width_u64: u64 = width as u64;
+            let mask: u64 = match width_u64 >= 64u64 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << width_u64) -| 1u64
+            };
+            |reach|::is_contiguous_low_bit_mask(mask) && ((distance_value as i128) & (mask as i128)) == ((expected_value as i128) & (mask as i128))
+        }
+    };
+    outcome
+}
+
+// Fast O(N) relation prover: reflexive/shifted offsets, 2-hop exact equality
+// transport (covering shared anchors & chains), modular equality from exact
+// equality transport, and 1-order + 2-sided equality transport + translation
+// across both scalar and `MathLe`/`MathLt`/`MathEq` goals.
+public machine fast_prove_relation(
+    rows: @mutable [|graph|::Cell],
+    goal_node: |graph|::Node
+) -> bool8 {
+    let left_slot: u64 = goal_node.left.subject as u64;
+    let right_slot: u64 = goal_node.right.subject as u64;
+    let is_mod_eq: bool8 = goal_node.kind == |graph|::MODULAR_EQUAL;
+    let is_eq: bool8 = |graph|::is_equal_relation(goal_node.kind);
+    let is_strict: bool8 = |graph|::is_strict_relation(goal_node.kind);
+    let supported_kind: bool8 = |graph|::any_relation(goal_node.kind) || is_mod_eq;
+    let endpoints_ok: bool8 = supported_kind && left_slot < rows.length && right_slot < rows.length && !rows[left_slot].pruned && !rows[right_slot].pruned
+        && |transport|::compatible(rows[left_slot].node, rows[right_slot].node, goal_node.kind);
+    let outcome: bool8 = match !endpoints_ok {
+        true -> false,
+        false -> {
+            let need: |order|::OptI64 = |graph|::required(goal_node.left, goal_node.right, is_strict);
+            match !need.present {
+                true -> false,
+                false -> {
+                    let same_subject: bool8 = left_slot == right_slot;
+                    let same_width: bool8 = rows[left_slot].node.width == rows[right_slot].node.width;
+                    let trivial_hit: bool8 = match {
+                        !same_subject -> false,
+                        is_eq -> need.value == 0i64,
+                        is_mod_eq -> same_width && modular_distance_matches(rows[left_slot].node.width, 0i64, need.value),
+                        _ -> need.value <= 0i64
+                    };
+                    match trivial_hit {
+                        true -> true,
+                        false -> {
+                            let bool_domain: bool8 = rows[left_slot].node.width == 0u32;
+                            clear_reached_slots(rows, rows.length);
+                            rows[left_slot].reached = true;
+                            rows[left_slot].distance = 0i64;
+                            let eq_pass1: bool8 = relax_equalities_pass(rows, 0u64, bool_domain, false, false);
+                            let hit_after_pass1: bool8 = rows[right_slot].reached && match {
+                                is_eq -> rows[right_slot].distance == need.value,
+                                is_mod_eq -> same_width && modular_distance_matches(rows[left_slot].node.width, rows[right_slot].distance, need.value),
+                                _ -> rows[right_slot].distance >= need.value
+                            };
+                            match hit_after_pass1 {
+                                true -> true,
+                                false -> {
+                                    match eq_pass1 {
+                                        true -> {
+                                            _ = relax_equalities_pass(rows, 0u64, bool_domain, false, false);
+                                        },
+                                        false -> {}
+                                    };
+                                    let hit_after_pass2: bool8 = rows[right_slot].reached && match {
+                                        is_eq -> rows[right_slot].distance == need.value,
+                                        is_mod_eq -> same_width && modular_distance_matches(rows[left_slot].node.width, rows[right_slot].distance, need.value),
+                                        _ -> rows[right_slot].distance >= need.value
+                                    };
+                                    match hit_after_pass2 {
+                                        true -> true,
+                                        false ->
+                                            match is_eq || is_mod_eq || bool_domain {
+                                                // Never infer equality from inequalities without antisymmetry proof.
+                                                true -> false,
+                                                false -> {
+                                                    relax_integer_orders_pass(rows, 0u64);
+                                                    match rows[right_slot].reached && rows[right_slot].distance >= need.value {
+                                                        true -> true,
+                                                        false -> {
+                                                            _ = relax_equalities_pass(rows, 0u64, false, true, false);
+                                                            rows[right_slot].reached && rows[right_slot].distance >= need.value
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Fast O(N) relation contradiction check (zero Bellman-Ford).
+machine fast_relation_contradicted(
+    rows: @mutable [|graph|::Cell],
+    slot: u64,
+    node: |graph|::Node
+) -> bool8 {
+    let left_slot: u64 = node.left.subject as u64;
+    let right_slot: u64 = node.right.subject as u64;
+    let valid_rel: bool8 = left_slot < slot && right_slot < slot && left_slot < rows.length && right_slot < rows.length && !rows[left_slot].pruned
+        && !rows[right_slot].pruned && |transport|::compatible(rows[left_slot].node, rows[right_slot].node, node.kind);
+    let outcome: bool8 = match !valid_rel {
+        true -> false,
+        false ->
+            match {
+                node.kind == |tables|::PROP_LESS_THAN ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_LESS_OR_EQUAL, left: node.right, right: node.left,.. }),
+                node.kind == |tables|::PROP_MATH_LESS_THAN ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_MATH_LESS_OR_EQUAL, left: node.right, right: node.left,.. }),
+                node.kind == |tables|::PROP_LESS_OR_EQUAL ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_LESS_THAN, left: node.right, right: node.left,.. }),
+                node.kind == |tables|::PROP_MATH_LESS_OR_EQUAL ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_MATH_LESS_THAN, left: node.right, right: node.left,.. }),
+                node.kind == |tables|::PROP_EQUAL ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_LESS_THAN, left: node.left, right: node.right,.. }) || fast_prove_relation(
+                        rows,
+                        |graph|::Node {
+                            kind: |tables|::PROP_LESS_THAN,
+                            left: node.right,
+                            right: node.left,
+                            ..
+                        }
+                    ),
+                node.kind == |tables|::PROP_MATH_EQUAL ->
+                    fast_prove_relation(rows, |graph|::Node { kind: |tables|::PROP_MATH_LESS_THAN, left: node.left, right: node.right,.. }) || fast_prove_relation(
+                        rows,
+                        |graph|::Node {
+                            kind: |tables|::PROP_MATH_LESS_THAN,
+                            left: node.right,
+                            right: node.left,
+                            ..
+                        }
+                    ),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+// Fast O(N) arm refutation for 2-arm disjunction elimination without splitting.
+machine fast_refuted(
+    rows: @mutable [|graph|::Cell],
+    prop: u32
+) -> bool8 {
+    let slot: u64 = prop as u64;
+    let outcome: bool8 = match slot >= rows.length || rows[slot].pruned {
+        true -> false,
+        false -> {
+            mutable pending: [u64; 16];
+            walk_refuted(rows, @mutable pending[..], 0u64, slot, FAST_CONJ_WALK_FUEL)
+        }
+    };
+    outcome
+
+    machine walk_refuted(
+        rows: @mutable [|graph|::Cell],
+        pending: @mutable [u64],
+        top: u64,
+        current: u64,
+        fuel: u64
+    ) -> bool8
+        requires top <= pending.length
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            fuel == 0u64 -> false,
+            current >= rows.length || rows[current].pruned ->
+                match top > 0u64 {
+                    true -> walk_refuted(rows, pending, top - 1u64, pending[top - 1u64], fuel - 1u64),
+                    false -> false
+                },
+            _ -> {
+                let node: |graph|::Node = rows[current].node;
+                let left: u64 = node.left.subject as u64;
+                let right: u64 = node.right.subject as u64;
+                match {
+                    node.kind == |tables|::PROP_FALSEHOOD -> true,
+                    node.kind == |tables|::PROP_IMPLICATION -> {
+                        let valid_refs: bool8 = left < current && right < current && node.left.offset == 0i64 && node.right.offset == 0i64 && !rows[left].pruned
+                            && !rows[right].pruned && rows[left].node.kind != |graph|::TERM && rows[right].node.kind == |tables|::PROP_FALSEHOOD
+                            && rows[left].node.kind != |tables|::PROP_FALSEHOOD;
+                        let negated_proved: bool8 = valid_refs && (rows[left].level != 0u64 || rows[left].node.kind == |tables|::PROP_TRUTH || (|graph|::any_relation(rows[left].node.kind)
+                            && fast_prove_relation(rows, rows[left].node)));
+                        match negated_proved {
+                            true -> true,
+                            false ->
+                                match top > 0u64 {
+                                    true -> walk_refuted(rows, pending, top - 1u64, pending[top - 1u64], fuel - 1u64),
+                                    false -> false
+                                }
+                        }
+                    },
+                    node.kind == |tables|::PROP_CONJUNCTION ->
+                        match left < current && right < current && node.left.offset == 0i64 && node.right.offset == 0i64 && top < pending.length {
+                            true -> {
+                                pending[top] = right;
+                                walk_refuted(rows, pending, top + 1u64, left, fuel - 1u64)
+                            },
+                            false ->
+                                match top > 0u64 {
+                                    true -> walk_refuted(rows, pending, top - 1u64, pending[top - 1u64], fuel - 1u64),
+                                    false -> false
+                                }
+                        },
+                    |graph|::any_relation(node.kind) ->
+                        match fast_relation_contradicted(rows, current, node) {
+                            true -> true,
+                            false ->
+                                match top > 0u64 {
+                                    true -> walk_refuted(rows, pending, top - 1u64, pending[top - 1u64], fuel - 1u64),
+                                    false -> false
+                                }
+                        },
+                    _ ->
+                        match top > 0u64 {
+                            true -> walk_refuted(rows, pending, top - 1u64, pending[top - 1u64], fuel - 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Single reverse pass unpacks arbitrarily nested active conjunction premises
+// because every parent sits at a higher index than its children.
+machine unpack_conjunctions_reverse(
+    rows: @mutable [|graph|::Cell],
+    remaining: u64,
+    level: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = rows[slot];
+            let left: u64 = row.node.left.subject as u64;
+            let right: u64 = row.node.right.subject as u64;
+            match !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_CONJUNCTION && left < slot && right < slot {
+                true -> {
+                    _ = |structural|::assume(rows, row.node.left.subject, level);
+                    _ = |structural|::assume(rows, row.node.right.subject, level);
+                },
+                false -> {}
+            };
+            unpack_conjunctions_reverse(rows, slot, level)
+        }
+    };
+}
+
+machine has_active_falsehood(
+    rows: @[|graph|::Cell],
+    remaining: u64
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let row: |graph|::Cell = rows[remaining - 1u64];
+            match !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_FALSEHOOD {
+                true -> true,
+                false -> has_active_falsehood(rows, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Checks whether an implication antecedent is immediately satisfied by direct
+// activity, truth, vacuous implication (`FALSE -> _`), or fast relation transport.
+machine antecedent_fast_satisfied(
+    rows: @mutable [|graph|::Cell],
+    slot: u64
+) -> bool8
+    requires slot < rows.length
+{
+    let row: |graph|::Cell = rows[slot];
+    let outcome: bool8 = match row.pruned {
+        true -> false,
+        false ->
+            match {
+                row.level != 0u64 || row.node.kind == |tables|::PROP_TRUTH -> true,
+                row.node.kind == |tables|::PROP_IMPLICATION -> {
+                    let inner_left: u64 = row.node.left.subject as u64;
+                    let inner_right: u64 = row.node.right.subject as u64;
+                    inner_left < slot && inner_right < slot && !rows[inner_left].pruned && !rows[inner_right].pruned && (rows[inner_left].node.kind == |tables|::PROP_FALSEHOOD
+                        || rows[inner_right].level != 0u64)
+                },
+                |graph|::any_relation(row.node.kind) || row.node.kind == |graph|::MODULAR_EQUAL -> fast_prove_relation(rows, row.node),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine fast_closure_pass(
+    rows: @mutable [|graph|::Cell],
+    cursor: u64,
+    level: u64,
+    changed: bool8
+) -> bool8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    let outcome: bool8 = match cursor < rows.length {
+        false -> changed,
+        true -> {
+            let row: |graph|::Cell = rows[cursor];
+            let node: |graph|::Node = row.node;
+            let left: u64 = node.left.subject as u64;
+            let right: u64 = node.right.subject as u64;
+            let added: bool8 = match {
+                row.pruned || row.level == 0u64 || left >= cursor || right >= cursor -> false,
+                node.kind == |tables|::PROP_CONJUNCTION -> {
+                    let added_left: bool8 = |structural|::assume(rows, node.left.subject, level);
+                    let added_right: bool8 = |structural|::assume(rows, node.right.subject, level);
+                    added_left || added_right
+                },
+                node.kind == |tables|::PROP_IMPLICATION && rows[right].level == 0u64 && !rows[right].pruned ->
+                    match antecedent_fast_satisfied(rows, left) {
+                        true -> |structural|::assume(rows, node.right.subject, level),
+                        false -> false
+                    },
+                node.kind == |tables|::PROP_DISJUNCTION && node.left.offset == 0i64 && node.right.offset == 0i64 && rows[left].level == 0u64 && rows[right].level == 0u64 ->
+                    match {
+                        !rows[left].pruned && !rows[right].pruned && rows[left].node.kind == |tables|::PROP_FALSEHOOD ->
+                            |structural|::assume(rows, node.right.subject, level),
+                        !rows[left].pruned && !rows[right].pruned && rows[right].node.kind == |tables|::PROP_FALSEHOOD ->
+                            |structural|::assume(rows, node.left.subject, level),
+                        !rows[right].pruned && fast_refuted(rows, node.left.subject) -> |structural|::assume(rows, node.right.subject, level),
+                        !rows[left].pruned && fast_refuted(rows, node.right.subject) -> |structural|::assume(rows, node.left.subject, level),
+                        _ -> false
+                    },
+                _ -> false
+            };
+            fast_closure_pass(rows, cursor + 1u64, level, changed || added)
+        }
+    };
+    outcome
+}
+
+// Returns true when fast closure reaches an active `PROP_FALSEHOOD` contradiction.
+machine fast_closure(
+    rows: @mutable [|graph|::Cell],
+    level: u64
+) -> bool8 {
+    unpack_conjunctions_reverse(rows, rows.length, level);
+    let outcome: bool8 = match has_active_falsehood(@rows[..], rows.length) {
+        true -> true,
+        false -> run_rounds(rows, level, FAST_CLOSURE_ROUNDS)
+    };
+    outcome
+
+    machine run_rounds(
+        rows: @mutable [|graph|::Cell],
+        level: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> has_active_falsehood(@rows[..], rows.length),
+            false -> {
+                let changed: bool8 = fast_closure_pass(rows, 0u64, level, false);
+                match changed {
+                    false -> has_active_falsehood(@rows[..], rows.length),
+                    true -> {
+                        unpack_conjunctions_reverse(rows, rows.length, level);
+                        match has_active_falsehood(@rows[..], rows.length) {
+                            true -> true,
+                            false -> run_rounds(rows, level, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_open_disjunction(
+    rows: @[|graph|::Cell],
+    remaining: u64
+) -> u64
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
+        true -> rows.length,
+        false -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = rows[slot];
+            let left: u64 = row.node.left.subject as u64;
+            let right: u64 = row.node.right.subject as u64;
+            let is_open: bool8 = !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_DISJUNCTION && left < slot && right < slot
+                && !rows[left].pruned && !rows[right].pruned && rows[left].level == 0u64 && rows[right].level == 0u64;
+            match is_open {
+                true -> slot,
+                false -> find_open_disjunction(rows, slot)
+            }
+        }
+    };
+    outcome
+}
+
+// Non-recursive leaf/single-step fast prover for atomic relations, truth,
+// 2-arm disjunction goals, and direct/vacuous implication goals.
+machine fast_prove_single_goal(
+    rows: @mutable [|graph|::Cell],
+    slot: u64
+) -> bool8 {
+    let outcome: bool8 = match slot >= rows.length || rows[slot].pruned {
+        true -> false,
+        false ->
+            match rows[slot].level != 0u64 || rows[slot].node.kind == |tables|::PROP_TRUTH {
+                true -> true,
+                false -> {
+                    let node: |graph|::Node = rows[slot].node;
+                    match {
+                        |graph|::any_relation(node.kind) || node.kind == |graph|::MODULAR_EQUAL -> fast_prove_relation(rows, node),
+                        node.kind == |tables|::PROP_DISJUNCTION -> {
+                            let left: u64 = node.left.subject as u64;
+                            let right: u64 = node.right.subject as u64;
+                            left < slot && right < slot && (fast_prove_atom(rows, left) || fast_prove_atom(rows, right))
+                        },
+                        node.kind == |tables|::PROP_IMPLICATION -> {
+                            let left: u64 = node.left.subject as u64;
+                            let right: u64 = node.right.subject as u64;
+                            left < slot && right < slot && !rows[left].pruned && !rows[right].pruned && (rows[left].node.kind == |tables|::PROP_FALSEHOOD
+                                || rows[right].level != 0u64 || fast_refuted(rows, node.left.subject) || fast_prove_atom(rows, right))
+                        },
+                        _ -> false
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine fast_prove_atom(
+        rows: @mutable [|graph|::Cell],
+        atom_slot: u64
+    ) -> bool8 {
+        let ok: bool8 = match atom_slot >= rows.length || rows[atom_slot].pruned {
+            true -> false,
+            false ->
+                match rows[atom_slot].level != 0u64 || rows[atom_slot].node.kind == |tables|::PROP_TRUTH {
+                    true -> true,
+                    false -> {
+                        let atom_node: |graph|::Node = rows[atom_slot].node;
+                        (|graph|::any_relation(atom_node.kind) || atom_node.kind == |graph|::MODULAR_EQUAL) && fast_prove_relation(rows, atom_node)
+                    }
+                }
+        };
+        ok
+    }
+}
+
+// Strictly tail-recursive iterative fast prover for multi-part conjunction
+// trees (3-8+ conjuncts with fail-fast short-circuiting), disjunction goal
+// intro, and direct/vacuous implication intro.
+machine fast_prove_direct(
+    rows: @mutable [|graph|::Cell],
+    goal_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match goal_slot >= rows.length || rows[goal_slot].pruned {
+        true -> false,
+        false ->
+            match rows[goal_slot].level != 0u64 || rows[goal_slot].node.kind == |tables|::PROP_TRUTH {
+                true -> true,
+                false ->
+                    match rows[goal_slot].node.kind == |tables|::PROP_CONJUNCTION {
+                        false -> fast_prove_single_goal(rows, goal_slot),
+                        true -> {
+                            mutable stack: [u64; 16];
+                            walk_conjunction_tail(rows, @mutable stack[..], 0u64, goal_slot, FAST_CONJ_WALK_FUEL)
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine walk_conjunction_tail(
+        rows: @mutable [|graph|::Cell],
+        stack: @mutable [u64],
+        top: u64,
+        current: u64,
+        fuel: u64
+    ) -> bool8
+        requires top <= stack.length
+        terminates by fuel
+    {
+        // Action tags: 0 = stop false, 1 = stop true, 2 = descend left (pushed right), 3 = pop next
+        let action: u8 = match {
+            fuel == 0u64 -> 0u8,
+            current >= rows.length || rows[current].pruned -> 0u8,
+            rows[current].level != 0u64 || rows[current].node.kind == |tables|::PROP_TRUTH ->
+                match top == 0u64 {
+                    true -> 1u8,
+                    false -> 3u8
+                },
+            rows[current].node.kind == |tables|::PROP_CONJUNCTION -> {
+                let left: u64 = rows[current].node.left.subject as u64;
+                let right: u64 = rows[current].node.right.subject as u64;
+                match left < current && right < current && top < stack.length {
+                    false -> 0u8,
+                    true -> {
+                        stack[top] = right;
+                        2u8
+                    }
+                }
+            },
+            _ ->
+                match fast_prove_single_goal(rows, current) {
+                    false -> 0u8,
+                    true ->
+                        match top == 0u64 {
+                            true -> 1u8,
+                            false -> 3u8
+                        }
+                }
+        };
+        let next_top: u64 = match {
+            action == 2u8 && top < stack.length -> top + 1u64,
+            action == 3u8 && top > 0u64 -> top - 1u64,
+            _ -> 0u64
+        };
+        let next_current: u64 = match {
+            action == 2u8 && current < rows.length -> rows[current].node.left.subject as u64,
+            action == 3u8 && top > 0u64 -> stack[top - 1u64],
+            _ -> 0u64
+        };
+        transition {
+            action == 1u8 -> true,
+            (action == 2u8 || action == 3u8) && fuel > 0u64 -> walk_conjunction_tail(rows, stack, next_top, next_current, fuel - 1u64),
+            _ -> false
+        }
+    }
+}
+
+// Scoped fast discharge with implication introduction (`A -> B`) and 1-level
+// 2-arm active disjunction case elimination, always rewinding `FAST_HYP_LEVEL`.
+machine fast_prove_with_hyp(
+    rows: @mutable [|graph|::Cell],
+    goal_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match goal_slot >= rows.length || rows[goal_slot].pruned {
+        true -> false,
+        false ->
+            match fast_prove_direct(rows, goal_slot) {
+                true -> true,
+                false -> {
+                    let node: |graph|::Node = rows[goal_slot].node;
+                    match node.kind == |tables|::PROP_IMPLICATION {
+                        true -> {
+                            let antecedent_slot: u64 = node.left.subject as u64;
+                            let consequent_slot: u64 = node.right.subject as u64;
+                            match antecedent_slot < goal_slot && consequent_slot < goal_slot && !rows[antecedent_slot].pruned && !rows[consequent_slot].pruned {
+                                false -> false,
+                                true -> {
+                                    _ = |structural|::assume(rows, node.left.subject, FAST_HYP_LEVEL);
+                                    let contra: bool8 = fast_closure(rows, FAST_HYP_LEVEL);
+                                    let proved: bool8 = contra || fast_prove_direct(rows, consequent_slot);
+                                    |structural|::rewind(rows, FAST_HYP_LEVEL, rows.length);
+                                    proved
+                                }
+                            }
+                        },
+                        false -> {
+                            let disj_slot: u64 = find_open_disjunction(@rows[..], rows.length);
+                            match disj_slot >= rows.length {
+                                true -> false,
+                                false -> {
+                                    let disj_node: |graph|::Node = rows[disj_slot].node;
+                                    _ = |structural|::assume(rows, disj_node.left.subject, FAST_HYP_LEVEL);
+                                    let contra_left: bool8 = fast_closure(rows, FAST_HYP_LEVEL);
+                                    let left_ok: bool8 = contra_left || fast_prove_direct(rows, goal_slot);
+                                    |structural|::rewind(rows, FAST_HYP_LEVEL, rows.length);
+                                    match !left_ok {
+                                        true -> false,
+                                        false -> {
+                                            _ = |structural|::assume(rows, disj_node.right.subject, FAST_HYP_LEVEL);
+                                            let contra_right: bool8 = fast_closure(rows, FAST_HYP_LEVEL);
+                                            let right_ok: bool8 = contra_right || fast_prove_direct(rows, goal_slot);
+                                            |structural|::rewind(rows, FAST_HYP_LEVEL, rows.length);
+                                            right_ok
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data StrictLtScan [copy] {
+    has_blocker: bool8;
+    left_has_out: bool8;
+    right_has_in: bool8;
+}
+
+// Early fail-closed `Lt` pruning theorem:
+// When NO active unsatisfied compound (`FALSEHOOD`, `DISJUNCTION`, `IMPLICATION`,
+// `CONJUNCTION`) exists AND EVERY active directed relation edge has weight <= 0
+// (so setting all variables to 0 satisfies every active relation — ZERO positive
+// cycle / contradiction can exist!), a strict `Lt` goal `left + oL < right + oR`
+// is PROVABLY UNPROVABLE whenever `required > 0` OR `left != right` with either
+// zero outgoing edges from `left` or zero incoming edges into `right`.
+machine early_unprovable_strict_lt(
+    rows: @[|graph|::Cell],
+    goal_slot: u64
+) -> bool8
+    requires goal_slot < rows.length
+{
+    let goal_node: |graph|::Node = rows[goal_slot].node;
+    let is_strict_goal: bool8 = |graph|::is_strict_relation(goal_node.kind);
+    let outcome: bool8 = match !is_strict_goal {
+        true -> false,
+        false -> {
+            let need: |order|::OptI64 = |graph|::required(goal_node.left, goal_node.right, true);
+            match !need.present {
+                true -> false,
+                false -> {
+                    let scan: StrictLtScan = scan_for_lt_prune(
+                        rows,
+                        0u64,
+                        goal_node.left.subject,
+                        goal_node.right.subject,
+                        StrictLtScan { has_blocker: false, left_has_out: false, right_has_in: false }
+                    );
+                    !scan.has_blocker && (need.value > 0i64 || (goal_node.left.subject != goal_node.right.subject && (!scan.left_has_out || !scan.right_has_in)))
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_for_lt_prune(
+        rows: @[|graph|::Cell],
+        cursor: u64,
+        goal_left: u32,
+        goal_right: u32,
+        acc: StrictLtScan
+    ) -> StrictLtScan
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+    {
+        let outcome: StrictLtScan = match cursor >= rows.length || acc.has_blocker {
+            true -> acc,
+            false -> {
+                let row: |graph|::Cell = rows[cursor];
+                let next_acc: StrictLtScan = match row.pruned || row.level == 0u64 {
+                    true -> acc,
+                    false -> {
+                        let node: |graph|::Node = row.node;
+                        let left_slot: u64 = node.left.subject as u64;
+                        let right_slot: u64 = node.right.subject as u64;
+                        match {
+                            node.kind == |graph|::TERM || node.kind == |tables|::PROP_TRUTH || node.kind == |graph|::MODULAR_EQUAL -> acc,
+                            node.kind == |tables|::PROP_FALSEHOOD -> StrictLtScan { has_blocker: true, .. },
+                            node.kind == |tables|::PROP_CONJUNCTION ->
+                                match left_slot < cursor && right_slot < cursor && rows[left_slot].level != 0u64 && rows[right_slot].level != 0u64 {
+                                    true -> acc,
+                                    false -> StrictLtScan { has_blocker: true, .. }
+                                },
+                            node.kind == |tables|::PROP_IMPLICATION ->
+                                match right_slot < cursor && rows[right_slot].level != 0u64 {
+                                    true -> acc,
+                                    false -> StrictLtScan { has_blocker: true, .. }
+                                },
+                            node.kind == |tables|::PROP_DISJUNCTION ->
+                                match left_slot < cursor && right_slot < cursor && (rows[left_slot].level != 0u64 || rows[right_slot].level != 0u64) {
+                                    true -> acc,
+                                    false -> StrictLtScan { has_blocker: true, .. }
+                                },
+                            |graph|::any_relation(node.kind) -> {
+                                let fwd: |order|::OptI64 = |graph|::required(node.left, node.right, |graph|::is_strict_relation(node.kind));
+                                let rev: |order|::OptI64 = |graph|::required(node.right, node.left, false);
+                                let rev_bad: bool8 = |graph|::is_equal_relation(node.kind) && (!rev.present || rev.value > 0i64);
+                                match !fwd.present || fwd.value > 0i64 || rev_bad {
+                                    true -> StrictLtScan { has_blocker: true, .. },
+                                    false -> {
+                                        let is_eq: bool8 = |graph|::is_equal_relation(node.kind);
+                                        let touches_out: bool8 = node.left.subject == goal_left || (is_eq && node.right.subject == goal_left);
+                                        let touches_in: bool8 = node.right.subject == goal_right || (is_eq && node.left.subject == goal_right);
+                                        StrictLtScan {
+                                            has_blocker: false,
+                                            left_has_out: acc.left_has_out || touches_out,
+                                            right_has_in: acc.right_has_in || touches_in
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> StrictLtScan { has_blocker: true, .. }
+                        }
+                    }
+                };
+                scan_for_lt_prune(rows, cursor + 1u64, goal_left, goal_right, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
+// Entrypoint invoked by `prove_combinators` after `structural::initialize`.
+// Returns `FAST_PROVED`, `FAST_DEFINITELY_UNPROVABLE`, or `FAST_UNKNOWN`.
+// Always rewinds temporary levels (`FAST_BASE_LEVEL` and `FAST_HYP_LEVEL`).
+public machine fast_prove_goal(
+    rows: @mutable [|graph|::Cell],
+    goal: u32
+) -> u8 {
+    let slot: u64 = goal as u64;
+    let outcome: u8 = match slot >= rows.length || rows[slot].pruned {
+        true -> FAST_UNKNOWN,
+        false ->
+            match rows[slot].level != 0u64 || rows[slot].node.kind == |tables|::PROP_TRUTH {
+                true -> FAST_PROVED,
+                false -> {
+                    let base_contra: bool8 = fast_closure(rows, FAST_BASE_LEVEL);
+                    let verdict: u8 = match base_contra || fast_prove_with_hyp(rows, slot) {
+                        true -> FAST_PROVED,
+                        false ->
+                            match early_unprovable_strict_lt(@rows[..], slot) {
+                                true -> FAST_DEFINITELY_UNPROVABLE,
+                                false -> FAST_UNKNOWN
+                            }
+                    };
+                    |structural|::rewind(rows, FAST_HYP_LEVEL, rows.length);
+                    |structural|::rewind(rows, FAST_BASE_LEVEL, rows.length);
+                    verdict
+                }
+            }
+    };
+    outcome
+}
