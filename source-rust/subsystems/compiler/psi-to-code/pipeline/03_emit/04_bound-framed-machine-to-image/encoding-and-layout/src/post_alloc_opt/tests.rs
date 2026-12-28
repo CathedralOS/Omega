@@ -639,6 +639,141 @@ fn x86_64_spill_reload_elides_redundant_loads_and_forwards_stores() {
     assert_eq!(f_clobber.bytes, [ld_rcx, add_rcx, ld_rcx].concat());
 }
 
+fn split_last_block(fragment: &mut FunctionFragment, split: usize) {
+    let block = SelectedBlockId(fragment.blocks.len() as u32);
+    let prefix = fragment.blocks.last_mut().unwrap();
+    let instructions = prefix.instructions.split_off(split);
+    let offset = instructions[0].offset;
+    prefix.byte_count = offset - prefix.offset;
+    fragment.blocks.push(FunctionFragmentBlockSpan {
+        block,
+        offset,
+        byte_count: fragment.byte_count - offset,
+        instructions,
+    });
+}
+
+#[test]
+fn late_forwarding_sees_a_spill_after_dead_frame_address_removal() {
+    let store = &[0x48, 0x89, 0x44, 0x24, 0x58];
+    let next_store = &[0x48, 0x89, 0x84, 0x24, 0xa8, 0, 0, 0];
+    // The store ends a block. At the successor's entry the original
+    // LEA kills RAX, then a reload kills the LEA. Neither block-local
+    // peephole sees both sides of the resulting store/reload pair.
+    let mut original = make_x86_single_block_fragment(&[
+        store,
+        &[],
+        &[0x48, 0x8d, 0x44, 0x24, 0x58],
+        &[0x48, 0x8b, 0x44, 0x24, 0x58],
+        next_store,
+    ]);
+    split_last_block(&mut original, 2);
+    let mut fragment = original.clone();
+    opt_x86(&mut fragment);
+    assert_eq!(fragment.bytes, [store.as_slice(), next_store].concat());
+    assert_eq!(fragment.bytes, replay_x86(&original));
+    assert_eq!(fragment.blocks[1].instructions[2].offset, 5);
+}
+
+#[test]
+fn late_forwarding_uses_the_folded_store_across_a_block_boundary() {
+    let address = &[0x48, 0x8d, 0x8c, 0x24, 0x10, 1, 0, 0]; // lea rcx, [rsp+0x110]
+    let indirect = &[0x48, 0x89, 0x11]; // mov [rcx], rdx
+    let kill_address = &[0x48, 0x8b, 0x4c, 0x24, 0x58];
+    for (modrm, expected) in [(0x94, &[][..]), (0x84, &[0x48, 0x89, 0xd0][..])] {
+        let reload = [0x48, 0x8b, modrm, 0x24, 0x10, 1, 0, 0];
+        let mut fragment = make_x86_single_block_fragment(&[
+            address,
+            indirect,
+            kill_address,
+            &[],
+            &[0x48, 0x89, 0xee],
+            &reload,
+        ]);
+        split_last_block(&mut fragment, 4);
+        opt_x86(&mut fragment);
+        assert_eq!(
+            fragment.blocks[1].instructions[1].bytes.as_slice(),
+            expected
+        );
+        assert!(
+            fragment.blocks[0]
+                .instructions
+                .iter()
+                .any(|row| row.bytes.as_slice() == [0x48, 0x89, 0x94, 0x24, 0x10, 1, 0, 0])
+        );
+    }
+}
+
+#[test]
+fn aarch64_forwards_a_folded_sp_store_into_the_successor() {
+    let address = 0x9100_83e1_u32.to_le_bytes(); // add x1, sp, #32
+    let indirect = str_x(0, 1, 0).to_le_bytes();
+    let kill_address = 0xd280_0041_u32.to_le_bytes(); // mov x1, #2
+    let reload = ldr_x(0, 31, 32).to_le_bytes();
+    let mut fragment =
+        make_x86_single_block_fragment(&[&address, &indirect, &kill_address, &reload]);
+    split_last_block(&mut fragment, 3);
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    assert_eq!(
+        fragment.blocks[0].instructions[1].bytes,
+        str_x(0, 31, 32).to_le_bytes()
+    );
+    assert!(fragment.blocks[1].instructions[0].bytes.is_empty());
+}
+
+#[test]
+fn indexed_stack_stores_invalidate_private_spills() {
+    let store = &[0x48, 0x89, 0x44, 0x24, 0x20];
+    let reload = &[0x48, 0x8b, 0x44, 0x24, 0x20];
+    for indexed in [
+        &[0x4c, 0x89, 0x04, 0x14][..],   // mov [rsp+rdx], r8
+        &[0xc5, 0xfc, 0x11, 0x04, 0x14], // vmovups [rsp+rdx], ymm0
+    ] {
+        let mut fragment = make_x86_single_block_fragment(&[store, indexed, reload]);
+        opt_x86(&mut fragment);
+        assert_eq!(fragment.blocks[0].instructions[2].bytes, *reload);
+    }
+    let store = str_x(0, 31, 32).to_le_bytes();
+    let indexed = 0xf821_6be2_u32.to_le_bytes(); // str x2, [sp, x1]
+    let reload = ldr_x(0, 31, 32).to_le_bytes();
+    let mut fragment = make_x86_single_block_fragment(&[&store, &indexed, &reload]);
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    assert_eq!(fragment.blocks[0].instructions[2].bytes, reload);
+}
+
+#[test]
+fn overwritten_spills_require_exact_coverage_and_no_observer() {
+    let store = &[0x48, 0x89, 0x44, 0x24, 0x20];
+    let overwrite = &[0x48, 0x89, 0x54, 0x24, 0x20];
+    let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
+    opt_x86(&mut fragment);
+    assert_eq!(fragment.bytes, overwrite.as_slice());
+    let partial = &[0x89, 0x54, 0x24, 0x20];
+    let mut fragment = make_x86_single_block_fragment(&[store, partial]);
+    opt_x86(&mut fragment);
+    assert_eq!(fragment.bytes.len(), store.len() + partial.len());
+    let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
+    fragment.blocks[0].instructions[1].alternative.family = MachineAlternativeFamily::MemoryFence;
+    opt_x86(&mut fragment);
+    assert_eq!(fragment.bytes, [store.as_slice(), overwrite].concat());
+    let address = &[0x48, 0x8d, 0x4c, 0x24, 0x20];
+    let mut escaped = make_x86_single_block_fragment(&[address, store, overwrite]);
+    escaped.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::FrameAddress;
+    opt_x86(&mut escaped);
+    assert!(
+        escaped
+            .instructions()
+            .any(|row| row.bytes.as_slice() == store)
+    );
+
+    let first = str_x(0, 31, 32).to_le_bytes();
+    let last = str_x(2, 31, 32).to_le_bytes();
+    let mut fragment = make_x86_single_block_fragment(&[&first, &[], &last]);
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    assert_eq!(fragment.bytes, last);
+}
+
 #[test]
 fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
     use selected_instructions::SelectedCallTarget;
@@ -869,6 +1004,21 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
     assert!(fragment.blocks[1].instructions[0].bytes.is_empty());
     assert_eq!(fragment.blocks[0].instructions[0].bytes, ld_rcx);
     assert_eq!(fragment.bytes, replay_x86(&orig));
+
+    // The taken path stored RDI, while fallthrough stored RAX. Even
+    // after eliminating the dead LEA the adjacent reload is required.
+    let store_rdi = &[0x48, 0x89, 0x7c, 0x24, 0x10];
+    let store_rax = &[0x48, 0x89, 0x44, 0x24, 0x10];
+    let address = &[0x48, 0x8d, 0x44, 0x24, 0x10];
+    let reload = &[0x48, 0x8b, 0x44, 0x24, 0x10];
+    let mut join =
+        make_x86_single_block_fragment(&[store_rdi, je_stub, store_rax, address, reload, ret]);
+    join.blocks[0].instructions[1] = make_cond_branch(1, 5, 0, 2, 1);
+    split_last_block(&mut join, 2);
+    split_last_block(&mut join, 2);
+    opt_x86(&mut join);
+    assert!(join.blocks[1].instructions[1].bytes.is_empty());
+    assert_eq!(join.blocks[2].instructions[0].bytes, *reload);
 }
 
 #[test]

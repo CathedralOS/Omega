@@ -381,6 +381,7 @@ fn optimize_fragment_into(
     scratch.live_after_row.clear();
     scratch.aarch64_words.clear();
     scratch.x86_live_after.clear();
+    let mut blocks_changed = false;
     for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         let block_liveness = scratch.liveness.blocks.get(block_index);
         let block_live_out = block_liveness.map(|b| b.live_out).unwrap_or(
@@ -399,7 +400,7 @@ fn optimize_fragment_into(
         } else {
             None
         };
-        changed |= optimize_block(
+        blocks_changed |= optimize_block(
             &mut block.instructions,
             architecture,
             block_live_out,
@@ -416,6 +417,20 @@ fn optimize_fragment_into(
             &mut scratch.x86_live_after,
             &mut scratch.sched,
             block_row_transfers,
+        );
+    }
+    // Address folding can turn an indirect store into a frame store. Dead
+    // writes and scheduling can also expose a reload across region boundaries.
+    // The edges are still intact here. Recompute slot agreement on the new
+    // instructions, retaining the original address-escape evidence.
+    changed |= blocks_changed;
+    if blocks_changed && spill_reload::has_stack_reload(fragment, architecture) {
+        changed |= scratch.forward_reload.forward_reloads(
+            fragment,
+            architecture,
+            &successors,
+            &escape,
+            &mut scratch.foreign_sites,
         );
     }
     changed |= elide_fallthrough_jumps(fragment);
@@ -1846,6 +1861,7 @@ fn optimize_block(
         start = end;
     }
 
+    changed |= spill_reload::remove_overwritten_stores(rows, architecture, foreign_sites, escape);
     changed
 }
 

@@ -59,7 +59,7 @@ fn truth_envelope(evidence_id: u64) -> ProofEvidenceEnvelope {
     }
 }
 
-fn build_two_machine_artifact(attach_section6_cert: bool) -> CanonicalTerminalArtifact {
+fn two_machine_module() -> TerminalModule {
     // Machine 1:
     //   param v1 (rdi), param v2 (rsi)
     //   op 1: v3 = ExactIntegerAdd(v1, v2, obligation 1)
@@ -183,6 +183,11 @@ fn build_two_machine_artifact(attach_section6_cert: bool) -> CanonicalTerminalAr
 
     let mut module = TerminalModule::for_entry(m1_id);
     module.machines = vec![machine1, machine2];
+    module
+}
+
+fn build_two_machine_artifact(attach_section6_cert: bool) -> CanonicalTerminalArtifact {
+    let module = two_machine_module();
     let optimization = build_identity_optimization_execution_record(&module)
         .expect("identity optimization execution record");
     let artifact = CanonicalTerminalArtifact::from_parts(module, optimization, None)
@@ -192,6 +197,8 @@ fn build_two_machine_artifact(attach_section6_cert: bool) -> CanonicalTerminalAr
         return artifact;
     }
 
+    let [m1_id, m2_id] = [1, 2].map(|id| MachineId::new(id).unwrap());
+    let [obl1, obl20] = [1, 20].map(|id| ObligationId::new(id).unwrap());
     let seal1 = ObligationEvidenceSeal::seal(
         m1_id,
         obl1,
@@ -522,6 +529,118 @@ fn saved_psi_requires_section_six_even_for_static_discharge_and_traps() {
         verify_native_body(&decoded, &fixture.text, &fixture.witness),
         Err(NativePccError::MissingProofLedger),
     );
+}
+
+#[test]
+fn win64_private_tail_jump_requires_the_call_operation_for_argument_homes() {
+    use native_pcc_verifier::{PsiVerificationIndex, verify_native_body_with_index};
+    use native_pcc_witness::OP_SPAN_FLAG_TAIL_CALL;
+
+    let mut module = two_machine_module();
+    let callee = module.machines[1].id;
+    let caller = &mut module.machines[0];
+    let arguments = caller
+        .parameters
+        .iter()
+        .map(|parameter| parameter.id)
+        .collect();
+    caller.blocks[0].operations[1].kind = OperationKind::Call {
+        callee,
+        arguments,
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        requirement_obligations: vec![],
+        crash_continuations: vec![],
+    };
+    let optimization = build_identity_optimization_execution_record(&module).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
+    let identity = artifact.view().identity();
+    let index = PsiVerificationIndex::from_admitted_program(
+        &artifact,
+        artifact
+            .semantic_module()
+            .machines
+            .iter()
+            .map(|machine| machine.id),
+    );
+    // jmp callee (unchanged RDI, RSI) then the callee's subtraction and return.
+    let text = [0xe9, 0, 0, 0, 0, 0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0xc3];
+    let descriptor = FunctionWitnessDescriptor {
+        machine_id: 1,
+        section_offset: 0,
+        code_byte_count: 5,
+        prologue_len: 0,
+        epilogue_count: 0,
+        committed_frame_bytes: 0,
+        red_zone_bytes: 0,
+        stack_probe_touches: 0,
+        callee_saved_gpr_mask: 0,
+        callee_saved_vec_mask: 0,
+        function_flags: 0,
+    };
+    let homes = [(1, 7), (2, 6)].map(|(psi_value_id, reg_or_slot)| HomeEntry {
+        psi_value_id,
+        home_kind: HomeKind::Gpr,
+        home_flags: HOME_FLAG_ENTRY_PARAM,
+        reg_or_slot,
+        live_start: 0,
+        live_end: 5,
+    });
+    let verify = |psi_op_id| {
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::MicrosoftX64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        let span = |psi_op_id, code_offset, code_len, flags| OpSpan {
+            psi_op_id,
+            code_offset,
+            code_len,
+            flags,
+        };
+        builder
+            .push_function(
+                descriptor,
+                &[span(
+                    psi_op_id,
+                    0,
+                    5,
+                    OP_SPAN_FLAG_BODY_OP | OP_SPAN_FLAG_TAIL_CALL,
+                )],
+                &homes,
+                &[],
+            )
+            .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 5,
+                    code_byte_count: 7,
+                    ..descriptor
+                },
+                &[
+                    span(10, 0, 6, OP_SPAN_FLAG_BODY_OP),
+                    span(0, 6, 1, OP_SPAN_FLAG_RETURN),
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        verify_native_body_with_index(&index, &text, &builder.finish(&text).unwrap())
+    };
+    assert_eq!(verify(2).unwrap().verified_homes, 2);
+    assert!(matches!(
+        verify(1),
+        Err(NativePccError::HomeAgreementViolation {
+            machine_id: 1,
+            psi_op_id: 1,
+            offset: 0,
+            ..
+        })
+    ));
 }
 
 #[test]

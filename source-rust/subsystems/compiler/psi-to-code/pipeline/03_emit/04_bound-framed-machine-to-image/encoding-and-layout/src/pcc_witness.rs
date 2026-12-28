@@ -26,7 +26,7 @@ use native_pcc_witness::{
 use post_allocation_machine::{PhysicalOperandFootprint, PostAllocationMachineFunction};
 use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{SelectedFunction, SelectedProgramContracts, VirtualRegisterOrigin};
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{MachineId, OperationId};
 use std::sync::Arc;
 use target::{Architecture, NativeTarget, ObjectFormat};
 use terminal_psi::TerminalPsiIdentity;
@@ -148,6 +148,22 @@ fn machine_register_to_home(register: MachineRegister) -> Option<(HomeKind, u16)
         MachineRegister::Aarch64V(code) => Some((HomeKind::Vector, u16::from(code))),
         MachineRegister::Alpha(_) | MachineRegister::RiscvX(_) | MachineRegister::RiscvF(_) => None,
     }
+}
+
+/// Folded descriptor loads share the call's span and can sort before the
+/// invocation in provenance. PCC looks up the direct callee's register ABI
+/// through this operation, so use the call owner before resolving inlining.
+fn span_operation(
+    control: &FunctionFragmentControlProvenance,
+    operations: &[OperationId],
+) -> Option<OperationId> {
+    if let FunctionFragmentControlProvenance::InternalCall { owner, .. }
+    | FunctionFragmentControlProvenance::TailCall { owner, .. } = control
+        && let Some(operation) = owner.operation()
+    {
+        return Some(operation);
+    }
+    operations.first().copied()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -314,19 +330,15 @@ pub(crate) fn capture_function_witness(
                 }
             }
 
-            let resolved_first_op = span
-                .provenance
-                .operations
-                .first()
-                .copied()
+            let resolved_operation = span_operation(&span.control, &span.provenance.operations)
                 .map(|op_id| contracts.resolve_inlined_operation(selected.machine, op_id));
-            let op_is_abstract_inlined = resolved_first_op
+            let op_is_abstract_inlined = resolved_operation
                 .is_some_and(|(owner, _)| owner != selected.machine && owner != source_machine);
             let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
             let psi_op_id = if is_inlined {
                 0
             } else {
-                resolved_first_op
+                resolved_operation
                     .and_then(|(_, origin_op)| u32::try_from(origin_op.get()).ok())
                     .unwrap_or(0)
             };
@@ -885,4 +897,38 @@ pub(crate) fn finalize_witness(
     }
 
     builder.finish(text_bytes).map(Arc::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::SelectedCallTarget;
+    use semantic_vocabulary::EdgeId;
+    use target_vocabulary::CallSiteOwner;
+
+    #[test]
+    fn folded_slice_length_does_not_own_the_call_or_tail_jump() {
+        // Machine 1327, offset 175. The private callee consumes RDI and RSI.
+        // ByteSequenceLength has no callee, so labeling the jump with it
+        // would cause PCC to check those inputs against the public Win64 ABI.
+        let length = OperationId::new(25).unwrap();
+        let call = OperationId::new(28).unwrap();
+        let operations = [length, call];
+        let target = SelectedCallTarget::Machine(MachineId::new(1337).unwrap());
+        let owner = CallSiteOwner::Operation(call);
+        for control in [
+            FunctionFragmentControlProvenance::TailCall {
+                target,
+                owner,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+            FunctionFragmentControlProvenance::InternalCall { target, owner },
+        ] {
+            assert_eq!(span_operation(&control, &operations), Some(call));
+        }
+        assert_eq!(
+            span_operation(&FunctionFragmentControlProvenance::None, &operations),
+            Some(length)
+        );
+    }
 }
