@@ -31,10 +31,12 @@ impl<'a> PermissionStates<'a> {
     pub(crate) fn new(analysis: &DescriptorAnalysis<'a>) -> Self {
         let rows = analysis.dataflow.machines;
         let mut machines: Vec<_> = rows
-            .iter()
-            .map(|row| (row.id, PermissionSlot::default()))
+            .machine_ids()
+            .map(|identity| (identity, PermissionSlot::default()))
             .collect();
-        machines.sort_unstable_by_key(|row| row.0);
+        if !machines.is_sorted_by_key(|row| row.0) {
+            machines.sort_unstable_by_key(|row| row.0);
+        }
         Self {
             rows,
             types: analysis.dataflow.types,

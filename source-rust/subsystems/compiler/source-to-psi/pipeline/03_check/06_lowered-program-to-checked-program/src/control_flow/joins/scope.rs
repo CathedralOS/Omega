@@ -717,14 +717,15 @@ impl Renaming {
         for slot in self.written.drain(..) {
             self.targets[slot] = None;
         }
-        if self.targets.len() < value_count {
-            self.targets.resize(value_count, None);
-        }
         for (from, to) in bindings {
             let slot = usize::try_from(from.get() - 1)
                 .ok()
                 .filter(|&slot| slot < value_count)
                 .ok_or("an arrival argument is outside the machine value table")?;
+            // The storage observation tail can dwarf the bound arguments.
+            if slot >= self.targets.len() {
+                self.targets.resize(slot + 1, None);
+            }
             if self.targets[slot].is_none() {
                 self.targets[slot] = Some(to);
                 self.written.push(slot);
@@ -777,6 +778,22 @@ pub(super) fn rename_if_changed(
     }
     let renamed = renaming.remap(proposition.clone())?;
     Ok((renamed != *proposition).then_some(renamed))
+}
+
+#[test]
+fn renaming_only_grows_through_the_last_bound_argument() {
+    let source = ValueId::new(3).unwrap();
+    let last = ValueId::new(65_536).unwrap();
+    let mut renaming = Renaming::default();
+    renaming.reset(65_536, []).unwrap();
+    assert!(renaming.targets.is_empty());
+    renaming.reset(65_536, [(source, last)]).unwrap();
+    assert_eq!(renaming.targets.len(), 3);
+    assert_eq!(renaming.target(source), last);
+    assert_eq!(renaming.target(last), last);
+    assert!(renaming.reset(2, [(source, last)]).is_err());
+    assert_eq!(renaming.target(source), source);
+    assert_eq!(renaming.targets.len(), 3);
 }
 
 #[test]

@@ -599,6 +599,7 @@ fn finish_storage_inner(
             }
         }
         settled = unchanged;
+        drop(invalidated);
         let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
             &mut StorageModuleMut {
                 parallel,
@@ -614,6 +615,7 @@ fn finish_storage_inner(
             &mut ledger,
             &[],
         )?;
+        drop(follow_up_ends_dirty);
         for &slot in &next_dirty {
             claims_installed[slot] = false;
         }
@@ -623,6 +625,10 @@ fn finish_storage_inner(
             local_only: std::sync::Arc::from([]),
             summary_changed: next_dirty.into(),
         };
+        // The next round only needs the updated roster and dependency sets.
+        if module.machines.len() >= 256 {
+            worker_budget::purge_phase_memory();
+        }
     }
     drop(ledger);
     drop(settled);
@@ -1633,64 +1639,56 @@ fn expand_displaced_stores(
         return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
-    const DISPLACED_STORE_WAVE: usize = 512;
-    let mut carried = carried;
-    let mut pending_dirty = dirty_in;
+    let mut walks = lower::machine_order::ModuleWalks::from_reusable_split(
+        module,
+        nominal_calls,
+        carried,
+        dirty_in,
+        &[],
+    );
     let mut per_machine = Vec::new();
-    for wave in candidate_machines.chunks(DISPLACED_STORE_WAVE) {
-        let (wave_displacements, next_carried) = {
-            let walks = lower::machine_order::ModuleWalks::from_reusable_split(
-                module,
-                nominal_calls,
-                carried.take(),
-                pending_dirty,
-                &[],
-            );
-            let jobs: Vec<_> = wave
-                .iter()
-                .map(|(slot, stores)| (*slot, stores.clone(), ledger.take(*slot, false)))
-                .collect();
-            let planned =
-                lower::machine_order::map_ordered(*parallel, jobs, |(slot, mut stores, held)| {
-                    let plan = held.map_or_else(
-                        || {
-                            walks
-                                .affine(module.machines[slot].id)
-                                .and_then(|walk| walk.plan())
-                                .map(Box::new)
-                        },
-                        Ok,
-                    );
-                    // Roster planning reports the refused walk with source locations.
-                    let Ok(plan) = plan else { return None };
-                    stores.retain(|(operation, ..)| {
-                        plan.stores
-                            .binary_search_by_key(operation, |(id, _)| *id)
-                            .is_ok_and(|position| {
-                                plan.stores[position].1
-                                    == StructuralStoreDisposition::ReplaceDiscardable
-                            })
-                    });
-                    // A displaced store invalidates this plan. Free it on the
-                    // worker before other machines finish their ownership walks.
-                    Some((slot, stores.is_empty().then_some(plan), stores))
+    for wave in candidate_machines.chunks_mut(crate::MACHINE_WAVE) {
+        let jobs: Vec<_> = wave
+            .iter_mut()
+            .map(|(slot, stores)| (*slot, std::mem::take(stores), ledger.take(*slot, false)))
+            .collect();
+        let planned =
+            lower::machine_order::map_ordered(*parallel, jobs, |(slot, mut stores, held)| {
+                let plan = held.map_or_else(
+                    || {
+                        walks
+                            .affine(module.machines[slot].id)
+                            .and_then(|walk| walk.plan())
+                            .map(Box::new)
+                    },
+                    Ok,
+                );
+                // Roster planning reports the refused walk with source locations.
+                let Ok(plan) = plan else { return None };
+                stores.retain(|(operation, ..)| {
+                    plan.stores
+                        .binary_search_by_key(operation, |(id, _)| *id)
+                        .is_ok_and(|position| {
+                            plan.stores[position].1
+                                == StructuralStoreDisposition::ReplaceDiscardable
+                        })
                 });
-            let mut wave_displacements = Vec::new();
-            for (slot, retained, stores) in planned.into_iter().flatten() {
-                if let Some(plan) = retained {
-                    ledger.deposit(slot, plan);
-                } else {
-                    wave_displacements.push((slot, stores));
-                }
+                // A displaced store invalidates this plan. Free it on the
+                // worker before other machines finish their ownership walks.
+                Some((slot, stores.is_empty().then_some(plan), stores))
+            });
+        for (slot, retained, stores) in planned.into_iter().flatten() {
+            if let Some(plan) = retained {
+                ledger.deposit(slot, plan);
+            } else {
+                per_machine.push((slot, stores));
             }
-            (wave_displacements, walks.into_reusable())
-        };
-        carried = next_carried;
-        pending_dirty = &[];
-        per_machine.extend(wave_displacements);
+        }
+        walks.evict_storage_wave();
     }
 
     let mut dirty = Vec::new();
+    let carried = walks.into_reusable();
     for (machine_index, mut displacements) in per_machine {
         if displacements.len() > 1 && !displacements.is_sorted_by_key(|(op_id, ..)| *op_id) {
             displacements.sort_unstable_by_key(|(op_id, ..)| *op_id);

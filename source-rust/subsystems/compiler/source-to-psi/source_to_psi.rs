@@ -31,9 +31,9 @@ pub use driver::frontend_stats::{
 };
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
-    CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,
-    RetainedSourceParse, ScannedUseImport, SourceImport, SourceImportTarget, SourceInput,
-    SourceItems, SourceSyntax, scan_use_imports,
+    CompilationSources, DeclarationHeader, DeclarationKind, FileImportAdvisories,
+    ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, ScannedUseImport, SourceImport,
+    SourceImportTarget, SourceInput, SourceItems, SourceSyntax, scan_use_imports,
 };
 pub use driver::side_table_pipeline::{
     DEFAULT_BUNDLED_CORE_FILES, SideTableCheckedProgram, SideTableLoweredCompilation,

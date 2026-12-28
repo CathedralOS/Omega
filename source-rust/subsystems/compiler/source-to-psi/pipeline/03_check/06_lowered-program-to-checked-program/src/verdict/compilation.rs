@@ -66,7 +66,7 @@ pub(crate) struct PassOneReuse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompilationJudgmentOptions {
     pub(crate) retain_all: bool,
-    pub(crate) eager_branch_warnings: bool,
+    pub(crate) advisories: crate::AdvisoryRequest,
     pub(crate) fact_accounting: crate::FactAccountingMode,
 }
 
@@ -74,17 +74,17 @@ impl CompilationJudgmentOptions {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) const RETAIN_ALL: Self = Self {
         retain_all: true,
-        eager_branch_warnings: false,
+        advisories: crate::AdvisoryRequest::Deferred,
         fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const fn production(
-        eager_branch_warnings: bool,
+        advisories: crate::AdvisoryRequest,
         fact_accounting: crate::FactAccountingMode,
     ) -> Self {
         Self {
             retain_all: false,
-            eager_branch_warnings,
+            advisories,
             fact_accounting,
         }
     }
@@ -397,8 +397,7 @@ pub(crate) fn rejudge_optimized_closure(
         );
         let retention = crate::discharge::DischargeRetention::ReleaseProofEvidence {
             seal_operations: optimized.generic_binders.is_empty(),
-            retain_branch_warnings: false,
-            eager_branch_warnings: false,
+            advisories: crate::AdvisoryRequest::Discard,
             fact_accounting,
         };
         examine(
@@ -555,8 +554,7 @@ pub(crate) fn judge_compilation_judgment(
             } else {
                 crate::discharge::DischargeRetention::ReleaseProofEvidence {
                     seal_operations: closure.generic_binders.is_empty(),
-                    retain_branch_warnings: true,
-                    eager_branch_warnings: options.eager_branch_warnings,
+                    advisories: options.advisories,
                     fact_accounting: options.fact_accounting,
                 }
             };
@@ -826,7 +824,7 @@ fn examine_forms_and_witnesses(
         selection_witnesses,
         laws,
         options.retain_all,
-        options.eager_branch_warnings,
+        options.advisories,
         activity,
     );
     let mut examined_witnesses = Vec::with_capacity(examined.len());

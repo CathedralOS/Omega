@@ -1477,6 +1477,13 @@ impl CheckingScratch {
         }
     }
 
+    pub(crate) fn finish_wave(&mut self) {
+        if let Some(worker) = &mut self.worker {
+            worker.knowledge = None;
+            worker.goals = None;
+        }
+    }
+
     pub(crate) fn take_knowledge(&mut self) -> Option<crate::KnowledgeIndex> {
         self.worker.as_mut()?.knowledge.take()
     }

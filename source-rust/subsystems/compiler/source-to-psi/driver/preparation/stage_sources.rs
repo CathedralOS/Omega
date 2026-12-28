@@ -97,46 +97,23 @@ impl ParsedStageSources {
         ])
     }
 
-    /// Every root item with the tree that owns its text and its admitted source.
-    /// Deferred files are read from their retained parse, so a caller that needs
-    /// only names and spans does not copy each file into one forest. The item's
-    /// own span still carries the retained parse's private source ID; use the
-    /// returned ID instead.
-    pub fn root_items(
+    /// Project the same Build-query headers for eager and deferred sources.
+    /// Source identities come from admission, never from a discovery page.
+    pub fn declaration_headers(
         &self,
         primary: SourceId,
-    ) -> Result<
-        impl Iterator<
-            Item = (
-                Option<SourceId>,
-                &syntax_trees::SyntaxTrees,
-                &syntax_trees::item::Item,
-            ),
-        >,
-        Vec<Diagnostic>,
-    > {
+    ) -> Result<impl Iterator<Item = crate::DeclarationHeader<'_>>, Vec<Diagnostic>> {
         self.require_selected_roots(primary)?;
+        let syntax = self.syntax.trees.as_ref();
+        let materialized = syntax
+            .root_items()
+            .filter_map(move |item| crate::DeclarationHeader::from_item(syntax, item));
         let deferred = self
             .syntax
             .deferred
             .iter()
-            .map(|file| match file.unit.parsed_unit() {
-                Ok(parsed) => Ok((file.id, &parsed.syntax)),
-                Err(reason) => Err(vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
-                ]),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let materialized: &syntax_trees::SyntaxTrees = &self.syntax.trees;
-        Ok(materialized
-            .root_items()
-            .map(move |item| (None, materialized, item))
-            .chain(deferred.into_iter().flat_map(|(source, syntax)| {
-                syntax
-                    .root_items()
-                    .map(move |item| (Some(source), syntax, item))
-            })))
+            .flat_map(|file| file.unit.declarations(file.id));
+        Ok(materialized.chain(deferred))
     }
 
     /// Convert parsed stage sources directly into an additive side-table pipeline
@@ -206,7 +183,7 @@ mod tests {
             ))
         );
 
-        assert!(parsed.root_items(unselected).is_err());
+        assert!(parsed.declaration_headers(unselected).is_err());
 
         // Reading retained parses in place names the same declarations at the
         // same admitted spans as the assembled forest.
@@ -233,15 +210,9 @@ mod tests {
         .expect("retained stage sources parse cleanly");
         assert!(!deferred.syntax.deferred.is_empty());
         let in_place: Vec<_> = deferred
-            .root_items(entry_id)
+            .declaration_headers(entry_id)
             .expect("selected primary source")
-            .map(|(source, syntax, item)| {
-                let (name, span) = named(syntax, item);
-                (
-                    name,
-                    source_text::SourceSpan::new(source.unwrap_or(span.source_id), span.span),
-                )
-            })
+            .map(|header| (header.name.to_owned(), header.span))
             .collect();
 
         let request = parsed

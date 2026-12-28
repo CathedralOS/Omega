@@ -614,7 +614,7 @@ data ForeignPrivate { value: u32 }";
         let parsed =
             crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![sid_a, sid_b], vec![])
                 .unwrap();
-        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let syntax = parsed.syntax.into_trees();
         let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
         req.sources = Some(Arc::new(files.clone()));
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);

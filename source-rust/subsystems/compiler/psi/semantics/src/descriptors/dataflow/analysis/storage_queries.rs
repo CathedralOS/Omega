@@ -598,34 +598,26 @@ impl<'a> DescriptorAnalysis<'a> {
         self.dataflow.prepare_states(identity)?;
         let machine = self.dataflow.machine(identity)?;
         let call = machine.direct_call(position)?;
-        let callee = match call.target {
-            DescriptorInvocationTarget::Machine(callee_id) => self.dataflow.machine(callee_id),
+        let typed_immutable_callee = match call.target {
+            DescriptorInvocationTarget::Machine(callee_id)
+                if call.native_address_arguments.is_empty()
+                    && self.dataflow.has_machine(callee_id) =>
+            {
+                self.dataflow
+                    .callee_write_frame_meta(callee_id)
+                    .filter(|callee| callee.typed_memory && callee.no_native_write_reach)
+            }
             _ => None,
         };
-        let typed_immutable_callee = callee.filter(|callee| {
-            callee.private_storage.typed_memory
-                && callee.private_storage.no_native_write_reach
-                && call.native_address_arguments.is_empty()
-        });
         let immutable_shared_arg = |arg_index: usize| -> bool {
-            let Some(callee) = typed_immutable_callee else {
-                return false;
-            };
-            let Some(formal_type) = callee
-                .places
-                .iter()
-                .find_map(|place| match place.definition {
-                    DescriptorDefinition::Parameter {
-                        position,
-                        access: StructuralAccess::SharedBorrow,
-                        structural_type,
-                    } if position == arg_index => Some(structural_type),
-                    _ => None,
+            let Some(formal) = typed_immutable_callee.as_ref().and_then(|callee| {
+                callee.parameters.iter().find(|formal| {
+                    formal.position == arg_index && formal.access == StructuralAccess::SharedBorrow
                 })
-            else {
+            }) else {
                 return false;
             };
-            crate::shared_mutation_indexed(&self.dataflow.type_index, formal_type, &[])
+            crate::shared_mutation_indexed(&self.dataflow.type_index, formal.structural_type, &[])
                 == crate::SharedMutation::None
         };
         let state = self

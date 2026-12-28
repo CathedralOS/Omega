@@ -548,9 +548,9 @@ fn workers_publish_only_selected_frames_with_a_shared_callee() {
         worker_budget::ExecutionBudget::with_workers(workers)
             .unwrap()
             .run(|| {
-                let analyses = ModuleAnalyses::new(&module).unwrap();
+                let mut analyses = ModuleAnalyses::new(&module).unwrap();
                 crate::borrowed_storage::inferred_published_write_frames_for_in(
-                    &analyses,
+                    &mut analyses,
                     std::iter::empty(),
                     &|machine| machine.id != id(ROOT),
                 )
@@ -574,7 +574,10 @@ fn scoped_write_frame_rows_adapt_only_included_closure_with_exact_parity() {
 
     let full_analyses = ModuleAnalyses::new(&module).unwrap();
     let full_rows = full_analyses
-        .borrowed_storage_write_frame_rows(&|_| Ok(()))
+        .borrowed_storage_write_frame_rows_for(
+            &(0..module.machines.len()).collect::<Vec<_>>(),
+            &|_| Ok(()),
+        )
         .unwrap();
 
     // Scoping to LEAF alone adapts LEAF and omits ROOT / SELECTING.
@@ -602,4 +605,161 @@ fn scoped_write_frame_rows_adapt_only_included_closure_with_exact_parity() {
     let full_ids: Vec<_> = full_rows.iter().map(|row| row.id).collect();
     assert!(closure_ids.iter().all(|machine| full_ids.contains(machine)));
     assert!(full_ids.len() > closure_ids.len());
+}
+
+#[test]
+fn reading_callee_edges_after_eviction_keeps_body_rows_cold() {
+    let module = module();
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    for kind in KINDS {
+        let expected = terminal_graph_closure(&module, [id(ROOT)], kind, &[]).unwrap();
+        let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+        assert_eq!(shapes(rows.iter()), shapes(&expected));
+        analyses.evict_descriptor_rows();
+        let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+        let mut callees = Vec::new();
+        rows.visit_callees(|machine| callees.push(machine));
+        assert_eq!(callees, [id(SELECTING), id(LEAF)]);
+        assert_eq!(
+            rows.view().machine_ids().collect::<Vec<_>>(),
+            [id(LEAF), id(ROOT), id(SELECTING)]
+        );
+        let analysis = analyses.analysis(kind, &rows);
+        let _permissions = crate::descriptors::dataflow::engine::PermissionStates::new(&analysis);
+        assert_eq!(analyses.family(kind).populated_rows(), 1);
+        assert_eq!(shapes(rows.iter()), shapes(&expected));
+        assert_eq!(analyses.family(kind).populated_rows(), 3);
+    }
+}
+
+#[test]
+fn direct_frames_validate_targets_outside_the_requested_wave() {
+    use crate::borrowed_storage::{DirectWriteFrameRequest, direct_write_frame_dependencies};
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    for number in 1..=256 {
+        module.machines.push(machine(number, Vec::new()));
+    }
+    let requests = [DirectWriteFrameRequest {
+        owner: id(ROOT),
+        static_callbacks: &[],
+        forwarded_calls: &[],
+    }];
+    assert_eq!(
+        direct_write_frame_dependencies(&module, &requests)
+            .unwrap()
+            .len(),
+        1
+    );
+    module.machines.push(machine(257, vec![call(1, 258)]));
+    let error = direct_write_frame_dependencies(&module, &requests).unwrap_err();
+    assert_eq!(error.machine, Some(id(258)));
+    module.machines.push(machine(258, Vec::new()));
+    assert_eq!(
+        direct_write_frame_dependencies(&module, &requests)
+            .unwrap()
+            .len(),
+        1
+    );
+    module.machines.swap(0, 1);
+    let error = direct_write_frame_dependencies(&module, &requests).unwrap_err();
+    assert_eq!(error.machine, Some(id(2)));
+}
+
+#[test]
+fn unreadable_frame_override_invalidates_all_of_its_callers() {
+    let mut module = module();
+    let intermediate = module.machine_position(id(SELECTING)).unwrap();
+    module.machines[intermediate] = machine(SELECTING, vec![call(1, CALLS_MISSING)]);
+    let root = module.machine_position(id(ROOT)).unwrap();
+    let missing = module.machine_position(id(CALLS_MISSING)).unwrap();
+    let mut replacements = vec![false; module.machines.len()];
+    replacements[missing] = true;
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    let hybrid = analyses
+        .hybrid_write_frame_rows(&[root], &replacements, &|error| {
+            assert_eq!(error.machine(), id(CALLS_MISSING));
+            Ok(())
+        })
+        .unwrap();
+    assert!(!hybrid.view().contains_member(id(CALLS_MISSING)));
+    assert!(hybrid.is_affected(missing));
+    assert!(hybrid.is_affected(intermediate));
+    assert!(hybrid.is_affected(root));
+    assert!(!hybrid.is_affected(module.machine_position(id(LEAF)).unwrap()));
+}
+
+#[test]
+fn frame_waves_release_temporary_callees_but_keep_summaries_and_input_rows() {
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    module.machines.push(machine(ROOT, Vec::new()));
+    module.machines.push(machine(SELECTING, Vec::new()));
+    for caller in 3..=260 {
+        module
+            .machines
+            .push(machine(caller, vec![call(1, ROOT), call(2, SELECTING)]));
+    }
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+    let frames = crate::borrowed_storage::inferred_published_write_frames_for_in(
+        &mut analyses,
+        std::iter::empty(),
+        &|machine| machine.id.get() >= 3,
+    )
+    .unwrap();
+    assert_eq!(frames.get(id(ROOT)), Some(&None));
+    assert_eq!(frames.get(id(SELECTING)), Some(&None));
+    assert_eq!(frames.get(id(260)), Some(&Some(Vec::new())));
+    let family = analyses.family(kind);
+    assert!(family.adapted(0).is_some());
+    assert_eq!(family.populated_rows(), 1);
+    assert!(family.callees_by_slot[1].get().is_some());
+    let summaries = analyses.borrowed_storage_summaries().unwrap();
+    assert!(summaries.precise_write_frame(id(3)).is_some());
+}
+
+#[test]
+fn recursive_callees_precede_their_callers_even_with_a_lower_numbered_root() {
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    // 1 -> (2 <-> 3) -> 4 -> (5 <-> 6) -> 7, with a second path
+    // from 2 to 5. The parent components must wait for the lower cycle.
+    module.machines = vec![
+        machine(1, vec![call(1, 2)]),
+        machine(2, vec![call(1, 3), call(2, 5)]),
+        machine(3, vec![call(1, 2), call(2, 4)]),
+        machine(4, vec![call(1, 6)]),
+        machine(5, vec![call(1, 6), call(2, 7)]),
+        machine(6, vec![call(1, 5)]),
+        machine(7, Vec::new()),
+    ];
+    let slots = (0..module.machines.len()).collect::<Vec<_>>();
+    for width in [1, 2, 3] {
+        let waves = crate::borrowed_storage::bottom_up_slot_waves(&module, &slots, width);
+        assert!(
+            waves
+                .iter()
+                .all(|wave| !wave.is_empty() && wave.len() <= width)
+        );
+        assert_eq!(waves.concat(), [6, 4, 5, 3, 1, 2, 0]);
+    }
+}
+
+#[test]
+fn last_hybrid_root_is_prepared_even_when_its_edges_are_cached() {
+    let module = module();
+    let root = module.machine_position(id(ROOT)).unwrap();
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+    analyses.evict_descriptor_rows();
+    let mut replacements = vec![false; module.machines.len()];
+    replacements[module.machine_position(id(SELECTING)).unwrap()] = true;
+    let hybrid = analyses
+        .hybrid_write_frame_rows(&[root], &replacements, &|_| {
+            panic!("all reachable rows are readable")
+        })
+        .unwrap();
+    assert!(hybrid.is_affected(root));
+    assert!(analyses.family(kind).adapted(root).is_some());
+    assert_eq!(analyses.family(kind).populated_rows(), 1);
 }

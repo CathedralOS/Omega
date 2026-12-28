@@ -6,7 +6,6 @@ use crate::source_symbols::SourceScopedTopLevelBinding;
 use artifacts::compile_timings::{BoundaryCounts, source};
 use source_admission::{SourceFile, SourceOrigin};
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
-use syntax_trees::item::Item;
 use syntax_trees_to_symbol_resolved_trees::BuildPreludeSymbols;
 
 pub(crate) struct BuildPrelude {
@@ -214,30 +213,8 @@ impl BuildStageSource {
         }
         let mut appended = crate::SourceSyntax::new(source);
         for unit in syntax.deferred.iter().filter(|unit| !installed(unit.id)) {
-            let script = &unit.unit.parsed_unit().ok()?.syntax;
-            if !script.roots.mathematical_definitions.is_empty()
-                || !script.roots.constant_extent_probes.is_empty()
-                || unit.unit.uses_floats()
-            {
+            if !unit.unit.simple_build_entry() {
                 return None;
-            }
-            for item in script.root_items() {
-                if let Item::Use(_) = item {
-                    continue;
-                }
-                let Item::Machine(machine) = item else {
-                    return None;
-                };
-                if machine.attached_data.is_some()
-                    || machine.bodyless
-                    || machine.boundary
-                    || machine.spelling.is_some()
-                    || !machine.satisfies.is_empty()
-                    || !machine.type_parameters.is_empty()
-                    || !machine.conformance_bounds.is_empty()
-                {
-                    return None;
-                }
             }
             appended.deferred.push(unit.clone());
         }

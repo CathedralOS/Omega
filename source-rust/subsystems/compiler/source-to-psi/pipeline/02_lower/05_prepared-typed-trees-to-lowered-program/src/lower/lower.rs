@@ -1796,6 +1796,11 @@ impl<'a> Lowering<'a> {
             let draft = drafts
                 .get_mut(block)
                 .ok_or_else(|| self.internal("block is past the end"))?;
+            // The builder grows geometrically. Release spare space before
+            // these large rows survive through ownership and contract checks.
+            draft.operations.shrink_to_fit();
+            draft.structural_parameters.shrink_to_fit();
+            draft.parameters.shrink_to_fit();
             let operations = std::mem::take(&mut draft.operations);
             let block_parameters = std::mem::take(&mut draft.parameters);
             let Some(terminator) = draft.terminator.take() else {

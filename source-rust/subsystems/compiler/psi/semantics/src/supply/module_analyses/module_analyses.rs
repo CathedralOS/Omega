@@ -48,7 +48,7 @@ use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPat
 use crate::descriptors::descriptor_results::DescriptorCasePredicate;
 use crate::descriptors::descriptor_results::{
     DescriptorAnalysis, DescriptorGraphError, DescriptorInvocationTarget, DescriptorMachine,
-    DescriptorSlotKind, GenericCallInputs, ModuleSummaries, terminal_flow,
+    DescriptorSlotKind, GenericCallInputs, ModuleSummaries, ProviderWriteEffect, terminal_flow,
 };
 use crate::synchronous_calls::SynchronousCallGraph;
 
@@ -107,7 +107,6 @@ fn body_calls_dynamically(_body: &TerminalMachine) -> bool {
 /// must follow the same checked providers and activation workers.
 pub(crate) fn for_each_callee(row: &DescriptorMachine, mut visit: impl FnMut(MachineId)) {
     use crate::descriptor_lifetimes::ActivationAccess;
-    use crate::descriptors::descriptor_results::ProviderWriteEffect;
     for (position, call) in row.known_invocations() {
         if let Some(ActivationAccess::Step(worker)) = row.activation_access(*position, call.owner) {
             visit(worker);
@@ -143,24 +142,45 @@ pub(crate) fn for_each_callee(row: &DescriptorMachine, mut visit: impl FnMut(Mac
 fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
     for_each_callee(row, |callee| pending.push(callee));
 }
-fn warm_row_needs_write_frame_override(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    row: &DescriptorMachine,
-) -> bool {
-    use crate::descriptors::descriptor_results::{DescriptorInvocationOwner, ProviderWriteEffect};
 
-    let mut checked_non_opaque_receipts: Option<bool> = None;
-    for (_, call) in row.known_invocations() {
+/// A checked provider always needs independent write-frame inference. A
+/// non-opaque operation needs its original effect for the receipt comparison.
+#[derive(Clone, Copy)]
+enum ProviderFrameCheck {
+    Checked,
+    Compare(semantic_vocabulary::OperationId, ProviderWriteEffect),
+}
+
+fn provider_frame_checks(row: &DescriptorMachine) -> impl Iterator<Item = ProviderFrameCheck> {
+    use crate::descriptors::descriptor_results::DescriptorInvocationOwner;
+
+    row.known_invocations().filter_map(|(_, call)| {
         let DescriptorInvocationTarget::Provider { write_effect, .. } = call.target else {
-            continue;
+            return None;
         };
-        if matches!(write_effect, ProviderWriteEffect::CheckedProvider(_)) {
+        match write_effect {
+            ProviderWriteEffect::CheckedProvider(_) => Some(ProviderFrameCheck::Checked),
+            ProviderWriteEffect::Opaque => None,
+            ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite => {
+                let DescriptorInvocationOwner::Operation(operation) = call.owner else {
+                    return None;
+                };
+                Some(ProviderFrameCheck::Compare(operation, write_effect))
+            }
+        }
+    })
+}
+
+fn needs_write_frame_override(
+    analyses: &ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    checks: impl Iterator<Item = ProviderFrameCheck>,
+) -> bool {
+    let mut checked_non_opaque_receipts: Option<bool> = None;
+    for check in checks {
+        let ProviderFrameCheck::Compare(operation_id, write_effect) = check else {
             return true;
-        }
-        if write_effect == ProviderWriteEffect::Opaque {
-            continue;
-        }
+        };
         let has_receipts = *checked_non_opaque_receipts.get_or_insert_with(|| {
             machine.operations().any(|operation| {
                 matches!(
@@ -175,12 +195,17 @@ fn warm_row_needs_write_frame_override(
         if !has_receipts {
             continue;
         }
-        if let DescriptorInvocationOwner::Operation(operation_id) = call.owner
-            && let Some(operation) = machine
-                .operations()
-                .find(|operation| operation.id == operation_id)
-            && crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row(
-                module, machine, operation, false,
+        if let Some(operation) = machine
+            .operations()
+            .find(|operation| operation.id == operation_id)
+            && crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row_indexed(
+                analyses.module(),
+                analyses.types(),
+                analyses.unsafe_write_services(),
+                machine,
+                operation,
+                false,
+                |place| machine.structural_place_type(place),
             ) != write_effect
         {
             return true;
@@ -423,39 +448,9 @@ impl RowFamilyIdentity {
     }
 }
 
-enum SharedDescriptorMachine {
-    Inline(DescriptorMachine),
-    Seeded(Arc<DescriptorMachine>),
-}
-
-impl SharedDescriptorMachine {
-    #[inline]
-    fn as_ref(&self) -> &DescriptorMachine {
-        match self {
-            Self::Inline(machine) => machine,
-            Self::Seeded(machine) => machine.as_ref(),
-        }
-    }
-}
-
-enum SharedCallees {
-    Inline(Arc<[MachineId]>),
-    Seeded(Arc<[MachineId]>),
-}
-
-impl SharedCallees {
-    #[inline]
-    fn as_slice(&self) -> &[MachineId] {
-        match self {
-            Self::Inline(callees) => callees.as_ref(),
-            Self::Seeded(callees) => callees.as_ref(),
-        }
-    }
-}
-
 struct SharedRow {
-    machine: SharedDescriptorMachine,
-    callees: SharedCallees,
+    machine: Arc<DescriptorMachine>,
+    callees: Arc<[MachineId]>,
     entry_state: OnceLock<Option<crate::descriptors::dataflow::engine::State>>,
 }
 
@@ -515,21 +510,27 @@ type CachedCalleesResult = Result<Arc<[MachineId]>, DescriptorGraphError>;
 /// The descriptor rows of one slot kind, one per machine, each adapted on
 /// first use with the default inputs.
 pub struct DescriptorRowFamily {
+    write_frames_only: bool,
     identity: RowFamilyIdentity, // Bumped on slot invalidation so stale summaries are rejected.
     slot_kind: DescriptorSlotKind, // Slot kind shared by every row in `by_slot`.
     types_len: usize,            // Guards `entry_state_cell` against mismatched type tables.
-    by_slot: Arc<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`; evictable between waves.
+    by_slot: Box<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`; evictable between waves.
     callees_by_slot: Arc<[OnceLock<CachedCalleesResult>]>, // Compact callee roster (~16 B/machine) surviving row eviction.
+    // Filled only by storage waves. An empty slice records a scanned row
+    // with no relevant effects. Unseen or invalidated slots have no snapshot.
+    provider_checks: Box<[Option<Box<[ProviderFrameCheck]>>]>,
 }
 
 impl DescriptorRowFamily {
     fn new(slot_kind: DescriptorSlotKind, types_len: usize, machines: usize) -> Self {
         Self {
             identity: RowFamilyIdentity::next(),
+            write_frames_only: false,
             slot_kind,
             types_len,
             by_slot: (0..machines).map(|_| OnceLock::new()).collect(),
             callees_by_slot: (0..machines).map(|_| OnceLock::new()).collect(),
+            provider_checks: Box::default(),
         }
     }
 
@@ -555,8 +556,9 @@ impl DescriptorRowFamily {
     /// `identity` and `callees_by_slot` so already-published `ModuleSummaries`
     /// remain valid and callers can traverse callees without re-adapting.
     fn evict_rows(&mut self) {
-        let count = self.by_slot.len();
-        self.by_slot = (0..count).map(|_| OnceLock::new()).collect();
+        for cell in &mut self.by_slot {
+            cell.take();
+        }
     }
 
     /// Drops adapted `DescriptorMachine` rows for completed slots whose
@@ -566,9 +568,7 @@ impl DescriptorRowFamily {
         if slots.is_empty() {
             return;
         }
-        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
-            return;
-        };
+        let by_slot = &mut self.by_slot;
         for &slot in slots {
             if let Some(entry) = by_slot.get_mut(slot)
                 && entry.get().is_some()
@@ -582,13 +582,14 @@ impl DescriptorRowFamily {
         if slots.is_empty() {
             return;
         }
-        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
-            return;
-        };
+        let by_slot = &mut self.by_slot;
         self.identity = RowFamilyIdentity::next();
         for &slot in slots {
             if let Some(entry) = by_slot.get_mut(slot) {
                 *entry = OnceLock::new();
+            }
+            if let Some(checks) = self.provider_checks.get_mut(slot) {
+                *checks = None;
             }
         }
         if let Some(callees_by_slot) = Arc::get_mut(&mut self.callees_by_slot) {
@@ -600,9 +601,9 @@ impl DescriptorRowFamily {
         }
     }
 
-    /// Updates `edge.definitions` in place on warm inline `BorrowedStorage`
+    /// Updates `edge.definitions` in place on uniquely held `BorrowedStorage`
     /// rows whose only edit is a non-`InvokeOwned` cleanup roster change.
-    /// Any slot that lacks a warm inline row or fails exact edge/location
+    /// Any slot that lacks a unique row or fails exact edge/location
     /// validation is invalidated so callers re-adapt it normally.
     fn refresh_cleanup_definitions(
         &mut self,
@@ -617,9 +618,7 @@ impl DescriptorRowFamily {
             self.invalidate_slots(slots);
             return;
         }
-        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
-            return;
-        };
+        let by_slot = &mut self.by_slot;
         let mut callees_by_slot = Arc::get_mut(&mut self.callees_by_slot);
         let mut any_changed = false;
         let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
@@ -629,6 +628,9 @@ impl DescriptorRowFamily {
             };
             let Some(machine) = module.machines.get(slot) else {
                 *entry = OnceLock::new();
+                if let Some(checks) = self.provider_checks.get_mut(slot) {
+                    *checks = None;
+                }
                 if let Some(callees) = callees_by_slot.as_deref_mut()
                     && let Some(cell) = callees.get_mut(slot)
                 {
@@ -641,9 +643,7 @@ impl DescriptorRowFamily {
                 let Ok(shared) = entry.get_mut()? else {
                     return None;
                 };
-                let SharedDescriptorMachine::Inline(row) = &mut shared.machine else {
-                    return None;
-                };
+                let row = Arc::get_mut(&mut shared.machine)?;
                 if row.id != machine.id {
                     return None;
                 }
@@ -700,6 +700,9 @@ impl DescriptorRowFamily {
                 Some(false) => {}
                 None => {
                     *entry = OnceLock::new();
+                    if let Some(checks) = self.provider_checks.get_mut(slot) {
+                        *checks = None;
+                    }
                     if let Some(callees) = callees_by_slot.as_deref_mut()
                         && let Some(cell) = callees.get_mut(slot)
                     {
@@ -731,6 +734,31 @@ pub enum DescriptorRows<'a> {
 }
 
 impl<'a> DescriptorRows<'a> {
+    /// Read the edges used to build this closure without populating cold
+    /// machine bodies. A shared closure has already verified each edge list.
+    pub(crate) fn visit_callees(&self, mut visit: impl FnMut(MachineId)) {
+        match self {
+            Self::Shared {
+                family, members, ..
+            } => {
+                for &slot in members {
+                    let callees = family.callees_by_slot[slot]
+                        .get()
+                        .expect("shared closure validated this slot")
+                        .as_ref()
+                        .expect("shared closure admitted this row");
+                    for &callee in callees.iter() {
+                        visit(callee);
+                    }
+                }
+            }
+            Self::Owned(rows) => {
+                for row in rows {
+                    for_each_callee(row, &mut visit);
+                }
+            }
+        }
+    }
     pub fn view(&self) -> DescriptorRowView<'_> {
         self.into()
     }
@@ -831,6 +859,20 @@ impl<'a> HybridWriteFrameRows<'a> {
 }
 
 impl<'a> DescriptorRowView<'a> {
+    /// Planning records the dependency set even when it does not read a
+    /// callee body. Shared and overridden rows retain their module identities.
+    pub(crate) fn machine_ids(self) -> impl ExactSizeIterator<Item = MachineId> + 'a {
+        (0..self.len()).map(move |position| match self.rows {
+            ViewRows::Slice(rows) => rows[position].id,
+            ViewRows::Shared {
+                analyses, members, ..
+            }
+            | ViewRows::SharedWithOverrides {
+                analyses, members, ..
+            } => analyses.module.machines[members[position]].id,
+        })
+    }
+
     /// The rows in closure order.
     pub fn iter(self) -> impl Iterator<Item = &'a DescriptorMachine> + 'a {
         let (slice, shared, hybrid) = match self.rows {
@@ -946,22 +988,6 @@ impl<'a> DescriptorRowView<'a> {
             } => machine_slots
                 .slot(machine)
                 .is_some_and(|slot| members_contains(members, slot)),
-        }
-    }
-
-    /// Evaluates `predicate` over every member machine identity in this view
-    /// without forcing lazy re-adaptation of evicted `DescriptorMachine` rows.
-    pub(crate) fn all_member_ids(self, mut predicate: impl FnMut(MachineId) -> bool) -> bool {
-        match self.rows {
-            ViewRows::Slice(rows) => rows.iter().all(|row| predicate(row.id)),
-            ViewRows::Shared {
-                analyses, members, ..
-            }
-            | ViewRows::SharedWithOverrides {
-                analyses, members, ..
-            } => members
-                .iter()
-                .all(|&slot| predicate(analyses.module.machines[slot].id)),
         }
     }
 
@@ -1344,9 +1370,6 @@ impl ReusableModuleAnalyses {
     /// Extracts the adapted borrowed-storage descriptor row and optional
     /// dataflow summary for `slot` when the detached bundle had no dynamic calls
     /// and the slot's machine identity matches `machine_id`.
-    /// Takes the adapted borrowed-storage descriptor row (promoting inline rows
-    /// to `Arc` once without cloning) and optional dataflow summary for `slot`
-    /// when the detached bundle had no dynamic calls and matches `machine_id`.
     pub fn take_borrowed_storage_semantics(
         &mut self,
         slot: usize,
@@ -1360,7 +1383,7 @@ impl ReusableModuleAnalyses {
             return None;
         }
         let family = self.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get_mut()?;
-        let cell = Arc::get_mut(&mut family.by_slot)?.get_mut(slot)?;
+        let cell = family.by_slot.get_mut(slot)?;
         let matches = cell
             .get()
             .and_then(|res| res.as_ref().ok())
@@ -1368,17 +1391,11 @@ impl ReusableModuleAnalyses {
         if !matches {
             return None;
         }
-        let Ok(shared) = std::mem::replace(cell, OnceLock::new()).into_inner()? else {
+        let Ok(shared) = cell.take()? else {
             return None;
         };
-        let row = match shared.machine {
-            SharedDescriptorMachine::Inline(machine) => Arc::new(machine),
-            SharedDescriptorMachine::Seeded(arc) => arc,
-        };
-        let callees: Arc<[MachineId]> = match shared.callees {
-            SharedCallees::Inline(arc) => arc,
-            SharedCallees::Seeded(arc) => arc,
-        };
+        let row = shared.machine;
+        let callees = shared.callees;
         let summary = self
             .descriptor_summaries
             .as_ref()
@@ -1565,6 +1582,105 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
+    /// An independent write-frame check cannot rely on scalar premises or a
+    /// selected provider body. Keep its rows and summaries separate from
+    /// ordinary ownership analysis, including across dynamic calls.
+    pub(crate) fn for_write_frames(
+        module: &'m TerminalModule,
+    ) -> Result<Self, DescriptorGraphError> {
+        let analyses = Self::new(module)?;
+        // Calls with no storage operands may have no descriptor edges.
+        // Validate declared targets before projecting their storage effects,
+        // including terminator calls and cleanup actions outside the wave.
+        if let Some(missing) = module
+            .machines
+            .iter()
+            .flat_map(TerminalMachine::module_invocations)
+            .map(|call| call.inputs.callee)
+            .filter(|&target| analyses.machine_slots.slot(target).is_none())
+            .min()
+        {
+            return Err(DescriptorGraphError::MissingOrAmbiguousMachine(missing));
+        }
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        analyses.rows[kind_index(kind)].get_or_init(|| {
+            let mut family = DescriptorRowFamily::new(
+                kind,
+                module.types.structural_types.len(),
+                module.machines.len(),
+            );
+            family.write_frames_only = true;
+            family
+        });
+        Ok(analyses)
+    }
+
+    pub(crate) fn write_frames_only(&self) -> bool {
+        self.family(DescriptorSlotKind::BorrowedStorage)
+            .write_frames_only
+    }
+
+    /// A request may select a single owner, but an independent frame check
+    /// still rejects an undeclared target anywhere in the supplied module.
+    /// Keep only the validated edge lists between batches.
+    pub(crate) fn validate_write_frame_targets(
+        &mut self,
+        width: usize,
+        unreadable: &impl Fn(
+            DescriptorGraphError,
+        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+    ) -> Result<(), crate::borrowed_storage::WriteFrameError> {
+        use crate::borrowed_storage::WriteFrameError;
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let mut missing = None;
+        let count = self.module.machines.len();
+        for start in (0..count).step_by(width) {
+            let end = (start + width).min(count);
+            let family = self.family(kind);
+            self.prepare_root_rows(kind, family, start..end);
+            for slot in start..end {
+                let machine = &self.module.machines[slot];
+                if machine.id.get() != slot as u64 + 1 {
+                    return Err(WriteFrameError {
+                        machine: Some(machine.id),
+                        detail: "write-frame machines are not at their declared positions",
+                    });
+                }
+                match self.shared_row(kind, family, slot) {
+                    Ok(row) => {
+                        for &callee in row.callees.iter() {
+                            if callee.get() > count as u64 {
+                                missing = Some(
+                                    missing.map_or(callee, |prior: MachineId| prior.min(callee)),
+                                );
+                            }
+                        }
+                    }
+                    Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                        return Err(WriteFrameError {
+                            machine: Some(*machine),
+                            detail: "write frame has no unique machine",
+                        });
+                    }
+                    Err(
+                        error @ (DescriptorGraphError::IncompleteMachine { .. }
+                        | DescriptorGraphError::InexactReferenceBacking { .. }),
+                    ) => unreadable(*error)?,
+                }
+            }
+            if count > width {
+                self.evict_descriptor_rows();
+            }
+        }
+        if let Some(machine) = missing {
+            return Err(WriteFrameError {
+                machine: Some(machine),
+                detail: "write frame has no unique machine",
+            });
+        }
+        Ok(())
+    }
+
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
         let machine_slots = MachineSlots::new(module)?;
@@ -1691,8 +1807,8 @@ impl<'m> ModuleAnalyses<'m> {
                     .get(*slot)
                     .map(|callees_cell| callees_cell.set(Ok(Arc::clone(&entry.callees))));
                 let _ = cell.set(Ok(SharedRow {
-                    machine: SharedDescriptorMachine::Seeded(Arc::clone(&entry.row)),
-                    callees: SharedCallees::Seeded(Arc::clone(&entry.callees)),
+                    machine: Arc::clone(&entry.row),
+                    callees: Arc::clone(&entry.callees),
                     entry_state: OnceLock::new(),
                 }));
                 if entry.summary.is_some() {
@@ -1735,17 +1851,43 @@ impl<'m> ModuleAnalyses<'m> {
         }
     }
 
-    /// Evicts adapted `DescriptorMachine` rows and `ValidatedGraph`s only for
-    /// completed machine slots whose remaining caller count reached zero,
-    /// avoiding any re-adaptation while keeping wave memory bounded.
-    pub fn evict_slots(&mut self, slots: &[usize]) {
-        if slots.is_empty() {
-            return;
-        }
-        for family in &mut self.rows {
-            if let Some(family) = family.get_mut() {
-                family.evict_slots(slots);
+    /// Retain the pre-receipt provider effects once, until the owning slot
+    /// changes. This lets every adapted row go before the next wave.
+    pub fn evict_storage_wave(&mut self) {
+        for family in self.rows.iter_mut().filter_map(OnceLock::get_mut) {
+            if family.slot_kind != DescriptorSlotKind::BorrowedStorage {
+                family.evict_rows();
+                continue;
             }
+            if family.provider_checks.is_empty() {
+                family.provider_checks = (0..family.by_slot.len()).map(|_| None).collect();
+            }
+            for (cell, checks) in family.by_slot.iter_mut().zip(&mut family.provider_checks) {
+                if let Some(Ok(row)) = cell.take()
+                    && checks.is_none()
+                {
+                    *checks = Some(provider_frame_checks(&row.machine).collect());
+                }
+            }
+        }
+        if let Some(summaries) = self.descriptor_summaries.get_mut() {
+            summaries.evict_validated_graphs();
+        }
+    }
+
+    pub(crate) fn warm_borrowed_storage_slots(&self) -> Vec<bool> {
+        self.family(DescriptorSlotKind::BorrowedStorage)
+            .by_slot
+            .iter()
+            .map(|cell| cell.get().is_some())
+            .collect()
+    }
+
+    /// Discard the borrowed-storage workspace of the completed frame wave.
+    /// Other row families, validated call edges, and published summaries live on.
+    pub(crate) fn evict_borrowed_storage_slots(&mut self, slots: &[usize]) {
+        if let Some(family) = self.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get_mut() {
+            family.evict_slots(slots);
         }
         if let Some(summaries) = self.descriptor_summaries.get_mut() {
             summaries.evict_validated_graphs_for_slots(slots);
@@ -1822,7 +1964,7 @@ impl<'m> ModuleAnalyses<'m> {
 
     /// Rebind detached caches where `cleanup_only_slots` only edited
     /// non-`InvokeOwned` cleanup rosters on terminator edges. Patches
-    /// `edge.definitions` in place on warm inline `BorrowedStorage` rows
+    /// `edge.definitions` in place on uniquely held `BorrowedStorage` rows
     /// instead of re-adapting the full `DescriptorMachine`.
     pub fn from_reusable_cleanup_only(
         module: &'m TerminalModule,
@@ -1883,7 +2025,7 @@ impl<'m> ModuleAnalyses<'m> {
                         return callees.as_ref().ok().map(Arc::as_ref);
                     }
                     let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
-                    Some(row.callees.as_slice())
+                    Some(row.callees.as_ref())
                 },
             ));
         }
@@ -2138,10 +2280,6 @@ impl<'m> ModuleAnalyses<'m> {
         self.zeroed_cases.types()
     }
 
-    pub(crate) fn zeroed_cases(&self) -> &ZeroedCases<'m> {
-        &self.zeroed_cases
-    }
-
     pub(crate) fn tracks_native_addresses(&self) -> bool {
         self.tracks_native_addresses
     }
@@ -2230,18 +2368,30 @@ impl<'m> ModuleAnalyses<'m> {
         kind: DescriptorSlotKind,
         roots: impl IntoIterator<Item = MachineId>,
     ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
+        self.descriptor_closure_for_wave(kind, roots, &[])
+    }
+
+    /// Validate the entire closure, including possible targets shared by
+    /// successive waves. Only the current roots need their bodies up front.
+    /// Previously admitted targets can supply their edges after row eviction.
+    pub fn descriptor_closure_for_wave(
+        &self,
+        kind: DescriptorSlotKind,
+        roots: impl IntoIterator<Item = MachineId>,
+        additional_roots: &[MachineId],
+    ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
         let roots = roots.into_iter().collect::<Vec<_>>();
         let family = self.family(kind);
-        self.prepare_root_rows(
-            kind,
-            family,
-            roots
-                .iter()
-                .filter_map(|&root| self.machine_slots.slot(root)),
-        );
+        let current_slots = roots
+            .iter()
+            .filter_map(|&root| self.machine_slots.slot(root));
+        let cold_targets = additional_roots
+            .iter()
+            .filter_map(|&root| self.machine_slots.slot(root))
+            .filter(|&slot| family.callees_by_slot[slot].get().is_none());
+        self.prepare_root_rows(kind, family, current_slots.chain(cold_targets));
         let dynamic_slots = self.dynamic_slots();
-        let can_skip_cached = dynamic_slots.is_empty();
-        let root_flags = if can_skip_cached {
+        let root_flags = {
             let mut flags = vec![false; self.module.machines.len()];
             for &root in &roots {
                 if let Some(slot) = self.machine_slots.slot(root) {
@@ -2249,11 +2399,10 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
             flags
-        } else {
-            Vec::new()
         };
-        let reached = self.reach(roots.iter().copied(), |slot, pending| {
-            if can_skip_cached
+        let all_roots = roots.iter().chain(additional_roots).copied();
+        let reached = self.reach(all_roots.clone(), |slot, pending| {
+            if !members_contains(dynamic_slots, slot)
                 && !root_flags[slot]
                 && let Some(cached) = family.callees_by_slot[slot].get()
             {
@@ -2263,7 +2412,7 @@ impl<'m> ModuleAnalyses<'m> {
                 return;
             }
             if let Ok(row) = self.shared_row(kind, family, slot) {
-                pending.extend_from_slice(row.callees.as_slice());
+                pending.extend_from_slice(row.callees.as_ref());
             }
         });
         if !dynamic_slots.is_empty()
@@ -2272,7 +2421,7 @@ impl<'m> ModuleAnalyses<'m> {
             })
         {
             return self
-                .closure_rows(kind, roots, &[], GenericCallInputs::default())
+                .closure_rows(kind, all_roots, &[], GenericCallInputs::default())
                 .into_iter()
                 .collect::<Result<Vec<_>, _>>()
                 .map(DescriptorRows::Owned);
@@ -2370,13 +2519,13 @@ impl<'m> ModuleAnalyses<'m> {
             let callees: &[MachineId] = if let Some(existing) = family.callees_by_slot[slot].get() {
                 existing.as_ref().ok()?.as_ref()
             } else if let Some(existing) = family.by_slot[slot].get() {
-                existing.as_ref().ok()?.callees.as_slice()
+                existing.as_ref().ok()?.callees.as_ref()
             } else if slots[slot].affected {
                 self.shared_row(DescriptorSlotKind::BorrowedStorage, family, slot)
                     .as_ref()
                     .ok()?
                     .callees
-                    .as_slice()
+                    .as_ref()
             } else if !machine.blocks.is_empty()
                 && machine_has_borrowed_storage(self.types(), machine)
             {
@@ -2405,7 +2554,7 @@ impl<'m> ModuleAnalyses<'m> {
                         .as_ref()
                         .ok()?
                         .callees
-                        .as_slice()
+                        .as_ref()
                 };
             for &callee in callees {
                 let target = &mut slots[self.machine_slots.slot(callee)?];
@@ -2597,7 +2746,25 @@ impl<'m> ModuleAnalyses<'m> {
         slot: usize,
     ) -> &'f SharedRowResult {
         family.by_slot[slot].get_or_init(|| {
-            let machine = match self.adapt(kind, slot, &[], GenericCallInputs::default(), None) {
+            let row = if family.write_frames_only {
+                terminal_flow::adapt(
+                    self.tracks_native_addresses,
+                    self.module,
+                    &self.roster,
+                    &self.module.machines[slot],
+                    terminal_flow::RowPurpose::WriteFrame,
+                    &[],
+                    None,
+                    GenericCallInputs::default(),
+                    &self.zeroed_cases,
+                    Some(&self.machine_slots),
+                    Some(self.unsafe_write_services()),
+                    Some(self.boundary_providers()),
+                )
+            } else {
+                self.adapt(kind, slot, &[], GenericCallInputs::default(), None)
+            };
+            let machine = match row {
                 Ok(machine) => machine,
                 Err(error) => {
                     let _ = family.callees_by_slot[slot].set(Err(error));
@@ -2615,8 +2782,8 @@ impl<'m> ModuleAnalyses<'m> {
             let callees: Arc<[MachineId]> = Arc::from(callees);
             let _ = family.callees_by_slot[slot].set(Ok(Arc::clone(&callees)));
             Ok(SharedRow {
-                machine: SharedDescriptorMachine::Inline(machine),
-                callees: SharedCallees::Inline(callees),
+                machine: Arc::new(machine),
+                callees,
                 entry_state: OnceLock::new(),
             })
         })
@@ -2640,10 +2807,14 @@ impl<'m> ModuleAnalyses<'m> {
             if slots.get(slot).copied().unwrap_or(false) {
                 continue;
             }
-            let Some(row) = family.adapted(slot) else {
+            let needs_override = if let Some(Some(checks)) = family.provider_checks.get(slot) {
+                needs_write_frame_override(self, machine, checks.iter().copied())
+            } else if let Some(row) = family.adapted(slot) {
+                needs_write_frame_override(self, machine, provider_frame_checks(row))
+            } else {
                 continue;
             };
-            if warm_row_needs_write_frame_override(self.module, machine, row) {
+            if needs_override {
                 if slots.is_empty() {
                     slots.resize(self.module.machines.len(), false);
                 }
@@ -2826,10 +2997,9 @@ impl<'m> ModuleAnalyses<'m> {
         if members.len() > 1 && !members.is_sorted() {
             members.sort_unstable();
         }
-        let mut affected_by_override: Vec<bool> = slot_to_override
-            .iter()
-            .map(|&index| index != u32::MAX)
-            .collect();
+        // An unreadable replacement has no materialized row but must still
+        // invalidate every caller that depended on the original write effect.
+        let mut affected_by_override = checked_provider_slots.to_vec();
         crate::dependents::mark_dependents(&reverse_edges, &mut affected_by_override)
             .map_err(|_| graph_error())?;
         Ok(HybridWriteFrameRows {
@@ -2840,60 +3010,6 @@ impl<'m> ModuleAnalyses<'m> {
             overrides: Arc::from(overrides),
             slot_to_override: Arc::from(slot_to_override),
             affected_by_override: Arc::from(affected_by_override),
-        })
-    }
-
-    /// Reuse (and lazily populate) the shared `BorrowedStorage` row family for
-    /// `derive_write_frames` when no external providers or provider candidates
-    /// are installed on the module (so `RowPurpose::WriteFrame` and
-    /// `DescriptorSlotKind::BorrowedStorage` produce identical write frames).
-    pub(crate) fn borrowed_storage_write_frame_rows(
-        &self,
-        unreadable: &(
-             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
-             + ?Sized
-         ),
-    ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
-        let kind = DescriptorSlotKind::BorrowedStorage;
-        let family = self.family(kind);
-        let machine_count = self.module.machines.len();
-        self.prepare_root_rows(kind, family, 0..machine_count);
-        let mut members = Vec::with_capacity(machine_count);
-        let mut missing: Option<MachineId> = None;
-        let max_id = machine_count as u64;
-        for slot in 0..machine_count {
-            match self.shared_row(kind, family, slot) {
-                Ok(shared) => {
-                    for_each_callee(shared.machine.as_ref(), |id| {
-                        if id.get() > max_id {
-                            missing = Some(missing.map_or(id, |old| old.min(id)));
-                        }
-                    });
-                    members.push(slot);
-                }
-                Err(
-                    error @ (DescriptorGraphError::IncompleteMachine { .. }
-                    | DescriptorGraphError::InexactReferenceBacking { .. }),
-                ) => unreadable(*error)?,
-                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
-                    return Err(crate::borrowed_storage::WriteFrameError {
-                        machine: Some(*machine),
-                        detail: "write frame has no unique machine",
-                    });
-                }
-            }
-        }
-        if let Some(id) = missing {
-            return Err(crate::borrowed_storage::WriteFrameError {
-                machine: Some(id),
-                detail: "write frame has no unique machine",
-            });
-        }
-        Ok(DescriptorRows::Shared {
-            analyses: self,
-            family,
-            machine_slots: &self.machine_slots,
-            members,
         })
     }
 
@@ -2919,14 +3035,24 @@ impl<'m> ModuleAnalyses<'m> {
                 worklist.push(slot);
             }
         }
-        self.prepare_root_rows(kind, family, worklist.iter().copied());
-        let initial_roots = worklist.len();
+        // An admitted root with a published frame needs only its call edges.
+        // The shared view still materializes the body on any uncached query.
+        let summaries = self.borrowed_storage_summaries();
+        self.prepare_root_rows(
+            kind,
+            family,
+            worklist.iter().copied().filter(|&slot| {
+                family.callees_by_slot[slot].get().is_none()
+                    || summaries
+                        .and_then(|table| table.precise_write_frame(self.module.machines[slot].id))
+                        .is_none()
+            }),
+        );
         let mut members = Vec::with_capacity(worklist.len());
         let mut missing: Option<MachineId> = None;
         let mut cursor = 0usize;
         while cursor < worklist.len() {
             let slot = worklist[cursor];
-            let is_root = cursor < initial_roots;
             cursor += 1;
             let mut visit_callee = |id: MachineId| {
                 if let Some(callee_slot) = self.machine_slots.slot(id) {
@@ -2938,7 +3064,7 @@ impl<'m> ModuleAnalyses<'m> {
                     missing = Some(missing.map_or(id, |old| old.min(id)));
                 }
             };
-            if !is_root && let Some(cached) = family.callees_by_slot[slot].get() {
+            if let Some(cached) = family.callees_by_slot[slot].get() {
                 match cached {
                     Ok(callees) => {
                         for &id in callees.iter() {
@@ -2961,7 +3087,7 @@ impl<'m> ModuleAnalyses<'m> {
             }
             match self.shared_row(kind, family, slot) {
                 Ok(shared) => {
-                    for &id in shared.callees.as_slice() {
+                    for &id in shared.callees.as_ref() {
                         visit_callee(id);
                     }
                     members.push(slot);

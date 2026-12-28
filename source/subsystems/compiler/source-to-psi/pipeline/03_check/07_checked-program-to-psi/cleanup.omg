@@ -562,12 +562,21 @@ machine place_discard_tag(
     places: @[PlaceUse],
     place: u64
 ) -> u8 {
-    transition {
-        place == 0u64 || place > places.length -> 0u8,
-        places[place - 1u64].affine_discardable -> 1u8,
-        places[place - 1u64].linear_retirable -> 4u8,
-        _ -> 0u8
-    }
+    let tag: u8 = match place == 0u64 || place > places.length {
+        true -> 0u8,
+        false -> {
+            let mark: PlaceUse = places[place - 1u64];
+            match mark.affine_discardable {
+                true -> 1u8,
+                false ->
+                    match mark.linear_retirable {
+                        true -> 4u8,
+                        false -> 0u8
+                    }
+            }
+        }
+    };
+    tag
 }
 
 machine place_reconcilable_for_join(

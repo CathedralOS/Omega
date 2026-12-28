@@ -13,13 +13,7 @@ use semantic_vocabulary::{
 };
 
 pub(crate) fn mutate_arc_slice<T: Clone>(slice: &mut Arc<[T]>, f: impl FnOnce(&mut [T])) {
-    if let Some(items) = Arc::get_mut(slice) {
-        f(items);
-    } else {
-        let mut owned = slice.to_vec();
-        f(&mut owned);
-        *slice = Arc::from(owned);
-    }
+    f(Arc::make_mut(slice));
 }
 
 /// A temporary belongs to one machine and one producing expression. Keep

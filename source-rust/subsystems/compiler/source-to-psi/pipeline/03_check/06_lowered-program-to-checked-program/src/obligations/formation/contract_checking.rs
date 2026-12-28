@@ -363,7 +363,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         } else {
             let _sub = monitor.phase("prepare_contract_checking/write_frames");
             if let Some(analyses) = shared_analyses.as_mut() {
-                terminal_semantics::borrowed_storage::validate_write_frames_streaming(
+                terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
                     analyses,
                     pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
                 )

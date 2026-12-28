@@ -11,6 +11,7 @@ use terminal_psi::{
     StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
     TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
 };
+use terminal_semantics::plain_affine::{ClaimsPlan, Error as ClaimError};
 
 // In publication order, one-based machine IDs usually name their slots
 // directly. Only sparse or reordered modules need an owned lookup table.
@@ -457,6 +458,43 @@ pub(crate) struct ClaimPublishInputs<'a> {
     pub finished_slots: &'a [bool],
 }
 
+fn install_claim_wave(
+    module: &mut TerminalModule,
+    origins: &ClaimOrigins<'_>,
+    plans: impl Iterator<Item = (usize, Result<ClaimsPlan, ClaimError>)>,
+) -> Checked<crate::lower::machine_order::DirtySlots> {
+    let mut receipt_changes = Vec::new();
+    for (slot, result) in plans {
+        let machine = &mut module.machines[slot];
+        let machine_id = machine.id;
+        let plan = match result {
+            Ok(plan) => plan,
+            // Stage 06 reports unavailable storage at the ownership obligation.
+            Err(ClaimError::Unavailable(_)) => continue,
+            Err(error) => return Err(preparation_error(machine_id, error, Some(origins))),
+        };
+        if plan.entry_claims != machine.contract.entry_claims {
+            return Err(crate::publication::identity(
+                machine.id,
+                "claim walk disagrees with the published entry claims",
+            ));
+        }
+        if plan
+            .install(machine)
+            .map_err(|error| preparation_error(machine_id, error, Some(origins)))?
+        {
+            receipt_changes.push(slot);
+        }
+    }
+    // Receipts can change a provider's write effect. The next wave, or
+    // write-frame inference after the last wave, must invalidate summaries
+    // of transitive callers as well as the edited machine's descriptor row.
+    Ok(crate::lower::machine_order::DirtySlots {
+        summary_changed: receipt_changes.into(),
+        ..Default::default()
+    })
+}
+
 /// Returns the carried analyses with the slots they have not seen edited yet:
 /// the machines whose completion receipts changed here, and `dirty` when no
 /// walk consumed it.
@@ -472,7 +510,6 @@ pub(crate) fn publish(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     crate::lower::machine_order::DirtySlots,
 )> {
-    const CLAIM_PUBLISH_WAVE: usize = 512;
     let ClaimPublishInputs {
         origins,
         nominal_calls,
@@ -483,10 +520,8 @@ pub(crate) fn publish(
         None => publish_headers(diagnostic, module, finished_slots)?.0,
     };
     let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
-    // Every caller sees the published contract above. Installing its callee's
-    // plan only fills local claim bindings, transfers and receipts. These are
-    // outputs of the ownership walk, never inputs to another machine's walk.
-    // Keep that boundary explicit by checking the header before installation.
+    // Every caller sees the published contract above. The claim bindings and
+    // transfers are local, but completion receipts can affect later walks.
     let missing_slots: Vec<usize> = needs_walk
         .iter()
         .enumerate()
@@ -497,12 +532,12 @@ pub(crate) fn publish(
         })
         .collect();
     let mut carried_out = carried;
-    for wave_slots in missing_slots.chunks(CLAIM_PUBLISH_WAVE) {
+    for wave_slots in missing_slots.chunks(crate::MACHINE_WAVE) {
         let (computed, returned_carried): (
             Vec<_>,
             Option<terminal_semantics::ReusableModuleAnalyses>,
         ) = {
-            let walks = crate::lower::machine_order::ModuleWalks::from_reusable_split(
+            let mut walks = crate::lower::machine_order::ModuleWalks::from_reusable_split(
                 module,
                 nominal_calls,
                 carried_out.take(),
@@ -515,38 +550,11 @@ pub(crate) fn publish(
                 wave_slots,
                 plan,
             );
+            walks.evict_storage_wave();
             (out, walks.into_reusable())
         };
         carried_out = returned_carried;
-        dirty.clear();
-        let mut extra_local_dirty: Vec<usize> = Vec::new();
-        for (&slot, result) in wave_slots.iter().zip(computed) {
-            let machine = &mut module.machines[slot];
-            let machine_id = machine.id;
-            let plan = match result {
-                Ok(plan) => plan,
-                // Defer unavailable-storage ownership refusals to Stage 06 (`verdict/affine.rs`)
-                // so the sole checker emits the canonical source-mapped diagnostic rather than
-                // wrapping it as a Stage 05 claim-preparation error.
-                Err(terminal_semantics::plain_affine::Error::Unavailable(_)) => continue,
-                Err(error) => return Err(preparation_error(machine_id, error, Some(&origins))),
-            };
-            if plan.entry_claims != machine.contract.entry_claims {
-                return Err(crate::publication::identity(
-                    machine.id,
-                    "claim walk disagrees with the published entry claims",
-                ));
-            }
-            if plan
-                .install(machine)
-                .map_err(|error| preparation_error(machine_id, error, Some(&origins)))?
-            {
-                extra_local_dirty.push(slot);
-            }
-        }
-        if !extra_local_dirty.is_empty() {
-            dirty.local_only = extra_local_dirty.into();
-        }
+        dirty = install_claim_wave(module, &origins, wave_slots.iter().copied().zip(computed))?;
     }
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
         module,
@@ -974,20 +982,60 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn boundary_call_skips_claim_walk_only_without_claim_types_or_stable_accessors() {
-        let boundary_op = Operation::unsuspended(
+    fn boundary_call(structural_arguments: Vec<terminal_psi::StructuralArgument>) -> Operation {
+        Operation::unsuspended(
             id::<OperationId>(1),
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: id(1),
                 arguments: Vec::new(),
-                structural_arguments: Vec::new(),
+                structural_arguments,
                 requirement_obligations: Vec::new(),
                 completion_receipts: Vec::new(),
             },
+        )
+    }
+
+    #[test]
+    fn changed_boundary_receipts_invalidate_caller_summaries() {
+        let mut module = TerminalModule::declarations();
+        let call = boundary_call(vec![terminal_psi::StructuralArgument::whole(
+            id(1),
+            StructuralAccess::Owned,
+        )]);
+        module.machines = vec![unit_machine(1, Vec::new()), unit_machine(2, vec![call])];
+        let mut plan = ClaimsPlan::default();
+        plan.record_completion_receipts(
+            semantic_vocabulary::InvocationSite::Operation(id(1)),
+            vec![terminal_psi::CompletionReceipt {
+                claim: id(1),
+                argument_index: 0,
+                path: Vec::new(),
+            }],
         );
-        let machine = unit_machine(1, vec![boundary_op]);
+        let mut install = |plan| {
+            install_claim_wave(
+                &mut module,
+                &ClaimOrigins {
+                    sources: &IdTable::default(),
+                    names: &IdTable::default(),
+                },
+                std::iter::once((1, Ok(plan))),
+            )
+            .unwrap()
+        };
+        let added = install(plan.clone());
+        assert_eq!(added.summary_changed.as_ref(), &[1]);
+        assert!(added.local_only.is_empty());
+        assert!(install(plan).is_empty());
+        let removed = install(ClaimsPlan::default());
+        assert_eq!(removed.summary_changed.as_ref(), &[1]);
+        assert!(removed.local_only.is_empty());
+    }
+
+    #[test]
+    fn boundary_call_skips_claim_walk_only_without_claim_types_or_stable_accessors() {
+        let machine = unit_machine(1, vec![boundary_call(Vec::new())]);
         let flags = vec![false];
         let ordinals = MachineOrdinals::Dense(1);
         let callee_has_claims = vec![false];

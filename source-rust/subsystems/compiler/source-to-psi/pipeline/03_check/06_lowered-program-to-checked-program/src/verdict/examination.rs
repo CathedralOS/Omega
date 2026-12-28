@@ -1278,11 +1278,32 @@ mod refusal_tests {
             writeln!(source, "total = (total % 1000u64) + {increment}u64;").unwrap();
         }
         source.push_str("total }");
+        assert_ordered_seals(&source, 160, 1);
+    }
+
+    #[test]
+    fn waves_preserve_ordered_seals_when_machines_share_a_borrowed_callee() {
+        use std::fmt::Write;
+        let mut source =
+            String::from("machine input_length(bytes: @[u8]) -> u64 { bytes.length }\n");
+        for increment in 1..=257 {
+            writeln!(source, "machine offset_{increment}(bytes: @[u8]) -> u64 {{ (input_length(bytes) % 1000u64) + {increment}u64 }}").unwrap();
+        }
+        source.push_str("machine entry(input: @[u8]) -> u64 { mutable total: u64 = 0u64;\n");
+        for increment in 1..=257 {
+            writeln!(source, "total = offset_{increment}(input);").unwrap();
+        }
+        source.push_str("total }");
+        assert_ordered_seals(&source, 514, 259);
+    }
+
+    fn assert_ordered_seals(source: &str, minimum_seals: usize, minimum_machines: usize) {
         let check = |workers| {
             worker_budget::ExecutionBudget::with_workers(workers)
                 .unwrap()
                 .run(|| {
-                    let elaboration = crate::test_pipeline::lower_entry_with_core(&source);
+                    let elaboration = crate::test_pipeline::lower_entry_with_core(source);
+                    assert!(elaboration.module.machines.len() >= minimum_machines);
                     let mut snapshots = None;
                     let mut further = Vec::new();
                     let examined = examine(
@@ -1293,8 +1314,7 @@ mod refusal_tests {
                         ExamineOptions {
                             retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
                                 seal_operations: true,
-                                retain_branch_warnings: false,
-                                eager_branch_warnings: false,
+                                advisories: crate::AdvisoryRequest::Discard,
                                 fact_accounting: crate::FactAccountingMode::Disabled,
                             },
                             pass_one_reuse: crate::PassOneDischargeReuse::Capture(&mut snapshots),
@@ -1325,7 +1345,7 @@ mod refusal_tests {
                 })
         };
         let serial = check(1);
-        assert!(serial.0.len() >= 160);
+        assert!(serial.0.len() >= minimum_seals);
         assert_eq!(check(3), serial);
     }
 
@@ -1348,8 +1368,7 @@ mod refusal_tests {
                 ExamineOptions {
                     retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
                         seal_operations: true,
-                        retain_branch_warnings: false,
-                        eager_branch_warnings: false,
+                        advisories: crate::AdvisoryRequest::Discard,
                         fact_accounting: crate::FactAccountingMode::Disabled,
                     },
                     pass_one_reuse,

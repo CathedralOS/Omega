@@ -215,3 +215,29 @@ fn selecting_one_provider_still_requires_a_crash_free_computation() {
         "{diagnostics}"
     );
 }
+
+#[test]
+fn provider_cohorts_preserve_initializer_refusals_from_selected_sources() {
+    let project = fixture(Some("Alternate"), 8);
+    let main = project.path().join("main.omg");
+    let source = std::fs::read_to_string(&main).unwrap().replace(
+        "const CHOICE: u64 = Answer::get();",
+        "machine fail() -> u64 crashes? Trap { crash Trap; }
+         const CHOICE: u64 = match true { true -> fail(), _ -> 4u64 };",
+    );
+    std::fs::write(main, source).unwrap();
+    for targets in [
+        &["--check", "--target", "linux_x86_64", "build.omg"][..],
+        BOTH,
+    ] {
+        let result = project::omega(project.path(), targets);
+        let report = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{report}");
+        assert!(
+            report.contains(
+                "constant evaluation requires proof that no crash route can occur before execution"
+            ) && report.contains("fail"),
+            "{report}"
+        );
+    }
+}

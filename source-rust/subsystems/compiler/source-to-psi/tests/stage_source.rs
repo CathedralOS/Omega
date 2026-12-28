@@ -410,7 +410,8 @@ fn indexed_record_update_checks_all_tail_transfers() {
     let package = PackageKeyIdentity::from_digest([0x59; 32]).unwrap();
     // Every back edge transfers a copy of a row read through the same view.
     // Following each combination of prior writes makes even this small graph
-    // prohibitively expensive to check.
+    // prohibitively expensive to check. Each nested machine has to declare
+    // the facts it needs, including those established by the dispatch guard.
     let source = r#"
         public data Row [copy] { visited: bool8; mark: u32; }
         public machine visit(rows: @mutable [Row], index: u64, fuel: u64)
@@ -421,46 +422,82 @@ fn indexed_record_update_checks_all_tail_transfers() {
             }
 
             machine visit_advance(rows: @mutable [Row], index: u64, fuel: u64)
-        terminates by fuel {
-                    mutable row: Row = rows[index];
-                    row.visited = true;
-                    transition {
-                        index == 0 -> visit_step_2(rows, index, fuel, move row),
-                        index == 1 -> visit_step_3(rows, index, fuel, move row),
-                        index == 2 -> visit_step_4(rows, index, fuel, move row),
-                        _ -> visit_step_5(rows, index, fuel, move row)
-                    }
-
-                    machine visit_step_2(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
-        terminates by fuel
-                        requires index == 0 {
-                        mutable row: Row = move initial_row;
-                     row.mark = 1; rows[index] = row; visit(rows, 1, fuel - 1) }
-
-                    machine visit_step_3(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
-        terminates by fuel
-                        requires index == 1 {
-                        mutable row: Row = move initial_row;
-                     row.mark = 2; rows[index] = row; visit(rows, 2, fuel - 1) }
-
-                    machine visit_step_4(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
-        terminates by fuel
-                        requires index == 2 {
-                        mutable row: Row = move initial_row;
-                     row.mark = 3; rows[index] = row; visit(rows, 3, fuel - 1) }
-
-                    machine visit_step_5(rows: @mutable [Row], index: u64, fuel: u64, row: Row)
-        terminates by fuel
-                        requires index != 0
-                        requires index != 1
-                        requires index != 2 { rows[index] = row; visit(rows, 0, fuel - 1) }
+            terminates by fuel
+            requires index < rows.length
+            requires fuel > 0 {
+                mutable row: Row = rows[index];
+                row.visited = true;
+                transition {
+                    index == 0 -> visit_step_2(rows, index, fuel, move row),
+                    index == 1 -> visit_step_3(rows, index, fuel, move row),
+                    index == 2 -> visit_step_4(rows, index, fuel, move row),
+                    _ -> visit_step_5(rows, index, fuel, move row)
                 }
+
+                machine visit_step_2(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+                terminates by fuel
+                requires index < rows.length
+                requires fuel > 0
+                requires index == 0 {
+                    mutable row: Row = move initial_row;
+                    row.mark = 1;
+                    rows[index] = row;
+                    visit(rows, 1, fuel - 1)
+                }
+
+                machine visit_step_3(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+                terminates by fuel
+                requires index < rows.length
+                requires fuel > 0
+                requires index == 1 {
+                    mutable row: Row = move initial_row;
+                    row.mark = 2;
+                    rows[index] = row;
+                    visit(rows, 2, fuel - 1)
+                }
+
+                machine visit_step_4(rows: @mutable [Row], index: u64, fuel: u64, initial_row: Row)
+                terminates by fuel
+                requires index < rows.length
+                requires fuel > 0
+                requires index == 2 {
+                    mutable row: Row = move initial_row;
+                    row.mark = 3;
+                    rows[index] = row;
+                    visit(rows, 3, fuel - 1)
+                }
+
+                machine visit_step_5(rows: @mutable [Row], index: u64, fuel: u64, row: Row)
+                terminates by fuel
+                requires index < rows.length
+                requires fuel > 0
+                requires index != 0
+                requires index != 1
+                requires index != 2 {
+                    rows[index] = row;
+                    visit(rows, 0, fuel - 1)
+                }
+            }
         }"#;
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
     let bytes = artifact.to_bytes();
     let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     assert_eq!(reopened.to_bytes(), bytes);
+
+    // Leave the public guard intact. Without the written contracts the
+    // same transfers must fail at the index and subtraction obligations.
+    let unguarded = source
+        .replace("requires index < rows.length", "")
+        .replace("requires fuel > 0", "");
+    let (files, root) = captured(package, &unguarded);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    for reason in ["storage index bounds", "may overflow"] {
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

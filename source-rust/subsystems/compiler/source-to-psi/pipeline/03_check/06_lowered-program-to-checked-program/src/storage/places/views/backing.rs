@@ -91,6 +91,26 @@ pub(crate) struct Backing {
     subject: Option<(BlockId, Lineage)>, // Set only for single-entry borrowed block inputs or unreplaced leading referents so `current_subject_contains` can short-circuit before entry crossing.
 }
 
+/// Reuse the region and both path buffers for direct walks. Only this wrapper
+/// can mutate the backing, so it always has one exact, uncaptured region.
+#[derive(Default)]
+pub(in crate::storage::places) struct DirectBacking(Option<Backing>);
+
+impl DirectBacking {
+    pub(in crate::storage::places) fn for_place(&mut self, place: &Lineage) -> &Backing {
+        match &mut self.0 {
+            Some(backing) => {
+                for path in [&mut backing.place, &mut backing.regions[0].place] {
+                    path.root = place.root;
+                    path.segments.clone_from(&place.segments);
+                }
+                backing
+            }
+            slot @ None => slot.insert(Backing::direct(place.clone())),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum CaptureComparison {
     Independent,

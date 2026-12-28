@@ -88,7 +88,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         let len = entries.len();
         let (inventory, ids) = Inventory::build(entries, unknown);
         Self {
-            snapshot: Some(Box::new(Snapshot {
+            snapshot: Some(Arc::new(Snapshot {
                 tables: Arc::new(Tables::new(Arc::new(inventory))),
                 dense: DenseValues::new(ids),
                 extra: Vec::new(),
@@ -100,7 +100,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     /// The entry cache owns only the inventory. Do not retain the solver's
     /// temporary values or newly discovered paths through that cache.
     pub(in crate::descriptors::dataflow) fn start_analysis(&mut self) {
-        if let Some(snapshot) = &mut self.snapshot {
+        if let Some(snapshot) = self.snapshot.as_mut().map(Arc::make_mut) {
             assert!(snapshot.extra.is_empty());
             snapshot.tables = Arc::new(Tables::new(Arc::clone(&snapshot.tables.inventory)));
         }
@@ -132,9 +132,10 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         let (id, previous) = snapshot
             .lookup(location.root, |path| path.cmp(&location.path))
             .unwrap_or_else(|| (snapshot.tables.intern_extra(location), ValueId::ABSENT));
-        let removed_descendants = replace && snapshot.remove_descendants(id);
+        let removed_descendants = replace && Arc::make_mut(snapshot).remove_descendants(id);
         let inserted_root = previous == ValueId::ABSENT;
         if inserted_root || snapshot.tables.value(previous) != &value {
+            let snapshot = Arc::make_mut(snapshot);
             snapshot.put(id, snapshot.tables.store(value));
         }
         let change = SubtreeChange {
@@ -158,7 +159,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         if value == ValueId::ABSENT {
             return false;
         }
-        snapshot.put(id, ValueId::ABSENT);
+        Arc::make_mut(snapshot).put(id, ValueId::ABSENT);
         true
     }
 
@@ -191,6 +192,10 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 }
             }
         }
+        if removed.is_empty() {
+            return;
+        }
+        let snapshot = Arc::make_mut(snapshot);
         for id in removed {
             snapshot.put(id, ValueId::ABSENT);
         }
@@ -209,6 +214,10 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 (!keep(snapshot.tables.key(id), snapshot.tables.value(value))).then_some(id)
             })
             .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let snapshot = Arc::make_mut(snapshot);
         for id in removed {
             snapshot.put(id, ValueId::ABSENT);
         }

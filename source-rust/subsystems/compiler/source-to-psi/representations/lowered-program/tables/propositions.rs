@@ -32,6 +32,7 @@ use semantic_vocabulary::{
     IeeeFloatStructuralField, IntegerType, PlaceId, Proposition, PropositionId, StructuralCaseId,
     StructuralCaseSubject, StructuralTypeId, ValueId,
 };
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PropId(u32);
@@ -82,8 +83,25 @@ type Conversion = (
     FloatSemanticContractIdentity,
 );
 
-#[derive(Debug, Clone, Default, Hash)]
+/// Lowering needs no proposition columns until a machine is checked. Share
+/// one empty arena, then detach the columns on the first write. A frozen
+/// body retains its shared prefix when a later proof adds phase rows.
+#[derive(Debug, Clone, Hash)]
 pub struct MachinePropositions {
+    columns: Arc<PropositionColumns>,
+}
+
+impl Default for MachinePropositions {
+    fn default() -> Self {
+        static EMPTY: OnceLock<Arc<PropositionColumns>> = OnceLock::new();
+        Self {
+            columns: Arc::clone(EMPTY.get_or_init(|| Arc::new(PropositionColumns::default()))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Hash)]
+struct PropositionColumns {
     rows: Rows<Node>,
     // Dense per-node value dependencies computed bottom-up once when a node is
     // first interned, so compound propositions reuse their children's slices.
@@ -103,23 +121,34 @@ pub struct MachinePropositions {
 
 impl MachinePropositions {
     pub fn share_body(&mut self) {
-        self.rows.share_body();
-        self.inputs.share_body();
-        self.input_values.share_body();
-        self.members.share_body();
-        self.terms.share_body();
-        self.math.share_body();
-        self.identities.share_body();
-        self.subjects.share_body();
-        self.float_fields.share_body();
-        self.contents.share_body();
-        self.conversions.share_body();
+        if self.columns.rows.len() == 0 {
+            return;
+        }
+        let columns = Arc::make_mut(&mut self.columns);
+        columns.rows.share_body();
+        columns.inputs.share_body();
+        columns.input_values.share_body();
+        columns.members.share_body();
+        columns.terms.share_body();
+        columns.math.share_body();
+        columns.identities.share_body();
+        columns.subjects.share_body();
+        columns.float_fields.share_body();
+        columns.contents.share_body();
+        columns.conversions.share_body();
     }
 
     pub fn intern(&mut self, value: Proposition) -> FactId {
         self.intern_ref(&value)
     }
 
+    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
+        let columns = Arc::make_mut(&mut self.columns);
+        columns.intern_bounded(value, INLINE_RECURSION_DEPTH, &mut Vec::new())
+    }
+}
+
+impl PropositionColumns {
     fn combine_child_inputs(
         &mut self,
         parts: &[FactId],
@@ -351,11 +380,6 @@ impl MachinePropositions {
         }
     }
 
-    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
-        let mut scratch = Vec::new();
-        self.intern_bounded(value, INLINE_RECURSION_DEPTH, &mut scratch)
-    }
-
     fn intern_bounded(
         &mut self,
         term: &Proposition,
@@ -538,28 +562,8 @@ impl MachinePropositions {
         )
     }
 
-    pub fn features(&self, id: PropId) -> Option<terminal_psi::PropositionFeatures> {
+    fn features(&self, id: PropId) -> Option<terminal_psi::PropositionFeatures> {
         self.inputs.get(id.0).map(|(_, features)| features)
-    }
-
-    /// Only the left scalar leaf is read. A defining right-hand expression
-    /// was checked for self-reference when the equality was interned.
-    pub fn defined_value(&self, id: PropId) -> Option<ValueId> {
-        if !self.features(id)?.defines_value {
-            return None;
-        }
-        let Node::Equal(left, _) = *self.rows.get(id.0) else {
-            unreachable!("only an equality defines a value")
-        };
-        let semantic_vocabulary::ScalarTerm::Value { id, .. } = self.terms.term(left) else {
-            unreachable!("a definition has a value on the left")
-        };
-        Some(id)
-    }
-
-    pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
-        let ((span, complete), _) = self.inputs.get(id.0)?;
-        Some((self.input_values.get(span), complete))
     }
 
     fn expand_atomic_node(&self, node: Node) -> Proposition {
@@ -641,13 +645,6 @@ impl MachinePropositions {
             | Node::Boxed(_)
             | Node::Universal(..) => unreachable!("compound node handled by caller"),
         }
-    }
-
-    pub fn get(&self, id: FactId) -> Option<Proposition> {
-        if id.0 as usize >= self.rows.len() {
-            return None;
-        }
-        Some(self.get_bounded(id, INLINE_RECURSION_DEPTH))
     }
 
     fn get_bounded(&self, id: FactId, depth: u8) -> Proposition {
@@ -788,27 +785,63 @@ impl MachinePropositions {
             },
         )
     }
+}
+
+impl MachinePropositions {
+    pub fn features(&self, id: PropId) -> Option<terminal_psi::PropositionFeatures> {
+        self.columns.features(id)
+    }
+
+    /// Only the left scalar leaf is read. A defining right-hand expression
+    /// was checked for self-reference when the equality was interned.
+    pub fn defined_value(&self, id: PropId) -> Option<ValueId> {
+        if !self.features(id)?.defines_value {
+            return None;
+        }
+        let Node::Equal(left, _) = *self.columns.rows.get(id.0) else {
+            unreachable!("only an equality defines a value")
+        };
+        let semantic_vocabulary::ScalarTerm::Value { id, .. } = self.columns.terms.term(left)
+        else {
+            unreachable!("a definition has a value on the left")
+        };
+        Some(id)
+    }
+
+    pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
+        let ((span, complete), _) = self.columns.inputs.get(id.0)?;
+        Some((self.columns.input_values.get(span), complete))
+    }
+
+    pub fn get(&self, id: FactId) -> Option<Proposition> {
+        if id.0 as usize >= self.columns.rows.len() {
+            return None;
+        }
+        Some(self.columns.get_bounded(id, INLINE_RECURSION_DEPTH))
+    }
 
     pub fn is_declaration_identity(&self, id: FactId) -> bool {
-        (id.0 as usize) < self.rows.len() && matches!(self.rows.get(id.0), Node::Identity(_))
+        (id.0 as usize) < self.columns.rows.len()
+            && matches!(self.columns.rows.get(id.0), Node::Identity(_))
     }
 
     /// Preserve conjunct order while extracting just the premises consumed by
     /// entry inference. Parent conjunctions stay in the arena.
     pub fn conjuncts(&self, id: FactId, output: &mut Vec<Proposition>) -> bool {
-        if id.0 as usize >= self.rows.len() {
+        let columns = &self.columns;
+        if id.0 as usize >= columns.rows.len() {
             return false;
         }
-        let Node::Conjunction(root_span) = *self.rows.get(id.0) else {
+        let Node::Conjunction(root_span) = *columns.rows.get(id.0) else {
             output.push(self.get(id).expect("interned conjunct"));
             return true;
         };
-        let root_members = self.members.get(root_span);
+        let root_members = columns.members.get(root_span);
         let mut pending = Vec::with_capacity(root_members.len());
         pending.extend(root_members.iter().rev().copied());
         while let Some(id) = pending.pop() {
-            match *self.rows.get(id.0) {
-                Node::Conjunction(span) => pending.extend(self.members.get(span).iter().rev()),
+            match *columns.rows.get(id.0) {
+                Node::Conjunction(span) => pending.extend(columns.members.get(span).iter().rev()),
                 Node::Truth
                 | Node::Falsehood
                 | Node::CpuSupports(_)
@@ -879,6 +912,53 @@ mod tests {
         values.sort_unstable();
         values.dedup();
         (values, complete)
+    }
+
+    #[test]
+    fn empty_columns_are_shared_until_the_first_fact() {
+        let empty = MachinePropositions::default();
+        let mut first = MachinePropositions::default();
+        first.share_body();
+        assert!(Arc::ptr_eq(&empty.columns, &first.columns));
+
+        let id = first.intern(Proposition::Truth);
+        assert_eq!(id.offset(), 0);
+        assert!(!Arc::ptr_eq(&empty.columns, &first.columns));
+        assert_eq!(empty.get(id), None);
+        let another = MachinePropositions::default();
+        assert!(Arc::ptr_eq(&empty.columns, &another.columns));
+        assert!(another.features(id).is_none());
+    }
+
+    #[test]
+    fn cloning_and_extending_preserve_ids_and_content_hashes() {
+        use std::hash::BuildHasher;
+
+        let hasher = ::arena::BuildIndexHasher;
+        let equality = Proposition::Equal(scalar_for_value_id(1), scalar_for_value_id(2));
+        let mut original = MachinePropositions::default();
+        let first = original.intern_ref(&equality);
+        let original_hash = hasher.hash_one(&original);
+        assert_eq!(original_hash, hasher.hash_one(original.columns.as_ref()));
+
+        let mut edited = original.clone();
+        assert!(Arc::ptr_eq(&original.columns, &edited.columns));
+        let second = edited.intern(Proposition::Falsehood);
+        assert!(!Arc::ptr_eq(&original.columns, &edited.columns));
+        assert_eq!(edited.intern_ref(&equality), first);
+        assert_eq!(edited.value_inputs(first), original.value_inputs(first));
+        assert_eq!(second.offset(), first.offset() + 1);
+        assert_eq!(original.get(second), None);
+        assert_eq!(hasher.hash_one(&original), original_hash);
+
+        original.share_body();
+        assert_eq!(hasher.hash_one(&original), original_hash);
+        assert_eq!(original.intern(Proposition::Falsehood), second);
+        assert_eq!(hasher.hash_one(&original), hasher.hash_one(&edited));
+        assert_eq!(
+            hasher.hash_one(&edited),
+            hasher.hash_one(edited.columns.as_ref())
+        );
     }
 
     #[test]

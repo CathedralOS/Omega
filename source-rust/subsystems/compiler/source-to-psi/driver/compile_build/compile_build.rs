@@ -386,8 +386,8 @@ impl SideTableBuildInterval {
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{
-            PublicationJudgmentRequest, PublicationRejection, VerifiedPreludeRequest,
-            judge_publication,
+            AdvisoryRequest, PublicationJudgmentRequest, PublicationRejection,
+            VerifiedPreludeRequest, judge_publication,
         };
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::SideTableLoweringInput;
@@ -781,6 +781,8 @@ impl SideTableBuildInterval {
                     judge_publication(
                         lowered,
                         PublicationJudgmentRequest {
+                            // Build execution never reports optional branch warnings.
+                            advisories: AdvisoryRequest::Discard,
                             verified_prelude,
                             proof_session,
                             ..Default::default()
@@ -993,7 +995,7 @@ impl LoweredBuildSubject {
     ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{
-            PublicationJudgmentRequest, PublicationRejection, judge_publication,
+            AdvisoryRequest, PublicationJudgmentRequest, PublicationRejection, judge_publication,
         };
         let Self {
             lowered,
@@ -1006,8 +1008,14 @@ impl LoweredBuildSubject {
                 artifacts::compile_timings::source::CHECK,
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
-                    judge_publication(lowered, PublicationJudgmentRequest::default())
-                        .map_err(PublicationRejection::into_diagnostics)
+                    judge_publication(
+                        lowered,
+                        PublicationJudgmentRequest {
+                            advisories: AdvisoryRequest::Discard,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(PublicationRejection::into_diagnostics)
                 },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
@@ -2092,7 +2100,7 @@ mod tests {
                 SourceOrigin::User,
                 &text,
             );
-            let syntax = &stage.parsed.syntax.trees;
+            let syntax = stage.parsed.syntax.clone().into_trees();
             let syntax_trees::item::Item::Use(import) =
                 syntax.root_item(syntax.root_item_handles()[0])
             else {

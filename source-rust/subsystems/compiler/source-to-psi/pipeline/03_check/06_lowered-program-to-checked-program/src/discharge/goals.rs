@@ -109,13 +109,13 @@ impl VerifiedGoalTable {
         arena::BuildIndexHasher.hash_one(proposition) | 1
     }
 
-    pub(crate) fn lookup(
+    fn lookup(
         &self,
         knowledge: &SharedKnowledgeIndex,
         goal: &Proposition,
         hypotheses: &Hypotheses<&Proposition>,
         need_premises: bool,
-    ) -> Option<Option<(Vec<Proposition>, Vec<Proposition>)>> {
+    ) -> Option<Option<super::HashedPremises>> {
         self.lookup_with_optional_index(Some(knowledge), goal, hypotheses, need_premises)
     }
 
@@ -125,38 +125,41 @@ impl VerifiedGoalTable {
         goal: &Proposition,
         hypotheses: &Hypotheses<&Proposition>,
         need_premises: bool,
-    ) -> Option<Option<(Vec<Proposition>, Vec<Proposition>)>> {
+    ) -> Option<Option<super::HashedPremises>> {
         let shards = self.shards.get()?;
         let goal_hash = Self::hash_prop(goal);
         let shard = &shards[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
         let Ok(entries) = shard.lock() else {
             return None;
         };
+        // All candidate proofs of this goal see the same live rows. Build at
+        // most one index per role, even when earlier candidates fail to match.
+        let mut assumptions = HypothesisRows::new(
+            knowledge,
+            &hypotheses.assumptions,
+            &hypotheses.assumption_rows,
+            false,
+        )?;
+        let mut axioms =
+            HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows, false)?;
         let entry = entries.get(goal_hash, |entry| {
             &entry.goal == goal
-                && resolve_hypothesis_rows_hashed(
-                    knowledge,
-                    entry.premises.assumptions(),
-                    entry.premises.assumption_hashes(),
-                    &hypotheses.assumptions,
-                    &hypotheses.assumption_rows,
-                )
-                .is_some()
-                && resolve_hypothesis_rows_hashed(
-                    knowledge,
-                    entry.premises.axioms(),
-                    entry.premises.axiom_hashes(),
-                    &hypotheses.axioms,
-                    &hypotheses.axiom_rows,
-                )
-                .is_some()
+                && assumptions
+                    .resolve_hashed(
+                        entry.premises.assumptions(),
+                        entry.premises.assumption_hashes(),
+                        false,
+                    )
+                    .is_some()
+                && axioms
+                    .resolve_hashed(
+                        entry.premises.axioms(),
+                        entry.premises.axiom_hashes(),
+                        false,
+                    )
+                    .is_some()
         })?;
-        Some(need_premises.then(|| {
-            (
-                entry.premises.assumptions().to_vec(),
-                entry.premises.axioms().to_vec(),
-            )
-        }))
+        Some(need_premises.then(|| entry.premises.clone()))
     }
 
     pub(crate) fn insert(
@@ -165,6 +168,13 @@ impl VerifiedGoalTable {
         used_assumptions: Vec<Proposition>,
         used_axioms: Vec<Proposition>,
     ) {
+        self.insert_compacted(
+            goal,
+            super::HashedPremises::new(used_assumptions, used_axioms),
+        );
+    }
+
+    fn insert_compacted(&self, goal: Proposition, premises: super::HashedPremises) {
         let goal_hash = Self::hash_prop(&goal);
         let shard = &self.init_shards()[(goal_hash as usize) & (VERIFIED_GOAL_SHARDS - 1)];
         let Ok(mut entries) = shard.lock() else {
@@ -174,18 +184,12 @@ impl VerifiedGoalTable {
         // facts. Index every alternative and compare the exact premises.
         if entries.contains(goal_hash, |existing| {
             existing.goal == goal
-                && existing.premises.assumptions() == used_assumptions.as_slice()
-                && existing.premises.axioms() == used_axioms.as_slice()
+                && existing.premises.assumptions() == premises.assumptions()
+                && existing.premises.axioms() == premises.axioms()
         }) {
             return;
         }
-        entries.push_unchecked(
-            goal_hash,
-            VerifiedGoalEntry {
-                goal,
-                premises: super::HashedPremises::new(used_assumptions, used_axioms),
-            },
-        );
+        entries.push_unchecked(goal_hash, VerifiedGoalEntry { goal, premises });
     }
 }
 
@@ -738,19 +742,55 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
             rows,
             index: arena::InlineProbeTable::new(),
         };
-        if index_rows && rows.len() > ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD {
-            bucket.index = arena::InlineProbeTable::with_capacity(rows.len());
-            for (position, available) in propositions.iter().enumerate() {
-                let proposition = available.borrow();
-                let hash = bucket.hash(position);
-                bucket.index.insert_unique(
-                    hash,
-                    |&prior| propositions[prior].borrow() == proposition,
-                    position,
-                );
-            }
+        if index_rows {
+            bucket.prepare_index();
         }
         Some(bucket)
+    }
+
+    fn prepare_index(&mut self) {
+        if !self.index.is_empty() || self.rows.len() <= ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD {
+            return;
+        }
+        let propositions = self.propositions;
+        self.index = arena::InlineProbeTable::with_capacity(self.rows.len());
+        for (position, available) in propositions.iter().enumerate() {
+            let proposition = available.borrow();
+            let hash = self.hash(position);
+            self.index.insert_unique(
+                hash,
+                |&prior| propositions[prior].borrow() == proposition,
+                position,
+            );
+        }
+    }
+
+    /// Even a verdict-only query resolves every premise by exact equality.
+    /// Only consumers of retained evidence need the matching row ordinals.
+    fn resolve_hashed(
+        &mut self,
+        needed: &[Proposition],
+        hashes: &[u64],
+        needs_rows: bool,
+    ) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
+        if needed.len() != hashes.len() {
+            return None;
+        }
+        if needed.len() > 6 {
+            self.prepare_index();
+        }
+        let mut rows = if needs_rows {
+            Vec::with_capacity(needed.len())
+        } else {
+            Vec::new()
+        };
+        for (proposition, &hash) in needed.iter().zip(hashes) {
+            let row = self.resolve(proposition, hash)?;
+            if needs_rows {
+                rows.push(row);
+            }
+        }
+        Some(rows)
     }
 
     fn hash(&self, position: usize) -> u64 {
@@ -852,34 +892,13 @@ pub(super) fn resolve_hypothesis_rows_for_certificate(
     Some((assumption_rows, axiom_rows))
 }
 
-fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
-    knowledge: Option<&SharedKnowledgeIndex>,
-    needed_propositions: &[Proposition],
-    needed_hashes: &[u64],
-    available_propositions: &[Available],
-    available_rows: &[terminal_check_tables::KnowledgeId],
-) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
-    if needed_propositions.len() != needed_hashes.len() {
-        return None;
-    }
-    let bucket = HypothesisRows::new(
-        knowledge,
-        available_propositions,
-        available_rows,
-        needed_propositions.len() > 6,
-    )?;
-    needed_propositions
-        .iter()
-        .zip(needed_hashes)
-        .map(|(needed, &hash)| bucket.resolve(needed, hash))
-        .collect()
-}
 impl VerifiedArrivalEvidence {
     fn resolve_rows(
         &self,
         knowledge: Option<&SharedKnowledgeIndex>,
         goal: &Proposition,
         hypotheses: &Hypotheses<impl std::borrow::Borrow<Proposition>>,
+        needs_rows: bool,
     ) -> Option<(
         Vec<terminal_check_tables::KnowledgeId>,
         Vec<terminal_check_tables::KnowledgeId>,
@@ -891,20 +910,24 @@ impl VerifiedArrivalEvidence {
         if conclusion != goal {
             return None;
         }
-        let assumption_rows = resolve_hypothesis_rows_hashed(
+        let assumption_rows = HypothesisRows::new(
             knowledge,
-            self.premises.assumptions(),
-            self.premises.assumption_hashes(),
             &hypotheses.assumptions,
             &hypotheses.assumption_rows,
+            false,
+        )?
+        .resolve_hashed(
+            self.premises.assumptions(),
+            self.premises.assumption_hashes(),
+            needs_rows,
         )?;
-        let axiom_rows = resolve_hypothesis_rows_hashed(
-            knowledge,
-            self.premises.axioms(),
-            self.premises.axiom_hashes(),
-            &hypotheses.axioms,
-            &hypotheses.axiom_rows,
-        )?;
+        let axiom_rows =
+            HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows, false)?
+                .resolve_hashed(
+                    self.premises.axioms(),
+                    self.premises.axiom_hashes(),
+                    needs_rows,
+                )?;
         Some((assumption_rows, axiom_rows))
     }
 
@@ -1017,9 +1040,12 @@ pub(crate) fn decide_indexed_with_arrivals(
             .get(slot)?
             .lock()
             .expect("verified arrival");
-        let (assumptions, axioms) =
-            cell.as_ref()?
-                .resolve_rows(Some(knowledge), goal, hypotheses)?;
+        let (assumptions, axioms) = cell.as_ref()?.resolve_rows(
+            Some(knowledge),
+            goal,
+            hypotheses,
+            !matches!(disposition, ArrivalDisposition::VerifyOnly { .. }),
+        )?;
         if let ArrivalDisposition::VerifyOnly { cache } = disposition {
             if !cache {
                 cell.take();
@@ -1121,16 +1147,19 @@ pub(crate) fn decide_indexed_with_arrivals(
         let outcome = if let ArrivalDisposition::VerifyOnly { cache } = disposition {
             let (used_assumptions, used_axioms, _proof_evidence) =
                 verify_compacted_only(context, id, obligation, &goal, selected, proof)?;
-            if let Some(verified_goals) = verified_goals {
-                verified_goals.insert(goal.clone(), used_assumptions.clone(), used_axioms.clone());
-            }
             if cache && let Some(entry) = verified_arrivals.get(slot) {
-                let mut cell = entry.lock().expect("verified arrival");
-                *cell = Some(VerifiedArrivalEvidence::new(
-                    used_assumptions,
-                    used_axioms,
-                    ArrivalProof::Verified(goal),
-                ));
+                // The two tables own the same verified premises. Share their
+                // immutable propositions and hashes until the next join round.
+                let premises = super::HashedPremises::new(used_assumptions, used_axioms);
+                if let Some(verified_goals) = verified_goals {
+                    verified_goals.insert_compacted(goal.clone(), premises.clone());
+                }
+                *entry.lock().expect("verified arrival") = Some(VerifiedArrivalEvidence {
+                    premises,
+                    proof: ArrivalProof::Verified(goal),
+                });
+            } else if let Some(verified_goals) = verified_goals {
+                verified_goals.insert(goal, used_assumptions, used_axioms);
             }
             ArrivalOutcome::Verified
         } else {
@@ -1153,16 +1182,14 @@ pub(crate) fn decide_indexed_with_arrivals(
             && let Some(verified_goals) = verified_goals
             && let Some(matched) = verified_goals.lookup(&shared_index, &goal, hypotheses, cache)
         {
-            if let Some((used_assumptions, used_axioms)) = matched
+            if let Some(premises) = matched
                 && cache
                 && let Some(entry) = verified_arrivals.get(slot)
             {
-                let mut cell = entry.lock().expect("verified arrival");
-                *cell = Some(VerifiedArrivalEvidence::new(
-                    used_assumptions,
-                    used_axioms,
-                    ArrivalProof::Verified(goal),
-                ));
+                *entry.lock().expect("verified arrival") = Some(VerifiedArrivalEvidence {
+                    premises,
+                    proof: ArrivalProof::Verified(goal),
+                });
             }
             return Ok(ArrivalOutcome::Verified);
         }
@@ -2212,7 +2239,7 @@ fn index_relation(
 
 #[cfg(test)]
 mod arrival_resolution_tests {
-    use super::resolve_hypothesis_rows_hashed;
+    use super::HypothesisRows;
     use arena::NumericId;
     use std::hash::BuildHasher;
 
@@ -2225,7 +2252,7 @@ mod arrival_resolution_tests {
             .iter()
             .map(|prop| arena::BuildIndexHasher.hash_one(prop) | 1)
             .collect();
-        resolve_hypothesis_rows_hashed(None, needed, &hashes, available, rows)
+        HypothesisRows::new(None, available, rows, false)?.resolve_hashed(needed, &hashes, true)
     }
     use semantic_vocabulary::{Proposition, PropositionId};
     use terminal_check_tables::KnowledgeId;
@@ -2273,16 +2300,28 @@ mod arrival_resolution_tests {
             axiom_rows: vec![knowledge(10)],
         };
         let (assumptions, axioms) = arrival
-            .resolve_rows(None, &atom(3), &hypotheses)
+            .resolve_rows(None, &atom(3), &hypotheses, true)
             .expect("exact judgment survives a premise reorder");
         assert_eq!(assumptions, vec![knowledge(9)]);
         assert_eq!(axioms, vec![knowledge(10)]);
-        assert!(arrival.resolve_rows(None, &atom(4), &hypotheses).is_none());
+        assert!(
+            arrival
+                .resolve_rows(None, &atom(4), &hypotheses, false)
+                .is_none()
+        );
         hypotheses.assumptions[1] = atom(2);
-        assert!(arrival.resolve_rows(None, &atom(3), &hypotheses).is_none());
+        assert!(
+            arrival
+                .resolve_rows(None, &atom(3), &hypotheses, false)
+                .is_none()
+        );
         hypotheses.assumptions[1] = atom(1);
         hypotheses.axioms[0] = atom(1);
-        assert!(arrival.resolve_rows(None, &atom(3), &hypotheses).is_none());
+        assert!(
+            arrival
+                .resolve_rows(None, &atom(3), &hypotheses, false)
+                .is_none()
+        );
         assert!(arrival.into_evidence(assumptions, axioms).is_none());
     }
 
@@ -2291,7 +2330,9 @@ mod arrival_resolution_tests {
         let propositions = [atom(1)];
         let rows = [knowledge(1)];
         assert!(
-            resolve_hypothesis_rows_hashed(None, &propositions, &[], &propositions, &rows)
+            HypothesisRows::new(None, &propositions, &rows, false)
+                .unwrap()
+                .resolve_hashed(&propositions, &[], false)
                 .is_none()
         );
         assert!(resolve_hypothesis_rows(&propositions, &propositions, &[]).is_none());
@@ -2338,6 +2379,30 @@ mod arrival_resolution_tests {
     }
 
     #[test]
+    fn verdict_only_lookup_checks_every_indexed_premise_without_retaining_rows() {
+        let available: Vec<_> = (1..=32).map(atom).collect();
+        let row_ids: Vec<_> = (101..=132).map(knowledge).collect();
+        let mut bucket = HypothesisRows::new(None, &available, &row_ids, false).unwrap();
+        let needed = &available[..8];
+        let hashes: Vec<_> = needed
+            .iter()
+            .map(|premise| arena::BuildIndexHasher.hash_one(premise) | 1)
+            .collect();
+        assert_eq!(
+            bucket.resolve_hashed(needed, &hashes, false),
+            Some(Vec::new())
+        );
+        let mut wrong = needed.to_vec();
+        // A matching hash cannot license a different proposition.
+        wrong[7] = atom(90);
+        assert!(bucket.resolve_hashed(&wrong, &hashes, false).is_none());
+        assert_eq!(
+            bucket.resolve_hashed(needed, &hashes, true).unwrap(),
+            row_ids[..8]
+        );
+    }
+
+    #[test]
     fn verified_goal_table_hits_only_when_all_used_premises_and_axioms_are_live() {
         use super::VerifiedGoalTable;
         use crate::Hypotheses;
@@ -2365,8 +2430,18 @@ mod arrival_resolution_tests {
             axiom_rows: vec![knowledge(4), knowledge(5)],
             axioms: available_axioms.to_vec(),
         };
-        let hit = cache.lookup_with_optional_index(None, &goal, &matching, true);
-        assert_eq!(hit, Some(Some((needed_assumptions, needed_axioms))));
+        let hit = cache
+            .lookup_with_optional_index(None, &goal, &matching, true)
+            .flatten()
+            .expect("both roles match");
+        assert_eq!(hit.assumptions(), needed_assumptions);
+        assert_eq!(hit.axioms(), needed_axioms);
+        let second_hit = cache
+            .lookup_with_optional_index(None, &goal, &matching, true)
+            .flatten()
+            .expect("the same judgment remains available");
+        assert!(std::ptr::eq(hit.assumptions(), second_hit.assumptions()));
+        assert!(std::ptr::eq(hit.axiom_hashes(), second_hit.axiom_hashes()));
 
         // Missing assumption must fail closed.
         let missing_assumption_props = [atom(1), atom(3)];

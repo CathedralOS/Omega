@@ -1401,7 +1401,7 @@ impl<'a> Prover<'a> {
             let result = node(
                 conclusion,
                 ProofRule::ImplicationElimination {
-                    implication: Arc::new(self.facts[index].proof(&self.facts)),
+                    implication: self.facts[index].proof_arc(&self.facts),
                     premise: Arc::new(premise),
                 },
             );

@@ -300,7 +300,7 @@ mod side_table_behavior_exclusions_tests {
             vec![],
         )
         .unwrap();
-        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let syntax = parsed.syntax.into_trees();
         let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
         req.sources = Some(Arc::new(files.clone()));
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);

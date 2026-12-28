@@ -359,7 +359,7 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
-    fn callee_write_frame_meta(
+    pub(crate) fn callee_write_frame_meta(
         &self,
         callee: MachineId,
     ) -> Option<std::borrow::Cow<'_, super::super::module_summaries::CalleeWriteFrameMeta>> {

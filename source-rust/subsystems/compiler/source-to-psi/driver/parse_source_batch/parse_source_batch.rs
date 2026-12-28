@@ -1,27 +1,10 @@
-// Mechanism (Notes Last Updated: 2026-12-17)
+// Discovery keeps the source slab and parser-issued headers. Each invocation
+// shares those headers across dependency openings without sharing source IDs.
+// Once a stage requests bodies, parse the selected slabs under that stage's
+// coordinates. The parser and diagnostic precedence are common to both uses.
 //
-// We drive stages 00 (lex) and 01 (parse) for batches of captured files,
-// merging fresh parses and retained cached parses into one ordered
-// `SourceSyntax` forest:
-//   - `CompilationSources` holds the invocation's admitted `SourceCatalogue`
-//     and a thread-safe `ParsedUnitTable` so forked dependency openings share
-//     parsed units while keeping independent source-ID prefixes.
-//   - `SourceInput::append_with_toolchain_store` checks the in-process
-//     `toolchain_store` for `SourceOrigin::Toolchain` files before parsing
-//     misses into independent `RetainedSourceParse` units.
-//   - `SourceInput::append_reusing_arcs` defers relocating retained units
-//     whose bytes match; their `SyntaxTrees` are only materialized into the
-//     assembled forest when a downstream cache (`core_store` / `base_store`)
-//     misses and actually needs the full AST.
-//   - `batch::parse` assigns monotonically increasing page generations
-//     (`first_page..`) and runs lex/parse sequentially with one recycled scratch buffer
-//     while preserving deterministic lexical-before-parse error priority.
-
-// Scope Boundary
-//
-// This module owns source lexing, parsing, page-coordinate relocation,
-// canonical file/root ordering, and file-import advisory tracking. It does
-// not resolve names, check types, or interpret Build scripts.
+// This module owns lexing, parsing, canonical source order and import usage.
+// Resolution, typing and Build execution belong to their downstream stages.
 
 mod batch;
 mod import_advisories;
@@ -31,22 +14,22 @@ mod toolchain_store;
 pub use import_advisories::FileImportAdvisories;
 pub(crate) use parsed_files::syntax_uses_floats;
 pub use parsed_files::{
-    ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, SourceImport, SourceImportTarget,
-    SourceItems, SourceSyntax,
+    DeclarationHeader, DeclarationKind, ParsedSourceBatch, ParsedSourceSummary,
+    RetainedSourceParse, SourceImport, SourceImportTarget, SourceItems, SourceSyntax,
 };
 pub(crate) use toolchain_store::clear_in_process_parses;
 
 use artifacts::compile_timings::CompileTimings;
-use batch::{Layout, ReusableUnit};
+use batch::Layout;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
-use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
+use syntax_trees::{ParsedSources, SyntaxTrees};
 
 /// Admitted file identities and their immutable parser output for one compilation.
 #[derive(Default)]
 pub struct CompilationSources {
     pub admission: crate::source_inputs::SourceCatalogue, // Forked per dependency opening so each branch gets an isolated source-ID prefix.
-    parsed: std::sync::Arc<std::sync::RwLock<parsed_unit_table::ParsedUnitTable>>, // Shared across forks to avoid re-parsing identical files.
+    parsed: std::sync::Arc<std::sync::RwLock<parsed_unit_table::ParsedUnitTable>>, // Shares discovery facts across forks.
 }
 
 impl CompilationSources {
@@ -114,7 +97,7 @@ impl CompilationSources {
         Ok(units)
     }
 
-    /// Retain independent syntax for later use by another stage or package.
+    /// Retain file headers for later use by another stage or package.
     pub fn parsed_units(
         &mut self,
         files: &[LoadedSource],
@@ -166,19 +149,16 @@ impl SourceInput {
             })
             .map(|(slot, file)| toolchain_store::ParseRequest::new(slot, &file.source))
             .collect();
-        if requests.is_empty() {
-            return self.append(syntax, timings);
-        }
+        // A batch of user files has the same discovery lifetime as a mixed
+        // batch. Only matching toolchain files consult the shared store.
         let mut units = vec![None; files.len()];
-        toolchain_store::load_retained_parses(&mut requests, &mut units);
+        if !requests.is_empty() {
+            toolchain_store::load_retained_parses(&mut requests, &mut units);
+        }
         if !requests.is_empty() {
             let inputs: LoadedSources = requests
                 .iter()
-                .enumerate()
-                .map(|(offset, request)| LoadedSource {
-                    source_id: source_text::SourceId(usize::MAX - offset),
-                    ..files[request.slot].clone()
-                })
+                .map(|request| files[request.slot].clone())
                 .collect();
             let parsed = SourceInput(inputs).into_parsed_units(timings)?;
             for (request, unit) in requests.iter().zip(parsed) {
@@ -189,166 +169,56 @@ impl SourceInput {
         self.append_reusing_arcs(syntax, timings, units)
     }
 
-    pub fn append_reusing<'unit>(
-        self,
-        syntax: &mut SourceSyntax,
-        timings: &mut CompileTimings,
-        mut retained: impl FnMut(&LoadedSource) -> Option<&'unit RetainedSourceParse>,
-    ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
-        let files = self.0.sources.span_or_empty(self.0.batch);
-        let mut units: Vec<Option<ReusableUnit<'unit>>> = files
-            .iter()
-            .map(|file| {
-                retained(file)
-                    .and_then(|record| record.parsed_unit().ok())
-                    .filter(|unit| same_source(&unit.source, &file.source))
-                    .map(ReusableUnit::Borrowed)
-            })
-            .collect();
-        let layout = if units.iter().any(Option::is_some) {
-            Layout::Reuse(&mut units)
-        } else {
-            Layout::Shared
-        };
-        let parsed =
-            self.append_pages(std::sync::Arc::make_mut(&mut syntax.trees), layout, timings)?;
-        Ok(syntax.retain_batch(parsed))
-    }
-
-    /// Append a batch while deferring retained parses whose bytes match so
-    /// their `SyntaxTrees` are only relocated when `core_store` / `base_store` miss.
-    /// Non-retained `None` entries parse directly into shared pages.
+    /// Defer exact discovery hits and discover missing files in capture order.
+    /// Publish no summaries until every file has parsed successfully.
     pub fn append_reusing_arcs(
         self,
         syntax: &mut SourceSyntax,
         timings: &mut CompileTimings,
-        units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
+        mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
         let files = self.0.sources.span_or_empty(self.0.batch);
-        let is_deferrable =
-            |file: &LoadedSource, unit: &Option<std::sync::Arc<RetainedSourceParse>>| {
-                unit.as_ref().is_some_and(|arc| {
-                    same_source(arc.source(), &file.source)
-                        && (arc.summary().is_some() || arc.parsed_unit().is_ok())
-                })
-            };
-        let has_deferrable = files
-            .iter()
-            .zip(&units)
-            .any(|(file, unit)| is_deferrable(file, unit));
-        if !has_deferrable {
-            let parsed = self.append_reusing_arcs_eager(
-                std::sync::Arc::make_mut(&mut syntax.trees),
-                timings,
-                units,
-            )?;
-            return Ok(syntax.retain_batch(parsed));
+        if files.len() != units.len() {
+            return Err(vec![
+                Diagnostic::error("source discovery lost a file")
+                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+            ]);
         }
-
-        let mut ordered_summaries: Vec<Option<ParsedSourceSummary>> = vec![None; files.len()];
-        let mut eager_indices: Vec<usize> = Vec::new();
-        let mut eager_files: Vec<LoadedSource> = Vec::new();
-        let mut eager_units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = Vec::new();
-        for (index, (file, unit)) in files.iter().zip(units).enumerate() {
-            if is_deferrable(file, &unit) {
-                let arc = unit.expect("checked is_some_and above");
-                ordered_summaries[index] = Some(syntax.retain_deferred(file, arc));
-            } else {
-                eager_indices.push(index);
-                eager_files.push(file.clone());
-                eager_units.push(unit);
-            }
-        }
-        if !eager_files.is_empty() {
-            let parsed = SourceInput(eager_files.into_iter().collect()).append_reusing_arcs_eager(
-                std::sync::Arc::make_mut(&mut syntax.trees),
-                timings,
-                eager_units,
-            )?;
-            let batch = syntax.retain_batch(parsed);
-            for (index, summary) in eager_indices
-                .into_iter()
-                .zip(batch.sources.span_or_empty(batch.batch).iter().cloned())
+        let mut missing = Vec::new();
+        for (position, (file, unit)) in files.iter().zip(&units).enumerate() {
+            if !unit
+                .as_ref()
+                .is_some_and(|record| same_source(record.source(), &file.source))
             {
-                ordered_summaries[index] = Some(summary);
+                missing.push(position);
             }
         }
-        Ok(ParsedSourceBatch::from_summaries(
-            ordered_summaries
-                .into_iter()
-                .map(|summary| summary.expect("every source in the batch produced a summary"))
-                .collect(),
-        ))
-    }
-
-    pub(super) fn append_reusing_arcs_eager(
-        self,
-        trees: &mut SyntaxTrees,
-        timings: &mut CompileTimings,
-        units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
-    ) -> Result<ParsedSources, Vec<Diagnostic>> {
-        enum EagerSlot {
-            Owned(std::sync::Arc<ParsedUnit>),
-            SharedIndex(usize),
-            Fresh,
+        if !missing.is_empty() {
+            let fresh = SourceInput(
+                missing
+                    .iter()
+                    .map(|&position| files[position].clone())
+                    .collect(),
+            )
+            .into_parsed_units(timings)?;
+            for (position, unit) in missing.into_iter().zip(fresh) {
+                units[position] = Some(std::sync::Arc::new(unit));
+            }
         }
-        let files = self.0.sources.span_or_empty(self.0.batch);
-        let mut shared_keepalive: Vec<std::sync::Arc<RetainedSourceParse>> = Vec::new();
-        let mut slots: Vec<EagerSlot> = Vec::with_capacity(files.len());
-        for (file, unit) in files.iter().zip(units) {
-            let slot = match unit {
-                Some(arc) if same_source(arc.source(), &file.source) => {
-                    match std::sync::Arc::try_unwrap(arc) {
-                        Ok(owned) => match owned.into_parsed_unit() {
-                            Ok(unit) => EagerSlot::Owned(std::sync::Arc::new(unit)),
-                            Err(_) => EagerSlot::Fresh,
-                        },
-                        Err(shared) => {
-                            if shared.parsed_unit().is_ok() {
-                                let shared_index = shared_keepalive.len();
-                                shared_keepalive.push(shared);
-                                EagerSlot::SharedIndex(shared_index)
-                            } else {
-                                EagerSlot::Fresh
-                            }
-                        }
-                    }
-                }
-                _ => EagerSlot::Fresh,
-            };
-            slots.push(slot);
-        }
-        let mut has_reusable = false;
-        let mut reusable: Vec<Option<ReusableUnit<'_>>> = slots
-            .into_iter()
-            .map(|slot| match slot {
-                EagerSlot::Owned(unit) => {
-                    has_reusable = true;
-                    Some(ReusableUnit::Owned(unit))
-                }
-                EagerSlot::SharedIndex(shared_index) => {
-                    has_reusable = true;
-                    Some(ReusableUnit::Borrowed(
-                        shared_keepalive[shared_index]
-                            .parsed_unit()
-                            .expect("verified decoded above"),
-                    ))
-                }
-                EagerSlot::Fresh => None,
+        let summaries = files
+            .iter()
+            .zip(units)
+            .map(|(file, unit)| {
+                syntax.retain_deferred(file, unit.expect("all discovery slots filled"))
             })
             .collect();
-        let layout = if has_reusable {
-            Layout::Reuse(&mut reusable)
-        } else {
-            Layout::Shared
-        };
-        self.append_pages(trees, layout, timings)
+        Ok(ParsedSourceBatch::from_summaries(summaries))
     }
 
     fn append_pages(
         self,
         syntax: &mut SyntaxTrees,
-        layout: Layout<'_, '_>,
+        layout: Layout,
         timings: &mut CompileTimings,
     ) -> Result<ParsedSources, Vec<Diagnostic>> {
         let first_page = u32::try_from(syntax.page_count())
@@ -360,47 +230,47 @@ impl SourceInput {
                         .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
                 ]
             })?;
-        let (pages, parsed) = self.parse_batch(first_page, layout, timings)?;
-        for page in pages {
-            syntax.adopt_page(page);
+        // Stage the new pages together so a refusal cannot partially append
+        // the batch. Only the page descriptors and root handles move on success.
+        let mut staged: Option<SyntaxTrees> = None;
+        let mut records = Vec::with_capacity(self.0.sources.span_or_empty(self.0.batch).len());
+        batch::for_each_page(self.0, first_page, layout, timings, |page, files| {
+            let incoming = std::mem::take(page);
+            if let Some(forest) = &mut staged {
+                forest.adopt_page(incoming);
+            } else {
+                staged = Some(incoming);
+            }
+            records.extend(files);
+        })?;
+        if let Some(forest) = staged {
+            syntax.adopt_page(forest);
         }
-        Ok(parsed)
+        let mut sources = arena::Arena::with_capacity(records.len());
+        let batch = sources.insert_many(records);
+        Ok(ParsedSources { sources, batch })
     }
 
-    /// Capture each file with the roots it owns, ready for later admission.
+    /// Each discovery page has private coordinates. Retain only file-local
+    /// spans and exact names so its scratch can be reset for the next source.
     pub fn into_parsed_units(
-        self,
+        mut self,
         timings: &mut CompileTimings,
     ) -> Result<Vec<RetainedSourceParse>, Vec<Diagnostic>> {
-        let (pages, mut sources) = self.parse_batch(1, Layout::Independent, timings)?;
-        let records = sources.sources.span_mut_or_empty(sources.batch);
-        if records.len() != pages.len() {
-            return Err(vec![
-                Diagnostic::error("independent parse lost the page of a source")
-                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
-            ]);
+        let files = self.0.sources.span_mut_or_empty(self.0.batch);
+        // No source ID escapes the projection. A compact ID keeps authored
+        // identifiers inline even for files discovered before admission.
+        for file in files.iter_mut() {
+            file.source_id = source_text::SourceId(1);
         }
-        Ok(pages
-            .into_iter()
-            .zip(records)
-            .map(|(syntax, source)| {
-                RetainedSourceParse::from_unit(ParsedUnit {
-                    syntax,
-                    source: source.source.clone(),
-                    root_items: std::mem::take(&mut source.root_items),
-                    import_root_range: source.import_root_range.clone(),
-                })
-            })
-            .collect())
-    }
-
-    fn parse_batch(
-        self,
-        first_page: u32,
-        layout: Layout<'_, '_>,
-        timings: &mut CompileTimings,
-    ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
-        batch::parse(self.0, first_page, layout, timings)
+        let mut units = Vec::with_capacity(files.len());
+        batch::for_each_page(self.0, 1, Layout::Independent, timings, |syntax, parsed| {
+            let [file] = parsed.as_slice() else {
+                unreachable!("one file per independent discovery page")
+            };
+            units.push(RetainedSourceParse::project(syntax, file));
+        })?;
+        Ok(units)
     }
 }
 

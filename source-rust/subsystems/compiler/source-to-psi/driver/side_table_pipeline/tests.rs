@@ -1643,7 +1643,7 @@ machine main() -> u64 {
     );
 
     // Verify FileImportAdvisories::observe_build_from_side_tables operates without TypedTrees.
-    let syntax = Arc::unwrap_or_clone(parsed.syntax.trees.clone());
+    let syntax = parsed.syntax.clone().into_trees();
     let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
         syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
     );
@@ -1655,7 +1655,12 @@ machine main() -> u64 {
         &typed.typed,
     );
     let mut import_advisories = crate::FileImportAdvisories::default();
-    import_advisories.observe_build_from_side_tables(&parsed, &typed.dense_index, &prepared);
+    import_advisories.observe_build_from_side_tables(
+        &parsed,
+        &typed.ast,
+        &typed.dense_index,
+        &prepared,
+    );
     assert!(import_advisories.warnings().is_empty());
 }
 

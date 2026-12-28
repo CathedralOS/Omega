@@ -98,7 +98,8 @@ struct Snapshot<Value> {
 
 #[derive(Clone)]
 pub(crate) struct LocationMap<Value> {
-    snapshot: Option<Box<Snapshot<Value>>>,
+    // A copied flow position shares its entire history until the first edit.
+    snapshot: Option<Arc<Snapshot<Value>>>,
 }
 
 impl<Value> Default for LocationMap<Value> {
@@ -370,34 +371,43 @@ impl<Value> Snapshot<Value> {
     // Compare dense IDs in blocks, interleaving only the extra rows that
     // precede a changed key. Discovery order never decides join order.
     fn differences(&self, other: &Self, mut visit: impl FnMut(LocationId, ValueId, ValueId)) {
-        let mut left = self.extra.iter().copied().peekable();
-        let mut right = other.extra.iter().copied().peekable();
+        // Both spills are sorted by location. Branches usually share long
+        // runs of identical handles. Advance over those without looking up
+        // paths in the append tables or building a temporary merged snapshot.
+        let mut left = self.extra.as_slice();
+        let mut right = other.extra.as_slice();
         let mut extra = std::iter::from_fn(|| {
-            let order = match (left.peek(), right.peek()) {
-                (Some((first, _)), Some((second, _))) if first == second => Ordering::Equal,
-                (Some((first, _)), Some((second, _))) => {
-                    self.tables.key(*first).cmp(self.tables.key(*second))
-                }
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => return None,
-            };
-            Some(match order {
-                Ordering::Less => {
-                    let (id, value) = left.next()?;
-                    (id, value, ValueId::ABSENT)
-                }
-                Ordering::Greater => {
-                    let (id, value) = right.next()?;
-                    (id, ValueId::ABSENT, value)
-                }
-                Ordering::Equal => {
-                    let (id, value) = left.next()?;
-                    (id, value, right.next()?.1)
-                }
-            })
+            loop {
+                let order = match (left.first(), right.first()) {
+                    (Some(first), Some(second)) if first == second => {
+                        left = &left[1..];
+                        right = &right[1..];
+                        continue;
+                    }
+                    (Some((first, _)), Some((second, _))) if first == second => Ordering::Equal,
+                    (Some((first, _)), Some((second, _))) => {
+                        self.tables.key(*first).cmp(self.tables.key(*second))
+                    }
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => return None,
+                };
+                return Some(match order {
+                    Ordering::Less => {
+                        let &(id, value) = left.split_off_first()?;
+                        (id, value, ValueId::ABSENT)
+                    }
+                    Ordering::Greater => {
+                        let &(id, value) = right.split_off_first()?;
+                        (id, ValueId::ABSENT, value)
+                    }
+                    Ordering::Equal => {
+                        let &(id, value) = left.split_off_first()?;
+                        (id, value, right.split_off_first()?.1)
+                    }
+                });
+            }
         })
-        .filter(|(_, before, after)| before != after)
         .peekable();
         let mut compare = |start: usize, previous: &[ValueId], arriving: &[ValueId]| {
             if previous == arriving {
@@ -447,6 +457,9 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         if let (Some(left), Some(right)) = (&self.snapshot, &other.snapshot)
             && Arc::ptr_eq(&left.tables, &right.tables)
         {
+            if Arc::ptr_eq(left, right) {
+                return None;
+            }
             let tables = &left.tables;
             left.differences(right, |id, before, after| {
                 let previous = (before != ValueId::ABSENT).then(|| tables.value(before));
@@ -464,6 +477,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 let inserted = result
                     .snapshot
                     .as_mut()
+                    .map(Arc::make_mut)
                     .expect("cloned snapshot")
                     .put(id, value);
                 changed(result, id, tables.value(value), inserted);

@@ -985,14 +985,6 @@ fn apply_pre_extracted_closed_reach_applications(
                             Unserved::Machine("selected callback lost its declaration")
                                 .at_machine(owner_machine)
                         })?;
-                    let mut may_trap = false;
-                    let mut may_abort = false;
-                    for route in &selected.crash_routes {
-                        match route.cause {
-                            semantic_vocabulary::CrashCause::Trap => may_trap = true,
-                            semantic_vocabulary::CrashCause::Abort => may_abort = true,
-                        }
-                    }
                     parameter_kinds.push(3);
                     telescope.push(ClosedReachParameter::Machine(ClosedReachMachineBinding {
                         nominal_requirement: None,
@@ -1007,7 +999,9 @@ fn apply_pre_extracted_closed_reach_applications(
                         upper_bound_terminates: false,
                         selected_may_suspend: declaration.published_may_suspend,
                         selected_may_block: declaration.published_may_block,
-                        selected_crashes: [may_trap, may_abort],
+                        selected_crashes: terminal_semantics::static_reach::crash_flags(
+                            &selected.crash_routes,
+                        ),
                         selected_terminates: selected.contract.termination
                             == semantic_vocabulary::Termination::Terminates,
                         selected_identity: declaration.semantic_declaration,

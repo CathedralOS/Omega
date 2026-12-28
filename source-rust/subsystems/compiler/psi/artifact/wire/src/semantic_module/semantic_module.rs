@@ -241,7 +241,7 @@ pub fn decode_closed_parts_within(
     // callable values from this one bundle, so each body is adapted once per
     // artifact rather than once per check. `validate_canonical_order` has
     // already refused a repeated machine identity, the bundle's only refusal.
-    let analyses = terminal_semantics::ModuleAnalyses::new(&module)
+    let mut analyses = terminal_semantics::ModuleAnalyses::new(&module)
         .map_err(|_| CodecError::NonCanonicalOrder("machines by MachineId"))?;
     analyses
         .package_sites()
@@ -258,7 +258,7 @@ pub fn decode_closed_parts_within(
         .collect();
     sealed.sort_unstable();
     sealed.dedup();
-    validate_structural_foundation(&analyses, &sealed)?;
+    validate_structural_foundation(&mut analyses, &sealed)?;
     // Canonical shape only; source-bound `verify_identity_formations` replays
     // the kernel. Decoding does not re-decide a carried judgment.
     crate::identity_formations::validate_identity_formations(&module)?;

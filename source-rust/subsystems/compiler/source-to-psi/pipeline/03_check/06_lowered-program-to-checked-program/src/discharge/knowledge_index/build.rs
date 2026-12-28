@@ -37,7 +37,6 @@ impl SharedKnowledgeIndex {
         let _sample = crate::reports::profile::KNOWLEDGE.start(tables.knowledge.len());
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
-        let mut rows = Vec::with_capacity(row_count);
         let mut trail = previous
             .as_mut()
             .map(|prior| std::mem::take(&mut prior.trail))
@@ -50,6 +49,16 @@ impl SharedKnowledgeIndex {
         if !reuse_same_machine_propositions {
             expanded.pages.clear();
         }
+        // Only the same machine can reuse proposition hashes. Refill the row
+        // buffer in order, releasing the previous graph and value indices
+        // before building the next ones.
+        let mut rows = previous.map(|prior| prior.rows).unwrap_or_default();
+        if reuse_same_machine_propositions {
+            rows.truncate(row_count);
+        } else {
+            rows.clear();
+        }
+        rows.reserve(row_count - rows.len());
         let mut bad_rows = Vec::new();
         let mut block_row_offsets = vec![0u32; block_count + 1];
         let mut raw_block_rows: Vec<(usize, BlockKnowledgeRow)> = Vec::with_capacity(row_count);
@@ -88,10 +97,8 @@ impl SharedKnowledgeIndex {
                 expanded.include(fact);
             }
             let has_symbolic_app = features.is_some_and(|summary| summary.symbolic_application);
-            let cached_hash = previous
-                .as_ref()
-                .filter(|_| reuse_same_machine_propositions)
-                .and_then(|prior| prior.rows.get(row_pos))
+            let cached_hash = rows
+                .get(row_pos)
                 .filter(|row| row.fact == fact)
                 .map_or(0, |row| {
                     row.prop_hash.load(std::sync::atomic::Ordering::Relaxed)
@@ -172,7 +179,7 @@ impl SharedKnowledgeIndex {
             if is_incomplete {
                 flags |= ROW_FLAG_IS_INCOMPLETE;
             }
-            rows.push(IndexedRow {
+            let indexed = IndexedRow {
                 id: row,
                 fact: knowledge_row.proposition,
                 available_from: knowledge_row.available_from,
@@ -180,7 +187,12 @@ impl SharedKnowledgeIndex {
                 val_range: (0, 0),
                 flags,
                 prop_hash: std::sync::atomic::AtomicU64::new(cached_hash),
-            });
+            };
+            if let Some(prior) = rows.get_mut(row_pos) {
+                *prior = indexed;
+            } else {
+                rows.push(indexed);
+            }
             row_val_slices.push((start, flat_raw_vals.len() as u32));
         }
 

@@ -2,7 +2,6 @@
 
 use std::cell::OnceCell;
 
-use arena::NumericId;
 use proof_admission::CheckedValueEquations;
 use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
@@ -100,8 +99,7 @@ impl ConjunctHashes {
     }
 }
 
-struct DecodedRow {
-    fact: FactId,
+struct DecodedFact {
     proposition: Proposition,
     conjunct_hashes: OnceCell<ConjunctHashes>,
 }
@@ -110,9 +108,10 @@ struct DecodedRow {
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
-    decoded: Vec<Option<DecodedRow>>, // Dense KnowledgeId slots, local to this inference.
-    row_ids: Vec<KnowledgeId>,        // Dense table of indexed KnowledgeId values.
-    row_points: Vec<ProgramPoint>,    // Aligned 1:1 with row_ids; available_from point of each row.
+    decoded_by_fact: Vec<arena::Handle<Option<DecodedFact>>>,
+    decoded: arena::Arena<Option<DecodedFact>>,
+    row_ids: Vec<KnowledgeId>, // Dense table of indexed KnowledgeId values.
+    row_points: Vec<ProgramPoint>, // Aligned 1:1 with row_ids; available_from point of each row.
     row_block: Vec<RowBlockLocation>, // Aligned 1:1 with row_ids; EMPTY for non-block/non-op rows.
     edge_target: Vec<u32>, // Aligned 1:1 with row_ids; 1-based target BlockId if edge dominates target, else 0.
     block_entry_head: Vec<u32>, // Per-block head into block_entry_nodes (EMPTY_ENTRY_NODE if empty); lazily sized.
@@ -224,7 +223,8 @@ impl DominanceRowIndex {
             exact_edge_rows.sort_unstable();
         }
         Ok(Self {
-            decoded: Vec::new(),
+            decoded_by_fact: Vec::new(),
+            decoded: arena::Arena::new(),
             row_ids,
             row_points,
             row_block,
@@ -261,27 +261,39 @@ impl DominanceRowIndex {
         );
     }
 
-    // A declared invariant can be strengthened in place between two arrivals.
-    // Borrow the expansion only while the row still names the same interned fact.
+    // A strengthened invariant changes its knowledge row's FactId. Interned
+    // facts stay immutable throughout this inference, so rows with different
+    // origins can share the expansion and conjunct hashes of the current fact.
     fn decode_rows(&mut self, tables: &MachineTables, rows: &[(KnowledgeId, bool)]) -> Option<()> {
         for &(identity, _) in rows {
             let fact = tables.knowledge.get(identity)?.proposition;
-            let position = usize::try_from(identity.get() - 1).ok()?;
-            if position >= self.decoded.len() {
-                self.decoded.resize_with(position + 1, || None);
-            }
-            let slot = &mut self.decoded[position];
-            if matches!(slot, Some(previous) if previous.fact == fact) {
+            let position = fact.offset();
+            if self
+                .decoded_by_fact
+                .get(position)
+                .is_some_and(|handle| handle.is_valid())
+            {
                 continue;
             }
             let proposition = tables.propositions.get(fact)?;
-            *slot = Some(DecodedRow {
-                fact,
+            if position >= self.decoded_by_fact.len() {
+                self.decoded_by_fact
+                    .resize(position + 1, arena::Handle::invalid());
+            }
+            self.decoded_by_fact[position] = self.decoded.append(Some(DecodedFact {
                 proposition,
                 conjunct_hashes: OnceCell::new(),
-            });
+            }));
         }
         Some(())
+    }
+
+    #[inline]
+    fn decoded_fact(&self, fact: FactId) -> &DecodedFact {
+        self.decoded
+            .get(self.decoded_by_fact[fact.offset()])
+            .as_ref()
+            .expect("decoded dominating proposition")
     }
 
     pub(super) fn prepare_rows(
@@ -388,7 +400,7 @@ impl DominanceRowIndex {
     }
 }
 
-type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], usize);
+type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], FactId);
 
 /// Only empty buffers cross an arrival boundary. The references used by one
 /// description borrow that arrival's decoded rows, never the worker.
@@ -470,12 +482,8 @@ pub(super) fn describe(
             .knowledge
             .get(row_id)
             .expect("decoded dominating row");
-        let row_index = (row_id.get() - 1) as usize;
-        let decoded = dom_index.decoded[row_index]
-            .as_ref()
-            .expect("decoded dominating proposition");
-        let fact = decoded.fact;
-        let proposition = &decoded.proposition;
+        let fact = row.proposition;
+        let proposition = &dom_index.decoded_fact(fact).proposition;
         // Even a structural read records every explicit ValueId visited by
         // any_value_id. Only use this sorted set for occurrence queries.
         // The full proposition still goes through in_scope for place checks.
@@ -483,7 +491,7 @@ pub(super) fn describe(
             .propositions
             .value_inputs(fact)
             .ok_or_else(|| rename_error("a dominating fact has no value input record"))?;
-        available.push((row.justification, proposition, path, inputs, row_index));
+        available.push((row.justification, proposition, path, inputs, fact));
     }
     // Operation equations name immutable scalar results, including computed
     // integers. Storage-read equations come from the write log, so expanding
@@ -1198,14 +1206,11 @@ pub(super) fn describe(
         let entries = dominating_conjuncts.get_or_init(|| {
             let mut entries = std::mem::take(&mut scratch.entries);
             let stack = &mut pending;
-            for &(_, proposition, path, _, row_index) in &available {
+            for &(_, proposition, path, _, fact) in &available {
                 if path {
                     continue;
                 }
-                let conjunct_hashes = &dom_index.decoded[row_index]
-                    .as_ref()
-                    .expect("decoded dominating proposition")
-                    .conjunct_hashes;
+                let conjunct_hashes = &dom_index.decoded_fact(fact).conjunct_hashes;
                 match conjunct_hashes.get_or_init(|| ConjunctHashes::of(proposition, stack)) {
                     ConjunctHashes::Single(hash) => entries.push((*hash, proposition)),
                     ConjunctHashes::Many(hashes) => {
@@ -1751,18 +1756,34 @@ mod dominance_row_index_tests {
             out,
             vec![(k_entry0, false), (k_op1, false), (k_entry1, false)]
         );
+        // The three dominating rows share a single interned fact.
+        index.decode_rows(&tables, &out).unwrap();
+        assert_eq!(index.decoded.len(), 1);
+        assert_eq!(
+            index.decoded_fact(truth_fact).proposition,
+            Proposition::Truth
+        );
+
+        // Intermediate subexpressions need no decoded storage of their own.
+        for raw in 3..=256 {
+            tables.propositions.intern(Proposition::Equal(
+                ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+                ScalarTerm::Boolean(false),
+            ));
+        }
         // Strengthening replaces the fact, even though the row and its
         // dominance position stay the same on the following arrival.
-        index.decode_rows(&tables, &out).unwrap();
         let binding = Proposition::Equal(
             ScalarTerm::value(value_1, ScalarType::Boolean),
             ScalarTerm::Boolean(true),
         );
         let strengthened = tables.propositions.intern_ref(&binding);
+        assert!(strengthened.offset() > 250);
         tables.knowledge.get_mut(k_entry0).unwrap().proposition = strengthened;
         index.decode_rows(&tables, &out).unwrap();
-        let row0 = index.decoded[0].as_ref().unwrap();
-        let (fact, decoded) = (row0.fact, &row0.proposition);
+        assert_eq!(index.decoded.len(), 2);
+        let fact = tables.knowledge.get(k_entry0).unwrap().proposition;
+        let decoded = &index.decoded_fact(fact).proposition;
         assert_eq!(decoded, &binding);
         let (inputs, complete) = tables.propositions.value_inputs(fact).unwrap();
         assert!(complete);
@@ -1782,7 +1803,16 @@ mod dominance_row_index_tests {
             );
         }
         assert_eq!(
-            index.decoded[1].as_ref().unwrap().proposition,
+            index
+                .decoded_fact(tables.knowledge.get(k_op1).unwrap().proposition)
+                .proposition,
+            Proposition::Truth
+        );
+        tables.knowledge.get_mut(k_entry0).unwrap().proposition = truth_fact;
+        index.decode_rows(&tables, &out).unwrap();
+        assert_eq!(index.decoded.len(), 2);
+        assert_eq!(
+            index.decoded_fact(truth_fact).proposition,
             Proposition::Truth
         );
 

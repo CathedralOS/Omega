@@ -523,12 +523,13 @@ fn closure_is_eligible(
     {
         return false;
     }
+    // The snapshot is taken before discharge and stores no branch warnings.
+    // Optional deferred inputs and discarded inputs share identical proof data.
     let retention_matches = matches!(
         retention,
         crate::discharge::DischargeRetention::ReleaseProofEvidence {
             seal_operations: true,
-            retain_branch_warnings: true,
-            eager_branch_warnings: false,
+            advisories: crate::AdvisoryRequest::Deferred | crate::AdvisoryRequest::Discard,
             fact_accounting: crate::FactAccountingMode::Disabled,
         }
     );
@@ -756,8 +757,7 @@ requires input < 50u64
             None,
             crate::discharge::DischargeRetention::ReleaseProofEvidence {
                 seal_operations: true,
-                retain_branch_warnings: true,
-                eager_branch_warnings: false,
+                advisories: crate::AdvisoryRequest::Deferred,
                 fact_accounting: crate::FactAccountingMode::Disabled,
             },
             ProofWorkPolicy::default(),
@@ -909,7 +909,7 @@ requires input < 50u64
     #[test]
     fn reused_results_publish_the_same_module_and_seals_as_checking() {
         use crate::publication as owner;
-        let judge = |preludes: &VerifiedBuildPreludes, elaboration: &Elaboration| {
+        let judge = |preludes: &VerifiedBuildPreludes, elaboration: &Elaboration, advisories| {
             let outcome = owner::judge_compilation_judgment(
                 crate::SideTableTestCompilation::from_elaboration(elaboration.clone()).program,
                 owner::CompilationJudgmentRequest {
@@ -920,7 +920,7 @@ requires input < 50u64
                     ..owner::CompilationJudgmentRequest::new(
                         ProofWorkPolicy::default(),
                         owner::CompilationJudgmentOptions::production(
-                            false,
+                            advisories,
                             crate::FactAccountingMode::Disabled,
                         ),
                     )
@@ -931,17 +931,25 @@ requires input < 50u64
                 .closure
         };
         let shared = VerifiedBuildPreludes::default();
-        judge(&shared, &lower(HELPER, ENTRY));
+        judge(
+            &shared,
+            &lower(HELPER, ENTRY),
+            crate::AdvisoryRequest::Discard,
+        );
         assert_eq!(frozen_count(&shared), 1);
 
         let other_script = lower(HELPER, OTHER_ENTRY);
-        let reused = judge(&shared, &other_script);
+        let reused = judge(&shared, &other_script, crate::AdvisoryRequest::Discard);
         assert_eq!(
             frozen_count(&shared),
             1,
             "the second script borrowed the first's results"
         );
-        let checked = judge(&VerifiedBuildPreludes::default(), &other_script);
+        let checked = judge(
+            &VerifiedBuildPreludes::default(),
+            &other_script,
+            crate::AdvisoryRequest::Deferred,
+        );
         assert_eq!(reused.elaboration.module, checked.elaboration.module);
         assert_eq!(reused.seals, checked.seals);
         let helper = checked.elaboration.module.machines[1].id;
@@ -951,20 +959,28 @@ requires input < 50u64
     #[test]
     fn a_refused_closure_freezes_nothing() {
         let preludes = VerifiedBuildPreludes::default();
-        let refused = crate::judge_publication(
-            crate::SideTableTestCompilation::from_elaboration(lower(
-                HELPER,
-                &ENTRY.replace("input < 50u64", "input < 500u64"),
-            )),
-            crate::PublicationJudgmentRequest {
-                verified_prelude: Some(VerifiedPreludeRequest {
-                    preludes: &preludes,
-                    prelude_source_mask: &[false, true],
-                }),
-                ..Default::default()
-            },
-        );
-        assert!(refused.is_err());
+        let refuse = |advisories| {
+            let Err(refused) = crate::judge_publication(
+                crate::SideTableTestCompilation::from_elaboration(lower(
+                    HELPER,
+                    &ENTRY.replace("input < 50u64", "input < 500u64"),
+                )),
+                crate::PublicationJudgmentRequest {
+                    advisories,
+                    verified_prelude: Some(VerifiedPreludeRequest {
+                        preludes: &preludes,
+                        prelude_source_mask: &[false, true],
+                    }),
+                    ..Default::default()
+                },
+            ) else {
+                panic!("accepted an unproved helper precondition");
+            };
+            refused
+        };
+        let public = refuse(crate::AdvisoryRequest::Deferred);
+        let transient = refuse(crate::AdvisoryRequest::Discard);
+        assert_eq!(public.diagnostics, transient.diagnostics);
         assert_eq!(frozen_count(&preludes), 0);
     }
 }

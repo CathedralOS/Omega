@@ -2044,7 +2044,7 @@ impl Prover<'_> {
                             return Some(node(
                                 goal.clone(),
                                 ProofRule::IntegerOrderSubstitution {
-                                    relation: Arc::new(self.facts[index].proof(&self.facts)),
+                                    relation: self.facts[index].proof_arc(&self.facts),
                                     equality: Arc::new(equality),
                                     endpoint,
                                 },

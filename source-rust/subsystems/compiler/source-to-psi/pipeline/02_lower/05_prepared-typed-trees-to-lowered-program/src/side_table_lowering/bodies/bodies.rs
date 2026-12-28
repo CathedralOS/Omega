@@ -658,61 +658,55 @@ pub(super) fn lower_machine_bodies_with_tail(
     // clone the specialization per distinct qualification set and retarget the
     // matching call sites so every call delivers its formal's exact domains.
     if !context.qualified_arguments.is_empty() {
-        let mut affected_targets: Vec<MachineId> = context
+        // A call's tuple depends only on its argument results. Specializing
+        // the callee edits its formal slots but leaves those results intact.
+        // Observe every target in one traversal before appending any clones.
+        context
             .qualified_arguments
-            .iter()
-            .map(|&(target, _, _)| target)
+            .sort_by_key(|&(target, _, _)| target);
+        let mut targets: Vec<_> = context
+            .qualified_arguments
+            .chunk_by(|left, right| left.0 == right.0)
+            .map(|group| {
+                let mut positions: Vec<_> =
+                    group.iter().map(|&(_, position, _)| position).collect();
+                positions.sort_unstable();
+                positions.dedup();
+                (group[0].0, positions, Vec::<ValueType>::new())
+            })
             .collect();
-        affected_targets.sort_unstable();
-        affected_targets.dedup();
-        for target in affected_targets {
-            let mut positions: Vec<usize> = context
-                .qualified_arguments
-                .iter()
-                .filter(|&&(candidate, _, _)| candidate == target)
-                .map(|&(_, position, _)| position)
-                .collect();
-            positions.sort_unstable();
-            positions.dedup();
+        let mut tuple_scratch = Vec::new();
+        let mut callers = arena::IdSet::<MachineId>::new();
+        for (caller, body) in bodies.iter_mut() {
+            visit_body_calls_mut(body, &mut |callee, arguments| {
+                let CallTarget::Machine(target) = *callee else {
+                    return;
+                };
+                let Ok(index) = targets.binary_search_by_key(&target, |row| row.0) else {
+                    return;
+                };
+                let (_, positions, observed_values) = &mut targets[index];
+                if !collect_argument_tuple(arguments, positions, &mut tuple_scratch) {
+                    return;
+                }
+                callers.insert(caller);
+                if !observed_values
+                    .chunks_exact(positions.len())
+                    .any(|existing| existing == tuple_scratch.as_slice())
+                {
+                    observed_values.extend_from_slice(&tuple_scratch);
+                }
+            });
+        }
 
-            // Collect every distinct argument-type tuple observed across calls
-            // to `target` at the affected bare generic parameter positions in a
-            // flat stride-indexed buffer (avoiding nested `Vec<Vec<ValueType>>`).
+        let mut retarget = Vec::new();
+        let mut first = 0;
+        for (target, positions, observed_values) in targets {
+            let start = first;
+            first += context.qualified_arguments[start..].partition_point(|row| row.0 == target);
             let stride = positions.len();
-            if stride == 0 {
-                continue;
-            }
-            let mut observed_values: Vec<ValueType> = Vec::new();
-            let mut tuple_scratch: Vec<ValueType> = Vec::with_capacity(stride);
-            for (_, body) in bodies.iter_mut() {
-                visit_body_calls_mut(body, &mut |callee, arguments| {
-                    if *callee != CallTarget::Machine(target) {
-                        return;
-                    }
-                    tuple_scratch.clear();
-                    for &position in &positions {
-                        let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
-                        else {
-                            return;
-                        };
-                        tuple_scratch.push(actual);
-                    }
-                    if !observed_values
-                        .chunks_exact(stride)
-                        .any(|existing| existing == tuple_scratch.as_slice())
-                    {
-                        observed_values.extend_from_slice(&tuple_scratch);
-                    }
-                });
-            }
-
-            let observed_count = observed_values.len() / stride;
-            if observed_count <= 1 {
-                // Single consistent qualification across all calls: update in place.
-                for &(candidate, position, actual) in &context.qualified_arguments {
-                    if candidate != target {
-                        continue;
-                    }
+            if observed_values.len() <= stride {
+                for &(_, position, actual) in &context.qualified_arguments[start..first] {
                     let mismatch = || {
                         Unserved::Call("generic argument has inconsistent retained domains")
                             .at_machine(target)
@@ -809,35 +803,60 @@ pub(super) fn lower_machine_bodies_with_tail(
                         plan.machine_id = cloned_id;
                         context.push_machine_plan(plan);
                     }
+                    if callers.contains(target) {
+                        callers.insert(cloned_id);
+                    }
                     clones.push((tuple_index, cloned_id));
                 }
+                retarget.push((target, positions, observed_values, clones));
+            }
+        }
 
-                // Retarget matching calls to their cloned specialization.
-                for (_, body) in bodies.iter_mut() {
-                    visit_body_calls_mut(body, &mut |callee, arguments| {
-                        if *callee != CallTarget::Machine(target) {
-                            return;
-                        }
-                        tuple_scratch.clear();
-                        for &position in &positions {
-                            let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
-                            else {
-                                return;
-                            };
-                            tuple_scratch.push(actual);
-                        }
-                        if let Some(&(_, cloned_id)) = clones.iter().find(|&&(tuple_index, _)| {
-                            let start = tuple_index * stride;
-                            &observed_values[start..start + stride] == tuple_scratch.as_slice()
-                        }) {
-                            *callee = CallTarget::Machine(cloned_id);
-                        }
-                    });
+        // A cloned caller has the same calls as its base, so resolve both
+        // together in a single pass restricted to callers with affected sites.
+        if !retarget.is_empty() {
+            for (caller, body) in bodies.iter_mut() {
+                if !callers.contains(caller) {
+                    continue;
                 }
+                visit_body_calls_mut(body, &mut |callee, arguments| {
+                    let CallTarget::Machine(target) = *callee else {
+                        return;
+                    };
+                    let Ok(index) = retarget.binary_search_by_key(&target, |row| row.0) else {
+                        return;
+                    };
+                    let (_, positions, observed_values, clones) = &retarget[index];
+                    if !collect_argument_tuple(arguments, positions, &mut tuple_scratch) {
+                        return;
+                    }
+                    let stride = positions.len();
+                    if let Some(&(_, cloned_id)) = clones.iter().find(|&&(tuple_index, _)| {
+                        let start = tuple_index * stride;
+                        &observed_values[start..start + stride] == tuple_scratch.as_slice()
+                    }) {
+                        *callee = CallTarget::Machine(cloned_id);
+                    }
+                });
             }
         }
     }
     Ok((bodies, scratch.stats))
+}
+
+fn collect_argument_tuple(
+    arguments: &[Expression],
+    positions: &[usize],
+    tuple: &mut Vec<ValueType>,
+) -> bool {
+    tuple.clear();
+    for &position in positions {
+        let Some(actual) = arguments.get(position).and_then(|argument| argument.result) else {
+            return false;
+        };
+        tuple.push(actual);
+    }
+    true
 }
 
 fn visit_body_calls_mut(body: &mut Body, visitor: &mut impl FnMut(&mut CallTarget, &[Expression])) {
