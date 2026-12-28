@@ -2929,10 +2929,11 @@ machine alloc_phase2_link_scratch(
 ) -> Phase2LinkScratchOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let needed_signature: u64 = |stage04_emit|::signature_scratch_capacity(needed_container);
     let outcome: Phase2LinkScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(needed_container) {
         |dynamic_buffer|::CreateOutcome::Failed -> Phase2LinkScratchOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as cont } ->
-            match |dynamic_buffer|::allocate_zeroed::<u8>(|stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<u8>(needed_signature) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move cont);
                     Phase2LinkScratchOutcome::Failed

@@ -1,5 +1,6 @@
 use {omega_arena}/direct_probe.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {backend_target}/alpha_abi.omg as alpha;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
@@ -3354,8 +3355,20 @@ machine profile_has_register_abi(
     }
 }
 
-machine translate_with_scratch(
-    scratch: @mutable BridgeMachineScratch,
+public data TranslateMachineBuffers {
+    scratch: BridgeMachineScratch;
+    summary: |scalar_inspection|::LoadedMachine;
+    registers: [|direct_probe|::DirectProbeSlotU64U32; |dense_values|::REGISTER_PROBE_SLOTS];
+    constants: [|dense_values|::IntegerConstSlot; |dense_values|::INTEGER_CONST_PROBE_SLOTS];
+    types: [|scalar_body|::ScalarType; |value_types|::MAX_VALUE_TYPE_ROWS];
+    extensions: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    fields: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    homes: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    arrays: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+}
+
+machine translate_with_buffers(
+    buffers: @mutable TranslateMachineBuffers,
     has_recursive: @mutable bool8,
     program: @mutable |scalar_inspection|::ScalarProgram,
     rl_places: @[|retained|::Place],
@@ -3397,24 +3410,18 @@ machine translate_with_scratch(
         && machine_count <= machines.length
         && machine_count <= ad_fns.length
 {
-    mutable summary: |scalar_inspection|::LoadedMachine;
-    mutable registers: [|direct_probe|::DirectProbeSlotU64U32; |dense_values|::REGISTER_PROBE_SLOTS];
-    mutable constants: [|dense_values|::IntegerConstSlot; |dense_values|::INTEGER_CONST_PROBE_SLOTS];
-    mutable types: [|scalar_body|::ScalarType; |value_types|::MAX_VALUE_TYPE_ROWS];
-    mutable extensions: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
-    mutable homes: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
-    mutable arrays: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    buffers.scratch = BridgeMachineScratch { .. };
+    buffers.summary = |scalar_inspection|::LoadedMachine { .. };
     translate_machines(
-        scratch,
-        @mutable summary,
-        @mutable registers[..],
-        @mutable constants[..],
-        @mutable types[..],
-        @mutable extensions[..],
-        @mutable fields[..],
-        @mutable homes[..],
-        @mutable arrays[..],
+        @mutable buffers.scratch,
+        @mutable buffers.summary,
+        @mutable buffers.registers[..],
+        @mutable buffers.constants[..],
+        @mutable buffers.types[..],
+        @mutable buffers.extensions[..],
+        @mutable buffers.fields[..],
+        @mutable buffers.homes[..],
+        @mutable buffers.arrays[..],
         has_recursive,
         program,
         rl_places,
@@ -3451,7 +3458,8 @@ machine translate_with_scratch(
     )
 }
 
-public machine translate_input(
+public machine translate_input_with_buffers(
+    buffers: @mutable TranslateMachineBuffers,
     has_recursive: @mutable bool8,
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -3542,10 +3550,9 @@ public machine translate_input(
                                     physical_source_digest: program.contract.physical_source_digest
                                 }
                             };
-                            mutable scratch: BridgeMachineScratch;
                             $has_recursive = false;
-                            let translated: BlockTranslationStatus = translate_with_scratch(
-                                @mutable scratch,
+                            let translated: BlockTranslationStatus = translate_with_buffers(
+                                buffers,
                                 has_recursive,
                                 program,
                                 rl_places,
@@ -3595,6 +3602,80 @@ public machine translate_input(
     outcome
 }
 
+public machine translate_input(
+    has_recursive: @mutable bool8,
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    external_imports: |publication|::ExternalImportTable,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> BlockTranslationStatus
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64
+{
+    mutable buffers: TranslateMachineBuffers;
+    translate_input_with_buffers(
+        @mutable buffers,
+        has_recursive,
+        selected_profile,
+        program,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
+        machines,
+        external_imports,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        input_program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops
+    )
+}
+
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -3634,48 +3715,61 @@ public machine lower_input(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
 {
-    mutable has_recursive: bool8 = false;
-    let translated: BlockTranslationStatus = translate_input(
-        @mutable has_recursive,
-        selected_profile,
-        program,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        machines,
-        external_imports,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops
-    );
-    let outcome: BlockTranslationStatus = match {
-        !translated.ok || !has_recursive -> translated,
-        !fold_recursive_groups(machines, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops) ->
-            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
-        _ -> BlockTranslationStatus {
-                ok: true,
-                total_blocks: input_program.block_count,
-                total_ops: input_program.operation_count,
-                ..
+    let outcome: BlockTranslationStatus = match |pages|::allocate_zeroed::<TranslateMachineBuffers>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+        |pages|::ZeroedAllocation::Ready { storage as buf_raw } -> {
+            mutable buf_page: |pages|::PageBuffer<TranslateMachineBuffers> = move buf_raw;
+            mutable has_recursive: bool8 = false;
+            let buf_slice: @mutable [TranslateMachineBuffers] = |pages|::as_mut_slice::<TranslateMachineBuffers>(@mutable buf_page);
+            let translated: BlockTranslationStatus = match buf_slice.length == 0u64 {
+                true -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+                false ->
+                    translate_input_with_buffers(
+                        @mutable buf_slice[0u64],
+                        @mutable has_recursive,
+                        selected_profile,
+                        program,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
+                        machines,
+                        external_imports,
+                        parameters,
+                        operations,
+                        arguments,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        proof_rows,
+                        rt_rows,
+                        rr_rows,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops
+                    )
+            };
+            |pages|::release_plain::<TranslateMachineBuffers>(move buf_page);
+            match {
+                !translated.ok || !has_recursive -> translated,
+                !fold_recursive_groups(machines, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops) ->
+                    BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+                _ -> BlockTranslationStatus {
+                        ok: true,
+                        total_blocks: input_program.block_count,
+                        total_ops: input_program.operation_count,
+                        ..
+                    }
             }
+        }
     };
     outcome
 }

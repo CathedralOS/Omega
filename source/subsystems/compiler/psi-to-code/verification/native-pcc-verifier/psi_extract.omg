@@ -1542,24 +1542,465 @@ machine extract_machines_with_scratch(
     }
 }
 
-// Standalone scratch for `extract_psi_index_from_psi_bytes`, allocated via
-// OS virtual pages so stack usage stays O(1) on every host.
-data StandaloneInspectScratch {
-    block_literals: [u8; 4096];
-    record_rows: [|inputs|::Input; 256];
-    proof_rows: [[u64; 4]; 256];
-    rt_rows: [|scalar|::RuntimeIndex; 256];
-    rr_rows: [|inputs|::RecordResult; 256];
-    ids: [|prefix|::IdentitySlot; 4096];
-    decl_scratch: [u8; 65536];
-    goals: [|evidence|::GoalLink; 512];
-    types: [u32; 512];
-    graph_rows: [|scope|::GraphMachine; 512];
-    rl_places: [|retained|::Place; 1024];
-    rl_fields: [|retained|::Field; 2048];
-    rl_keys: [u64; 4096];
-    rl_domains: [|retained|::DomainRow; 256];
-    rl_clauses: [|conditions|::Comparison; 256];
+public data StandaloneInspectCapacities [copy] {
+    machines: u64;
+    params: u64;
+    ops: u64;
+    args: u64;
+    blocks: u64;
+    block_params: u64;
+    block_literals: u64;
+    record_rows: u64;
+    proof_rows: u64;
+    rt_rows: u64;
+    rr_rows: u64;
+    ids: u64;
+    decl_scratch: u64;
+    goals: u64;
+    types: u64;
+    graph_rows: u64;
+    rl_places: u64;
+    rl_fields: u64;
+    rl_keys: u64;
+    rl_domains: u64;
+    rl_clauses: u64;
+}
+
+machine clamp_inspect_cap(
+    floor_value: u64,
+    scaled_value: u64
+) -> u64
+    requires floor_value <= MAX_U32_U64
+    ensures result >= floor_value && result <= MAX_U32_U64
+    reaches none
+{
+    transition {
+        scaled_value <= floor_value -> floor_value,
+        scaled_value > MAX_U32_U64 -> MAX_U32_U64,
+        _ -> scaled_value
+    }
+}
+
+// Scales standalone PCC `.psi` inspection buffers dynamically from `psi_byte_len`:
+// keeps small test artifacts compact while scaling past 65K+ machines, 350K+ blocks,
+// and 3M+ operations on multi-megabyte self-hosted `.psi` artifacts.
+public machine standalone_inspect_capacities(
+    psi_byte_len: u64
+) -> StandaloneInspectCapacities
+    reaches none
+{
+    let machines_cap: u64 = clamp_inspect_cap(2048u64, psi_byte_len >> 9u64);
+    let blocks_cap: u64 = clamp_inspect_cap(4096u64, psi_byte_len >> 7u64);
+    let ops_cap: u64 = clamp_inspect_cap(32768u64, psi_byte_len >> 4u64);
+    let aux_cap: u64 = clamp_inspect_cap(1024u64, psi_byte_len >> 10u64);
+    let decl_cap: u64 = clamp_inspect_cap(65536u64, psi_byte_len >> 3u64);
+    StandaloneInspectCapacities {
+        machines: machines_cap,
+        params: clamp_inspect_cap(8192u64, machines_cap *| 4u64),
+        ops: ops_cap,
+        args: clamp_inspect_cap(16384u64, ops_cap *| 2u64),
+        blocks: blocks_cap,
+        block_params: clamp_inspect_cap(4096u64, blocks_cap),
+        block_literals: clamp_inspect_cap(4096u64, psi_byte_len >> 4u64),
+        record_rows: aux_cap,
+        proof_rows: aux_cap,
+        rt_rows: aux_cap,
+        rr_rows: aux_cap,
+        ids: clamp_inspect_cap(4096u64, machines_cap *| 2u64),
+        decl_scratch: decl_cap,
+        goals: clamp_inspect_cap(1024u64, machines_cap),
+        types: clamp_inspect_cap(1024u64, machines_cap),
+        graph_rows: machines_cap,
+        rl_places: clamp_inspect_cap(1024u64, aux_cap *| 2u64),
+        rl_fields: clamp_inspect_cap(2048u64, aux_cap *| 4u64),
+        rl_keys: clamp_inspect_cap(4096u64, aux_cap *| 8u64),
+        rl_domains: clamp_inspect_cap(512u64, aux_cap),
+        rl_clauses: clamp_inspect_cap(512u64, aux_cap)
+    }
+}
+
+data StandaloneInspectCore [linear] {
+    machines: |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>;
+    params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>;
+    ops: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>;
+    args: |dynamic_buffer|::DynamicBuffer<u64>;
+    block_rows: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock>;
+    block_params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>;
+}
+
+data StandaloneInspectAux [linear] {
+    block_literals: |dynamic_buffer|::DynamicBuffer<u8>;
+    record_rows: |dynamic_buffer|::DynamicBuffer<|inputs|::Input>;
+    proof_rows: |dynamic_buffer|::DynamicBuffer<[u64; 4]>;
+    rt_rows: |dynamic_buffer|::DynamicBuffer<|scalar|::RuntimeIndex>;
+    rr_rows: |dynamic_buffer|::DynamicBuffer<|inputs|::RecordResult>;
+    ids: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>;
+    decl_scratch: |dynamic_buffer|::DynamicBuffer<u8>;
+    goals: |dynamic_buffer|::DynamicBuffer<|evidence|::GoalLink>;
+}
+
+data StandaloneInspectMeta [linear] {
+    types: |dynamic_buffer|::DynamicBuffer<u32>;
+    graph_rows: |dynamic_buffer|::DynamicBuffer<|scope|::GraphMachine>;
+    rl_places: |dynamic_buffer|::DynamicBuffer<|retained|::Place>;
+    rl_fields: |dynamic_buffer|::DynamicBuffer<|retained|::Field>;
+    rl_keys: |dynamic_buffer|::DynamicBuffer<u64>;
+    rl_domains: |dynamic_buffer|::DynamicBuffer<|retained|::DomainRow>;
+    rl_clauses: |dynamic_buffer|::DynamicBuffer<|conditions|::Comparison>;
+}
+
+data StandaloneCoreOutcome {
+    case Ok(core: StandaloneInspectCore);
+    case Failed;
+}
+
+data StandaloneAuxOutcome {
+    case Ok(aux: StandaloneInspectAux);
+    case Failed;
+}
+
+data StandaloneMetaOutcome {
+    case Ok(meta: StandaloneInspectMeta);
+    case Failed;
+}
+
+machine release_standalone_core(
+    core: StandaloneInspectCore
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StandaloneInspectCore { machines, params, ops, args, block_rows, block_params } = move core;
+    |dynamic_buffer|::release::<|scalar|::ScalarValue>(move block_params);
+    |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
+    |dynamic_buffer|::release::<u64>(move args);
+    |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
+    |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+    |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+}
+
+machine release_standalone_aux(
+    aux: StandaloneInspectAux
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StandaloneInspectAux {
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        ids,
+        decl_scratch,
+        goals
+    } = move aux;
+    |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals);
+    |dynamic_buffer|::release::<u8>(move decl_scratch);
+    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move ids);
+    |dynamic_buffer|::release::<|inputs|::RecordResult>(move rr_rows);
+    |dynamic_buffer|::release::<|scalar|::RuntimeIndex>(move rt_rows);
+    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+    |dynamic_buffer|::release::<u8>(move block_literals);
+}
+
+machine release_standalone_meta(
+    meta: StandaloneInspectMeta
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StandaloneInspectMeta {
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_keys,
+        rl_domains,
+        rl_clauses
+    } = move meta;
+    |dynamic_buffer|::release::<|conditions|::Comparison>(move rl_clauses);
+    |dynamic_buffer|::release::<|retained|::DomainRow>(move rl_domains);
+    |dynamic_buffer|::release::<u64>(move rl_keys);
+    |dynamic_buffer|::release::<|retained|::Field>(move rl_fields);
+    |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+    |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+    |dynamic_buffer|::release::<u32>(move types);
+}
+
+machine alloc_standalone_core(
+    caps: StandaloneInspectCapacities
+) -> StandaloneCoreOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneCoreOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_insp|::MachineSummary>(caps.machines) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StandaloneCoreOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(caps.params) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                    StandaloneCoreOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as params } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(caps.ops) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+                            |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                            StandaloneCoreOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ops } -> alloc_standalone_core_tail(caps, move machines, move params, move ops)
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_standalone_core_tail(
+    caps: StandaloneInspectCapacities,
+    machines: |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
+    params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
+    ops: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>
+) -> StandaloneCoreOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneCoreOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(caps.args) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
+            |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+            |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+            StandaloneCoreOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as args } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(caps.blocks) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move args);
+                    |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
+                    |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+                    |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                    StandaloneCoreOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(caps.block_params) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
+                            |dynamic_buffer|::release::<u64>(move args);
+                            |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
+                            |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+                            |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                            StandaloneCoreOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_params } ->
+                            StandaloneCoreOutcome::Ok {
+                                core: StandaloneInspectCore {
+                                    machines: move machines,
+                                    params: move params,
+                                    ops: move ops,
+                                    args: move args,
+                                    block_rows: move block_rows,
+                                    block_params: move block_params
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_standalone_aux(
+    caps: StandaloneInspectCapacities
+) -> StandaloneAuxOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneAuxOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(caps.block_literals) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StandaloneAuxOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_literals } ->
+            match |dynamic_buffer|::allocate_zeroed::<|inputs|::Input>(caps.record_rows) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move block_literals);
+                    StandaloneAuxOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as record_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<[u64; 4]>(caps.proof_rows) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                            |dynamic_buffer|::release::<u8>(move block_literals);
+                            StandaloneAuxOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as proof_rows } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|scalar|::RuntimeIndex>(caps.rt_rows) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                                    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                                    |dynamic_buffer|::release::<u8>(move block_literals);
+                                    StandaloneAuxOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as rt_rows } ->
+                                    alloc_standalone_aux_tail(caps, move block_literals, move record_rows, move proof_rows, move rt_rows)
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_standalone_aux_tail(
+    caps: StandaloneInspectCapacities,
+    block_literals: |dynamic_buffer|::DynamicBuffer<u8>,
+    record_rows: |dynamic_buffer|::DynamicBuffer<|inputs|::Input>,
+    proof_rows: |dynamic_buffer|::DynamicBuffer<[u64; 4]>,
+    rt_rows: |dynamic_buffer|::DynamicBuffer<|scalar|::RuntimeIndex>
+) -> StandaloneAuxOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneAuxOutcome = match |dynamic_buffer|::allocate_zeroed::<|inputs|::RecordResult>(caps.rr_rows) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|scalar|::RuntimeIndex>(move rt_rows);
+            |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+            |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+            |dynamic_buffer|::release::<u8>(move block_literals);
+            StandaloneAuxOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rr_rows } ->
+            match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(caps.ids) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|inputs|::RecordResult>(move rr_rows);
+                    |dynamic_buffer|::release::<|scalar|::RuntimeIndex>(move rt_rows);
+                    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                    |dynamic_buffer|::release::<u8>(move block_literals);
+                    StandaloneAuxOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ids } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(caps.decl_scratch) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move ids);
+                            |dynamic_buffer|::release::<|inputs|::RecordResult>(move rr_rows);
+                            |dynamic_buffer|::release::<|scalar|::RuntimeIndex>(move rt_rows);
+                            |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                            |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                            |dynamic_buffer|::release::<u8>(move block_literals);
+                            StandaloneAuxOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as decl_scratch } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|evidence|::GoalLink>(caps.goals) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move decl_scratch);
+                                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move ids);
+                                    |dynamic_buffer|::release::<|inputs|::RecordResult>(move rr_rows);
+                                    |dynamic_buffer|::release::<|scalar|::RuntimeIndex>(move rt_rows);
+                                    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                                    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                                    |dynamic_buffer|::release::<u8>(move block_literals);
+                                    StandaloneAuxOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as goals } ->
+                                    StandaloneAuxOutcome::Ok {
+                                        aux: StandaloneInspectAux {
+                                            block_literals: move block_literals,
+                                            record_rows: move record_rows,
+                                            proof_rows: move proof_rows,
+                                            rt_rows: move rt_rows,
+                                            rr_rows: move rr_rows,
+                                            ids: move ids,
+                                            decl_scratch: move decl_scratch,
+                                            goals: move goals
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_standalone_meta(
+    caps: StandaloneInspectCapacities
+) -> StandaloneMetaOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneMetaOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.types) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StandaloneMetaOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as types } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scope|::GraphMachine>(caps.graph_rows) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move types);
+                    StandaloneMetaOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as graph_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|retained|::Place>(caps.rl_places) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+                            |dynamic_buffer|::release::<u32>(move types);
+                            StandaloneMetaOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rl_places } ->
+                            alloc_standalone_meta_tail(caps, move types, move graph_rows, move rl_places)
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_standalone_meta_tail(
+    caps: StandaloneInspectCapacities,
+    types: |dynamic_buffer|::DynamicBuffer<u32>,
+    graph_rows: |dynamic_buffer|::DynamicBuffer<|scope|::GraphMachine>,
+    rl_places: |dynamic_buffer|::DynamicBuffer<|retained|::Place>
+) -> StandaloneMetaOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StandaloneMetaOutcome = match |dynamic_buffer|::allocate_zeroed::<|retained|::Field>(caps.rl_fields) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+            |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+            |dynamic_buffer|::release::<u32>(move types);
+            StandaloneMetaOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rl_fields } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(caps.rl_keys) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|retained|::Field>(move rl_fields);
+                    |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+                    |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+                    |dynamic_buffer|::release::<u32>(move types);
+                    StandaloneMetaOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rl_keys } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|retained|::DomainRow>(caps.rl_domains) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move rl_keys);
+                            |dynamic_buffer|::release::<|retained|::Field>(move rl_fields);
+                            |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+                            |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+                            |dynamic_buffer|::release::<u32>(move types);
+                            StandaloneMetaOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rl_domains } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|conditions|::Comparison>(caps.rl_clauses) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|retained|::DomainRow>(move rl_domains);
+                                    |dynamic_buffer|::release::<u64>(move rl_keys);
+                                    |dynamic_buffer|::release::<|retained|::Field>(move rl_fields);
+                                    |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+                                    |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
+                                    |dynamic_buffer|::release::<u32>(move types);
+                                    StandaloneMetaOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as rl_clauses } ->
+                                    StandaloneMetaOutcome::Ok {
+                                        meta: StandaloneInspectMeta {
+                                            types: move types,
+                                            graph_rows: move graph_rows,
+                                            rl_places: move rl_places,
+                                            rl_fields: move rl_fields,
+                                            rl_keys: move rl_keys,
+                                            rl_domains: move rl_domains,
+                                            rl_clauses: move rl_clauses
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }
 
 // Standalone TCB entry: decodes ONLY raw `PSIART\0\0` bytes without any backend state.
@@ -1569,149 +2010,80 @@ public machine extract_psi_index_from_psi_bytes(
 ) -> PsiExtractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let caps: StandaloneInspectCapacities = standalone_inspect_capacities(psi_bytes.length);
     let outcome: PsiExtractOutcome = match |pages|::allocate_zeroed::<|scalar_insp|::InspectionWorkspace>(1u64) {
         |pages|::ZeroedAllocation::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
         |pages|::ZeroedAllocation::Ready { storage as ws_raw } -> {
             mutable ws_buf: |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace> = move ws_raw;
-            match |pages|::allocate_zeroed::<StandaloneInspectScratch>(1u64) {
-                |pages|::ZeroedAllocation::Failed -> {
+            match alloc_standalone_core(caps) {
+                StandaloneCoreOutcome::Failed -> {
                     |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
                     PsiExtractOutcome::Failed { missing_proof_ledger: false }
                 },
-                |pages|::ZeroedAllocation::Ready { storage as sc_raw } -> {
-                    mutable sc_buf: |pages|::PageBuffer<StandaloneInspectScratch> = move sc_raw;
-                    let res: PsiExtractOutcome = run_standalone_inspect(psi_bytes, target, @mutable ws_buf, @mutable sc_buf);
-                    |pages|::release_plain::<StandaloneInspectScratch>(move sc_buf);
-                    |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
-                    res
+                StandaloneCoreOutcome::Ok { core as core_raw } -> {
+                    mutable core: StandaloneInspectCore = move core_raw;
+                    match alloc_standalone_aux(caps) {
+                        StandaloneAuxOutcome::Failed -> {
+                            release_standalone_core(move core);
+                            |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
+                            PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                        },
+                        StandaloneAuxOutcome::Ok { aux as aux_raw } -> {
+                            mutable aux: StandaloneInspectAux = move aux_raw;
+                            match alloc_standalone_meta(caps) {
+                                StandaloneMetaOutcome::Failed -> {
+                                    release_standalone_aux(move aux);
+                                    release_standalone_core(move core);
+                                    |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
+                                    PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                                },
+                                StandaloneMetaOutcome::Ok { meta as meta_raw } -> {
+                                    mutable meta: StandaloneInspectMeta = move meta_raw;
+                                    let res: PsiExtractOutcome = run_with_dynamic_tables(
+                                        psi_bytes,
+                                        target,
+                                        @mutable ws_buf,
+                                        @mutable core,
+                                        @mutable aux,
+                                        @mutable meta
+                                    );
+                                    release_standalone_meta(move meta);
+                                    release_standalone_aux(move aux);
+                                    release_standalone_core(move core);
+                                    |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
+                                    res
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     };
     outcome
 
-    machine run_standalone_inspect(
+    machine run_with_dynamic_tables(
         bytes: @[u8],
         tgt: @[u8],
         ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
-        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>
+        core: @mutable StandaloneInspectCore,
+        aux: @mutable StandaloneInspectAux,
+        meta: @mutable StandaloneInspectMeta
     ) -> PsiExtractOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_insp|::MachineSummary>(2048u64) {
-            |dynamic_buffer|::CreateOutcome::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as m_raw } -> {
-                mutable machines: |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary> = move m_raw;
-                match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(8192u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
-                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as p_raw } -> {
-                        mutable params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue> = move p_raw;
-                        match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(32768u64) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
-                                |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
-                                PsiExtractOutcome::Failed { missing_proof_ledger: false }
-                            },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as o_raw } -> {
-                                mutable ops: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation> = move o_raw;
-                                let out3: PsiExtractOutcome = run_with_core_tables(bytes, tgt, ws_buf, sc_buf, @mutable machines, @mutable params, @mutable ops);
-                                |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
-                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
-                                |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
-                                out3
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine run_with_core_tables(
-        bytes: @[u8],
-        tgt: @[u8],
-        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
-        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
-        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
-        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
-        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>
-    ) -> PsiExtractOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(16384u64) {
-            |dynamic_buffer|::CreateOutcome::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as a_raw } -> {
-                mutable args: |dynamic_buffer|::DynamicBuffer<u64> = move a_raw;
-                match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(4096u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<u64>(move args);
-                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as b_raw } -> {
-                        mutable block_rows: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock> = move b_raw;
-                        match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(4096u64) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
-                                |dynamic_buffer|::release::<u64>(move args);
-                                PsiExtractOutcome::Failed { missing_proof_ledger: false }
-                            },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as bp_raw } -> {
-                                mutable block_params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue> = move bp_raw;
-                                let out3: PsiExtractOutcome = run_with_aux_tables(
-                                    bytes,
-                                    tgt,
-                                    ws_buf,
-                                    sc_buf,
-                                    machines_buf,
-                                    params_buf,
-                                    ops_buf,
-                                    @mutable args,
-                                    @mutable block_rows,
-                                    @mutable block_params
-                                );
-                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move block_params);
-                                |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
-                                |dynamic_buffer|::release::<u64>(move args);
-                                out3
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine run_with_aux_tables(
-        bytes: @[u8],
-        tgt: @[u8],
-        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
-        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
-        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
-        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
-        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>,
-        args_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        block_rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock>,
-        block_params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>
-    ) -> PsiExtractOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let inspected: bool8 = run_inspect_into(bytes, tgt, ws_buf, sc_buf, machines_buf, params_buf, ops_buf, args_buf, block_rows_buf, block_params_buf);
+        let inspected: bool8 = run_inspect_into(bytes, tgt, ws_buf, core, aux, meta);
         let outcome: PsiExtractOutcome = match inspected {
             false -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
             true ->
                 extract_from_buffers(
                     bytes,
                     |pages|::as_slice::<|scalar_insp|::InspectionWorkspace>(ws_buf),
-                    |dynamic_buffer|::as_slice::<|scalar_insp|::MachineSummary>(machines_buf),
-                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(params_buf),
-                    |dynamic_buffer|::as_slice::<|scalar|::ScalarOperation>(ops_buf),
-                    |dynamic_buffer|::as_slice::<|scalar|::ScalarBlock>(block_rows_buf),
-                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(block_params_buf)
+                    |dynamic_buffer|::as_slice::<|scalar_insp|::MachineSummary>(@core.machines),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(@core.params),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarOperation>(@core.ops),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarBlock>(@core.block_rows),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(@core.block_params)
                 )
         };
         outcome
@@ -1721,80 +2093,51 @@ public machine extract_psi_index_from_psi_bytes(
         bytes: @[u8],
         tgt: @[u8],
         ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
-        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
-        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
-        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
-        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>,
-        args_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-        block_rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock>,
-        block_params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>
+        core: @mutable StandaloneInspectCore,
+        aux: @mutable StandaloneInspectAux,
+        meta: @mutable StandaloneInspectMeta
     ) -> bool8
         reaches none
     {
         let ws_slice: @mutable [|scalar_insp|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_insp|::InspectionWorkspace>(ws_buf);
-        let sc_slice: @mutable [StandaloneInspectScratch] = |pages|::as_mut_slice::<StandaloneInspectScratch>(sc_buf);
-        let outcome: bool8 = match ws_slice.length == 0u64 || sc_slice.length == 0u64 {
+        let outcome: bool8 = match ws_slice.length == 0u64 {
             true -> false,
             false -> {
-                let machines: @mutable [|scalar_insp|::MachineSummary] = |dynamic_buffer|::as_mut_slice::<|scalar_insp|::MachineSummary>(machines_buf);
-                let params: @mutable [|scalar|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(params_buf);
-                let ops: @mutable [|scalar|::ScalarOperation] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarOperation>(ops_buf);
-                let args: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(args_buf);
-                let block_rows: @mutable [|scalar|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarBlock>(block_rows_buf);
-                let block_params: @mutable [|scalar|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(block_params_buf);
-                invoke_inspect_with_scratch(bytes, tgt, machines, params, ops, args, block_rows, block_params, @mutable ws_slice[0u64], @mutable sc_slice[0u64])
+                let status: |scalar_insp|::InspectionStatus = |scalar_insp|::inspect_program(
+                    bytes,
+                    |closed|::default_load_limits(),
+                    tgt,
+                    |dynamic_buffer|::as_mut_slice::<|scalar_insp|::MachineSummary>(@mutable core.machines),
+                    |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(@mutable core.params),
+                    |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarOperation>(@mutable core.ops),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable core.args),
+                    |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarBlock>(@mutable core.block_rows),
+                    |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(@mutable core.block_params),
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable aux.block_literals),
+                    |dynamic_buffer|::as_mut_slice::<|inputs|::Input>(@mutable aux.record_rows),
+                    |dynamic_buffer|::as_mut_slice::<[u64; 4]>(@mutable aux.proof_rows),
+                    |dynamic_buffer|::as_mut_slice::<|scalar|::RuntimeIndex>(@mutable aux.rt_rows),
+                    |dynamic_buffer|::as_mut_slice::<|inputs|::RecordResult>(@mutable aux.rr_rows),
+                    true,
+                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable aux.ids),
+                    @mutable ws_slice[0u64],
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable aux.decl_scratch),
+                    |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable aux.goals),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable meta.types),
+                    |dynamic_buffer|::as_mut_slice::<|scope|::GraphMachine>(@mutable meta.graph_rows),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable meta.rl_places),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable meta.rl_fields),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable meta.rl_keys),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable meta.rl_domains),
+                    |dynamic_buffer|::as_mut_slice::<|conditions|::Comparison>(@mutable meta.rl_clauses)
+                );
+                match status {
+                    |scalar_insp|::InspectionStatus::Program -> true,
+                    _ -> false
+                }
             }
         };
         outcome
-    }
-
-    machine invoke_inspect_with_scratch(
-        bytes: @[u8],
-        tgt: @[u8],
-        machines: @mutable [|scalar_insp|::MachineSummary],
-        params: @mutable [|scalar|::ScalarValue],
-        ops: @mutable [|scalar|::ScalarOperation],
-        args: @mutable [u64],
-        block_rows: @mutable [|scalar|::ScalarBlock],
-        block_params: @mutable [|scalar|::ScalarValue],
-        ws: @mutable |scalar_insp|::InspectionWorkspace,
-        sc: @mutable StandaloneInspectScratch
-    ) -> bool8
-        reaches none
-    {
-        let status: |scalar_insp|::InspectionStatus = |scalar_insp|::inspect_program(
-            bytes,
-            |closed|::default_load_limits(),
-            tgt,
-            machines,
-            params,
-            ops,
-            args,
-            block_rows,
-            block_params,
-            @mutable sc.block_literals[..],
-            @mutable sc.record_rows[..],
-            @mutable sc.proof_rows[..],
-            @mutable sc.rt_rows[..],
-            @mutable sc.rr_rows[..],
-            true,
-            @mutable sc.ids[..],
-            ws,
-            @mutable sc.decl_scratch[..],
-            @mutable sc.goals[..],
-            @mutable sc.types[..],
-            @mutable sc.graph_rows[..],
-            @mutable sc.rl_places[..],
-            @mutable sc.rl_fields[..],
-            @mutable sc.rl_keys[..],
-            @mutable sc.rl_domains[..],
-            @mutable sc.rl_clauses[..]
-        );
-        let ok: bool8 = match status {
-            |scalar_insp|::InspectionStatus::Program -> true,
-            _ -> false
-        };
-        ok
     }
 
     machine extract_from_buffers(
