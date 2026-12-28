@@ -496,10 +496,9 @@ data ScalarMatch [copy] {
 }
 
 // Each nested operator adds one pending pair. Most arguments are a literal
-// or a name and need a single row.
-const SCALAR_PAIRS: u64 = 64;
-const WIDE_SCALAR_PAIRS: u64 = 256;
-const WIDER_TABLES: u64 = 2;
+// or a name and fit in the single inline stack fast path; deeper trees spill
+// directly to a grow-only DynamicBuffer sized from live expression count.
+const INLINE_SCALAR_PAIRS: u64 = 64u64;
 
 machine scalar(
     tables: @|trees|::SyntaxTreeTables,
@@ -510,55 +509,36 @@ machine scalar(
     typed: @|types|::TypedSyntaxSideTable,
     fuel: u64
 ) -> bool8 {
-    mutable stack: [Pair; SCALAR_PAIRS];
+    mutable stack: [Pair; INLINE_SCALAR_PAIRS];
     stack[0] = Pair { expected: expected, supplied: supplied };
     let outcome: bool8 = match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
         ScalarMatch::Equal -> true,
         ScalarMatch::Different -> false,
-        ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 0)
+        ScalarMatch::TableFull -> compare_dynamic(tables, resolved, expected, supplied, carrier, typed, fuel)
     };
     outcome
 
-    // Start over with a larger table. The last one has a row for every
-    // expression on the page.
-    machine compare_widening(
+    machine compare_dynamic(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         expected: |relocation|::PageHandle,
         supplied: |relocation|::PageHandle,
         carrier: u32,
         typed: @|types|::TypedSyntaxSideTable,
-        fuel: u64,
-        attempt: u64
-    ) -> bool8
-        requires attempt < WIDER_TABLES
-        terminates by WIDER_TABLES - attempt
-    {
-        let outcome: bool8 = match attempt == 0 {
-            true -> {
-                mutable stack: [Pair; WIDE_SCALAR_PAIRS];
-                stack[0] = Pair { expected: expected, supplied: supplied };
-                match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
-                    ScalarMatch::Equal -> true,
-                    ScalarMatch::Different -> false,
-                    ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 1)
-                }
-            },
-            false -> {
-                let rows: u64 = tables.expressions.count;
-                match |dynamic_buffer|::allocate_zeroed::<Pair>(rows) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
-                        mutable stack: |dynamic_buffer|::DynamicBuffer<Pair> = move stack_init;
-                        let view: @mutable [Pair] = |dynamic_buffer|::as_mut_slice::<Pair>(@mutable stack);
-                        let check_result: bool8 = match view.length > 0 && view.length <= |exprs|::EXPRESSION_SLOT_LIMIT {
-                            true -> compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel),
-                            false -> false
-                        };
-                        |dynamic_buffer|::release::<Pair>(move stack);
-                        check_result
-                    }
-                }
+        fuel: u64
+    ) -> bool8 {
+        let rows: u64 = tables.expressions.count +| 1u64;
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Pair>(rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                mutable stack: |dynamic_buffer|::DynamicBuffer<Pair> = move stack_init;
+                let view: @mutable [Pair] = |dynamic_buffer|::as_mut_slice::<Pair>(@mutable stack);
+                let check_result: bool8 = match view.length > 0u64 && view.length < 18446744073709551615u64 {
+                    true -> compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel),
+                    false -> false
+                };
+                |dynamic_buffer|::release::<Pair>(move stack);
+                check_result
             }
         };
         outcome
@@ -574,7 +554,7 @@ machine scalar(
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
     ) -> bool8
-        requires stack.length > 0 && stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+        requires stack.length > 0u64 && stack.length < 18446744073709551615u64
     {
         stack[0] = Pair { expected: expected, supplied: supplied };
         compare(tables, resolved, stack, 1, carrier, typed, fuel) in ScalarMatch::Equal
@@ -588,7 +568,7 @@ machine scalar(
         stack: @mutable [Pair],
         count: u64
     ) -> u64
-        requires count > 0 && count <= stack.length && stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+        requires count > 0u64 && count <= stack.length && stack.length < 18446744073709551615u64
     {
         stack[count - 1] = Pair { expected: expected.left, supplied: supplied.left };
         match count < stack.length {
@@ -609,7 +589,7 @@ machine scalar(
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
     ) -> ScalarMatch
-        requires stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
+        requires stack.length < 18446744073709551615u64
         terminates by fuel
     {
         let outcome: ScalarMatch = match {

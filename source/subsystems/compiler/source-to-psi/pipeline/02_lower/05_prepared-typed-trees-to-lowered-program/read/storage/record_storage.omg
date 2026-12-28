@@ -16,6 +16,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {syntax_trees_text}/types/types.omg as references;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // A single equality on a const binder selects one interned application.
 // Never publish this as a default for the declaration or its other indices.
@@ -810,17 +812,50 @@ public machine matches_extent(
     outcome
 }
 
+const INLINE_PENDING_SPANS: u64 = 32u64;
+
 // A type application can share its interned carrier with a qualified spelling.
 // Do not use the carrier's proof for an argument that still names a domain.
 public machine plain_default_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     arguments: |relocation|::PageHandleSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need: u64 = tables.type_references.argument_count +| 1u64;
+    let outcome: bool8 = match need <= INLINE_PENDING_SPANS {
+        true -> {
+            mutable pending: [|relocation|::PageHandleSpan; INLINE_PENDING_SPANS];
+            plain_default_arguments_into(tables, resolved, arguments, @mutable pending[..])
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandleSpan>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_raw } -> {
+                    mutable pending_buf: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandleSpan> = move pending_raw;
+                    let ok: bool8 = plain_default_arguments_into(
+                        tables,
+                        resolved,
+                        arguments,
+                        |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandleSpan>(@mutable pending_buf)
+                    );
+                    |dynamic_buffer|::release::<|relocation|::PageHandleSpan>(move pending_buf);
+                    ok
+                }
+            }
+    };
+    outcome
+}
+
+// Pure `reaches none` caller-slice variant lifting the legacy 1024-entry stack cap.
+public machine plain_default_arguments_into(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arguments: |relocation|::PageHandleSpan,
+    pending: @mutable [|relocation|::PageHandleSpan]
 ) -> bool8 {
-    // Only a nested application with siblings needs a saved continuation.
-    // One span per parser nesting level covers the deepest source tree.
-    mutable pending: [|relocation|::PageHandleSpan; 1024];
-    scan(@tables.type_references, resolved, @mutable pending[..], 0, arguments, tables.type_references.argument_count)
+    scan(@tables.type_references, resolved, pending, 0, arguments, tables.type_references.argument_count)
 
     machine scan(
         page: @|references|::TypeReferenceTable,

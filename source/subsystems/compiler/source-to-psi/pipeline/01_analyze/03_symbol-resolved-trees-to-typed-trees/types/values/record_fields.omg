@@ -411,33 +411,44 @@ machine run_struct_literal_fields_full(
     end: u64,
     fields: @mutable [u32],
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-) -> u32 {
-    mutable arguments: |constructors|::Arguments;
-    |constructors|::begin(resolved, typed, receiver, @mutable arguments);
-    let base: u64 = match fields_span.start.arena_index > 0 {
-        true -> (fields_span.start.arena_index - 1) as u64,
-        false -> tables.expressions.fields.length
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |constructors|::begin(resolved, typed, receiver) {
+        |constructors|::ArgumentsOutcome::Failed -> {
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+            receiver
+        },
+        |constructors|::ArgumentsOutcome::Ok { arguments as args_init } -> {
+            mutable arguments: |constructors|::Arguments = move args_init;
+            let base: u64 = match fields_span.start.arena_index > 0 {
+                true -> (fields_span.start.arena_index - 1) as u64,
+                false -> tables.expressions.fields.length
+            };
+            let count: u64 = fields_span.count as u64;
+            let valid: bool8 = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
+            |typed_syntax_side_table|::begin_field_selection(@mutable typed.selected_fields);
+            match valid {
+                true -> collect(source, tables, resolved, owner, base, 0, count, fields, @mutable arguments, typed),
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
+            };
+            let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
+            |constructors|::release(move arguments);
+            match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+                true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields[..], typed),
+                false -> {}
+            };
+            let limit: u64 = resolved.symbol_count as u64;
+            match {
+                !|typed_syntax_side_table|::is_ok(typed) || |typed_syntax_side_table|::is_variant(typed, owner) -> {},
+                limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+                _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
+            };
+            applied
+        }
     };
-    let count: u64 = fields_span.count as u64;
-    let valid: bool8 = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
-    |typed_syntax_side_table|::begin_field_selection(@mutable typed.selected_fields);
-    match valid {
-        true -> collect(source, tables, resolved, owner, base, 0, count, fields, @mutable arguments, typed),
-        false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
-    };
-    let applied: u32 = |constructors|::finish(resolved, typed, @mutable arguments, receiver, start, end);
-    match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-        true -> check_fields(source, tables, resolved, applied, base, 0, count, @fields[..], typed),
-        false -> {}
-    };
-    let limit: u64 = resolved.symbol_count as u64;
-    match {
-        !|typed_syntax_side_table|::is_ok(typed) || |typed_syntax_side_table|::is_variant(typed, owner) -> {},
-        limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
-            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-        _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
-    };
-    applied
+    outcome
 
     machine collect(
         source: @|spelling_pool|::StringPool,

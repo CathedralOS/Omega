@@ -500,18 +500,17 @@ machine find_type_param_index(
 
 machine push_algebra_children(
     arg_indices: @[u64],
-    work: @mutable [u64; 64],
+    work: @mutable [u64],
     cursor: u64,
     end: u64,
     top: u64
 ) -> u64
-    requires cursor <= end && end <= arg_indices.length && top <= 64u64
-    ensures result <= 65u64
+    requires cursor <= end && end <= arg_indices.length && top <= work.length
     terminates by end - cursor
 {
     let outcome: u64 = match {
         cursor == end -> top,
-        top >= 64u64 -> 65u64,
+        top >= work.length -> work.length +| 1u64,
         _ -> {
             work[top] = arg_indices[cursor];
             push_algebra_children(arg_indices, work, cursor + 1u64, end, top + 1u64)
@@ -559,14 +558,14 @@ machine resolve_algebra_work_loop(
     arg_indices: @[u64],
     machine_type_params: @[u64],
     concrete_carrier_args: @[u64],
-    work: @mutable [u64; 64],
+    work: @mutable [u64],
     top: u64,
     root_head: u64,
     sub_acc: u64,
     leaf_acc: u64,
     budget: u64
 ) -> AlgebraParamResolveResult
-    requires top <= 64u64
+    requires top <= work.length
     terminates by budget
 {
     let failed: AlgebraParamResolveResult = AlgebraParamResolveResult {
@@ -631,7 +630,7 @@ machine resolve_algebra_work_loop(
                         current.arg_start > arg_indices.length || current.arg_len > arg_indices.length - current.arg_start -> failed,
                         _ -> {
                             let pushed_top: u64 = push_algebra_children(arg_indices, work, current.arg_start, current.arg_start + current.arg_len, next_top);
-                            match pushed_top > 64u64 {
+                            match pushed_top > work.length {
                                 true -> failed,
                                 false ->
                                     resolve_algebra_work_loop(
@@ -656,12 +655,16 @@ machine resolve_algebra_work_loop(
     outcome
 }
 
-public machine resolve_algebra_parameter(
+// Unbounded caller-slice variant of `resolve_algebra_parameter` (pure `reaches none`),
+// lifting the 64-entry stack and 64-step budget limits while failing closed when
+// caller-supplied `work` is undersized.
+public machine resolve_algebra_parameter_into(
     nodes: @[AlgebraParamNode],
     arg_indices: @[u64],
     root: u64,
     machine_type_params: @[u64],
-    concrete_carrier_args: @[u64]
+    concrete_carrier_args: @[u64],
+    work: @mutable [u64]
 ) -> AlgebraParamResolveResult {
     let failed: AlgebraParamResolveResult = AlgebraParamResolveResult {
         resolved: false,
@@ -688,9 +691,9 @@ public machine resolve_algebra_parameter(
                     },
                 current.arg_start > arg_indices.length || current.arg_len > arg_indices.length - current.arg_start -> failed,
                 _ -> {
-                    mutable work: [u64; 64];
-                    let pushed_top: u64 = push_algebra_children(arg_indices, @mutable work, current.arg_start, current.arg_start + current.arg_len, 0u64);
-                    match pushed_top > 64u64 {
+                    let pushed_top: u64 = push_algebra_children(arg_indices, work, current.arg_start, current.arg_start + current.arg_len, 0u64);
+                    let dynamic_budget: u64 = nodes.length +| arg_indices.length +| 1u64;
+                    match pushed_top > work.length {
                         true -> failed,
                         false ->
                             resolve_algebra_work_loop(
@@ -698,12 +701,12 @@ public machine resolve_algebra_parameter(
                                 arg_indices,
                                 machine_type_params,
                                 concrete_carrier_args,
-                                @mutable work,
+                                work,
                                 pushed_top,
                                 resolved_head,
                                 0u64,
                                 0u64,
-                                64u64
+                                dynamic_budget
                             )
                     }
                 }
@@ -711,4 +714,15 @@ public machine resolve_algebra_parameter(
         }
     };
     outcome
+}
+
+public machine resolve_algebra_parameter(
+    nodes: @[AlgebraParamNode],
+    arg_indices: @[u64],
+    root: u64,
+    machine_type_params: @[u64],
+    concrete_carrier_args: @[u64]
+) -> AlgebraParamResolveResult {
+    mutable work: [u64; 64];
+    resolve_algebra_parameter_into(nodes, arg_indices, root, machine_type_params, concrete_carrier_args, @mutable work[..])
 }

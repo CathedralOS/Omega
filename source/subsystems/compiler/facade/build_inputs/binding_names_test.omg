@@ -1,0 +1,179 @@
+use binding_names.omg as names;
+
+public trait BindingNamesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_long_label(
+    index: u64,
+    out_buf: @mutable [u8],
+    pos: u64
+)
+    requires index <= 32u64 && out_buf.length == 4000u64 && pos <= 4000u64
+    terminates by 4000u64 - pos
+{
+    match pos == 4000u64 {
+        true -> {},
+        false -> {
+            out_buf[pos] = match pos == 0u64 {
+                true -> (65u64 + (index % 26u64)) as u8,
+                false -> (97u64 + ((index + pos) % 26u64)) as u8
+            };
+            fill_long_label(index, out_buf, pos + 1u64)
+        }
+    };
+}
+
+machine intern_long_batch(
+    header: @mutable |names|::NamePoolHeader,
+    bytes: @mutable [u8],
+    starts: @mutable [u32],
+    lengths: @mutable [u16],
+    index: u64,
+    total_count: u64
+)
+    requires index <= total_count && total_count <= 32u64
+    terminates by total_count - index
+    crashes? Trap
+{
+    match index < total_count {
+        false -> {},
+        true -> {
+            mutable label: [u8; 4000];
+            fill_long_label(index, @mutable label[..], 0u64);
+            let assigned: u32 = |names|::intern_name_into(header, bytes, starts, lengths, @label[..]);
+            require_ok(assigned == (index + 1u64) as u32);
+            intern_long_batch(header, bytes, starts, lengths, index + 1u64, total_count)
+        }
+    };
+}
+
+machine seed_existing_slots(
+    bytes: @mutable [u8],
+    starts: @mutable [u32],
+    lengths: @mutable [u16],
+    index: u64,
+    total_count: u64
+)
+    requires total_count <= 4200u64
+        && index <= total_count
+        && starts.length >= total_count
+        && lengths.length >= total_count
+        && bytes.length >= total_count * 2u64
+    terminates by total_count - index
+{
+    match index == total_count {
+        true -> {},
+        false -> {
+            let off: u64 = index * 2u64;
+            let next_off: u64 = off + 1u64;
+            match off < bytes.length && next_off < bytes.length {
+                true -> {
+                    bytes[off] = (33u64 + (index & 63u64)) as u8;
+                    bytes[next_off] = (33u64 + ((index >> 6u64) & 63u64)) as u8;
+                },
+                false -> {}
+            };
+            starts[index] = off as u32;
+            lengths[index] = 2u16;
+            seed_existing_slots(bytes, starts, lengths, index + 1u64, total_count)
+        }
+    };
+}
+
+// Positive + fail-closed negative twins proving `intern_name_into` scales past
+// legacy `BINDING_NAME_BYTES` (65,536) and `BINDING_NAME_SLOTS` (4,096).
+public machine test_unbounded_slice_binding_names_beyond_legacy_caps()
+    satisfies BindingNamesTests::run
+    crashes? Trap
+{
+    // 1. Scale past legacy BINDING_NAME_BYTES (65,536): 20 distinct 4,000-byte names = 80,000 bytes.
+    mutable wide_bytes: [u8; 80000];
+    mutable wide_starts: [u32; 24];
+    mutable wide_lengths: [u16; 24];
+    mutable wide_header: |names|::NamePoolHeader = |names|::empty_header();
+    require_ok(|names|::is_empty_header(@wide_header));
+
+    intern_long_batch(@mutable wide_header, @mutable wide_bytes[..], @mutable wide_starts[..], @mutable wide_lengths[..], 0u64, 20u64);
+    require_ok(wide_header.count == 20u32 && wide_header.byte_len == 80000u32);
+
+    mutable last_long: [u8; 4000];
+    fill_long_label(19u64, @mutable last_long[..], 0u64);
+    let dedup_long: u32 = |names|::intern_name_into(
+        @mutable wide_header,
+        @mutable wide_bytes[..],
+        @mutable wide_starts[..],
+        @mutable wide_lengths[..],
+        @last_long[..]
+    );
+    require_ok(dedup_long == 20u32 && wide_header.count == 20u32);
+    require_ok(|names|::name_equals_into(@wide_header, @wide_bytes[..], @wide_starts[..], @wide_lengths[..], 20u32, @last_long[..]));
+    require_ok(|names|::path_from_slices(@wide_header, @wide_bytes[..], @wide_starts[..], @wide_lengths[..], 20u32).length == 4000u64);
+
+    // 2. Scale past legacy BINDING_NAME_SLOTS (4,096): 4,100 seeded 2-byte slots + intern 4,101st and 4,102nd names.
+    mutable slot_bytes: [u8; 8300];
+    mutable slot_starts: [u32; 4102];
+    mutable slot_lengths: [u16; 4102];
+    seed_existing_slots(@mutable slot_bytes[..], @mutable slot_starts[..], @mutable slot_lengths[..], 0u64, 4100u64);
+    mutable slot_header: |names|::NamePoolHeader = |names|::NamePoolHeader { count: 4100u32, byte_len: 8200u32 };
+
+    let id_4101: u32 = |names|::intern_name_into(
+        @mutable slot_header,
+        @mutable slot_bytes[..],
+        @mutable slot_starts[..],
+        @mutable slot_lengths[..],
+        "slot_4101_name"
+    );
+    let id_4102: u32 = |names|::intern_name_into(
+        @mutable slot_header,
+        @mutable slot_bytes[..],
+        @mutable slot_starts[..],
+        @mutable slot_lengths[..],
+        "slot_4102_name"
+    );
+    require_ok(id_4101 == 4101u32 && id_4102 == 4102u32 && slot_header.count == 4102u32);
+    require_ok(|names|::intern_name_into(@mutable slot_header, @mutable slot_bytes[..], @mutable slot_starts[..], @mutable slot_lengths[..], "slot_4102_name") == 4102u32);
+    require_ok(|names|::name_equals_into(@slot_header, @slot_bytes[..], @slot_starts[..], @slot_lengths[..], 4102u32, "slot_4102_name"));
+    let recovered: @[u8] = |names|::path_from_slices(@slot_header, @slot_bytes[..], @slot_starts[..], @slot_lengths[..], 4101u32);
+    require_ok(recovered.length == 14u64 && recovered[0u64] == 115u8);
+
+    // Negative twin 1: exceeding caller slot capacity fails closed (returns 0).
+    let slot_overflow: u32 = |names|::intern_name_into(
+        @mutable slot_header,
+        @mutable slot_bytes[..],
+        @mutable slot_starts[..],
+        @mutable slot_lengths[..],
+        "overflow_slot"
+    );
+    require_ok(slot_overflow == 0u32 && slot_header.count == 4102u32);
+
+    // Negative twin 2: exceeding caller byte capacity fails closed (returns 0).
+    mutable tiny_bytes: [u8; 4];
+    mutable tiny_starts: [u32; 4];
+    mutable tiny_lengths: [u16; 4];
+    mutable tiny_header: |names|::NamePoolHeader = |names|::empty_header();
+    require_ok(|names|::intern_name_into(@mutable tiny_header, @mutable tiny_bytes[..], @mutable tiny_starts[..], @mutable tiny_lengths[..], "abcdef") == 0u32);
+    require_ok(|names|::is_empty_header(@tiny_header));
+
+    // Negative twin 3: out-of-range or zero IDs return false / empty slice.
+    require_ok(!|names|::name_equals_into(@slot_header, @slot_bytes[..], @slot_starts[..], @slot_lengths[..], 0u32, "slot_4102_name"));
+    require_ok(!|names|::name_equals_into(@slot_header, @slot_bytes[..], @slot_starts[..], @slot_lengths[..], 4103u32, "slot_4102_name"));
+    require_ok(|names|::path_from_slices(@slot_header, @slot_bytes[..], @slot_starts[..], @slot_lengths[..], 4103u32).length == 0u64);
+
+    |names|::clear_header(@mutable slot_header);
+    require_ok(|names|::is_empty_header(@slot_header));
+}

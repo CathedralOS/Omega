@@ -631,8 +631,7 @@ machine collect_core(
     )
 }
 
-const TINY_SELECTION_EDGES: u64 = 32u64;
-const SMALL_SELECTION_EDGES: u64 = 512u64;
+const INLINE_SELECTION_EDGES: u64 = 32u64;
 
 machine collect_empty_edges(
     owner: Owner,
@@ -680,7 +679,8 @@ machine collect_empty_edges(
     )
 }
 
-machine collect_tiny_edges(
+// Single small inline fast path (32 edges, < 1.5 KiB) spilling directly to growable DynamicBuffer.
+machine collect_inline_edges(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
     private_count: u64,
@@ -693,10 +693,10 @@ machine collect_tiny_edges(
     preserve_implementations: bool8
 ) -> bool8 {
     mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable tiny_edges: [|authored|::Occurrence; TINY_SELECTION_EDGES];
+    mutable inline_edges: [|authored|::Occurrence; INLINE_SELECTION_EDGES];
     mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable fault: AssemblyFault;
-    let ok_tiny: bool8 = collect_core_into(
+    let ok_inline: bool8 = collect_core_into(
         @mutable fault,
         owner,
         packages,
@@ -712,7 +712,7 @@ machine collect_tiny_edges(
         bytes,
         used,
         @mutable selection_active[..],
-        @mutable tiny_edges[..],
+        @mutable inline_edges[..],
         @mutable expanded[..],
         @mutable output.imports[..],
         @mutable output.units,
@@ -724,57 +724,7 @@ machine collect_tiny_edges(
         |sources|::SRC_MAX_FILES,
         |authored|::IMPORT_CAPACITY
     );
-    transition ok_tiny {
-        true -> true,
-        false -> collect_small_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
-    }
-}
-
-machine collect_small_edges(
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable small_edges: [|authored|::Occurrence; SMALL_SELECTION_EDGES];
-    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable fault: AssemblyFault;
-    let ok_small: bool8 = collect_core_into(
-        @mutable fault,
-        owner,
-        packages,
-        private_count,
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        requests.packages.length,
-        files,
-        count,
-        bytes,
-        used,
-        @mutable selection_active[..],
-        @mutable small_edges[..],
-        @mutable expanded[..],
-        @mutable output.imports[..],
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        preserve_implementations,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    );
-    transition ok_small {
+    transition ok_inline {
         true -> true,
         false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
     }
@@ -794,8 +744,9 @@ machine collect_large_edges(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let edge_capacity: u64 = match requests.count > |authored|::IMPORT_CAPACITY {
-        true -> requests.count,
+    let needed_edges: u64 = requests.count +| |authored|::CATALOG_IMPORT_COUNT +| 1u64;
+    let edge_capacity: u64 = match needed_edges > |authored|::IMPORT_CAPACITY {
+        true -> needed_edges,
         false -> |authored|::IMPORT_CAPACITY
     };
     let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(edge_capacity) {
@@ -854,10 +805,8 @@ machine collect(
 ) -> bool8 {
     transition {
         requests.count == 0u64 -> collect_empty_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
-        requests.count <= TINY_SELECTION_EDGES ->
-            collect_tiny_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
-        requests.count <= SMALL_SELECTION_EDGES ->
-            collect_small_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
+        requests.count <= INLINE_SELECTION_EDGES ->
+            collect_inline_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
         _ -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
     }
 }

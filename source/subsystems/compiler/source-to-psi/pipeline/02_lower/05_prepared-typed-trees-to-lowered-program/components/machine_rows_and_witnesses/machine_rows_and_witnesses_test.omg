@@ -24,34 +24,38 @@ public machine test_row_reserve_complete_and_abandon()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable table: |rows|::RowTable = |rows|::empty_row_table();
-    require_ok(|rows|::next_identity(@table) == 1u64);
-    require_ok(|rows|::complete_row(@mutable table, 1u64, 10u64, 0u64, true, false) == |rows|::STATUS_FOREIGN);
+    mutable header: |rows|::RowTableHeader = |rows|::empty_row_table_header();
+    mutable row_storage: [|rows|::ReservedRow; 16];
+    mutable closed_by_sym: [u64; 32];
+    require_ok(|rows|::next_identity(@header) == 1u64);
+    require_ok(|rows|::complete_row(@header, @mutable row_storage[..], @mutable closed_by_sym[..], 1u64, 10u64, 0u64, true, false) == |rows|::STATUS_FOREIGN);
 
-    let second_value: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 5u64);
+    let second_value: |rows|::ReserveResult = |rows|::reserve_row(@mutable header, @mutable row_storage[..], 5u64);
     require_ok(second_value.status == |rows|::STATUS_OK && second_value.machine_id == 1u64);
-    require_ok(!|rows|::row_is_read(@table, 1u64));
-    require_ok(|rows|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_OK);
-    require_ok(|rows|::row_is_read(@table, 1u64));
-    require_ok(|rows|::complete_row(@mutable table, 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_FOREIGN);
+    require_ok(!|rows|::row_is_read(@header, @row_storage[..], 1u64));
+    require_ok(|rows|::complete_row(@header, @mutable row_storage[..], @mutable closed_by_sym[..], 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_OK);
+    require_ok(|rows|::row_is_read(@header, @row_storage[..], 1u64));
+    require_ok(|rows|::complete_row(@header, @mutable row_storage[..], @mutable closed_by_sym[..], 1u64, 42u64, 1u64, true, false) == |rows|::STATUS_FOREIGN);
 
-    let r2: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 6u64);
+    let r2: |rows|::ReserveResult = |rows|::reserve_row(@mutable header, @mutable row_storage[..], 6u64);
     require_ok(r2.status == |rows|::STATUS_OK && r2.machine_id == 2u64);
     // Abandoning non-last row is a no-op; abandoning last row pops cleanly.
-    |rows|::abandon_row(@mutable table, 1u64);
-    require_ok(table.len == 2u64);
-    |rows|::abandon_row(@mutable table, 2u64);
-    require_ok(table.len == 1u64);
+    |rows|::abandon_row(@mutable header, @mutable row_storage[..], 1u64);
+    require_ok(header.len == 2u64);
+    |rows|::abandon_row(@mutable header, @mutable row_storage[..], 2u64);
+    require_ok(header.len == 1u64);
 }
 
 public machine test_machine_lookup_and_reading_modes()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable table: |rows|::RowTable = |rows|::empty_row_table();
-    let second_reserve_result: |rows|::ReserveResult = |rows|::reserve_row(@mutable table, 7u64);
+    mutable header: |rows|::RowTableHeader = |rows|::empty_row_table_header();
+    mutable row_storage: [|rows|::ReservedRow; 16];
+    mutable closed_by_sym: [u64; 32];
+    let second_reserve_result: |rows|::ReserveResult = |rows|::reserve_row(@mutable header, @mutable row_storage[..], 7u64);
     require_ok(second_reserve_result.status == |rows|::STATUS_OK);
-    require_ok(|rows|::complete_row(@mutable table, 1u64, 100u64, 0u64, true, false) == |rows|::STATUS_OK);
+    require_ok(|rows|::complete_row(@header, @mutable row_storage[..], @mutable closed_by_sym[..], 1u64, 100u64, 0u64, true, false) == |rows|::STATUS_OK);
 
     // Closed fast-path hit reuses MachineId 1 immediately.
     let closed_hit: |rows|::MachineLookupInput = |rows|::MachineLookupInput {
@@ -73,7 +77,7 @@ public machine test_machine_lookup_and_reading_modes()
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    let hit_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@table, closed_hit);
+    let hit_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@header, @row_storage[..], @closed_by_sym[..], closed_hit);
     require_ok(hit_result.status == |rows|::STATUS_OK && hit_result.reading_kind == |rows|::READING_REUSE_EXISTING && hit_result.machine_id == 1u64);
 
     // New mathematical family theorem selects GenericEntry at next_id = 2.
@@ -96,7 +100,7 @@ public machine test_machine_lookup_and_reading_modes()
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    let mf_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@table, math_family);
+    let mf_result: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@header, @row_storage[..], @closed_by_sym[..], math_family);
     require_ok(mf_result.status == |rows|::STATUS_OK && mf_result.reading_kind == |rows|::READING_GENERIC_ENTRY && mf_result.machine_id == 2u64);
 
     // StorageDescription rejects new machine admission as Foreign.
@@ -119,7 +123,7 @@ public machine test_machine_lookup_and_reading_modes()
         alternative_arg_count: 0u64,
         declared_param_count: 0u64
     };
-    require_ok(|rows|::resolve_machine_reading(@table, storage_closed).status == |rows|::STATUS_FOREIGN);
+    require_ok(|rows|::resolve_machine_reading(@header, @row_storage[..], @closed_by_sym[..], storage_closed).status == |rows|::STATUS_FOREIGN);
 }
 
 public machine test_witness_selection_and_signature_fast_path()
@@ -646,11 +650,75 @@ public machine test_machine_rows_and_witnesses_entrypoints_wiring()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
 {
-    mutable tbl: |rows|::RowTable = |entry|::empty_row_table();
-    let range_value: |rows|::ReserveResult = |entry|::reserve_row(@mutable tbl, 10u64);
-    require_ok((range_value.status == |rows|::STATUS_OK) && (tbl.len == 1u64));
+    mutable header: |rows|::RowTableHeader = |entry|::empty_row_table_header();
+    mutable row_storage: [|rows|::ReservedRow; 16];
+    let range_value: |rows|::ReserveResult = |entry|::reserve_row(@mutable header, @mutable row_storage[..], 10u64);
+    require_ok((range_value.status == |rows|::STATUS_OK) && (header.len == 1u64));
 
     let comparison_valid: |witnesses|::SignatureCompareResult = |entry|::compare_witness_signatures(true, true, true, true);
     let comparison_invalid: |witnesses|::SignatureCompareResult = |entry|::compare_witness_signatures(false, false, false, false);
     require_ok((comparison_valid.status == |rows|::STATUS_OK) && (comparison_invalid.status != |rows|::STATUS_OK));
+}
+
+machine reserve_and_complete_batch(
+    header: @mutable |rows|::RowTableHeader,
+    row_storage: @mutable [|rows|::ReservedRow],
+    closed_by_sym: @mutable [u64],
+    index: u64,
+    total_count: u64
+)
+    requires index <= total_count && total_count <= 1000000u64
+    terminates by total_count - index
+    crashes? Trap
+{
+    match index == total_count {
+        true -> {},
+        false -> {
+            let symbol_id: u64 = index + 20u64;
+            let reserved: |rows|::ReserveResult = |rows|::reserve_row(header, row_storage, symbol_id);
+            require_ok(reserved.status == |rows|::STATUS_OK && reserved.machine_id == index + 1u64);
+            require_ok(|rows|::complete_row(header, row_storage, closed_by_sym, reserved.machine_id, 100u64 + index, 1u64, true, false) == |rows|::STATUS_OK);
+            reserve_and_complete_batch(header, row_storage, closed_by_sym, index + 1u64, total_count)
+        }
+    };
+}
+
+// Positive + fail-closed negative twins proving caller-slice `RowTableHeader`
+// scales beyond legacy 16 rows and 32 symbol slots.
+public machine test_row_table_scales_beyond_legacy_16_rows_and_32_symbols()
+    satisfies Stage05MachineRowsAndWitnessesTests::run
+    crashes? Trap
+{
+    mutable header: |rows|::RowTableHeader = |rows|::empty_row_table_header();
+    mutable row_storage: [|rows|::ReservedRow; 40];
+    mutable closed_by_sym: [u64; 64];
+    reserve_and_complete_batch(@mutable header, @mutable row_storage[..], @mutable closed_by_sym[..], 0u64, 40u64);
+    require_ok(header.len == 40u64 && |rows|::next_identity(@header) == 41u64);
+
+    // Positive twin: symbol 59 (> legacy 32 cap) hits O(1) closed fast-path at MachineId 40 (> legacy 16 cap).
+    let lookup_59: |rows|::MachineLookupInput = |rows|::MachineLookupInput {
+        symbol: 59u64,
+        rigid: false,
+        mathematical: false,
+        implementation_body: 0u64,
+        is_refused_signature: false,
+        unapplied_type_map: false,
+        is_generic_math_origin: false,
+        returns_float_meaning: false,
+        is_generic_template: false,
+        has_boundary_conformer: false,
+        is_open_type_template: false,
+        is_math_template: false,
+        is_family_theorem: false,
+        type_purpose: |rows|::PURPOSE_ORDINARY,
+        has_alternative: false,
+        alternative_arg_count: 0u64,
+        declared_param_count: 0u64
+    };
+    let hit_59: |rows|::MachineLookupResult = |rows|::resolve_machine_reading(@header, @row_storage[..], @closed_by_sym[..], lookup_59);
+    require_ok(hit_59.status == |rows|::STATUS_OK && hit_59.reading_kind == |rows|::READING_REUSE_EXISTING && hit_59.machine_id == 40u64);
+
+    // Negative twin: reserving past caller `row_storage.length` (40) fails closed without mutating `header.len`.
+    let overflow_res: |rows|::ReserveResult = |rows|::reserve_row(@mutable header, @mutable row_storage[..], 60u64);
+    require_ok(overflow_res.status == |rows|::STATUS_FOREIGN && overflow_res.machine_id == 0u64 && header.len == 40u64);
 }

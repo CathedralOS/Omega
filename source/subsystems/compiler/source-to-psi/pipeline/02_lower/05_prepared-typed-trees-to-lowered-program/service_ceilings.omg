@@ -17,9 +17,6 @@ use {syntax_trees_text}/types/types.omg as references;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-const SMALL_MACHINES: u64 = 256u64;
-const SMALL_INSTS: u64 = 4096u64;
-
 public machine retain(
     types: @|references|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -229,14 +226,6 @@ data CallsMeta [copy] {
     failed_kind: u8;
     failed_symbol: u32;
     failed_spec: u64;
-}
-
-data SmallCalls {
-    machines: [|reach|::MachineReachInput; SMALL_MACHINES];
-    offsets: [u32; SMALL_MACHINES + 1];
-    targets: [u32; SMALL_INSTS];
-    requirements: [|reach|::BoundaryReachInput; SMALL_MACHINES];
-    boundary_calls: [u64; SMALL_INSTS];
 }
 
 data DynamicCallsPartA [linear] {
@@ -627,39 +616,6 @@ public machine finish(
     };
 }
 
-machine finish_small(
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |lowered_program|::LoweredProgram,
-    n: u64,
-    derive: bool8
-)
-    reaches |virtual_memory|::OsPageMemory
-    requires n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES
-{
-    mutable calls: SmallCalls;
-    mutable links: [|reach|::ReachLink; SMALL_INSTS];
-    mutable slots: [|reach|::ReachSlot; SMALL_MACHINES];
-    mutable dense_rows: [u64; SMALL_MACHINES * |lowered_program|::MAX_SERVICE_REACH];
-    mutable dense_counts: [u64; SMALL_MACHINES];
-    mutable scratch: [u64; |lowered_program|::MAX_SERVICE_REACH];
-    finish_with_buffers(
-        typed,
-        program,
-        n,
-        derive,
-        @mutable calls.machines[..],
-        @mutable calls.offsets[..],
-        @mutable calls.targets[..],
-        @mutable calls.requirements[..],
-        @mutable calls.boundary_calls[..],
-        @mutable links[..],
-        @mutable slots[..],
-        @mutable dense_rows[..],
-        @mutable dense_counts[..],
-        @mutable scratch[..]
-    );
-}
-
 machine finish_sized(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
@@ -675,8 +631,6 @@ machine finish_sized(
     transition {
         boundary > program.service_edges.length || requirement > 4294967294u64 || direct > 4294967294u64 || boundary > 4294967294u64 ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        program.service_closure_count <= |lowered_program|::MAX_SERVICE_REACH && n <= SMALL_MACHINES && requirement <= SMALL_MACHINES && direct <= SMALL_INSTS && boundary <= SMALL_INSTS ->
-            finish_small(typed, program, n, derive),
         _ -> finish_dynamic(typed, program, n, requirement, direct, boundary, derive)
     }
 }

@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use binding_names_test.omg as binding_names_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -10,4 +11,5 @@ machine build(
     );
 
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/syntax-trees" }));
+    _ = builder.tests.group::<|binding_names_tests|::BindingNamesTests::run>();
 }

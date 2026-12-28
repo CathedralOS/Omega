@@ -19,6 +19,8 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data ParsedPoly [copy] {
     valid: bool8;
@@ -1003,7 +1005,7 @@ data PolyFrame [copy] {
     lhs: ParsedPoly;
 }
 
-const POLY_STACK_LIMIT: u64 = 16u64;
+const INLINE_POLY_STACK: u64 = 16u64;
 
 machine parse_embed_poly(
     tables: @|trees|::SyntaxTreeTables,
@@ -1020,28 +1022,71 @@ machine parse_embed_poly(
     root_slot: u64,
     fuel: u64,
     program: @|lowered_program|::LoweredProgram
-) -> ParsedPoly {
-    mutable stack: [PolyFrame; POLY_STACK_LIMIT];
-    stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-    eval_loop(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        owner_is_machine,
-        machine_index,
-        is_postcondition,
-        record_sym,
-        record_subject,
-        generation,
-        embed_symbol,
-        @mutable stack[..],
-        1u64,
-        ParsedPoly { valid: false, .. },
-        false,
-        fuel,
-        program
-    )
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_stack: u64 = tables.expressions.count +| 1u64;
+    let outcome: ParsedPoly = match need_stack <= INLINE_POLY_STACK {
+        true -> {
+            mutable stack: [PolyFrame; INLINE_POLY_STACK];
+            stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+            eval_loop(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                embed_symbol,
+                @mutable stack[..],
+                1u64,
+                ParsedPoly { valid: false, .. },
+                false,
+                fuel,
+                program
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ParsedPoly { valid: false, .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
+                    let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
+                    let parsed: ParsedPoly = match stack_slice.length > 0u64 {
+                        false -> ParsedPoly { valid: false, .. },
+                        true -> {
+                            stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+                            eval_loop(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_is_machine,
+                                machine_index,
+                                is_postcondition,
+                                record_sym,
+                                record_subject,
+                                generation,
+                                embed_symbol,
+                                stack_slice,
+                                1u64,
+                                ParsedPoly { valid: false, .. },
+                                false,
+                                fuel,
+                                program
+                            )
+                        }
+                    };
+                    |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
+                    parsed
+                }
+            }
+    };
+    outcome
 
     machine eval_leaf(
         tables: @|trees|::SyntaxTreeTables,
