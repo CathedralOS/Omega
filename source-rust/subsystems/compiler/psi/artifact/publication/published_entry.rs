@@ -476,6 +476,138 @@ impl PublishedEntryMetadata {
         location_index == self.calling_locations.len()
     }
 
+    /// Validates this publication metadata against pre-extracted module header
+    /// tables without rehydrating a wire-compacted `TerminalModule`.
+    pub fn validate_declarations_against_facts(
+        &self,
+        machine_ids: &[semantic_vocabulary::MachineId],
+        unoptimized_machine_ids: &[semantic_vocabulary::MachineId],
+        entry_declarations: &[terminal_psi::TerminalIdentityIndex],
+        calling_requests: &[Option<terminal_psi::TerminalIdentityIndex>],
+    ) -> bool {
+        if !self
+            .provenance
+            .references_known_machine_ids(machine_ids, unoptimized_machine_ids)
+        {
+            return false;
+        }
+        if !self
+            .calling_locations
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return false;
+        }
+        if self.validate_exported_tables_structure().is_err() {
+            return false;
+        }
+        if self.exported_data.iter().any(|object| {
+            object.relocations.iter().any(|relocation| {
+                machine_ids
+                    .binary_search(&relocation.target_machine)
+                    .is_err()
+            })
+        }) {
+            return false;
+        }
+        if self
+            .exported_machines
+            .iter()
+            .any(|export| machine_ids.binary_search(&export.machine).is_err())
+        {
+            return false;
+        }
+
+        let entry_valid = if entry_declarations.is_empty() {
+            self.entry_custody.is_empty()
+        } else if entry_declarations.windows(2).all(|pair| pair[0] < pair[1]) {
+            self.entry_custody.len() == entry_declarations.len()
+                && self
+                    .entry_custody
+                    .iter()
+                    .zip(entry_declarations)
+                    .all(|(row, &decl)| row.0 == decl)
+        } else {
+            let mut expected = entry_declarations.to_vec();
+            expected.sort_unstable();
+            expected.dedup();
+            self.entry_custody
+                .iter()
+                .map(|row| row.0)
+                .eq(expected.iter().copied())
+        };
+        if !entry_valid {
+            return false;
+        }
+
+        let mut previous_declaration = None;
+        let mut requests_strictly_ascending = true;
+        for declaration in calling_requests.iter().flatten().copied() {
+            if previous_declaration.is_some_and(|prior| prior >= declaration) {
+                requests_strictly_ascending = false;
+                break;
+            }
+            previous_declaration = Some(declaration);
+        }
+        if requests_strictly_ascending {
+            let calling_custody_valid = self.calling_custody.as_ref().map_or(true, |rows| {
+                rows.iter()
+                    .map(|row| row.0)
+                    .eq(calling_requests.iter().flatten().copied())
+            });
+            if !calling_custody_valid {
+                return false;
+            }
+            let mut location_index = 0usize;
+            for declaration in calling_requests.iter().flatten().copied() {
+                if location_index == self.calling_locations.len() {
+                    break;
+                }
+                let expected = self.calling_locations[location_index].0;
+                if declaration == expected {
+                    location_index += 1;
+                } else if declaration > expected {
+                    return false;
+                }
+            }
+            return location_index == self.calling_locations.len();
+        }
+
+        let mut calling_declarations: Vec<terminal_psi::TerminalIdentityIndex> =
+            calling_requests.iter().flatten().copied().collect();
+        if calling_declarations.len() > 1
+            && !calling_declarations
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !calling_declarations.is_sorted() {
+                calling_declarations.sort_unstable();
+            }
+            calling_declarations.dedup();
+        }
+        let calling_custody_valid = self.calling_custody.as_ref().map_or(true, |rows| {
+            rows.iter()
+                .map(|row| row.0)
+                .eq(calling_declarations.iter().copied())
+        });
+        if !calling_custody_valid {
+            return false;
+        }
+        let mut location_index = 0usize;
+        for &declaration in &calling_declarations {
+            if location_index == self.calling_locations.len() {
+                break;
+            }
+            let expected = self.calling_locations[location_index].0;
+            if declaration == expected {
+                location_index += 1;
+            } else if declaration > expected {
+                return false;
+            }
+        }
+        location_index == self.calling_locations.len()
+    }
+
     pub fn calling_relationship_location(
         &self,
         declaration: terminal_psi::TerminalIdentityIndex,

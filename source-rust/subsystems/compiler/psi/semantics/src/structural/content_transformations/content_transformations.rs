@@ -452,11 +452,9 @@ pub(crate) fn validate_contract(
                         .ok_or("content input is outside every consumed parent")?;
                     covered_parents[position] = true;
                 } else {
-                    if !result
-                        .claims
-                        .iter()
-                        .any(|claim| claim.claim == binding.claim && claim.path == path)
-                    {
+                    if !result.claims.iter().any(|claim| {
+                        claim.claim == binding.claim && claim.path.as_ref() == path.as_slice()
+                    }) {
                         return Err("content output differs from the existing result claim");
                     }
                     if ordinary

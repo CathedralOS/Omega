@@ -98,7 +98,7 @@ pub(crate) mod windows {
                             binding.claim,
                             LiveClaim::at(
                                 completion.place,
-                                binding.path.clone(),
+                                binding.path.to_vec(),
                                 StructuralMultiplicity::Linear,
                             ),
                         )
@@ -142,7 +142,7 @@ pub(crate) mod windows {
                         &mut frontier,
                         active_claims
                             .iter()
-                            .map(|claim| (completion.place, claim.path.as_slice())),
+                            .map(|claim| (completion.place, claim.path.as_ref())),
                         &case_membership,
                     )?;
                 }
@@ -218,7 +218,7 @@ pub(crate) mod windows {
                         !selected.iter().any(|(identity, claim)| {
                             **identity == binding.claim
                                 && claim.path.strip_prefix(argument.path.as_slice())
-                                    == Some(binding.path.as_slice())
+                                    == Some(binding.path.as_ref())
                         })
                     })
                 {
@@ -349,7 +349,7 @@ pub(crate) fn bind_result_claim(
     if live_claims
         .insert(
             binding.claim,
-            LiveClaim::at(result.place, binding.path.clone(), result.multiplicity),
+            LiveClaim::at(result.place, binding.path.to_vec(), result.multiplicity),
         )
         .is_some()
     {
@@ -1388,8 +1388,9 @@ pub(crate) fn rebind_structural_result_claims<'a>(
             LiveClaim::path_multiplicity(&binding.path, result.multiplicity);
         let mut held = returned_claims.iter().filter(|returned| {
             returned.path == binding.path
-                && held_at(returned.claim)
-                    .is_some_and(|live| live.place == Some(source) && live.path == returned.path)
+                && held_at(returned.claim).is_some_and(|live| {
+                    live.place == Some(source) && live.path.as_slice() == returned.path.as_ref()
+                })
         });
         let Some(callee_claim) = held.next() else {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -1401,7 +1402,7 @@ pub(crate) fn rebind_structural_result_claims<'a>(
             || rebound
                 .insert(
                     binding.claim,
-                    LiveClaim::at(result.place, binding.path.clone(), result.multiplicity),
+                    LiveClaim::at(result.place, binding.path.to_vec(), result.multiplicity),
                 )
                 .is_some()
         {

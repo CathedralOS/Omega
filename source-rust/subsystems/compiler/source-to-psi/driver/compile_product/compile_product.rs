@@ -376,6 +376,39 @@ pub fn compile_product_via_side_tables_with_proof_session(
 /// Compile a settled [`crate::StageSource`] with pre-verified upstream Section 6 `.psi`
 /// [`symbol_resolved_trees::side_table::ImportedInterfaceSummary`] records indexed directly
 /// into Stage 02 in O(interface size) without lexing, parsing, or checking upstream bodies.
+/// Owned variant that releases `source.parsed.syntax` directly into Stage 02
+/// on single-target compilations so parsed syntax trees do not remain resident
+/// across Stages 05–07.
+pub(crate) fn compile_product_via_side_tables_with_proof_session_mut(
+    source: &mut crate::StageSource<'_>,
+    proof_session: Option<&crate::ProofSession>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    let entry = match proof_session {
+        Some(session) => ProductEntry::EmitPsi(session),
+        None => ProductEntry::BuildBindings,
+    };
+    let mut syntax =
+        Arc::get_mut(&mut source.parsed).map(|parsed| std::mem::take(&mut parsed.syntax));
+    let result = compile_product_for_extent_target(
+        source,
+        syntax.as_mut(),
+        entry,
+        declaration_usage,
+        timings,
+        None,
+        &[],
+        None,
+        &[],
+        DependencyAdmission::BesidePublication,
+    );
+    if let (Some(parsed), Some(syntax)) = (Arc::get_mut(&mut source.parsed), syntax) {
+        parsed.syntax = syntax;
+    }
+    result
+}
+
 pub fn compile_product_via_side_tables_with_imported_interfaces(
     source: &crate::StageSource<'_>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
@@ -384,6 +417,7 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
+        None,
         ProductEntry::BuildBindings,
         declaration_usage,
         timings,
@@ -395,21 +429,30 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
     )
 }
 
-pub(crate) fn compile_product_via_side_tables_with_entry(
-    source: &crate::StageSource<'_>,
+pub(crate) fn compile_product_via_side_tables_with_entry_mut(
+    source: &mut crate::StageSource<'_>,
     entry: ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product(
+    let mut syntax =
+        Arc::get_mut(&mut source.parsed).map(|parsed| std::mem::take(&mut parsed.syntax));
+    let result = compile_product_for_extent_target(
         source,
+        syntax.as_mut(),
         entry,
         declaration_usage,
         timings,
         None,
         &[],
-        DependencyAdmission::OnRequest,
-    )
+        None,
+        &[],
+        DependencyAdmission::BesidePublication,
+    );
+    if let (Some(parsed), Some(syntax)) = (Arc::get_mut(&mut source.parsed), syntax) {
+        parsed.syntax = syntax;
+    }
+    result
 }
 
 /// Resolve each test against its own ProgramEntry slot, then lower their union.
@@ -501,6 +544,7 @@ fn compile_product(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     compile_product_for_extent_target(
         source,
+        None,
         entry,
         declaration_usage,
         timings,
@@ -530,6 +574,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) requires_dependency_check: bool,
     pub(crate) explicit_providers: Vec<SideTableProviderSelection>,
     exports: Arc<[LoweredExport]>,
+    settled_admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)>,
     pub(crate) summary: Arc<crate::publication::AcceptedTerminalSummary>,
 }
 

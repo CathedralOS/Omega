@@ -869,7 +869,7 @@ fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
             qualification_establishments: Vec::new(),
             claims: vec![StructuralResultClaimBinding {
                 claim: claim(1),
-                path,
+                path: path.into(),
             }],
         })),
         OperationKind::MoveStructuralValue {

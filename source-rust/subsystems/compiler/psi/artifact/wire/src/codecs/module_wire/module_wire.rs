@@ -122,12 +122,15 @@ macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
-            fn write(tables: &mut Tables<Writer>, module: &$model) -> Result<(), CodecError> {
+            fn write_headers(
+                tables: &mut Tables<Writer>,
+                module: &$model,
+            ) -> Result<(), CodecError> {
                 let $model $layout = module;
                 let _ = $vocabulary;
+                let _ = $machines;
                 $(<$codec as Field<_>>::write(&mut tables[columns::$table], $field)?;)*
-                tables[MACHINES].len("machines", $machines.len())?;
-                write_machines(tables, $machines)
+                Ok(())
             }
 
             // Exercise exactly the same field codecs for admission and integer
@@ -488,54 +491,252 @@ pub(crate) fn close_types(module: &TerminalModule) -> Result<crate::ClosedTypeCa
     Ok(crate::ClosedTypeCatalog::from_encoded_integers(integers))
 }
 
-// Each chunk owns its column writers, including the integer types
-// discovered by nested codecs. Neither lengths nor row offsets are emitted
-// at chunk boundaries.
-fn write_machines(
-    tables: &mut Tables<Writer>,
-    machines: &[terminal_psi::TerminalMachine],
-) -> Result<(), CodecError> {
-    const CHUNK: usize = 64;
-    if machines.len() <= CHUNK {
-        for machine in machines {
-            crate::machine_wire::write_machine_row(tables, machine)?;
-        }
-        return Ok(());
+/// Pre-encoded Format 330 row bytes for one machine (across `MACHINES`,
+/// `BLOCKS`, and `OPERATIONS`) plus its collected closed integer types.
+/// Lets callers encode machines out of order in bounded waves and flush them
+/// into [`StreamingFormat330Encoder`] in ascending `MachineId` order.
+pub struct EncodedMachineFragment {
+    machines: Vec<u8>,
+    blocks: Vec<u8>,
+    operations: Vec<u8>,
+    integers: psi_declaration_encoding::EncodedIntegerTypes,
+}
+
+impl EncodedMachineFragment {
+    pub fn encode(machine: &terminal_psi::TerminalMachine) -> Result<Self, CodecError> {
+        let mut local = Tables::default();
+        crate::machine_wire::write_machine_row(&mut local, machine)?;
+        let mut integers = psi_declaration_encoding::EncodedIntegerTypes::default();
+        let [_, _, _, machines, blocks, operations] = local.map(|writer| {
+            let (bytes, types) = writer.finish_with_integer_types();
+            integers.merge(types);
+            bytes
+        });
+        Ok(Self {
+            machines,
+            blocks,
+            operations,
+            integers,
+        })
     }
-    let chunks =
-        terminal_semantics::ordered_work::map_batches(machines.chunks(CHUNK).collect(), |chunk| {
+}
+
+/// Streams Format 330 machine, block, and operation columns directly into
+/// independent `1 MiB` compressed pages without holding the whole uncompressed
+/// module in RAM. Emitted bytes are bit-for-bit identical to whole-module
+/// Format 330 encoding.
+pub struct StreamingFormat330Encoder {
+    expected_machines: usize,
+    emitted_machines: usize,
+    machines: packed::StreamingPackedColumn,
+    blocks: packed::StreamingPackedColumn,
+    operations: packed::StreamingPackedColumn,
+    integers: psi_declaration_encoding::EncodedIntegerTypes,
+}
+
+impl StreamingFormat330Encoder {
+    pub fn new(expected_machines: usize) -> Result<Self, CodecError> {
+        let mut header = Writer::with_capacity(4);
+        header.len("machines", expected_machines)?;
+        let mut machines = packed::StreamingPackedColumn::new();
+        machines.push_bytes(header.as_bytes());
+        Ok(Self {
+            expected_machines,
+            emitted_machines: 0,
+            machines,
+            blocks: packed::StreamingPackedColumn::new(),
+            operations: packed::StreamingPackedColumn::new(),
+            integers: psi_declaration_encoding::EncodedIntegerTypes::default(),
+        })
+    }
+
+    pub fn push_fragment(&mut self, fragment: EncodedMachineFragment) -> Result<(), CodecError> {
+        if self.emitted_machines >= self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        self.machines.push_bytes(&fragment.machines);
+        self.blocks.push_bytes(&fragment.blocks);
+        self.operations.push_bytes(&fragment.operations);
+        self.integers.merge(fragment.integers);
+        self.emitted_machines += 1;
+        Ok(())
+    }
+
+    pub fn push_machine(
+        &mut self,
+        machine: &terminal_psi::TerminalMachine,
+    ) -> Result<(), CodecError> {
+        if self.emitted_machines >= self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        let mut local = Tables::default();
+        crate::machine_wire::write_machine_row(&mut local, machine)?;
+        let [_, _, _, m, b, o] = local.map(Writer::finish_with_integer_types);
+        self.machines.push_bytes(&m.0);
+        self.blocks.push_bytes(&b.0);
+        self.operations.push_bytes(&o.0);
+        self.integers.merge(m.1);
+        self.integers.merge(b.1);
+        self.integers.merge(o.1);
+        self.emitted_machines += 1;
+        Ok(())
+    }
+
+    /// Encode a bounded slice of machines in parallel chunks and immediately
+    /// stream their row bytes into compressed `1 MiB` pages.
+    pub fn push_machines_slice(
+        &mut self,
+        machines: &[terminal_psi::TerminalMachine],
+    ) -> Result<(), CodecError> {
+        const CHUNK: usize = 64;
+        if self.emitted_machines + machines.len() > self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        if machines.len() <= CHUNK {
             let mut local = Tables::default();
-            for machine in chunk {
+            for machine in machines {
                 crate::machine_wire::write_machine_row(&mut local, machine)?;
             }
-            Ok::<_, CodecError>(local.map(Writer::finish_with_integer_types))
-        });
-    for chunk in chunks {
-        for (table, (bytes, types)) in tables.iter_mut().zip(chunk?) {
-            table.append_encoded(&bytes, types);
+            let [_, _, _, m, b, o] = local.map(Writer::finish_with_integer_types);
+            self.machines.push_bytes(&m.0);
+            self.blocks.push_bytes(&b.0);
+            self.operations.push_bytes(&o.0);
+            self.integers.merge(m.1);
+            self.integers.merge(b.1);
+            self.integers.merge(o.1);
+            self.emitted_machines += machines.len();
+            return Ok(());
         }
+        let chunks = terminal_semantics::ordered_work::map_batches(
+            machines.chunks(CHUNK).collect(),
+            |chunk| {
+                let mut local = Tables::default();
+                for machine in chunk {
+                    crate::machine_wire::write_machine_row(&mut local, machine)?;
+                }
+                let [_, _, _, m, b, o] = local.map(Writer::finish_with_integer_types);
+                Ok::<_, CodecError>((m, b, o))
+            },
+        );
+        for chunk in chunks {
+            let ((m_bytes, m_types), (b_bytes, b_types), (o_bytes, o_types)) = chunk?;
+            self.machines.push_bytes(&m_bytes);
+            self.blocks.push_bytes(&b_bytes);
+            self.operations.push_bytes(&o_bytes);
+            self.integers.merge(m_types);
+            self.integers.merge(b_types);
+            self.integers.merge(o_types);
+        }
+        self.emitted_machines += machines.len();
+        Ok(())
     }
-    Ok(())
+
+    /// Finishes the canonical Format 330 `PSITERM\0` byte stream by encoding
+    /// the global `[IDENTITIES, DECLARATIONS, PROOFS]` headers from `module`
+    /// (without reading `module.machines`) and flushing all six packed columns.
+    pub fn finish(
+        mut self,
+        module: &TerminalModule,
+    ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
+        if self.emitted_machines != self.expected_machines {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        let mut writer = Writer::default();
+        writer.bytes(MAGIC);
+        writer.u16(FORMAT_MARKER);
+        Vocabulary::write(&mut writer, &module.vocabulary_marker)?;
+        let mut header_tables = Tables::default();
+        Module::write_headers(&mut header_tables, module)?;
+        let [identities_w, declarations_w, proofs_w, _, _, _] = header_tables;
+        let mut identities_col = packed::StreamingPackedColumn::new();
+        let (id_bytes, id_types) = identities_w.finish_with_integer_types();
+        identities_col.push_bytes(&id_bytes);
+        drop(id_bytes);
+        self.integers.merge(id_types);
+
+        let mut declarations_col = packed::StreamingPackedColumn::new();
+        let (decl_bytes, decl_types) = declarations_w.finish_with_integer_types();
+        declarations_col.push_bytes(&decl_bytes);
+        drop(decl_bytes);
+        self.integers.merge(decl_types);
+
+        let mut proofs_col = packed::StreamingPackedColumn::new();
+        let (proof_bytes, proof_types) = proofs_w.finish_with_integer_types();
+        proofs_col.push_bytes(&proof_bytes);
+        drop(proof_bytes);
+        self.integers.merge(proof_types);
+
+        packed::finish_streaming_tables(
+            &mut writer,
+            [
+                identities_col,
+                declarations_col,
+                proofs_col,
+                self.machines,
+                self.blocks,
+                self.operations,
+            ],
+        );
+        writer.append_encoded(&[], self.integers);
+        let (bytes, integers) = writer.finish_with_integer_types();
+        Ok((
+            bytes,
+            crate::ClosedTypeCatalog::from_encoded_integers(integers),
+        ))
+    }
 }
 
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
-    let mut writer = Writer::default();
-    writer.bytes(MAGIC);
-    writer.u16(FORMAT_MARKER);
-    Vocabulary::write(&mut writer, &module.vocabulary_marker)?;
-    let mut tables = Tables::default();
-    Module::write(&mut tables, module)?;
-    packed::write_tables(&mut writer, &tables.each_ref().map(Writer::as_bytes));
-    for table in tables {
-        writer.append_encoded(&[], table.finish_with_integer_types().1);
+    const STREAM_WAVE_MACHINES: usize = 256;
+    let mut encoder = StreamingFormat330Encoder::new(module.machines.len())?;
+    for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
+        encoder.push_machines_slice(wave)?;
     }
-    let (bytes, integers) = writer.finish_with_integer_types();
-    Ok((
-        bytes,
-        crate::ClosedTypeCatalog::from_encoded_integers(integers),
-    ))
+    encoder.finish(module)
+}
+
+/// Consumes `module.machines` wave-by-wave into `StreamingFormat330Encoder`,
+/// freeing each wave's unpacked/inflated machine bodies immediately after
+/// encoding so Format 330 publication never retains whole-module bodies.
+pub(crate) fn encode_raw_closed_consuming(
+    mut module: TerminalModule,
+) -> Result<
+    (
+        Vec<u8>,
+        crate::ClosedTypeCatalog,
+        terminal_psi::TerminalPsiIdentity,
+    ),
+    CodecError,
+> {
+    const STREAM_WAVE_MACHINES: usize = 256;
+    let machines = std::mem::take(&mut module.machines);
+    let mut encoder = StreamingFormat330Encoder::new(machines.len())?;
+    let mut drain = machines.into_iter();
+    let mut wave = Vec::with_capacity(STREAM_WAVE_MACHINES);
+    loop {
+        wave.clear();
+        for _ in 0..STREAM_WAVE_MACHINES {
+            match drain.next() {
+                Some(machine) => wave.push(machine),
+                None => break,
+            }
+        }
+        if wave.is_empty() {
+            break;
+        }
+        encoder.push_machines_slice(&wave)?;
+        wave.clear();
+    }
+    drop(drain);
+    let (bytes, mut types) = encoder.finish(&module)?;
+    types.record_callables(&module);
+    let identity = terminal_psi::TerminalPsiIdentity {
+        vocabulary_marker: module.vocabulary_marker,
+        program_fingerprint: crate::semantic_module::encoded_fingerprint(&module, &bytes),
+    };
+    Ok((bytes, types, identity))
 }
 
 /// The six independent wire ranges following the semantic header.

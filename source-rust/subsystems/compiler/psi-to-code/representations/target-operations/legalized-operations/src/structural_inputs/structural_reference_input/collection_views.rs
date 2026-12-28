@@ -656,7 +656,7 @@ mod tests {
         ];
         let claim = StructuralResultClaimBinding {
             claim: ClaimId::new(1).unwrap(),
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(20))],
+            path: [StructuralPathSegment::Field(TerminalIdentityIndex(20))].into(),
         };
         let disjoint_path = [StructuralPathSegment::Field(TerminalIdentityIndex(10))];
         let overlapping_path = [StructuralPathSegment::Field(TerminalIdentityIndex(20))];

@@ -244,14 +244,14 @@ pub(super) enum Mode {
 
 struct TypeClaims {
     structural_type: StructuralTypeId,
-    paths: Option<Vec<Vec<Path>>>,
+    paths: Option<Vec<Arc<[Path]>>>,
 }
 /// Lifetime-free module-wide claim type roster and lazily populated per-type
 /// claim path tables, built once per `ModuleAnalyses` and shared across all
 /// machines in parallel (and across `ReusableModuleAnalyses` epochs).
 pub(crate) struct SharedClaimCatalogue {
     sorted_entries: Arc<[(StructuralTypeId, usize)]>, // Strictly sorted `(id, declaration_index)` aligned with `paths_by_slot`.
-    paths_by_slot: Arc<[std::sync::OnceLock<Result<Arc<[Vec<Path>]>, Error>>]>,
+    paths_by_slot: Arc<[std::sync::OnceLock<Result<Arc<[Arc<[Path]>]>, Error>>]>,
     roster: crate::owned_structure::ClaimRoster,
 }
 

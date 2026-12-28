@@ -160,7 +160,6 @@ fn finish_storage_inner(
         carried,
         &ends_dirty,
         finished_slots,
-        &claim_needs_walk,
         &mut ledger,
     )?;
     ledger.withdraw(module, &displaced_dirty);
@@ -182,7 +181,7 @@ fn finish_storage_inner(
             displaced_dirty,
             None,
             &mut ledger,
-            &claim_needs_walk,
+            &[],
         )?
     } else if !ends_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
@@ -198,7 +197,7 @@ fn finish_storage_inner(
             Vec::new(),
             Some(&ends_dirty),
             &mut ledger,
-            &claim_needs_walk,
+            &[],
         )?
     } else {
         (carried, Vec::new())
@@ -613,7 +612,7 @@ fn finish_storage_inner(
             follow_up_ends_dirty.clone(),
             Some(&follow_up_ends_dirty),
             &mut ledger,
-            &claim_needs_walk,
+            &[],
         )?;
         for &slot in &next_dirty {
             claims_installed[slot] = false;
@@ -627,6 +626,9 @@ fn finish_storage_inner(
     }
     drop(ledger);
     drop(settled);
+    if module.machines.len() >= 256 {
+        worker_budget::purge_phase_memory();
+    }
     let (carried, dirty) = publication::claims::publish(
         diagnostic,
         publication::claims::ClaimPublishInputs {
@@ -1455,7 +1457,6 @@ fn expand_displaced_stores(
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
     finished_slots: &[bool],
-    claim_needs_walk: &[bool],
     ledger: &mut PlanLedger,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -1632,67 +1633,62 @@ fn expand_displaced_stores(
         return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
-    let (per_machine, carried) = {
-        let walks = lower::machine_order::ModuleWalks::from_reusable_split(
-            module,
-            nominal_calls,
-            carried,
-            dirty_in,
-            &[],
-        );
-        // Withdraw in machine order. Each worker then reads the same frozen
-        // module, and only the ordered merge below changes the ledger.
-        let jobs: Vec<_> = candidate_machines
-            .into_iter()
-            .map(|(slot, stores)| {
-                let wants_claims = claim_needs_walk[slot];
-                (slot, stores, wants_claims, ledger.take(slot, wants_claims))
-            })
-            .collect();
-        let planned = lower::machine_order::map_ordered(
-            *parallel,
-            jobs,
-            |(slot, mut stores, wants_claims, held)| {
-                let plan = held.map_or_else(
-                    || {
-                        walks
-                            .affine(module.machines[slot].id)
-                            .and_then(|walk| {
-                                if wants_claims {
-                                    walk.plan_with_claims()
-                                } else {
-                                    walk.plan()
-                                }
+    const DISPLACED_STORE_WAVE: usize = 512;
+    let mut carried = carried;
+    let mut pending_dirty = dirty_in;
+    let mut per_machine = Vec::new();
+    for wave in candidate_machines.chunks(DISPLACED_STORE_WAVE) {
+        let (wave_displacements, next_carried) = {
+            let walks = lower::machine_order::ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried.take(),
+                pending_dirty,
+                &[],
+            );
+            let jobs: Vec<_> = wave
+                .iter()
+                .map(|(slot, stores)| (*slot, stores.clone(), ledger.take(*slot, false)))
+                .collect();
+            let planned =
+                lower::machine_order::map_ordered(*parallel, jobs, |(slot, mut stores, held)| {
+                    let plan = held.map_or_else(
+                        || {
+                            walks
+                                .affine(module.machines[slot].id)
+                                .and_then(|walk| walk.plan())
+                                .map(Box::new)
+                        },
+                        Ok,
+                    );
+                    // Roster planning reports the refused walk with source locations.
+                    let Ok(plan) = plan else { return None };
+                    stores.retain(|(operation, ..)| {
+                        plan.stores
+                            .binary_search_by_key(operation, |(id, _)| *id)
+                            .is_ok_and(|position| {
+                                plan.stores[position].1
+                                    == StructuralStoreDisposition::ReplaceDiscardable
                             })
-                            .map(Box::new)
-                    },
-                    Ok,
-                );
-                // Roster planning reports the refused walk with source locations.
-                let Ok(plan) = plan else { return None };
-                stores.retain(|(operation, ..)| {
-                    plan.stores
-                        .binary_search_by_key(operation, |(id, _)| *id)
-                        .is_ok_and(|position| {
-                            plan.stores[position].1
-                                == StructuralStoreDisposition::ReplaceDiscardable
-                        })
+                    });
+                    // A displaced store invalidates this plan. Free it on the
+                    // worker before other machines finish their ownership walks.
+                    Some((slot, stores.is_empty().then_some(plan), stores))
                 });
-                // A displaced store invalidates this plan. Free it on the
-                // worker before other machines finish their ownership walks.
-                Some((slot, stores.is_empty().then_some(plan), stores))
-            },
-        );
-        let mut per_machine = Vec::new();
-        for (slot, retained, stores) in planned.into_iter().flatten() {
-            if let Some(plan) = retained {
-                ledger.deposit(slot, plan);
-            } else {
-                per_machine.push((slot, stores));
+            let mut wave_displacements = Vec::new();
+            for (slot, retained, stores) in planned.into_iter().flatten() {
+                if let Some(plan) = retained {
+                    ledger.deposit(slot, plan);
+                } else {
+                    wave_displacements.push((slot, stores));
+                }
             }
-        }
-        (per_machine, walks.into_reusable())
-    };
+            (wave_displacements, walks.into_reusable())
+        };
+        carried = next_carried;
+        pending_dirty = &[];
+        per_machine.extend(wave_displacements);
+    }
 
     let mut dirty = Vec::new();
     for (machine_index, mut displacements) in per_machine {

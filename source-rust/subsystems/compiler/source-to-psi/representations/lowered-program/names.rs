@@ -290,6 +290,26 @@ impl MachineNames {
         shrink(&mut self.ensures);
     }
 
+    /// Release Pass-1-only diagnostic tables (authored bindings, call args,
+    /// clauses, arms, shadowed patterns) once source advisories have been
+    /// materialized, preserving only provenance (`machine`, `declared`, `state`).
+    pub fn strip_to_provenance(&mut self) {
+        self.text = String::new();
+        self.formals = Vec::new();
+        self.formal_sources = Vec::new();
+        self.requires = Vec::new();
+        self.ensures = Vec::new();
+        self.bindings = Vec::new();
+        self.call_args = Vec::new();
+        self.calls = Vec::new();
+        self.callees = Vec::new();
+        self.callee_requires = Vec::new();
+        self.loans = Vec::new();
+        self.exits = Vec::new();
+        self.arms = Vec::new();
+        self.shadowed_patterns = Vec::new();
+    }
+
     pub fn formal_name(&self, checked_position: usize) -> Option<&str> {
         let position = if self.formal_sources.is_empty() {
             checked_position

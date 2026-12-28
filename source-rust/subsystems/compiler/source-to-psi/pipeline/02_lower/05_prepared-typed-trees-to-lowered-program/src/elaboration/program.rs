@@ -654,7 +654,7 @@ pub(super) fn lower_program(
     // `MachineScratch` per thread, never materialize a whole-program `Lowered`
     // buffer, and release each source `Body` as soon as its last reader finishes.
     let workers = worker_budget::current_workers();
-    let wave_size = (workers * 64).max(256);
+    let wave_size = (workers * 32).max(256);
     let mut lane_scratches: Vec<lower::places::contents::MachineScratch> = Vec::new();
     let mut sequential_scratch = lower::places::contents::MachineScratch::default();
     let mut build_selection_calls = Vec::new();
@@ -1409,10 +1409,16 @@ pub(crate) fn finish_side_table_storage(
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
     drop(retained_analyses);
-    // Install claims, receipts, and frame demands before sharing block
-    // storage. Neither the prelude nor a retained tail should pin unrelated
-    // machines through a module column.
-    program.module.pack_machine_columns();
+    if program.module.machines.len() >= 256 {
+        worker_budget::purge_phase_memory();
+    }
+    // Pack into independent 256-machine wave slabs so worker-allocated columns
+    // release fragmented allocator segments while Stage 07 streams and frees
+    // each wave independently.
+    program.module.pack_machine_columns_in_waves(256);
+    if program.module.machines.len() >= 256 {
+        worker_budget::purge_phase_memory();
+    }
     Ok(captured_tail)
 }
 

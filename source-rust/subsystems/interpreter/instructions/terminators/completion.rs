@@ -452,7 +452,7 @@ pub(crate) mod tests {
         let claim = ClaimId::new(1).unwrap();
         let claims = vec![StructuralResultClaimBinding {
             claim,
-            path: Vec::new(),
+            path: [].into(),
         }];
         let structural_type = StructuralTypeId::new(1).unwrap();
         let result = StructuralOperationResult {

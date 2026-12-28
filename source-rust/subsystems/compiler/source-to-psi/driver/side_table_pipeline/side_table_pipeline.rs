@@ -1118,14 +1118,37 @@ pub(crate) fn side_table_request_from_stage_source(
     // contributing any of the Product assembly rows.
     deferred_timings: Option<&mut CompileTimings>,
 ) -> Result<SideTablePipelineRequest, Vec<Diagnostic>> {
-    use artifacts::compile_timings::{BoundaryCounts, StageMeta};
-    let mut syntax_copy = timings.record_scope(
+    use artifacts::compile_timings::StageMeta;
+    let syntax_copy = timings.record_scope(
         StageMeta::new("Product/share syntax", "ParsedStageSources", "ParsedFiles"),
         |_| parsed.syntax.clone(),
     );
+    side_table_request_from_owned_syntax(
+        syntax_copy,
+        &parsed.files,
+        &parsed.imports,
+        product,
+        entry_machine_name,
+        timings,
+        deferred_timings,
+    )
+}
+
+/// Consumes an owned [`crate::SourceSyntax`] directly into [`SideTablePipelineRequest`]
+/// without retaining a second `Arc<SyntaxTrees>` clone across Stages 02–07.
+pub(crate) fn side_table_request_from_owned_syntax(
+    mut syntax_copy: crate::SourceSyntax,
+    files: &std::sync::Arc<crate::source_inputs::SourceMap>,
+    imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
+    product: &crate::compile_product::ProductSourceInputs<'_>,
+    entry_machine_name: Option<&str>,
+    timings: &mut CompileTimings,
+    deferred_timings: Option<&mut CompileTimings>,
+) -> Result<SideTablePipelineRequest, Vec<Diagnostic>> {
+    use artifacts::compile_timings::{BoundaryCounts, StageMeta};
     let mut source_items = timings.record_result_counted(
         StageMeta::new("Product/select files", "ParsedFiles", "SourceItems"),
-        || syntax_copy.take_selected_items(&parsed.files),
+        || syntax_copy.take_selected_items(files),
         |result| match result {
             Ok(items) => BoundaryCounts::output(items.len() as u64, "files"),
             Err(_) => BoundaryCounts::none(),
@@ -1135,7 +1158,7 @@ pub(crate) fn side_table_request_from_stage_source(
         StageMeta::new("Product/materialize", "SourceItems", "SyntaxTrees"),
         |timings| {
             syntax_copy.materialize_deferred(
-                &parsed.files,
+                files,
                 &mut source_items,
                 deferred_timings.unwrap_or(timings),
             )
@@ -1152,8 +1175,8 @@ pub(crate) fn side_table_request_from_stage_source(
             };
             let source = machine.name.source_span().source_id;
             machine.name.as_str(&syntax) == name
-                && parsed.files.source_is_selected(source)
-                && parsed.files.get(source).is_some_and(|file| {
+                && files.source_is_selected(source)
+                && files.get(source).is_some_and(|file| {
                     file.origin == source_admission::SourceOrigin::User
                         && file.dependency_scope == source_provenance::DependencyScope::Product
                         && file.package_identity == product.subject
@@ -1172,10 +1195,10 @@ pub(crate) fn side_table_request_from_stage_source(
     }
     let top_level_bindings = timings.record_scope(
         StageMeta::new("Product/imports", "ParsedStageSources", "TopLevelBindings"),
-        |_| parsed.imports.clone(),
+        |_| imports.to_vec(),
     );
     let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
-    request.resolution.sources = Some(Arc::clone(&parsed.files));
+    request.resolution.sources = Some(Arc::clone(files));
     request.resolution.top_level_bindings = top_level_bindings;
     request.optimization = product.optimizations.clone();
     request.proof_policy =

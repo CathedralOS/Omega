@@ -190,7 +190,7 @@ impl TerminalExecution<'_> {
                 .into_iter()
                 .map(|(identity, claim)| StructuralResultClaimBinding {
                     claim: identity,
-                    path: claim.path,
+                    path: claim.path.into(),
                 })
                 .collect(),
         };

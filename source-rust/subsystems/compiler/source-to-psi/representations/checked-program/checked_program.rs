@@ -55,6 +55,11 @@ pub struct CheckedProgram {
     optimization: Option<terminal_codec::PendingOptimization>, // Present only when Psi optimizations ran and were rechecked.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
     published: Option<terminal_codec::ClosedTerminalModule>, // Identity source after moving the module into publication.
+    cached_wire: std::sync::OnceLock<(
+        Box<[u8]>,
+        terminal_codec::ClosedTypeCatalog,
+        terminal_psi::TerminalPsiIdentity,
+    )>, // Pre-encoded canonical wire bytes cached when `canonical_identity` runs before publication.
     cached_identity: std::sync::OnceLock<terminal_psi::TerminalPsiIdentity>, // Cached canonical identity of `elaboration.module`.
 }
 
@@ -79,26 +84,24 @@ impl CheckedProgram {
             optimization,
             semantic_facts,
         } = judgment;
-        // The optimizer has withheld non-portable guarantees. Bind the
-        // rechecked output now, while the rest of the judgment is retired.
-        // The image owns the module that produced its wire bytes.
-        let published = if optimization.is_some() {
-            let image = terminal_codec::ClosedTerminalModule::for_publication(
-                clone_terminal_module(&elaboration.module),
-            )?;
-            let _identity = image.identity();
-            Some(image)
-        } else {
-            None
-        };
         Ok(Self {
             elaboration,
             seals,
             optimization,
             semantic_facts,
-            published,
+            published: None,
+            cached_wire: Default::default(),
             cached_identity: Default::default(),
         })
+    }
+
+    /// Returns the checked `TerminalModule`, reading from `published` once
+    /// ownership moved into `ClosedTerminalModule` (zero-clone handoff).
+    pub fn module(&self) -> &terminal_psi::TerminalModule {
+        match &self.published {
+            Some(closed) => closed.module(),
+            None => &self.elaboration.module,
+        }
     }
 
     /// Returns the canonical `TerminalPsiIdentity` of `self.elaboration().module`,
@@ -109,7 +112,25 @@ impl CheckedProgram {
         if let Some(closed) = &self.published {
             return Ok(closed.identity());
         }
+        if let Some((_, _, identity)) = self.cached_wire.get() {
+            return Ok(*identity);
+        }
         if let Some(&identity) = self.cached_identity.get() {
+            return Ok(identity);
+        }
+        if self.optimization.is_some() {
+            let (bytes, types) =
+                terminal_codec::sealing::encode_closed_execution_module(&self.elaboration.module)?;
+            let identity = terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: self.elaboration.module.vocabulary_marker,
+                program_fingerprint: terminal_codec::sealing::encoded_fingerprint(
+                    &self.elaboration.module,
+                    &bytes,
+                ),
+            };
+            let _ = self
+                .cached_wire
+                .set((bytes.into_boxed_slice(), types, identity));
             return Ok(identity);
         }
         let identity = terminal_codec::terminal_psi_identity(&self.elaboration.module)?;
@@ -133,12 +154,14 @@ impl CheckedProgram {
         self.prepare_for(self.elaboration.purpose)
     }
 
-    /// Uses the optimization image or moves the module directly into
-    /// publication. Returns the remainder of `self` so
-    /// downstream summaries can still inspect `elaboration.sources`, `tables`,
-    /// `names`, and `calling_policy_requests` alongside the published `Arc`.
+    /// Moves the checked module directly into publication, streaming portable
+    /// publications straight into canonical Format 330 wire bytes so unpacked
+    /// `TerminalModule` bodies are released immediately at Stage 07. Returns
+    /// the lightweight remainder of `self` so downstream summaries can still
+    /// inspect `elaboration.sources`, `names`, and `calling_policy_requests`.
     pub fn prepare_publication_owned(
         mut self,
+        kind: terminal_codec::TerminalPublication,
     ) -> Result<(CheckedPublicationModule, Self), PublicationError> {
         let purpose = self.elaboration.purpose;
         if self.elaboration.purpose == PublicationPurpose::PackageReview
@@ -148,12 +171,8 @@ impl CheckedProgram {
                 "a reviewed inventory cannot be published as a program".into(),
             ));
         }
-        validate(&self.elaboration)?;
+        validate(&self.elaboration, self.module())?;
         let lowered_instructions = self.elaboration.lowered_instruction_count();
-        let module = std::mem::replace(
-            &mut self.elaboration.module,
-            terminal_psi::TerminalModule::declarations(),
-        );
         let request = FinalizePublicationRequest {
             purpose,
             waits: &[],
@@ -162,15 +181,6 @@ impl CheckedProgram {
             lowered_instructions,
         };
         let (prepared, semantic_facts) = if let Some(published) = self.published.take() {
-            let mut module = module;
-            if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
-                use worker_budget::prelude::*;
-                std::mem::take(&mut module.machines)
-                    .into_par_iter()
-                    .with_max_len(16)
-                    .for_each(drop);
-            }
-            drop(module);
             finish_closed_publication(
                 request,
                 published,
@@ -178,7 +188,66 @@ impl CheckedProgram {
                 self.semantic_facts.clone(),
             )?
         } else {
-            finalize_publication_module(request, module, self.seals.clone())?
+            let mut module = std::mem::replace(
+                &mut self.elaboration.module,
+                terminal_psi::TerminalModule::declarations(),
+            );
+            let pre_encoded = self.cached_wire.take();
+            match (kind, purpose) {
+                (terminal_codec::TerminalPublication::Portable, PublicationPurpose::Program) => {
+                    if let Some((bytes, types, identity)) = pre_encoded {
+                        let closed =
+                            terminal_codec::ClosedTerminalModule::for_pre_encoded_publication(
+                                module,
+                                bytes.into_vec(),
+                                types,
+                                identity,
+                            );
+                        finish_closed_publication(
+                            request,
+                            closed,
+                            self.seals.clone(),
+                            self.semantic_facts.clone(),
+                        )?
+                    } else {
+                        let (withheld, _) = if self.optimization.is_some() {
+                            (Vec::new(), false)
+                        } else {
+                            withhold_unpublishable_guarantees(
+                                &mut module,
+                                self.semantic_facts.is_some(),
+                            )
+                        };
+                        let semantic_facts =
+                            match (self.semantic_facts.as_ref(), withheld.is_empty()) {
+                                (None, _) => None,
+                                (Some(existing), true) => Some(Arc::clone(existing)),
+                                (Some(existing), false) => {
+                                    let mut combined = existing.as_ref().clone();
+                                    combined.withheld_guarantees.extend(withheld);
+                                    combined.sort_by_machine();
+                                    Some(Arc::new(combined))
+                                }
+                            };
+                        let closed = terminal_codec::ClosedTerminalModule::for_publication(module)
+                            .map_err(PublicationError::Seals)?;
+                        finish_closed_publication(
+                            request,
+                            closed,
+                            self.seals.clone(),
+                            semantic_facts,
+                        )?
+                    }
+                }
+                (
+                    terminal_codec::TerminalPublication::Portable,
+                    PublicationPurpose::PackageReview,
+                )
+                | (terminal_codec::TerminalPublication::Invocation, _)
+                | (terminal_codec::TerminalPublication::LayoutPolicyInvocation, _) => {
+                    finalize_publication_module(request, module, self.seals.clone())?
+                }
+            }
         };
         // Proof checking and publication sealing have finished; release the
         // per-machine `CheckTables` and `seals` from the summary remainder so
@@ -227,7 +296,7 @@ impl CheckedProgram {
                     "a reviewed inventory cannot be published as a program".into(),
                 ));
             }
-            validate(&self.elaboration)?;
+            validate(&self.elaboration, published.module())?;
             return finish_closed_publication(
                 FinalizePublicationRequest {
                     purpose,
@@ -265,7 +334,7 @@ impl CheckedProgram {
         let Some(existing) = &self.semantic_facts else {
             return CheckedSemanticFacts::default().account_publication_boundary(published);
         };
-        let withheld = collect_unpublishable_guarantees(&self.elaboration.module);
+        let withheld = collect_unpublishable_guarantees(self.module());
         if withheld.is_empty() {
             return existing.account_publication_boundary(published);
         }
@@ -349,7 +418,15 @@ impl<Input: CompilationForPublication> CheckedPublication<Input> {
     }
 
     pub fn checked_instruction_count(&self) -> u64 {
-        let mut total = self.program.elaboration.lowered_instruction_count();
+        let mut total = self
+            .program
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.blocks.iter())
+            .fold(0u64, |total, block| {
+                total.saturating_add(block.operations.len() as u64 + 1)
+            });
         for form in self.further_forms.iter() {
             total = total.saturating_add(form.lowered_instruction_count());
         }
@@ -550,9 +627,9 @@ fn prepare(
             "a reviewed inventory cannot be published as a program".into(),
         ));
     }
-    validate(elaboration)?;
+    validate(elaboration, &elaboration.module)?;
     let lowered_instructions = elaboration.lowered_instruction_count();
-    let module = clone_terminal_module(&elaboration.module);
+    let module = elaboration.module.clone();
     let (prepared, _) = finalize_publication_module(
         FinalizePublicationRequest {
             purpose,
@@ -565,45 +642,6 @@ fn prepare(
         seals,
     )?;
     Ok(prepared)
-}
-
-fn clone_terminal_module(module: &terminal_psi::TerminalModule) -> terminal_psi::TerminalModule {
-    if worker_budget::current_workers() <= 1 || module.machines.len() < 64 {
-        return module.clone();
-    }
-    use worker_budget::prelude::*;
-    // Run parallel clones sequentially to avoid nested rayon contention
-    // (mirroring `impl Drop for CheckedProgram`).
-    let machines = module.machines.par_iter().cloned().collect();
-    let unoptimized_behavior = module
-        .execution
-        .unoptimized_behavior
-        .par_iter()
-        .cloned()
-        .collect();
-    let execution = terminal_psi::ExecutionDeclarations {
-        callables: module.execution.callables.clone(),
-        packages: module.execution.packages.clone(),
-        unoptimized_behavior,
-        declaration_contracts: module.execution.declaration_contracts.clone(),
-        suspension_call_plan_count: module.execution.suspension_call_plan_count,
-        suspension_call_sites: module.execution.suspension_call_sites.clone(),
-        suspension_call_plans: module.execution.suspension_call_plans.clone(),
-        task_activation_demands: module.execution.task_activation_demands.clone(),
-    };
-    terminal_psi::TerminalModule {
-        vocabulary_marker: module.vocabulary_marker,
-        identities: module.identities.clone(),
-        entry: module.entry,
-        machines,
-        types: module.types.clone(),
-        scalars: module.scalars.clone(),
-        interfaces: module.interfaces.clone(),
-        access: module.access.clone(),
-        execution,
-        proofs: module.proofs.clone(),
-        layouts: module.layouts.clone(),
-    }
 }
 
 fn proposition_is_publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
@@ -769,7 +807,10 @@ pub fn withhold_unpublishable_guarantees(
     (withheld, any_withheld)
 }
 
-fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
+fn validate(
+    elaboration: &Elaboration,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), PublicationError> {
     if elaboration.installation_bound_refinement.is_some() {
         return Err(PublicationError::InstallationReachRefinement);
     }
@@ -839,8 +880,7 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
         || !elaboration.generic_storage.is_empty()
         || !elaboration.nominal_calls.is_empty()
         || !elaboration.nominal_types.is_empty()
-        || elaboration
-            .module
+        || module
             .types
             .structural_types
             .iter()
@@ -871,7 +911,7 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
     if let Some((machine, reason)) = elaboration.undeclared.first() {
         return Err(PublicationError::Undeclared(*machine, reason));
     }
-    terminal_semantics::activation_storage::validate_module(&elaboration.module)
+    terminal_semantics::activation_storage::validate_module(module)
         .map_err(|reason| PublicationError::Semantic(Box::from(reason)))?;
     Ok(())
 }

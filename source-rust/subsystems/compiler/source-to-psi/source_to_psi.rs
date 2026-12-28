@@ -285,7 +285,7 @@ impl StageSource<'_> {
         timings: &mut CompileTimings,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let targets = self.product.deployment_targets();
-        let source = StageSource {
+        let mut source = StageSource {
             parsed: self.parsed,
             product: ProductSourceInputs {
                 calling_targets: &targets.calling,
@@ -293,8 +293,8 @@ impl StageSource<'_> {
                 ..self.product
             },
         };
-        let mut compiled = compile_product::compile_product_via_side_tables_with_proof_session(
-            &source,
+        let mut compiled = compile_product::compile_product_via_side_tables_with_proof_session_mut(
+            &mut source,
             proof_session,
             usage,
             timings,

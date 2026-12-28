@@ -1404,7 +1404,11 @@ fn modular_proofs_recheck_edits_and_reject_damaged_or_incompatible_products() {
     assert_eq!(artifact.to_bytes(), bytes);
     let ledger = artifact.proof_ledger().unwrap();
     let count = ledger.index.machines.len();
-    assert!(count >= 4 && ledger.evidence.iter().any(|records| !records.is_empty()));
+    assert!(
+        count >= 4
+            && (0..ledger.machine_count())
+                .any(|slot| ledger.machine_seal_count(slot).unwrap_or(0) > 0)
+    );
     let edit = original.replace("value + 1u64", "value + 2u64");
     fs::write(&input, &edit).unwrap();
     let report = publish();

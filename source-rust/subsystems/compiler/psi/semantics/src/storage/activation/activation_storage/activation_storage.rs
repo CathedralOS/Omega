@@ -115,7 +115,7 @@ pub(crate) fn activation_claim_shape_in(
     let [binding] = result.claims.as_slice() else {
         return Err("activation establishment requires one conditional claim binding");
     };
-    if binding.path
+    if binding.path.as_ref()
         != [
             StructuralPathSegment::Case(established_case),
             StructuralPathSegment::Field(field.identity),

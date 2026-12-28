@@ -978,7 +978,10 @@ impl PsiVerificationIndex {
         }
         let mut ledger_seals = Vec::new();
         if let Some(ledger) = artifact.proof_ledger() {
-            for seals in &ledger.evidence {
+            for slot in 0..ledger.machine_count() {
+                let Some(seals) = ledger.decode_machine_seals(slot) else {
+                    continue;
+                };
                 for (cert_index, seal) in seals.iter().enumerate() {
                     if let (Ok(obl_u32), Ok(idx_u32)) = (
                         u32::try_from(seal.obligation.get()),

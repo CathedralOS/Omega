@@ -253,7 +253,7 @@ fn refused_cleanup_frame_retains_outgoing_backing_and_claims() {
     ));
     outgoing.returned_claims = vec![StructuralResultClaimBinding {
         claim,
-        path: Vec::new(),
+        path: [].into(),
     }];
     outgoing.byte_sequence = Some(ByteSequenceBinding::Immutable(ByteSequenceView::new(
         ByteSequenceStorage::copy(b"retained", Some(&account)).unwrap(),
@@ -290,7 +290,7 @@ fn refused_cleanup_frame_retains_outgoing_backing_and_claims() {
         retained.returned_claims,
         [StructuralResultClaimBinding {
             claim,
-            path: Vec::new()
+            path: [].into()
         }]
     );
     let TerminalExecutionResult::Structural(result) = &retained.value else {

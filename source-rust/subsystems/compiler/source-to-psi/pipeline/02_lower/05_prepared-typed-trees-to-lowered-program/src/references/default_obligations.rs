@@ -90,9 +90,12 @@ pub(crate) fn install(
     }
     .map_err(no_graph)?
     .with_nominal_calls(nominal_calls);
-    let type_index = analyses.types();
-    let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
-    let defaults =
+    let owned_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let mut defaults = {
+        let type_index = &owned_type_index;
+        let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
         crate::lower::machine_order::map_ordered(parallel, 0..module.machines.len(), |slot| {
             let machine = &module.machines[slot];
             if is_finished(slot) {
@@ -104,11 +107,11 @@ pub(crate) fn install(
             Ok(Some((required, needs_borrowed, has_borrowed_read)))
         })
         .into_iter()
-        .collect::<Checked<Vec<_>>>()?;
-    let roots: Vec<MachineId> = module
-        .machines
+        .collect::<Checked<Vec<_>>>()?
+    };
+    let root_slots: Vec<usize> = defaults
         .iter()
-        .zip(&defaults)
+        .enumerate()
         .filter(|(_, entry)| {
             entry
                 .as_ref()
@@ -116,11 +119,8 @@ pub(crate) fn install(
                     *needs_borrowed || *has_borrowed_read
                 })
         })
-        .map(|(machine, _)| machine.id)
+        .map(|(slot, _)| slot)
         .collect();
-    let graph = analyses
-        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
-        .map_err(no_graph)?;
     let install_machine =
         |machine: &terminal_psi::TerminalMachine,
          required: DefaultRequirements,
@@ -275,10 +275,67 @@ pub(crate) fn install(
             Ok(remapped_origins)
         };
     let mut data_requires_origins = Vec::new();
+    const DEFAULT_OBLIGATIONS_WAVE: usize = 512;
+    // Process machines needing borrowed-storage closure in bounded bottom-up
+    // waves so adapted `DescriptorMachine` rows stay bounded to one wave.
+    let mut is_root_slot = vec![false; module.machines.len()];
+    for &slot in &root_slots {
+        is_root_slot[slot] = true;
+    }
+    let root_waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+        module,
+        &root_slots,
+        DEFAULT_OBLIGATIONS_WAVE,
+    );
+    let mut per_slot_origins: Vec<Vec<(semantic_vocabulary::OperationId, u32, u32)>> =
+        (0..module.machines.len()).map(|_| Vec::new()).collect();
+    for wave_slots in root_waves {
+        let graph = analyses
+            .descriptor_closure(
+                DescriptorSlotKind::BorrowedStorage,
+                wave_slots.iter().map(|&slot| module.machines[slot].id),
+            )
+            .map_err(no_graph)?;
+        {
+            let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+            for &slot in &wave_slots {
+                let machine = &module.machines[slot];
+                let Some((required, _, has_borrowed_read)) = defaults[slot].take() else {
+                    continue;
+                };
+                let machine_tables = tables.machines.get_mut(machine.id).ok_or_else(|| {
+                    identity(machine.id, "default restoration lost its check tables")
+                })?;
+                let source = sources.get_mut(machine.id).ok_or_else(|| {
+                    identity(machine.id, "default restoration lost its source owner")
+                })?;
+                per_slot_origins[slot] = install_machine(
+                    machine,
+                    required,
+                    has_borrowed_read,
+                    machine_tables,
+                    source,
+                    &mut references,
+                )?;
+            }
+        }
+        drop(graph);
+    }
+    // Machines needing no borrowed-storage queries run with an empty graph.
+    let empty_graph = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, std::iter::empty())
+        .map_err(no_graph)?;
     {
-        let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-        for (machine, entry) in module.machines.iter().zip(defaults) {
-            let Some((required, _, has_borrowed_read)) = entry else {
+        let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &empty_graph);
+        for (slot, machine) in module.machines.iter().enumerate() {
+            if is_root_slot[slot] {
+                for (operation_id, clause, authored) in std::mem::take(&mut per_slot_origins[slot])
+                {
+                    data_requires_origins.push((machine.id, operation_id, clause, authored));
+                }
+                continue;
+            }
+            let Some((required, _, has_borrowed_read)) = defaults[slot].take() else {
                 for &(owner, operation_id, clause, authored) in spliced_origins {
                     if owner == machine.id {
                         data_requires_origins.push((owner, operation_id, clause, authored));
@@ -305,6 +362,7 @@ pub(crate) fn install(
             }
         }
     }
+    drop(empty_graph);
     Ok((Some(analyses.into_reusable()), data_requires_origins))
 }
 

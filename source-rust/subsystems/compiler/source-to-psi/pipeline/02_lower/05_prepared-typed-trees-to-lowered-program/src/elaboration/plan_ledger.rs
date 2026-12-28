@@ -25,6 +25,10 @@ impl PlanLedger {
     }
 
     pub(crate) fn deposit(&mut self, slot: usize, plan: Box<Plan>) {
+        // Never hoard heavyweight `ClaimsPlan`s across Stage 05 passes.
+        if plan.claims.is_some() {
+            return;
+        }
         self.plans[slot] = Some(plan);
     }
 

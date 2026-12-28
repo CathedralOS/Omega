@@ -27,7 +27,7 @@ pub(crate) struct ModuleCheckContext<'r, 'm> {
     /// For each machine check's own borrowed-storage graph when the module's
     /// nominal calls or scoped requirement addresses make the analyses' rows
     /// the wrong ones (`places::reference_graph_with_generic_calls`).
-    pub(super) borrowed_storage: terminal_semantics::descriptor_results::ModuleSummaries<'r>,
+    pub(super) borrowed_storage: &'r terminal_semantics::descriptor_results::ModuleSummaries<'m>,
     /// The module's cleanup machines and types by identity, or why they
     /// have none; `minted` refuses each machine with that reason.
     pub(super) cleanup_catalog: &'r Result<owned_cleanup::Catalog<'m>, &'static str>,
@@ -379,7 +379,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             Some((analyses, summaries)) => {
                 let mut references = analyses.analysis(kind, &reference_graph);
                 if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
-                    references.share_summaries(&summaries.borrowed_storage, formed.nominal_calls());
+                    references.share_summaries(summaries.borrowed_storage, formed.nominal_calls());
                 }
                 (references, analyses.types(), analyses.layout_properties())
             }

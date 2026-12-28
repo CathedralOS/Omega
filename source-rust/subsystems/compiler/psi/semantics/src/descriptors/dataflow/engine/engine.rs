@@ -591,6 +591,15 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
+    /// Whether `identity` is a unique member of this analysis's rows, without
+    /// forcing lazy re-adaptation of an evicted `DescriptorMachine` row.
+    pub(crate) fn has_machine(&self, identity: MachineId) -> bool {
+        match &self.slice_rows {
+            Some(rows) => rows.unique(identity).is_some(),
+            None => self.machines.contains_member(identity),
+        }
+    }
+
     pub(crate) fn validate_graph_cached(
         &self,
         machine: &DescriptorMachine,

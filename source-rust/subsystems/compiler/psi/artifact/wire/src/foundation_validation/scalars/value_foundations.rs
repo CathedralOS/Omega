@@ -642,7 +642,7 @@ fn validate_constructor_claims(
         let mut paths: Vec<&[terminal_psi::StructuralPathSegment]> = result
             .claims
             .iter()
-            .map(|claim| claim.path.as_slice())
+            .map(|claim| claim.path.as_ref())
             .collect();
         paths.sort_unstable();
         if paths.windows(2).any(|pair| pair[1].starts_with(pair[0])) {

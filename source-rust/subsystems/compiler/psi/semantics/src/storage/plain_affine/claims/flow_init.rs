@@ -80,7 +80,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                 let row = &entry_claims[row_index];
                                 Binding {
                                     claim: row.claim,
-                                    path: row.path.clone(),
+                                    path: Arc::from(row.path.as_slice()),
                                 }
                             })
                             .collect()
@@ -91,7 +91,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     .filter(|row| row.input == formal.place)
                     .map(|row| Binding {
                         claim: row.claim,
-                        path: row.path.clone(),
+                        path: Arc::from(row.path.as_slice()),
                     })
                     .collect(),
             };
@@ -106,7 +106,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 entry_locations.push(ClaimLocation {
                     identity: row.claim,
                     place: formal.place,
-                    path: row.path,
+                    path: row.path.to_vec(),
                 });
             }
         }
@@ -157,7 +157,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                                         let row = &machine.block_entry_claims[row_index];
                                         Binding {
                                             claim: row.claim,
-                                            path: row.path.clone(),
+                                            path: Arc::from(row.path.as_slice()),
                                         }
                                     })
                                     .collect()
@@ -169,7 +169,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             .filter(|row| row.input == formal.place)
                             .map(|row| Binding {
                                 claim: row.claim,
-                                path: row.path.clone(),
+                                path: Arc::from(row.path.as_slice()),
                             })
                             .collect(),
                     }
@@ -182,7 +182,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     block_claims.push(EntryClaim {
                         claim: row.claim,
                         input: formal.place,
-                        path: row.path,
+                        path: row.path.to_vec(),
                     });
                 }
             }
@@ -425,7 +425,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             {
                 return Ok(());
             }
-            let bindings = state.under(result.place);
+            let bindings = if self.mode == Mode::Publish {
+                let catalogue = self.catalogues.paths(result.structural_type)?;
+                state.under_interned(result.place, catalogue)
+            } else {
+                state.under(result.place)
+            };
             if self.mode == Mode::Verify && result.claims != bindings {
                 return Err(Error::malformed(
                     "operation result claims do not match transported custody",

@@ -133,7 +133,7 @@ fn bind_constructor_claims(
             continue;
         }
         match transported_position {
-            Some(position) if transported[position].1 == binding.path => {
+            Some(position) if transported[position].1.as_slice() == binding.path.as_ref() => {
                 consumed_transported[position] = true;
                 remaining_transported -= 1;
             }
@@ -144,7 +144,7 @@ fn bind_constructor_claims(
             binding.claim,
             LiveClaim::at(
                 result.place,
-                binding.path.clone(),
+                binding.path.to_vec(),
                 StructuralMultiplicity::Linear,
             ),
         ));
@@ -459,7 +459,7 @@ impl TerminalExecution<'_> {
             let mut active_claims = Vec::new();
             for claim in &result.claims {
                 if self.constructor_claim_is_active(result, &claim.path, case_membership)? {
-                    active_claims.push((result.place, claim.path.as_slice()));
+                    active_claims.push((result.place, claim.path.as_ref()));
                 }
             }
             let root = whole_path_discard(result.place, result.structural_type);
@@ -548,7 +548,7 @@ mod claim_binding_tests {
                 .iter()
                 .map(|(id, path)| StructuralResultClaimBinding {
                     claim: ClaimId::new(*id).unwrap(),
-                    path: path.clone(),
+                    path: path.clone().into(),
                 })
                 .collect(),
         }
@@ -597,7 +597,7 @@ mod claim_binding_tests {
                 .unwrap()
                 .1;
             assert_eq!(claim.place, Some(result.place));
-            assert_eq!(claim.path, binding.path);
+            assert_eq!(claim.path.as_slice(), binding.path.as_ref());
             assert_eq!(claim.multiplicity, Some(StructuralMultiplicity::Linear));
         }
     }

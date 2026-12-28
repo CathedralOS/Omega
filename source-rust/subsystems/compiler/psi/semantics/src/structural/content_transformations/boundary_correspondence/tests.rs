@@ -159,7 +159,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
     );
     let returned = |id| terminal_psi::StructuralResultClaimBinding {
         claim: claim(id),
-        path: Vec::new(),
+        path: [].into(),
     };
     callee.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),

@@ -371,6 +371,7 @@ impl CompletedProductSource {
             requires_dependency_check,
             explicit_providers: compiled.prepared.providers,
             exports: compiled.exports,
+            settled_admissions: compiled.settled_admissions,
             summary: Arc::new(compiled.summary),
         }
     }
@@ -394,6 +395,32 @@ impl CompletedProductSource {
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
         if !self.requires_dependency_check {
             return Ok(());
+        }
+        if !self.deployments.is_empty()
+            && self.deployments.iter().all(|target| {
+                self.settled_admissions
+                    .iter()
+                    .any(|(settled, _)| settled.as_ref() == target.as_ref())
+            })
+        {
+            for target in &self.deployments {
+                if let Some((_, verdict)) = self
+                    .settled_admissions
+                    .iter()
+                    .find(|(settled, _)| settled.as_ref() == target.as_ref())
+                {
+                    verdict.clone()?;
+                }
+            }
+            return Ok(());
+        }
+        if self.deployments.is_empty()
+            && let Some((_, verdict)) = self
+                .settled_admissions
+                .iter()
+                .find(|(settled, _)| settled.is_empty())
+        {
+            return verdict.clone();
         }
         let summary = &self.summary;
         let module = summary.module();

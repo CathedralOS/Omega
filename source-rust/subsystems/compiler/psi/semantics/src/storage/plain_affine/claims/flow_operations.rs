@@ -119,7 +119,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     state.put(ClaimLocation {
                         identity: binding.claim,
                         place: result.place,
-                        path: binding.path.clone(),
+                        path: binding.path.to_vec(),
                     })?;
                 }
             }
@@ -221,7 +221,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     state.put(ClaimLocation {
                         identity: binding.claim,
                         place: completion.place,
-                        path: binding.path.clone(),
+                        path: binding.path.to_vec(),
                     })?;
                 }
             }
@@ -230,7 +230,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     state.put(ClaimLocation {
                         identity: binding.claim,
                         place: result.place,
-                        path: binding.path.clone(),
+                        path: binding.path.to_vec(),
                     })?;
                 }
             }
@@ -301,7 +301,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             state.put(ClaimLocation {
                                 identity: binding.claim,
                                 place: result.place,
-                                path: binding.path,
+                                path: binding.path.to_vec(),
                             })?;
                         }
                         return self.record_result(operation, state);
@@ -613,7 +613,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 .into_iter()
                 .map(|claim| Binding {
                     claim: claim.identity,
-                    path: claim.path,
+                    path: Arc::from(claim.path),
                 })
                 .collect::<Vec<_>>();
             if self.mode == Mode::Verify && returned != *returned_claims {

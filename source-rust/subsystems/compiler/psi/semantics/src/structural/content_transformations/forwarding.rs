@@ -248,7 +248,7 @@ fn forwarded_projection(
                 returned_claims, ..
             } => {
                 let binding = crate::exactly_one::exactly_one(returned_claims.iter(), |binding| {
-                    binding.path == returned_path
+                    binding.path.as_ref() == returned_path.as_slice()
                 })
                 .ok_or("normal return lacks the claim at the declared result path")?;
                 let roots =

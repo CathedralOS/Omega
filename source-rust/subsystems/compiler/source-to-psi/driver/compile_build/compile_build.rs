@@ -812,6 +812,7 @@ impl SideTableBuildInterval {
         let closure = Arc::clone(checked.program());
         let dependency_calls = crate::compile_product::build_side_table_dependency_calls(
             checked.program().elaboration(),
+            checked.program().module(),
             &collected_calls,
             &imports,
         );
