@@ -575,6 +575,9 @@ public machine test_membership_analysis_unbounded_slices()
         @mutable tiny_counts[..]
     );
     require_true(!jc_oom.ok && jc_oom.count == 0u64);
+    require_true(!|membership_analysis|::identify_join_blocks_into(32u64, @join_targets[..], @mutable is_join_32[..], @mutable counts_32[..]).ok);
+    require_true(!|membership_analysis|::identify_join_blocks_into(0u64, @join_targets[..], @mutable is_join_32[..31], @mutable counts_32[..]).ok);
+    require_true(is_join_32[0u64] && is_join_32[25u64]);
 
     // 2. run_membership_dataflow_into over 40 nodes (> 16 MAX_NODES and > 16 straight-line chain):
     // 0 -> 1 -> ... -> 24 (straight-line carry, 24 steps) -> {25 (gen bit 1), 26} -> 27 (join: drops bit 1, keeps bit 0) -> ... -> 39 (return)

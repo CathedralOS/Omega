@@ -66,6 +66,20 @@ public machine test_region_tree_availability_partitions_and_meet()
     assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 8u64, vacant) == first);
     assert_true(|regions|::region_child(pool, @nodes[..], @children[..], first, 1u64) == full);
 
+    // Vacating a rebuilt field prunes its slot before initialization can
+    // mark it. An initializing ancestor also subsumes its descendants.
+    let rebuilt: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], vacant, 7u64, full);
+    let partial: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 7u64, |regions|::WHOLE_INITIALIZING);
+    let pruned: u32 = |regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], rebuilt, partial);
+    assert_true(pruned == vacant);
+    let parent: u32 = |regions|::region_mark_initializing(@mutable pool, @mutable nodes[..], partial);
+    let marked: u32 = |regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], full, parent);
+    assert_true(|regions|::region_node(pool, @nodes[..], marked).mode == 1u8);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], marked, 7u64) == vacant);
+    let before: |regions|::RegionPool = pool;
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], marked, parent) == marked);
+    assert_true(before.node_count == pool.node_count && before.child_count == pool.child_count);
+
     assert_true(|regions|::can_dispose_remaining_fields(false, false, false, 0u64));
     assert_true(!|regions|::can_dispose_remaining_fields(true, false, false, 0u64));
 }

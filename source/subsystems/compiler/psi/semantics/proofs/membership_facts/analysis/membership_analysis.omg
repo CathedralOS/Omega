@@ -78,8 +78,8 @@ machine zero_u64_prefix(
     };
 }
 
-/// Caller-owned slice variant of `identify_join_blocks` supporting unbounded
-/// block counts. Fails closed (`ok == false`) if `counts.length < is_join.length`.
+// Seed the entry as one arrival. Refuse foreign block indices before
+// publishing any join flags, including when reusing a larger counts slab.
 public machine identify_join_blocks_into(
     entry_block: u64,
     edge_targets: @[u64],
@@ -87,19 +87,18 @@ public machine identify_join_blocks_into(
     counts: @mutable [u64]
 ) -> JoinCountResult {
     let total_count: u64 = is_join.length;
-    let outcome: JoinCountResult = match counts.length < total_count {
+    let outcome: JoinCountResult = match counts.length < total_count || entry_block >= total_count {
         true -> JoinCountResult { ok: false, count: 0u64 },
         false -> {
             zero_u64_prefix(counts, total_count, 0u64);
-            match entry_block < total_count {
+            counts[entry_block] = 1u64;
+            match count_targets_bounded(edge_targets, counts, total_count, 0u64) {
+                false -> JoinCountResult { ok: false, count: 0u64 },
                 true -> {
-                    counts[entry_block] = 1u64;
-                },
-                false -> {}
-            };
-            _ = count_targets_bounded(edge_targets, counts, total_count, 0u64);
-            let jc: u64 = mark_joins_bounded(@counts[..], is_join, total_count, 0u64, 0u64);
-            JoinCountResult { ok: true, count: jc }
+                    let joins: u64 = mark_joins_bounded(@counts[..], is_join, total_count, 0u64, 0u64);
+                    JoinCountResult { ok: true, count: joins }
+                }
+            }
         }
     };
     outcome
@@ -615,22 +614,21 @@ machine count_targets_bounded(
     counts: @mutable [u64],
     limit: u64,
     index: u64
-) -> u64
+) -> bool8
     requires limit <= counts.length && index <= targets.length
     terminates by targets.length - index
 {
-    let outcome: u64 = match index >= targets.length {
-        true -> 0u64,
+    let outcome: bool8 = match index == targets.length {
+        true -> true,
         false -> {
             let target: u64 = targets[index];
             match target < limit {
+                false -> false,
                 true -> {
-                    let previous: u64 = counts[target];
-                    counts[target] = previous +| 1u64;
-                },
-                false -> {}
-            };
-            count_targets_bounded(targets, counts, limit, index + 1u64)
+                    counts[target] = counts[target] +| 1u64;
+                    count_targets_bounded(targets, counts, limit, index + 1u64)
+                }
+            }
         }
     };
     outcome
