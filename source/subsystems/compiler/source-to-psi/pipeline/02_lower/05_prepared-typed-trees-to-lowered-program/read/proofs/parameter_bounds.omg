@@ -1005,7 +1005,29 @@ public machine collect(
                                         left_operand,
                                         right_operand,
                                         program
-                                    )),
+                                    )) || (!postcondition && (|ensures_and_linear|::retain_param_element_comparison(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        machine_index,
+                                        expression.operator,
+                                        left_operand,
+                                        right_operand,
+                                        program
+                                    ) || |ensures_and_linear|::retain_param_bitwise_guard(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        machine_index,
+                                        expression.operator,
+                                        left_operand,
+                                        right_operand,
+                                        program
+                                    ))),
                                 _ -> false
                             }
                         }
@@ -1040,7 +1062,12 @@ public machine collect(
                     }
                 },
                 |exprs|::ExpressionNode::Name { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
-                |exprs|::ExpressionNode::Unary { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+                |exprs|::ExpressionNode::Unary { .. } ->
+                    |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program) || match target {
+                        Target::Machine { machine_index, postcondition } if !postcondition ->
+                            |ensures_and_linear|::retain_param_negated_conjunction(tables, resolved, typed, prepared, target, machine_index, id - 1, program),
+                        _ -> false
+                    },
                 _ -> false
             }
         }

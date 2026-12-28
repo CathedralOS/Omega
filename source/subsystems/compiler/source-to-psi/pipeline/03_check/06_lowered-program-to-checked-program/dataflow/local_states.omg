@@ -1210,7 +1210,12 @@ machine tighten_from_linear_guards(
                                     }
                             },
                         |lowered_program|::ScalarGuard::Ordered { .. } -> {},
-                        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> {},
+                        |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                            match value.local != 0u32 && upper.local != 0u32 && value.field == 0u32 && upper.field == 0u32 && !value.is_length
+                                    && !upper.is_length && delta > 0u64 {
+                                true -> apply_sub_const_upper(states, value.local, upper.local, delta),
+                                false -> {}
+                            },
                         |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
                             match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
                                     && !second.is_length {
@@ -1237,6 +1242,36 @@ machine tighten_from_linear_guards(
             tighten_from_linear_guards(program, machine_idx, states, slot + 1u64)
         }
     };
+
+    machine apply_sub_const_upper(
+        states: @mutable |check_workspace|::LocalStateTable,
+        val_loc: u32,
+        up_loc: u32,
+        delta: u64
+    ) {
+        let v_idx: u64 = val_loc as u64;
+        let u_idx: u64 = up_loc as u64;
+        let u64_max: i128 = 18446744073709551615i128;
+        let d: i128 = delta as i128;
+        match v_idx > 0u64 && u_idx > 0u64 && |check_workspace|::state_slot_in_window(states, v_idx - 1u64) && |check_workspace|::state_slot_in_window(
+                states,
+                u_idx - 1u64
+            ) {
+            false -> {},
+            true -> {
+                let u_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, u_idx - 1u64);
+                match u_iv.known && u_iv.minimum >= 0i128 && u_iv.minimum <= u_iv.maximum && u_iv.maximum <= u64_max && u_iv.maximum >= d {
+                    true -> intersect_local(states, val_loc, 0i128, u_iv.maximum -% d),
+                    false -> {}
+                };
+                let v_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, v_idx - 1u64);
+                match v_iv.known && v_iv.minimum >= 0i128 && v_iv.minimum <= v_iv.maximum && v_iv.minimum <= u64_max -% d {
+                    true -> intersect_local(states, up_loc, v_iv.minimum +% d, u64_max),
+                    false -> {}
+                };
+            }
+        };
+    }
 
     machine apply_linear_balance(
         states: @mutable |check_workspace|::LocalStateTable,

@@ -4675,6 +4675,7 @@ machine branch_sum_at_most_const(
     b_val: u32,
     b_is_length: bool8,
     right_const: u64,
+    equal: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
@@ -4687,7 +4688,55 @@ machine branch_sum_at_most_const(
         true -> raw_limit,
         false -> branches.length
     };
-    scan(program, facts, history, verdict, a_val, a_is_length, b_val, b_is_length, right_const, branches, positive, negative, 0u64, capped)
+    let direct_hit: bool8 = direct_sub_const(program, facts, history, verdict, a_val, b_val, b_is_length, right_const, equal) || direct_sub_const(
+        program,
+        facts,
+        history,
+        verdict,
+        b_val,
+        a_val,
+        a_is_length,
+        right_const,
+        equal
+    );
+    let outcome: bool8 = match direct_hit {
+        true -> true,
+        false ->
+            match equal {
+                true -> false,
+                false -> scan(program, facts, history, verdict, a_val, a_is_length, b_val, b_is_length, right_const, branches, positive, negative, 0u64, capped)
+            }
+    };
+    outcome
+
+    machine direct_sub_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        diff_val: u32,
+        other_val: u32,
+        other_is_length: bool8,
+        right_const: u64,
+        equal: bool8
+    ) -> bool8 {
+        let sub: |lowered_program|::LoweredInst = exact(program, verdict, diff_val, |lowered_program|::OP_SUB);
+        let outcome: bool8 = match sub.op != |lowered_program|::OP_SUB {
+            true -> false,
+            false -> {
+                let min_id: u64 = sub.arg_a as u64;
+                let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, min_id - 1u64)
+                    && match equal {
+                    true ->
+                        |checks|::value_range_at(verdict, min_id - 1u64).minimum == (right_const as i128) && |checks|::value_range_at(verdict, min_id - 1u64).maximum == (right_const as i128),
+                    false ->
+                        |checks|::value_range_at(verdict, min_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, min_id - 1u64).maximum <= (right_const as i128)
+                };
+                min_ok && same_term(program, facts, history, sub.arg_b, other_val, other_is_length)
+            }
+        };
+        outcome
+    }
 
     machine same_leaf(
         program: @|lowered_program|::LoweredProgram,
@@ -4768,18 +4817,23 @@ machine branch_sum_at_most_const(
         a_is_length: bool8,
         b_val: u32,
         b_is_length: bool8,
-        right_const: u64
+        right_const: u64,
+        strict: bool8
     ) -> bool8 {
         let sixth_instruction: |lowered_program|::LoweredInst = exact(program, verdict, high_val, |lowered_program|::OP_SUB);
         let low_type: u32 = instruction(program, low_val).type_id as u32;
         let low_uint: bool8 = |types|::type_kind(@facts.pool, low_type) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, low_type) == 0u32
             && |types|::type_data_b(@facts.pool, low_type) <= 64u32;
+        let slack: i128 = match strict {
+            true -> 1i128,
+            false -> 0i128
+        };
         let outcome: bool8 = match sixth_instruction.op != |lowered_program|::OP_SUB || !low_uint {
             true -> false,
             false -> {
                 let min_id: u64 = sixth_instruction.arg_a as u64;
                 let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, min_id - 1u64)
-                    && |checks|::value_range_at(verdict, min_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, min_id - 1u64).maximum <= (right_const as i128);
+                    && |checks|::value_range_at(verdict, min_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, min_id - 1u64).maximum <= (right_const as i128) +% slack;
                 min_ok && ((same_term(program, facts, history, low_val, a_val, a_is_length) && same_term(
                     program,
                     facts,
@@ -4811,12 +4865,17 @@ machine branch_sum_at_most_const(
         a_is_length: bool8,
         b_val: u32,
         b_is_length: bool8,
-        right_const: u64
+        right_const: u64,
+        strict: bool8
     ) -> bool8 {
         let add_instruction: |lowered_program|::LoweredInst = exact(program, verdict, sum_val, |lowered_program|::OP_ADD);
         let bound_id: u64 = bound_val as u64;
+        let slack: i128 = match strict {
+            true -> 1i128,
+            false -> 0i128
+        };
         let bound_ok: bool8 = bound_id > 0u64 && bound_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, bound_id - 1u64)
-            && |checks|::value_range_at(verdict, bound_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, bound_id - 1u64).maximum <= (right_const as i128);
+            && |checks|::value_range_at(verdict, bound_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, bound_id - 1u64).maximum <= (right_const as i128) +% slack;
         let add_type: u32 = add_instruction.type_id as u32;
         let add_uint: bool8 = |types|::type_kind(@facts.pool, add_type) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, add_type) == 0u32
             && |types|::type_data_b(@facts.pool, add_type) <= 64u32;
@@ -4853,6 +4912,8 @@ machine branch_sum_at_most_const(
         right_const: u64
     ) -> bool8 {
         let ordering: |bounds|::Order = |bounds|::order(operation, yes, true);
+        let fwd_strict: bool8 = ordering.less && !ordering.equal;
+        let rev_strict: bool8 = ordering.greater && !ordering.equal;
         let fwd_sub: bool8 = !ordering.greater && (ordering.less || ordering.equal) && matches_sub_le(
             program,
             facts,
@@ -4864,7 +4925,8 @@ machine branch_sum_at_most_const(
             a_is_length,
             b_val,
             b_is_length,
-            right_const
+            right_const,
+            fwd_strict
         );
         let rev_sub: bool8 = !fwd_sub && !ordering.less && (ordering.greater || ordering.equal) && matches_sub_le(
             program,
@@ -4877,7 +4939,8 @@ machine branch_sum_at_most_const(
             a_is_length,
             b_val,
             b_is_length,
-            right_const
+            right_const,
+            rev_strict
         );
         let fwd_add: bool8 = !fwd_sub && !rev_sub && !ordering.greater && (ordering.less || ordering.equal) && matches_add_le(
             program,
@@ -4890,7 +4953,8 @@ machine branch_sum_at_most_const(
             a_is_length,
             b_val,
             b_is_length,
-            right_const
+            right_const,
+            fwd_strict
         );
         let rev_add: bool8 = !fwd_sub && !rev_sub && !fwd_add && !ordering.less && (ordering.greater || ordering.equal) && matches_add_le(
             program,
@@ -4903,7 +4967,8 @@ machine branch_sum_at_most_const(
             a_is_length,
             b_val,
             b_is_length,
-            right_const
+            right_const,
+            rev_strict
         );
         fwd_sub || rev_sub || fwd_add || rev_add
     }
@@ -5071,6 +5136,241 @@ machine branch_sum_at_most_const(
     }
 }
 
+// Discharge `LinearRelation(left_a, empty, right, right_const, equal)` (`left_a <= / == right + right_const`)
+// from a dominating comparison on exact unsigned `OP_SUB(left_a, right)` against a constant
+// (e.g. negative arm of `chunk.length - off > 64u64` proves `chunk.length - off <= 64u64`).
+machine branch_diff_at_most_const(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    a_val: u32,
+    a_is_length: bool8,
+    r_val: u32,
+    r_is_length: bool8,
+    right_const: u64,
+    equal: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let raw_lim: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
+    let lim: u64 = match raw_lim <= branches.length {
+        true -> raw_lim,
+        false -> branches.length
+    };
+    scan(program, facts, verdict, a_val, a_is_length, r_val, r_is_length, right_const, equal, branches, positive, negative, 0u64, lim)
+
+    machine peel_borrow(
+        program: @|lowered_program|::LoweredProgram,
+        val: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel
+    {
+        let outcome: u32 = match fuel == 0u8 || val == 0u32 {
+            true -> val,
+            false -> {
+                let init: u32 = |bounds|::unique_immutable_init(program, val);
+                let row: |lowered_program|::LoweredInst = instruction(program, init);
+                match row.op == |lowered_program|::OP_BORROW && row.arg_a != 0u32 {
+                    true -> peel_borrow(program, row.arg_a, fuel - 1u8),
+                    false -> init
+                }
+            }
+        };
+        outcome
+    }
+
+    machine matches_term(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        observed: u32,
+        actual_val: u32,
+        actual_is_length: bool8
+    ) -> bool8 {
+        let obs_init: u32 = |bounds|::unique_immutable_init(program, observed);
+        let act_init: u32 = |bounds|::unique_immutable_init(program, actual_val);
+        let outcome: bool8 = match observed == 0u32 || actual_val == 0u32 {
+            true -> false,
+            false ->
+                match actual_is_length {
+                    true -> {
+                        let oi: |lowered_program|::LoweredInst = instruction(program, obs_init);
+                        let target_col: u32 = |bounds|::stable_collection_local(program, facts, peel_borrow(program, actual_val, 4u8));
+                        let obs_col: u32 = |bounds|::stable_collection_local(program, facts, peel_borrow(program, oi.arg_a, 4u8));
+                        oi.op == |lowered_program|::OP_COLLECTION_LENGTH && target_col != 0u32 && obs_col == target_col
+                    },
+                    false -> {
+                        let ol: u32 = |bounds|::stable_local(program, observed);
+                        let al: u32 = |bounds|::stable_local(program, actual_val);
+                        observed == actual_val || (obs_init != 0u32 && obs_init == act_init) || (ol != 0u32 && ol == al)
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine matches_sub(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val: u32,
+        a_val: u32,
+        a_is_length: bool8,
+        r_val: u32,
+        r_is_length: bool8
+    ) -> bool8 {
+        let init: u32 = |bounds|::unique_immutable_init(program, val);
+        let row: |lowered_program|::LoweredInst = instruction(program, init);
+        row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && matches_term(program, facts, row.arg_a, a_val, a_is_length) && matches_term(
+            program,
+            facts,
+            row.arg_b,
+            r_val,
+            r_is_length
+        )
+    }
+
+    machine ep_interval(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32,
+        branch_iv: |checks|::Interval
+    ) -> |checks|::Interval {
+        let outcome: |checks|::Interval = match branch_iv.known && branch_iv.minimum <= branch_iv.maximum {
+            true -> branch_iv,
+            false -> {
+                let vid: u64 = val as u64;
+                match val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64) {
+                    true -> |checks|::value_range_at(verdict, vid - 1u64),
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, val));
+                        match row.op == |lowered_program|::OP_CONST_UINT {
+                            true -> |checks|::unsigned_interval(row.imm_u64, row.imm_u64),
+                            false -> |checks|::Interval { .. }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine negate_cmp(
+        op: u8
+    ) -> u8 {
+        let outcome: u8 = match {
+            op == |lowered_program|::OP_EQ -> |lowered_program|::OP_NE,
+            op == |lowered_program|::OP_NE -> |lowered_program|::OP_EQ,
+            op == |lowered_program|::OP_LT -> |lowered_program|::OP_GE,
+            op == |lowered_program|::OP_LE -> |lowered_program|::OP_GT,
+            op == |lowered_program|::OP_GT -> |lowered_program|::OP_LE,
+            op == |lowered_program|::OP_GE -> |lowered_program|::OP_LT,
+            _ -> 0u8
+        };
+        outcome
+    }
+
+    machine flip_cmp(
+        op: u8
+    ) -> u8 {
+        let outcome: u8 = match {
+            op == |lowered_program|::OP_EQ -> |lowered_program|::OP_EQ,
+            op == |lowered_program|::OP_NE -> |lowered_program|::OP_NE,
+            op == |lowered_program|::OP_LT -> |lowered_program|::OP_GT,
+            op == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
+            op == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
+            op == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
+            _ -> 0u8
+        };
+        outcome
+    }
+
+    machine op_proves_bound(
+        norm_op: u8,
+        ep: |checks|::Interval,
+        right_const: u64,
+        equal: bool8
+    ) -> bool8 {
+        let rc: i128 = right_const as i128;
+        ep.known && ep.minimum <= ep.maximum && ep.minimum >= 0i128 && match equal {
+            true -> norm_op == |lowered_program|::OP_EQ && ep.minimum == rc && ep.maximum == rc,
+            false ->
+                ((norm_op == |lowered_program|::OP_EQ || norm_op == |lowered_program|::OP_LE) && ep.maximum <= rc) || (norm_op == |lowered_program|::OP_LT
+                    && ep.maximum <= rc + 1i128)
+        }
+    }
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        a_val: u32,
+        a_is_length: bool8,
+        r_val: u32,
+        r_is_length: bool8,
+        right_const: u64,
+        equal: bool8,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        lim: u64
+    ) -> bool8
+        requires slot <= lim && lim <= branches.length
+        terminates by lim - slot
+    {
+        let outcome: bool8 = match slot == lim {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let br: |bounds|::Branch = branches[slot];
+                let eff_op: u8 = match yes {
+                    true -> br.op,
+                    false -> negate_cmp(br.op)
+                };
+                let is_cmp: bool8 = eff_op == |lowered_program|::OP_EQ || eff_op == |lowered_program|::OP_LT || eff_op == |lowered_program|::OP_LE
+                    || eff_op == |lowered_program|::OP_GT || eff_op == |lowered_program|::OP_GE;
+                let hit: bool8 = yes != no && is_cmp && ((matches_sub(program, facts, br.left_value, a_val, a_is_length, r_val, r_is_length) && op_proves_bound(
+                    eff_op,
+                    ep_interval(program, verdict, br.right_value, br.right.range),
+                    right_const,
+                    equal
+                )) || (matches_sub(program, facts, br.right_value, a_val, a_is_length, r_val, r_is_length) && op_proves_bound(
+                    flip_cmp(eff_op),
+                    ep_interval(program, verdict, br.left_value, br.left.range),
+                    right_const,
+                    equal
+                )));
+                match hit {
+                    true -> true,
+                    false ->
+                        scan(
+                            program,
+                            facts,
+                            verdict,
+                            a_val,
+                            a_is_length,
+                            r_val,
+                            r_is_length,
+                            right_const,
+                            equal,
+                            branches,
+                            positive,
+                            negative,
+                            slot + 1u64,
+                            lim
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine linear_relation_call_holds(
     program: @|lowered_program|::LoweredProgram,
     left_a_len_range: |checks|::Interval,
@@ -5133,7 +5433,7 @@ machine linear_relation_call_holds(
                         && left.range.maximum +% right_value.range.maximum == range_value.range.minimum +% (right_const as i128),
                 false -> left.range.maximum +% right_value.range.maximum <= range_value.range.minimum +% (right_const as i128)
             };
-            let by_branch_diff: bool8 = !by_range && !equal && right.local == 0u32 && a_val != 0u32 && b_val != 0u32 && branch_sum_at_most_const(
+            let by_branch_diff: bool8 = !by_range && right.local == 0u32 && a_val != 0u32 && b_val != 0u32 && branch_sum_at_most_const(
                 program,
                 facts,
                 history,
@@ -5143,6 +5443,21 @@ machine linear_relation_call_holds(
                 b_val,
                 left_b.is_length,
                 right_const,
+                equal,
+                branches,
+                positive,
+                negative
+            );
+            let by_branch_sub_const: bool8 = !by_range && !by_branch_diff && left_b.local == 0u32 && a_val != 0u32 && r_val != 0u32 && branch_diff_at_most_const(
+                program,
+                facts,
+                verdict,
+                a_val,
+                left_a.is_length,
+                r_val,
+                right.is_length,
+                right_const,
+                equal,
                 branches,
                 positive,
                 negative
@@ -5166,7 +5481,7 @@ machine linear_relation_call_holds(
                 range_value.base.is_length
             ).proved;
             match {
-                by_range || by_branch_diff || by_term_diff -> true,
+                by_range || by_branch_diff || by_term_diff || by_branch_sub_const -> true,
                 !left.exact || !right_value.exact || !range_value.exact || !offsets_safe -> false,
                 _ -> {
                     let lhs_c: i128 = left.offset +% right_value.offset;
@@ -8125,6 +8440,7 @@ machine const_upper_difference_proved(
                 eff_l,
                 eff_l_len,
                 interval.maximum as u64,
+                false,
                 branches,
                 positive,
                 negative
@@ -8854,7 +9170,7 @@ machine caller_cpu_guards_satisfy_disjunction(
     }
 }
 
-// True when any instruction in `|ir|::blocks_at(program, first_block + slot)`
+// True when any instruction in `|lowered_program|::blocks_at(program, first_block + slot)`
 // (optionally restricted to `inst_id < before_inst_id` when `before_inst_id != 0u32`)
 // is an `OP_AUTHORED_ASSEMBLY` marked `ASM_SEL_INVALIDATES_VECTOR_STATE`.
 machine block_has_vector_control_write(
@@ -16170,7 +16486,7 @@ machine assume_ensures_nowrap_guard(
 // 1. eg_tight_unsigned_interval: peel same-carrier/policy OP_CAST & OP_CONST_UINT
 //    and tighten with dominating branch constant bounds for EmbeddedSum.
 // 2. eg_col_len_is_dyn_len_of: match `as_slice`/`as_mut_slice` `.length` against
-//    `|dyn|::len` via ResultFieldIdentity (`result_is_length: true`).
+//    `|dynamic_buffer|::len` via ResultFieldIdentity (`result_is_length: true`).
 // ============================================================================
 
 machine eg_intersect_interval(

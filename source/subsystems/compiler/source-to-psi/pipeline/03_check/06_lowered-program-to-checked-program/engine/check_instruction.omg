@@ -6082,7 +6082,7 @@ machine check_instruction(
                                     },
                                 false -> diff_result
                             };
-                            let result: |cverdict|::Interval = match pre_sub.known && operation_code == |lowered_program|::OP_SUB && !is_signed
+                            let post_branch_sub: |cverdict|::Interval = match pre_sub.known && operation_code == |lowered_program|::OP_SUB && !is_signed
                                     && instruction.imm_u64 == 0u64 && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |subtraction|::tighten_by_branch(
@@ -6096,6 +6096,11 @@ machine check_instruction(
                                         pre_sub
                                     ),
                                 false -> pre_sub
+                            };
+                            let result: |cverdict|::Interval = match post_branch_sub.known && operation_code == |lowered_program|::OP_SUB && !is_signed
+                                    && instruction.imm_u64 == 0u64 && program.guard_count > 0u64 && machine_idx > 0u32 {
+                                true -> tighten_sub_by_linear_guards(program, facts, machine_idx, instruction, post_branch_sub),
+                                false -> post_branch_sub
                             };
                             match (result.known) {
                                 true -> {
@@ -14637,6 +14642,118 @@ machine disjunctive_u64_add_fits(
                         }
                     }
                 }
+            }
+        };
+        outcome
+    }
+}
+
+// Tighten an exact unsigned subtraction `a - b` from a machine entry guard
+// `ScalarGuard::LinearRelation { left_a, left_b: empty, right, right_const, equal }`
+// (`left_a <= / == right + right_const`, equivalently `left_a - right <= / == right_const`).
+machine tighten_sub_by_linear_guards(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    inst: |lowered_program|::LoweredInst,
+    seed: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let lim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    scan(program, facts, machine_idx, inst, 0u64, lim, seed)
+
+    machine peel_col(
+        program: @|lowered_program|::LoweredProgram,
+        val: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel
+    {
+        let outcome: u32 = match fuel == 0u8 || val == 0u32 {
+            true -> val,
+            false -> {
+                let init: u32 = |branch_bounds|::unique_immutable_init(program, val);
+                let vid: u64 = init as u64;
+                match vid > 0u64 && vid <= program.insts.length && |lowered_program|::insts_at(program, vid - 1u64).op == |lowered_program|::OP_BORROW
+                        && |lowered_program|::insts_at(program, vid - 1u64).arg_a != 0u32 {
+                    true -> peel_col(program, |lowered_program|::insts_at(program, vid - 1u64).arg_a, fuel - 1u8),
+                    false -> init
+                }
+            }
+        };
+        outcome
+    }
+
+    machine matches_subject(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        subject: |lowered_program|::GuardSubject,
+        val: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let uid: u64 = unwrapped as u64;
+        let outcome: bool8 = match subject.local == 0u32 {
+            true -> false,
+            false ->
+                match {
+                    subject.is_length ->
+                        uid > 0u64 && uid <= program.insts.length && |lowered_program|::insts_at(program, uid - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH
+                            && |branch_bounds|::stable_collection_local(
+                            program,
+                            facts,
+                            peel_col(program, |lowered_program|::insts_at(program, uid - 1u64).arg_a, 4u8)
+                        ) == subject.local,
+                    subject.field != 0u32 ->
+                        uid > 0u64 && uid <= program.insts.length && |lowered_program|::insts_at(program, uid - 1u64).op == |lowered_program|::OP_FIELD_READ
+                            && |lowered_program|::insts_at(program, uid - 1u64).imm_u64 == 0u64 && |lowered_program|::insts_at(program, uid - 1u64).arg_b == subject.field - 1u32
+                            && |branch_bounds|::stable_local(program, |lowered_program|::insts_at(program, uid - 1u64).arg_a) == subject.local,
+                    _ -> |branch_bounds|::stable_local(program, val) == subject.local
+                }
+        };
+        outcome
+    }
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        inst: |lowered_program|::LoweredInst,
+        slot: u64,
+        lim: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= lim && lim <= program.guards.length
+        terminates by lim - slot
+    {
+        let outcome: |cverdict|::Interval = match slot == lim {
+            true -> acc,
+            false -> {
+                let g: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
+                let next: |cverdict|::Interval = match g.machine_id == machine_idx && g.carrier == (inst.type_id as u32) {
+                    false -> acc,
+                    true ->
+                        match g.predicate {
+                            |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } if left_b.local == 0u32 && left_a.local != 0u32 && right.local != 0u32 && matches_subject(program, facts, left_a, inst.arg_a) && matches_subject(program, facts, right, inst.arg_b) -> {
+                                let cap: i128 = right_const as i128;
+                                let hi: i128 = match cap < acc.maximum {
+                                    true -> cap,
+                                    false -> acc.maximum
+                                };
+                                let lo: i128 = match equal && cap > acc.minimum {
+                                    true -> cap,
+                                    false -> acc.minimum
+                                };
+                                match lo <= hi {
+                                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                                    false -> acc
+                                }
+                            },
+                            _ -> acc
+                        }
+                };
+                scan(program, facts, machine_idx, inst, slot + 1u64, lim, next)
             }
         };
         outcome
