@@ -98,13 +98,18 @@ pub(super) fn preferred_view(
             // Count a lost incoming view once, unless its direct copy already voted.
             if let Some(view) = incoming
                 && neighbor_views.binary_search(&view).is_ok()
-                && let Ok(position) = pool.binary_search(&view)
-                && prepared.conflicts.conflicts_with_pair(rev_pair, view, view)
             {
-                if stolen_by_pool.is_empty() {
-                    stolen_by_pool.resize(pool.len(), 0usize);
+                for (position, &candidate) in pool.iter().enumerate() {
+                    if prepared
+                        .conflicts
+                        .conflicts_with_pair(rev_pair, view, candidate)
+                    {
+                        if stolen_by_pool.is_empty() {
+                            stolen_by_pool.resize(pool.len(), 0usize);
+                        }
+                        stolen_by_pool[position] += 1;
+                    }
                 }
-                stolen_by_pool[position] += 1;
             }
         }
     }

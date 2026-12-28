@@ -311,12 +311,14 @@ fn assign_domains(
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
     )?;
-    if architecture == target::Architecture::Aarch64
-        && let Some(function) = selected
+    if matches!(
+        architecture,
+        target::Architecture::Aarch64 | target::Architecture::X86_64
+    ) && let Some(function) = selected
     {
-        scratch.affinities.prefer_aarch64_arguments(
+        scratch.affinities.prefer_entry_arguments(
             function,
-            physical,
+            avoid_mask,
             domains,
             &scratch.domain_of,
             &scratch.conflicts,

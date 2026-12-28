@@ -1,9 +1,9 @@
 // CSR table of loop-depth-weighted copy affinities per allocation domain, plus
-// AArch64 entry-argument forward-chain propagation hints.
+// incoming register hints propagated along forward copies.
 
 use super::{domain::AllocationDomain, prepared_conflicts::PreparedConflicts};
 use crate::register_mask::RegisterMask;
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::RegisterViewId;
 use selected_instructions::{CopyAffinity, SelectedFunction, VirtualRegisterId};
 
 pub(crate) const NO_DOMAIN: u32 = u32::MAX;
@@ -30,8 +30,8 @@ impl DomainAffinity {
 pub(crate) struct PreparedAffinities {
     offsets: Vec<u32>, // CSR prefix sums indexed by domain (`len == domain_count + 1` when non-empty).
     entries: Vec<DomainAffinity>, // Flat directed affinity rows partitioned by `offsets`.
-    entry_masks: Vec<RegisterMask>, // Per-domain bitmask of reachable AArch64 entry X views; `entry_view()` fires only on single-bit masks.
-    pending: Vec<usize>,            // Reusable DFS worklist for `prefer_aarch64_arguments`.
+    entry_masks: Vec<RegisterMask>, // Reachable incoming views per domain.
+    pending: Vec<usize>, // Reusable DFS worklist for `prefer_entry_arguments`.
 }
 
 impl PreparedAffinities {
@@ -126,13 +126,15 @@ impl PreparedAffinities {
 
     // Entry transport can pass through several snapshots before reaching the
     // loop parameter selected first by degree. Follow only forward copy links
-    // that can share the incoming X register. Each (domain, argument view)
+    // that can share the exact incoming view. The candidate masks already
+    // account for register class, call clobbers and fixed operands.
+    // Each (domain, argument view)
     // enters the worklist at most once, even across a backedge. These hints
     // never count as executed copies in post-coloring exchange scores.
-    pub(super) fn prefer_aarch64_arguments(
+    pub(super) fn prefer_entry_arguments(
         &mut self,
         function: &SelectedFunction,
-        physical: &ValidatedPhysicalRegisterModel,
+        avoid_mask: RegisterMask,
         domains: &[AllocationDomain],
         domain_of: &[u32],
         conflicts: &PreparedConflicts,
@@ -148,18 +150,17 @@ impl PreparedAffinities {
                 continue;
             };
             let source = source as usize;
+            // IPRA counts even a coalesced copy definition as a write.
+            // Do not steer later definitions into a caller's protected inputs.
+            let view_index = usize::from(view.0);
             if source >= domains.len()
-                || usize::from(view.0) >= RegisterMask::CAPACITY
-                || target_aarch64::Aarch64RegisterBank::X
-                    .encoding(physical, view)
-                    .is_none()
+                || view_index >= RegisterMask::CAPACITY
+                || avoid_mask.contains(view_index)
+                || !domains[source].candidates_mask.contains(view_index)
             {
                 continue;
             }
-            let bit = RegisterMask::bit(usize::from(view.0));
-            if domains[source].candidates_mask & bit == RegisterMask::EMPTY {
-                continue;
-            }
+            let bit = RegisterMask::bit(view_index);
             if self.entry_masks.is_empty() {
                 self.entry_masks.resize(domains.len(), RegisterMask::EMPTY);
             }
