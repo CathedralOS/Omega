@@ -203,6 +203,11 @@ public data SelectedInstructionEntry [copy] {
     call_target_id: u64;
     memory_offset: u32;
     logical_imm_bits: u32;
+    // Linear Native PCC provenance from checked Psi (0 = synthetic/absent).
+    psi_owner_machine: u32;
+    psi_operation: u32;
+    psi_obligation: u32;
+    psi_result_value: u32;
     // Unlike the transient result area, each local gets its own slot.
     local_storage_bytes: u32;
     literal: |literals|::Span;

@@ -10737,9 +10737,9 @@ public machine test_streamed_wave_order_emit_and_sort_rejects_duplicates(
             );
             require_ok(e1.admitted && e1.text_byte_length > e0.text_byte_length);
 
-            let unwind: |hosted|::HostedUnwindTables = |hosted|::finish_hosted_encode_storage(move storage);
+            mutable unwind: |hosted|::HostedUnwindTables = |hosted|::finish_hosted_encode_storage(move storage);
             let linked: |emitter|::EmittedNativeImage = |emitter|::link_streamed_image_with_storage(
-                @unwind,
+                @mutable unwind,
                 @mutable bufs.workspace.text_bytes[..],
                 e1.text_byte_length,
                 2u64,

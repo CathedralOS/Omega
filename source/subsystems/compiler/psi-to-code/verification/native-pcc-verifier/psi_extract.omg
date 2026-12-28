@@ -1,0 +1,2254 @@
+// Independent checked `.psi` extractor for the pure-Omega Native PCC Verifier.
+//
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/src/psi_extract.rs`
+// 1:1. Reads ONLY checked `.psi` codec/wire modules (`psi_artifact_codec`,
+// `psi_artifact_wire`, `wire`) — zero dependencies on backend lowering,
+// instruction selection, allocation, or encoders.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/envelope.omg;
+use {psi_artifact_codec}/proof_ledger.omg as ledger;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg as scalar_insp;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+
+public const NO_INDEX: u64 = 18446744073709551615u64;
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U32_SENTINEL: u32 = 4294967295u32;
+
+public data PsiOpSummary [copy] {
+    direct_callee: u64;
+    id: u64;
+    obligations_start: u32;
+    obligations_len: u32;
+    requires_runtime_trap: bool8;
+}
+
+public data PsiMachineRow [copy] {
+    machine_id: u64;
+    direct_only: bool8;
+    valid_values_start: u32;
+    valid_values_len: u32;
+    valid_obligations_start: u32;
+    valid_obligations_len: u32;
+    operations_start: u32;
+    operations_len: u32;
+}
+
+public data LedgerSealRecord [copy] {
+    machine_id: u64;
+    obligation_id: u32;
+    cert_index: u32;
+    intact: bool8;
+}
+
+public data PsiVerificationIndex [linear] {
+    psi_vocabulary_marker: u16;
+    psi_fingerprint: [u8; 32];
+    machines: |dynamic_buffer|::DynamicBuffer<PsiMachineRow>;
+    valid_values: |dynamic_buffer|::DynamicBuffer<u32>;
+    valid_obligations: |dynamic_buffer|::DynamicBuffer<u32>;
+    operations: |dynamic_buffer|::DynamicBuffer<PsiOpSummary>;
+    operation_obligations: |dynamic_buffer|::DynamicBuffer<u64>;
+    ledger_seals: |dynamic_buffer|::DynamicBuffer<LedgerSealRecord>;
+    published_seals: |dynamic_buffer|::DynamicBuffer<LedgerSealRecord>;
+}
+
+public data CertificateCheckStatus [copy] {
+    case Verified;
+    case NotFound;
+    case SealDamaged;
+}
+
+public data PsiExtractOutcome {
+    case Ok(index: PsiVerificationIndex);
+    case Failed(missing_proof_ledger: bool8);
+}
+
+// ============================================================================
+// Construction, Finalization, and Release
+// ============================================================================
+
+public machine psi_index_new(
+    vocabulary_marker: u16,
+    fingerprint: [u8; 32]
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate::<PsiMachineRow>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machines_raw } ->
+            match |dynamic_buffer|::allocate::<u32>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PsiMachineRow>(move machines_raw);
+                    PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_raw } ->
+                    match |dynamic_buffer|::allocate::<u32>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move vals_raw);
+                            |dynamic_buffer|::release::<PsiMachineRow>(move machines_raw);
+                            PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as obls_raw } ->
+                            alloc_rest(vocabulary_marker, fingerprint, move machines_raw, move vals_raw, move obls_raw)
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_rest(
+        vocab: u16,
+        fp: [u8; 32],
+        machines_buf: |dynamic_buffer|::DynamicBuffer<PsiMachineRow>,
+        vals_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        obls_buf: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> PsiExtractOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate::<PsiOpSummary>(64u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move obls_buf);
+                |dynamic_buffer|::release::<u32>(move vals_buf);
+                |dynamic_buffer|::release::<PsiMachineRow>(move machines_buf);
+                PsiExtractOutcome::Failed { missing_proof_ledger: false }
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as ops_raw } ->
+                match |dynamic_buffer|::allocate::<u64>(64u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<PsiOpSummary>(move ops_raw);
+                        |dynamic_buffer|::release::<u32>(move obls_buf);
+                        |dynamic_buffer|::release::<u32>(move vals_buf);
+                        |dynamic_buffer|::release::<PsiMachineRow>(move machines_buf);
+                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as op_obls_raw } ->
+                        match |dynamic_buffer|::allocate::<LedgerSealRecord>(16u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move op_obls_raw);
+                                |dynamic_buffer|::release::<PsiOpSummary>(move ops_raw);
+                                |dynamic_buffer|::release::<u32>(move obls_buf);
+                                |dynamic_buffer|::release::<u32>(move vals_buf);
+                                |dynamic_buffer|::release::<PsiMachineRow>(move machines_buf);
+                                PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ledger_raw } ->
+                                match |dynamic_buffer|::allocate::<LedgerSealRecord>(16u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<LedgerSealRecord>(move ledger_raw);
+                                        |dynamic_buffer|::release::<u64>(move op_obls_raw);
+                                        |dynamic_buffer|::release::<PsiOpSummary>(move ops_raw);
+                                        |dynamic_buffer|::release::<u32>(move obls_buf);
+                                        |dynamic_buffer|::release::<u32>(move vals_buf);
+                                        |dynamic_buffer|::release::<PsiMachineRow>(move machines_buf);
+                                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as pub_raw } ->
+                                        PsiExtractOutcome::Ok {
+                                            index: PsiVerificationIndex {
+                                                psi_vocabulary_marker: vocab,
+                                                psi_fingerprint: fp,
+                                                machines: move machines_buf,
+                                                valid_values: move vals_buf,
+                                                valid_obligations: move obls_buf,
+                                                operations: move ops_raw,
+                                                operation_obligations: move op_obls_raw,
+                                                ledger_seals: move ledger_raw,
+                                                published_seals: move pub_raw
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+public machine psi_index_release(
+    index: PsiVerificationIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let PsiVerificationIndex {
+        psi_vocabulary_marker as _,
+        psi_fingerprint as _,
+        machines,
+        valid_values,
+        valid_obligations,
+        operations,
+        operation_obligations,
+        ledger_seals,
+        published_seals
+    } = move index;
+    |dynamic_buffer|::release::<LedgerSealRecord>(move published_seals);
+    |dynamic_buffer|::release::<LedgerSealRecord>(move ledger_seals);
+    |dynamic_buffer|::release::<u64>(move operation_obligations);
+    |dynamic_buffer|::release::<PsiOpSummary>(move operations);
+    |dynamic_buffer|::release::<u32>(move valid_obligations);
+    |dynamic_buffer|::release::<u32>(move valid_values);
+    |dynamic_buffer|::release::<PsiMachineRow>(move machines);
+}
+
+public machine psi_index_push_ledger_seal(
+    index: @mutable PsiVerificationIndex,
+    seal: LedgerSealRecord
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<LedgerSealRecord>(@mutable index.ledger_seals, seal)
+}
+
+public machine psi_index_push_published_seal(
+    index: @mutable PsiVerificationIndex,
+    seal: LedgerSealRecord
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<LedgerSealRecord>(@mutable index.published_seals, seal)
+}
+
+public machine psi_index_push_machine(
+    index: @mutable PsiVerificationIndex,
+    machine_id: u64,
+    direct_only: bool8,
+    valid_values: @[u32],
+    valid_obligations: @[u32],
+    op_ids: @[u64],
+    op_callees: @[u64],
+    op_traps: @[bool8],
+    op_obl_starts: @[u32],
+    op_obl_lens: @[u32],
+    op_obls: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let op_count: u64 = op_ids.length;
+    let outcome: bool8 = match op_callees.length != op_count || op_traps.length != op_count || op_obl_starts.length != op_count || op_obl_lens.length != op_count {
+        true -> false,
+        false -> {
+            let vals_start: u64 = index.valid_values.length;
+            let obls_start: u64 = index.valid_obligations.length;
+            let ops_start: u64 = index.operations.length;
+            let op_obls_base: u64 = index.operation_obligations.length;
+            let ok_v: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable index.valid_values, valid_values);
+            let ok_o: bool8 = match ok_v {
+                true -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable index.valid_obligations, valid_obligations),
+                false -> false
+            };
+            let ok_oo: bool8 = match ok_o {
+                true -> |dynamic_buffer|::extend_from_slice_in_place::<u64>(@mutable index.operation_obligations, op_obls),
+                false -> false
+            };
+            let ok_ops: bool8 = match ok_oo {
+                true -> push_ops_loop(@mutable index.operations, op_ids, op_callees, op_traps, op_obl_starts, op_obl_lens, op_obls_base, 0u64, op_count),
+                false -> false
+            };
+            match !ok_ops {
+                true -> false,
+                false -> {
+                    // Sort & dedup this machine's value, obligation, and op slices in place.
+                    let unique_vals: u64 = sort_and_dedup_u32_tail(|dynamic_buffer|::as_mut_slice::<u32>(@mutable index.valid_values), vals_start);
+                    let next_vals_len: u64 = vals_start +| unique_vals;
+                    match next_vals_len <= index.valid_values.high_water {
+                        true -> {
+                            index.valid_values.length = next_vals_len;
+                        },
+                        false -> {}
+                    };
+
+                    let unique_obls: u64 = sort_and_dedup_u32_tail(|dynamic_buffer|::as_mut_slice::<u32>(@mutable index.valid_obligations), obls_start);
+                    let next_obls_len: u64 = obls_start +| unique_obls;
+                    match next_obls_len <= index.valid_obligations.high_water {
+                        true -> {
+                            index.valid_obligations.length = next_obls_len;
+                        },
+                        false -> {}
+                    };
+
+                    sort_ops_tail(|dynamic_buffer|::as_mut_slice::<PsiOpSummary>(@mutable index.operations), ops_start);
+
+                    match vals_start > MAX_U32_U64 || unique_vals > MAX_U32_U64 || obls_start > MAX_U32_U64 || unique_obls > MAX_U32_U64 || ops_start > MAX_U32_U64
+                            || op_count > MAX_U32_U64 {
+                        true -> false,
+                        false ->
+                            |dynamic_buffer|::push_in_place::<PsiMachineRow>(
+                                @mutable index.machines,
+                                PsiMachineRow {
+                                    machine_id: machine_id,
+                                    direct_only: direct_only,
+                                    valid_values_start: vals_start as u32,
+                                    valid_values_len: unique_vals as u32,
+                                    valid_obligations_start: obls_start as u32,
+                                    valid_obligations_len: unique_obls as u32,
+                                    operations_start: ops_start as u32,
+                                    operations_len: op_count as u32
+                                }
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine push_ops_loop(
+        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<PsiOpSummary>,
+        ids: @[u64],
+        callees: @[u64],
+        traps: @[bool8],
+        starts: @[u32],
+        lens: @[u32],
+        obls_base: u64,
+        pos: u64,
+        count: u64
+    ) -> bool8
+        requires pos <= count && count <= ids.length && count <= callees.length && count <= traps.length && count <= starts.length && count <= lens.length
+        terminates by count - pos
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match pos == count {
+            true -> true,
+            false -> {
+                let abs_start: u64 = obls_base +| (starts[pos] as u64);
+                match abs_start > MAX_U32_U64 {
+                    true -> false,
+                    false -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<PsiOpSummary>(
+                            ops_buf,
+                            PsiOpSummary {
+                                direct_callee: callees[pos],
+                                id: ids[pos],
+                                obligations_start: abs_start as u32,
+                                obligations_len: lens[pos],
+                                requires_runtime_trap: traps[pos]
+                            }
+                        );
+                        match pushed {
+                            false -> false,
+                            true -> push_ops_loop(ops_buf, ids, callees, traps, starts, lens, obls_base, pos + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+public machine psi_index_finalize(
+    index: @mutable PsiVerificationIndex
+)
+    reaches none
+{
+    let machines_slice: @mutable [PsiMachineRow] = |dynamic_buffer|::as_mut_slice::<PsiMachineRow>(@mutable index.machines);
+    sort_machines_slice(machines_slice);
+    let ledger_slice: @mutable [LedgerSealRecord] = |dynamic_buffer|::as_mut_slice::<LedgerSealRecord>(@mutable index.ledger_seals);
+    sort_seals_slice(ledger_slice);
+    let pub_slice: @mutable [LedgerSealRecord] = |dynamic_buffer|::as_mut_slice::<LedgerSealRecord>(@mutable index.published_seals);
+    sort_seals_slice(pub_slice);
+}
+
+// ============================================================================
+// Lookup API (O(log N) binary search over flat sorted tables)
+// ============================================================================
+
+public machine psi_index_find_machine(
+    index: @PsiVerificationIndex,
+    machine_id: u64
+) -> u64
+    reaches none
+{
+    let slice: @[PsiMachineRow] = |dynamic_buffer|::as_slice::<PsiMachineRow>(@index.machines);
+    search(slice, machine_id, 0u64, slice.length)
+
+    machine search(
+        rows: @[PsiMachineRow],
+        needle: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: u64 = match lo == hi {
+            true -> NO_INDEX,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let value: u64 = rows[mid].machine_id;
+                match {
+                    value == needle -> mid,
+                    value < needle -> search(rows, needle, mid + 1u64, hi),
+                    _ -> search(rows, needle, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+public machine psi_index_machine_row(
+    index: @PsiVerificationIndex,
+    machine_slot: u64
+) -> PsiMachineRow
+    reaches none
+{
+    let slice: @[PsiMachineRow] = |dynamic_buffer|::as_slice::<PsiMachineRow>(@index.machines);
+    transition machine_slot < slice.length {
+        true -> slice[machine_slot],
+        false -> PsiMachineRow { .. }
+    }
+}
+
+public machine psi_index_has_value(
+    index: @PsiVerificationIndex,
+    machine_slot: u64,
+    value_id: u32
+) -> bool8
+    reaches none
+{
+    let row: PsiMachineRow = psi_index_machine_row(index, machine_slot);
+    let all_vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.valid_values);
+    let start: u64 = row.valid_values_start as u64;
+    let len: u64 = row.valid_values_len as u64;
+    transition start <= all_vals.length && len <= all_vals.length - start {
+        true -> binary_search_u32(@all_vals[start..start + len], value_id),
+        false -> false
+    }
+}
+
+public machine psi_index_has_obligation(
+    index: @PsiVerificationIndex,
+    machine_slot: u64,
+    obligation_id: u32
+) -> bool8
+    reaches none
+{
+    let row: PsiMachineRow = psi_index_machine_row(index, machine_slot);
+    let all_obls: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.valid_obligations);
+    let start: u64 = row.valid_obligations_start as u64;
+    let len: u64 = row.valid_obligations_len as u64;
+    transition start <= all_obls.length && len <= all_obls.length - start {
+        true -> binary_search_u32(@all_obls[start..start + len], obligation_id),
+        false -> false
+    }
+}
+
+public machine psi_index_find_operation(
+    index: @PsiVerificationIndex,
+    machine_slot: u64,
+    operation_id: u32
+) -> u64
+    reaches none
+{
+    let row: PsiMachineRow = psi_index_machine_row(index, machine_slot);
+    let all_ops: @[PsiOpSummary] = |dynamic_buffer|::as_slice::<PsiOpSummary>(@index.operations);
+    let start: u64 = row.operations_start as u64;
+    let len: u64 = row.operations_len as u64;
+    transition start <= all_ops.length && len <= all_ops.length - start {
+        true -> search_ops(@all_ops[start..start + len], start, operation_id as u64, 0u64, len),
+        false -> NO_INDEX
+    }
+
+    machine search_ops(
+        ops: @[PsiOpSummary],
+        base: u64,
+        needle: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= ops.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: u64 = match lo == hi {
+            true -> NO_INDEX,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let value: u64 = ops[mid].id;
+                match {
+                    value == needle -> base +| mid,
+                    value < needle -> search_ops(ops, base, needle, mid + 1u64, hi),
+                    _ -> search_ops(ops, base, needle, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+public machine psi_index_operation(
+    index: @PsiVerificationIndex,
+    op_slot: u64
+) -> PsiOpSummary
+    reaches none
+{
+    let slice: @[PsiOpSummary] = |dynamic_buffer|::as_slice::<PsiOpSummary>(@index.operations);
+    transition op_slot < slice.length {
+        true -> slice[op_slot],
+        false -> PsiOpSummary { .. }
+    }
+}
+
+public machine psi_index_operation_obligation(
+    index: @PsiVerificationIndex,
+    obl_index: u64
+) -> u64
+    reaches none
+{
+    let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@index.operation_obligations);
+    transition obl_index < slice.length {
+        true -> slice[obl_index],
+        false -> 0u64
+    }
+}
+
+public machine psi_index_has_any_seals_for_machine(
+    index: @PsiVerificationIndex,
+    machine_id: u64
+) -> bool8
+    reaches none
+{
+    let ledger: @[LedgerSealRecord] = |dynamic_buffer|::as_slice::<LedgerSealRecord>(@index.ledger_seals);
+    let pub_seals: @[LedgerSealRecord] = |dynamic_buffer|::as_slice::<LedgerSealRecord>(@index.published_seals);
+    seals_have_machine(ledger, machine_id) || seals_have_machine(pub_seals, machine_id)
+}
+
+public machine psi_index_verify_certificate(
+    index: @PsiVerificationIndex,
+    machine_id: u64,
+    obligation_id: u32,
+    cert_index: u32
+) -> CertificateCheckStatus
+    reaches none
+{
+    let ledger: @[LedgerSealRecord] = |dynamic_buffer|::as_slice::<LedgerSealRecord>(@index.ledger_seals);
+    let ledger_status: CertificateCheckStatus = check_seal_table(ledger, machine_id, obligation_id, cert_index);
+    let transition_result: CertificateCheckStatus = match ledger_status {
+        CertificateCheckStatus::NotFound -> {
+            let pub_seals: @[LedgerSealRecord] = |dynamic_buffer|::as_slice::<LedgerSealRecord>(@index.published_seals);
+            check_seal_table(pub_seals, machine_id, obligation_id, cert_index)
+        },
+        _ -> ledger_status
+    };
+    transition_result
+}
+
+machine seals_have_machine(
+    seals: @[LedgerSealRecord],
+    machine_id: u64
+) -> bool8
+    reaches none
+{
+    let pos: u64 = lower_bound_machine(seals, machine_id, 0u64, seals.length);
+    pos < seals.length && seals[pos].machine_id == machine_id
+
+    machine lower_bound_machine(
+        rows: @[LedgerSealRecord],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: u64 = match lo == hi {
+            true -> lo,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match rows[mid].machine_id < target {
+                    true -> lower_bound_machine(rows, target, mid + 1u64, hi),
+                    false -> lower_bound_machine(rows, target, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+machine check_seal_table(
+    seals: @[LedgerSealRecord],
+    machine_id: u64,
+    obligation_id: u32,
+    cert_index: u32
+) -> CertificateCheckStatus
+    reaches none
+{
+    let exact_pos: u64 = match cert_index != MAX_U32_SENTINEL {
+        true -> find_seal_exact(seals, machine_id, obligation_id, cert_index, 0u64, seals.length),
+        false -> NO_INDEX
+    };
+    let status: CertificateCheckStatus = match exact_pos != NO_INDEX && exact_pos < seals.length {
+        true ->
+            match seals[exact_pos].intact {
+                true -> CertificateCheckStatus::Verified,
+                false -> CertificateCheckStatus::SealDamaged
+            },
+        false -> {
+            let first_pos: u64 = lower_bound_pair(seals, machine_id, obligation_id, 0u64, seals.length);
+            match first_pos < seals.length && seals[first_pos].machine_id == machine_id && seals[first_pos].obligation_id == obligation_id {
+                true ->
+                    match seals[first_pos].intact {
+                        true -> CertificateCheckStatus::Verified,
+                        false -> CertificateCheckStatus::SealDamaged
+                    },
+                false -> CertificateCheckStatus::NotFound
+            }
+        }
+    };
+    status
+
+    machine find_seal_exact(
+        rows: @[LedgerSealRecord],
+        m_id: u64,
+        o_id: u32,
+        c_idx: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: u64 = match lo == hi {
+            true -> NO_INDEX,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row: LedgerSealRecord = rows[mid];
+                match {
+                    row.machine_id == m_id && row.obligation_id == o_id && row.cert_index == c_idx -> mid,
+                    seal_less_triple(row, m_id, o_id, c_idx) -> find_seal_exact(rows, m_id, o_id, c_idx, mid + 1u64, hi),
+                    _ -> find_seal_exact(rows, m_id, o_id, c_idx, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+
+    machine lower_bound_pair(
+        rows: @[LedgerSealRecord],
+        m_id: u64,
+        o_id: u32,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: u64 = match lo == hi {
+            true -> lo,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row: LedgerSealRecord = rows[mid];
+                let less: bool8 = row.machine_id < m_id || (row.machine_id == m_id && row.obligation_id < o_id);
+                match less {
+                    true -> lower_bound_pair(rows, m_id, o_id, mid + 1u64, hi),
+                    false -> lower_bound_pair(rows, m_id, o_id, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+machine seal_less_triple(
+    row: LedgerSealRecord,
+    m_id: u64,
+    o_id: u32,
+    c_idx: u32
+) -> bool8
+    reaches none
+{
+    row.machine_id < m_id || (row.machine_id == m_id && row.obligation_id < o_id) || (row.machine_id == m_id && row.obligation_id == o_id && row.cert_index < c_idx)
+}
+
+machine seal_less(
+    left: LedgerSealRecord,
+    right: LedgerSealRecord
+) -> bool8
+    reaches none
+{
+    seal_less_triple(left, right.machine_id, right.obligation_id, right.cert_index)
+}
+
+// ============================================================================
+// Checked `.psi` Extraction (Standalone Wire + Inspected ScalarProgram)
+// ============================================================================
+
+machine op_direct_callee(
+    op: @|scalar|::ScalarOperation
+) -> u64
+    reaches none
+{
+    let is_direct: bool8 = |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || op.kind == |structural|::OP_CALL_STRUCTURAL
+        || op.kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    transition is_direct {
+        true -> op.callee,
+        false -> 0u64
+    }
+}
+
+machine op_requires_runtime_trap(
+    op: @|scalar|::ScalarOperation
+) -> bool8
+    reaches none
+{
+    op.kind == |structural|::OP_TRAPPING_INTEGER || (op.kind == |structural|::OP_FLOAT_RESULT_POLICY && op.constant == (|structural|::FLOAT_POLICY_TRAPPING as u64))
+}
+
+machine derive_semantic_identity_from_bytes(
+    semantic: @[u8]
+) -> |loading|::TerminalPsiIdentity
+    reaches none
+{
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "psi-terminal-semantic-fingerprint\0");
+    |digest|::dde_bytes(@mutable encoder, semantic);
+    |loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |digest|::dde_finish(@encoder)
+    }
+}
+
+machine extract_envelope_seals(
+    psi_bytes: @[u8],
+    slices: @|envelope|::EnvelopeSlices,
+    identity: |loading|::TerminalPsiIdentity,
+    machine_count: u64,
+    index: @mutable PsiVerificationIndex
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // 1. Section 4 trailing `PSIOEVD\0` publication evidence seals.
+    let pub_ok: bool8 = match slices.has_publication && slices.publication_start <= psi_bytes.length && slices.publication_len <= psi_bytes.length - slices.publication_start {
+        true -> {
+            let pub_slice: @[u8] = @psi_bytes[slices.publication_start..slices.publication_start + slices.publication_len];
+            let ev_span: |ledger|::PublicationEvidenceSpan = |ledger|::extract_publication_evidence(pub_slice);
+            match ev_span.valid && ev_span.start <= ev_span.end && ev_span.end <= pub_slice.length {
+                true -> extract_psioevd_seals(@pub_slice[ev_span.start..ev_span.end], identity, machine_count, true, index),
+                false -> true
+            }
+        },
+        false -> true
+    };
+    let outcome: bool8 = match !pub_ok {
+        true -> false,
+        false -> {
+            // 2. Section 6 `PSIALN\0\0` trailing suffix (already cryptographically verified by `envelope_decode_within`).
+            match slices.proof_ledger_len > 0u64 {
+                true -> {
+                    let tail_start: u64 = compute_envelope_tail_start(slices);
+                    match tail_start < psi_bytes.length {
+                        true -> extract_psialn_seals(psi_bytes, tail_start),
+                        false -> false
+                    }
+                },
+                false -> true
+            }
+        }
+    };
+    outcome
+
+    machine compute_envelope_tail_start(
+        sl: @|envelope|::EnvelopeSlices
+    ) -> u64
+        reaches none
+    {
+        transition {
+            sl.has_publication -> sl.publication_start +| sl.publication_len,
+            sl.has_debug -> sl.debug_start +| sl.debug_len,
+            _ -> sl.optimization_start +| sl.optimization_len
+        }
+    }
+}
+
+machine extract_psioevd_seals(
+    ev_bytes: @[u8],
+    identity: |loading|::TerminalPsiIdentity,
+    machine_count: u64,
+    is_publication: bool8,
+    index: @mutable PsiVerificationIndex
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(4096u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_raw } -> {
+            mutable slots: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move slots_raw;
+            match |pages|::allocate_zeroed::<|prefix|::PageScratch>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> {
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
+                    false
+                },
+                |pages|::ZeroedAllocation::Ready { storage as page_raw } -> {
+                    mutable page_buf: |pages|::PageBuffer<|prefix|::PageScratch> = move page_raw;
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(|expanded|::CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
+                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows_raw } -> {
+                            mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move rows_raw;
+                            let read_ok: bool8 = run_read_psioevd(
+                                ev_bytes,
+                                identity,
+                                machine_count,
+                                is_publication,
+                                @mutable slots,
+                                @mutable page_buf,
+                                @mutable rows,
+                                index
+                            );
+                            |dynamic_buffer|::release::<u8>(move rows);
+                            |pages|::release_plain::<|prefix|::PageScratch>(move page_buf);
+                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move slots);
+                            read_ok
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_read_psioevd(
+        ev: @[u8],
+        id: |loading|::TerminalPsiIdentity,
+        m_count: u64,
+        is_pub: bool8,
+        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
+        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
+        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        idx: @mutable PsiVerificationIndex
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let intact: bool8 = read_psioevd_into_slots(ev, id, m_count, is_pub, slots_buf, page_buf, rows_buf);
+        let outcome: bool8 = match intact {
+            false -> false,
+            true -> collect_slots(|dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(slots_buf), is_pub, idx, 0u64)
+        };
+        outcome
+    }
+
+    machine read_psioevd_into_slots(
+        ev: @[u8],
+        id: |loading|::TerminalPsiIdentity,
+        m_count: u64,
+        is_pub: bool8,
+        slots_buf: @mutable |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot>,
+        page_buf: @mutable |pages|::PageBuffer<|prefix|::PageScratch>,
+        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        reaches none
+    {
+        let page_sl: @mutable [|prefix|::PageScratch] = |pages|::as_mut_slice::<|prefix|::PageScratch>(page_buf);
+        let outcome: bool8 = match page_sl.length == 0u64 {
+            true -> false,
+            false ->
+                run_read_with_page(
+                    ev,
+                    id,
+                    m_count,
+                    is_pub,
+                    |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(slots_buf),
+                    @mutable page_sl[0u64],
+                    |dynamic_buffer|::as_mut_slice::<u8>(rows_buf)
+                )
+        };
+        outcome
+    }
+
+    machine run_read_with_page(
+        ev: @[u8],
+        id: |loading|::TerminalPsiIdentity,
+        m_count: u64,
+        is_pub: bool8,
+        slots_mut: @mutable [|prefix|::IdentitySlot],
+        page: @mutable |prefix|::PageScratch,
+        rows_mut: @mutable [u8]
+    ) -> bool8
+        reaches none
+    {
+        mutable empty_goals: [|evidence|::GoalLink; 0] = [];
+        mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: |closed|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
+        let receipt: |evidence|::Receipt = match is_pub {
+            true -> |evidence|::read_publication_evidence(ev, id, m_count, slots_mut, @mutable empty_goals[..], @mutable work),
+            false ->
+                |evidence|::read_packed(
+                    ev,
+                    id,
+                    slots_mut,
+                    @mutable empty_goals[..],
+                    @mutable work,
+                    rows_mut,
+                    @mutable page.dictionary[..],
+                    @mutable page.model[..],
+                    @mutable page.stream[..]
+                )
+        };
+        let outcome: bool8 = match receipt {
+            |evidence|::Receipt::Intact { seal_count as _ } -> true,
+            _ -> false
+        };
+        outcome
+    }
+
+    machine collect_slots(
+        slots: @[|prefix|::IdentitySlot],
+        is_pub: bool8,
+        idx: @mutable PsiVerificationIndex,
+        pos: u64
+    ) -> bool8
+        requires pos <= slots.length
+        terminates by slots.length - pos
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match pos == slots.length {
+            true -> true,
+            false -> {
+                let slot: |prefix|::IdentitySlot = slots[pos];
+                match slot.start != 0u64 && slot.end <= MAX_U32_U64 {
+                    true -> {
+                        let rec: LedgerSealRecord = LedgerSealRecord {
+                            machine_id: slot.start,
+                            obligation_id: slot.end as u32,
+                            cert_index: MAX_U32_SENTINEL,
+                            intact: true
+                        };
+                        let pushed: bool8 = match is_pub {
+                            true -> psi_index_push_published_seal(idx, rec),
+                            false -> psi_index_push_ledger_seal(idx, rec)
+                        };
+                        match pushed {
+                            false -> false,
+                            true -> collect_slots(slots, is_pub, idx, pos + 1u64)
+                        }
+                    },
+                    false -> collect_slots(slots, is_pub, idx, pos + 1u64)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+machine extract_psialn_seals(
+    artifact: @[u8],
+    prefix_off: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match prefix_off > artifact.length {
+        true -> false,
+        false -> {
+            let tail: @[u8] = @artifact[prefix_off..artifact.length];
+            match tail.length < |ledger|::PROOF_LEDGER_HEADER_BYTES {
+                true -> false,
+                false -> {
+                    // Section 6 `PSIALN\0\0` rev 4 is strictly verified fail-closed by `envelope_decode_within`
+                    // via `proof_ledger::verify`. Reject legacy revisions <= 3 fail-closed.
+                    let rev: u32 = |byte_obs|::load_u32_le(tail, 8u64);
+                    rev == |ledger|::PROOF_LEDGER_REVISION
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Builds `PsiVerificationIndex` directly from raw `.psi` wire bytes + inspected
+// checked-`.psi` tables (re-verifying the raw envelope, semantic identity, and
+// Section 4/6 cryptographic seals directly against `psi_bytes`).
+// For saved `.psi` artifacts (`require_proof_ledger == true`), refuses artifacts
+// without a validated Section 6 proof ledger (`MissingProofLedger`).
+public machine extract_psi_index_from_inspected_psi(
+    psi_bytes: @[u8],
+    program: @|scalar_insp|::ScalarProgram,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue]
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    extract_psi_index_from_inspected_psi_with_policy(psi_bytes, program, machines, parameters, operations, block_rows, block_parameters, true)
+}
+
+public machine extract_psi_index_from_inspected_psi_with_policy(
+    psi_bytes: @[u8],
+    program: @|scalar_insp|::ScalarProgram,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    require_proof_ledger: bool8
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let env: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(psi_bytes, |closed|::default_load_limits());
+    let outcome: PsiExtractOutcome = match env.status != |envelope|::ENV_OK {
+        true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+        false ->
+            match require_proof_ledger && env.slices.proof_ledger_len == 0u64 {
+                true -> PsiExtractOutcome::Failed { missing_proof_ledger: true },
+                false -> {
+                    let sem_start: u64 = env.slices.semantic_start;
+                    let sem_len: u64 = env.slices.semantic_len;
+                    match sem_start > psi_bytes.length || sem_len > psi_bytes.length - sem_start {
+                        true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+                        false -> {
+                            let derived: |loading|::TerminalPsiIdentity = derive_semantic_identity_from_bytes(@psi_bytes[sem_start..sem_start + sem_len]);
+                            let id_matches: bool8 = derived.vocabulary_marker == program.identity.vocabulary_marker && |closed|::digest32_eq(
+                                @derived.program_fingerprint,
+                                @program.identity.program_fingerprint
+                            );
+                            match !id_matches {
+                                true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+                                false ->
+                                    match psi_index_new(derived.vocabulary_marker, derived.program_fingerprint) {
+                                        PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+                                        PsiExtractOutcome::Ok { index as raw_idx } -> {
+                                            mutable idx: PsiVerificationIndex = move raw_idx;
+                                            let seals_ok: bool8 = extract_envelope_seals(psi_bytes, @env.slices, derived, program.count, @mutable idx);
+                                            let machines_ok: bool8 = match seals_ok {
+                                                true ->
+                                                    extract_all_machines(
+                                                        @mutable idx,
+                                                        program.count,
+                                                        machines,
+                                                        parameters,
+                                                        operations,
+                                                        block_rows,
+                                                        block_parameters
+                                                    ),
+                                                false -> false
+                                            };
+                                            match machines_ok {
+                                                true -> {
+                                                    psi_index_finalize(@mutable idx);
+                                                    PsiExtractOutcome::Ok { index: move idx }
+                                                },
+                                                false -> {
+                                                    psi_index_release(move idx);
+                                                    PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine extract_all_machines(
+    index: @mutable PsiVerificationIndex,
+    machine_count: u64,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = match machine_count <= machines.length {
+        true -> machine_count,
+        false -> machines.length
+    };
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_raw } -> {
+            mutable scratch_vals: |dynamic_buffer|::DynamicBuffer<u32> = move vals_raw;
+            match |dynamic_buffer|::allocate::<u32>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move scratch_vals);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as obls_raw } -> {
+                    mutable scratch_obls: |dynamic_buffer|::DynamicBuffer<u32> = move obls_raw;
+                    let ok_inner: bool8 = extract_machines_with_scratch(
+                        index,
+                        count,
+                        machines,
+                        parameters,
+                        operations,
+                        block_rows,
+                        block_parameters,
+                        @mutable scratch_vals,
+                        @mutable scratch_obls
+                    );
+                    |dynamic_buffer|::release::<u32>(move scratch_obls);
+                    |dynamic_buffer|::release::<u32>(move scratch_vals);
+                    ok_inner
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_machines_with_scratch(
+    index: @mutable PsiVerificationIndex,
+    count: u64,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    scratch_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    scratch_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires count <= machines.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u64>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_raw } -> {
+            mutable op_ids: |dynamic_buffer|::DynamicBuffer<u64> = move ids_raw;
+            match |dynamic_buffer|::allocate::<u64>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move op_ids);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as callees_raw } -> {
+                    mutable op_callees: |dynamic_buffer|::DynamicBuffer<u64> = move callees_raw;
+                    match |dynamic_buffer|::allocate::<bool8>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move op_callees);
+                            |dynamic_buffer|::release::<u64>(move op_ids);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as traps_raw } -> {
+                            mutable op_traps: |dynamic_buffer|::DynamicBuffer<bool8> = move traps_raw;
+                            let ok3: bool8 = alloc_op_obl_scratch(
+                                index,
+                                count,
+                                machines,
+                                parameters,
+                                operations,
+                                block_rows,
+                                block_parameters,
+                                scratch_vals,
+                                scratch_obls,
+                                @mutable op_ids,
+                                @mutable op_callees,
+                                @mutable op_traps
+                            );
+                            |dynamic_buffer|::release::<bool8>(move op_traps);
+                            |dynamic_buffer|::release::<u64>(move op_callees);
+                            |dynamic_buffer|::release::<u64>(move op_ids);
+                            ok3
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine alloc_op_obl_scratch(
+        idx: @mutable PsiVerificationIndex,
+        total: u64,
+        machs: @[|scalar_insp|::MachineSummary],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        blks: @[|scalar|::ScalarBlock],
+        blk_params: @[|scalar|::ScalarValue],
+        s_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> bool8
+        requires total <= machs.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(64u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as starts_raw } -> {
+                mutable s_starts: |dynamic_buffer|::DynamicBuffer<u32> = move starts_raw;
+                match |dynamic_buffer|::allocate::<u32>(64u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move s_starts);
+                        false
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as lens_raw } -> {
+                        mutable s_lens: |dynamic_buffer|::DynamicBuffer<u32> = move lens_raw;
+                        match |dynamic_buffer|::allocate::<u64>(64u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move s_lens);
+                                |dynamic_buffer|::release::<u32>(move s_starts);
+                                false
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as op_obls_raw } -> {
+                                mutable s_op_obls: |dynamic_buffer|::DynamicBuffer<u64> = move op_obls_raw;
+                                let ok_loop: bool8 = machine_loop(
+                                    idx,
+                                    0u64,
+                                    total,
+                                    machs,
+                                    params,
+                                    ops,
+                                    blks,
+                                    blk_params,
+                                    s_vals,
+                                    s_obls,
+                                    s_op_ids,
+                                    s_op_callees,
+                                    s_op_traps,
+                                    @mutable s_starts,
+                                    @mutable s_lens,
+                                    @mutable s_op_obls
+                                );
+                                |dynamic_buffer|::release::<u64>(move s_op_obls);
+                                |dynamic_buffer|::release::<u32>(move s_lens);
+                                |dynamic_buffer|::release::<u32>(move s_starts);
+                                ok_loop
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine machine_loop(
+        idx: @mutable PsiVerificationIndex,
+        m_idx: u64,
+        total: u64,
+        machs: @[|scalar_insp|::MachineSummary],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        blks: @[|scalar|::ScalarBlock],
+        blk_params: @[|scalar|::ScalarValue],
+        s_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        s_op_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        s_op_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        s_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        s_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires m_idx <= total && total <= machs.length
+        terminates by total - m_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match m_idx == total {
+            true -> true,
+            false -> {
+                |dynamic_buffer|::clear::<u32>(s_vals);
+                |dynamic_buffer|::clear::<u32>(s_obls);
+                |dynamic_buffer|::clear::<u64>(s_op_ids);
+                |dynamic_buffer|::clear::<u64>(s_op_callees);
+                |dynamic_buffer|::clear::<bool8>(s_op_traps);
+                |dynamic_buffer|::clear::<u32>(s_starts);
+                |dynamic_buffer|::clear::<u32>(s_lens);
+                |dynamic_buffer|::clear::<u64>(s_op_obls);
+
+                let m: |scalar_insp|::MachineSummary = machs[m_idx];
+                let ok1: bool8 = collect_params(params, m.first_parameter, m.body.parameter_count, s_vals, 0u64);
+                let ok2: bool8 = match ok1 {
+                    true -> collect_block_params(blks, blk_params, m.body.first_block, m.body.block_count, s_vals, 0u64),
+                    false -> false
+                };
+                let ok3: bool8 = match ok2 {
+                    true ->
+                        collect_ops(
+                            ops,
+                            m.first_operation,
+                            m.body.operation_count,
+                            s_vals,
+                            s_obls,
+                            s_op_ids,
+                            s_op_callees,
+                            s_op_traps,
+                            s_starts,
+                            s_lens,
+                            s_op_obls,
+                            0u64
+                        ),
+                    false -> false
+                };
+                let ok4: bool8 = match ok3 {
+                    true -> {
+                        let c1: bool8 = match m.body.first_call_obligation != 0u64 && m.body.first_call_obligation <= MAX_U32_U64 {
+                            true -> |dynamic_buffer|::push_in_place::<u32>(s_obls, m.body.first_call_obligation as u32),
+                            false -> true
+                        };
+                        match c1 && m.body.last_call_obligation != 0u64 && m.body.last_call_obligation <= MAX_U32_U64 {
+                            true -> |dynamic_buffer|::push_in_place::<u32>(s_obls, m.body.last_call_obligation as u32),
+                            false -> c1
+                        }
+                    },
+                    false -> false
+                };
+                match !ok4 {
+                    true -> false,
+                    false -> {
+                        let pushed: bool8 = psi_index_push_machine(
+                            idx,
+                            m.id,
+                            false,
+                            |dynamic_buffer|::as_slice::<u32>(s_vals),
+                            |dynamic_buffer|::as_slice::<u32>(s_obls),
+                            |dynamic_buffer|::as_slice::<u64>(s_op_ids),
+                            |dynamic_buffer|::as_slice::<u64>(s_op_callees),
+                            |dynamic_buffer|::as_slice::<bool8>(s_op_traps),
+                            |dynamic_buffer|::as_slice::<u32>(s_starts),
+                            |dynamic_buffer|::as_slice::<u32>(s_lens),
+                            |dynamic_buffer|::as_slice::<u64>(s_op_obls)
+                        );
+                        match pushed {
+                            false -> false,
+                            true ->
+                                machine_loop(
+                                    idx,
+                                    m_idx + 1u64,
+                                    total,
+                                    machs,
+                                    params,
+                                    ops,
+                                    blks,
+                                    blk_params,
+                                    s_vals,
+                                    s_obls,
+                                    s_op_ids,
+                                    s_op_callees,
+                                    s_op_traps,
+                                    s_starts,
+                                    s_lens,
+                                    s_op_obls
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        transition_result
+    }
+
+    machine collect_params(
+        params: @[|scalar|::ScalarValue],
+        first: u64,
+        count: u64,
+        out_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let pos: u64 = first +| offset;
+                match pos < params.length {
+                    true -> {
+                        let vid: u64 = params[pos].id;
+                        let ok: bool8 = match vid != 0u64 && vid <= MAX_U32_U64 {
+                            true -> |dynamic_buffer|::push_in_place::<u32>(out_vals, vid as u32),
+                            false -> true
+                        };
+                        match ok {
+                            false -> false,
+                            true -> collect_params(params, first, count, out_vals, offset + 1u64)
+                        }
+                    },
+                    false -> true
+                }
+            }
+        };
+        transition_result
+    }
+
+    machine collect_block_params(
+        blks: @[|scalar|::ScalarBlock],
+        blk_params: @[|scalar|::ScalarValue],
+        first_blk: u64,
+        blk_count: u64,
+        out_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        blk_off: u64
+    ) -> bool8
+        requires blk_off <= blk_count
+        terminates by blk_count - blk_off
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match blk_off == blk_count {
+            true -> true,
+            false -> {
+                let pos: u64 = first_blk +| blk_off;
+                match pos < blks.length {
+                    true -> {
+                        let blk: |scalar|::ScalarBlock = blks[pos];
+                        let ok: bool8 = collect_params(blk_params, blk.first_param, blk.param_count, out_vals, 0u64);
+                        match ok {
+                            false -> false,
+                            true -> collect_block_params(blks, blk_params, first_blk, blk_count, out_vals, blk_off + 1u64)
+                        }
+                    },
+                    false -> true
+                }
+            }
+        };
+        transition_result
+    }
+
+    machine collect_ops(
+        ops: @[|scalar|::ScalarOperation],
+        first_op: u64,
+        op_count: u64,
+        out_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_obls: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_op_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        out_callees: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        out_traps: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out_starts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_lens: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_op_obls: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        op_off: u64
+    ) -> bool8
+        requires op_off <= op_count
+        terminates by op_count - op_off
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match op_off == op_count {
+            true -> true,
+            false -> {
+                let pos: u64 = first_op +| op_off;
+                match pos < ops.length {
+                    true -> {
+                        let op: |scalar|::ScalarOperation = ops[pos];
+                        let ok_v: bool8 = match op.result.id != 0u64 && op.result.id <= MAX_U32_U64 {
+                            true -> |dynamic_buffer|::push_in_place::<u32>(out_vals, op.result.id as u32),
+                            false -> true
+                        };
+                        let obls_start: u64 = out_op_obls.length;
+                        let ok_o1: bool8 = match ok_v && op.obligation != 0u64 {
+                            true -> {
+                                let p1: bool8 = |dynamic_buffer|::push_in_place::<u64>(out_op_obls, op.obligation);
+                                match p1 && op.obligation <= MAX_U32_U64 {
+                                    true -> |dynamic_buffer|::push_in_place::<u32>(out_obls, op.obligation as u32),
+                                    false -> p1
+                                }
+                            },
+                            false -> ok_v
+                        };
+                        let ok_o2: bool8 = match ok_o1 && op.store_obligation != 0u64 {
+                            true -> {
+                                let p2: bool8 = |dynamic_buffer|::push_in_place::<u64>(out_op_obls, op.store_obligation);
+                                match p2 && op.store_obligation <= MAX_U32_U64 {
+                                    true -> |dynamic_buffer|::push_in_place::<u32>(out_obls, op.store_obligation as u32),
+                                    false -> p2
+                                }
+                            },
+                            false -> ok_o1
+                        };
+                        let obls_len: u64 = out_op_obls.length -| obls_start;
+                        let ok_row: bool8 = match ok_o2 && obls_start <= MAX_U32_U64 && obls_len <= MAX_U32_U64 {
+                            true ->
+                                |dynamic_buffer|::push_in_place::<u64>(out_op_ids, op.id) && |dynamic_buffer|::push_in_place::<u64>(
+                                    out_callees,
+                                    op_direct_callee(@op)
+                                ) && |dynamic_buffer|::push_in_place::<bool8>(out_traps, op_requires_runtime_trap(@op)) && |dynamic_buffer|::push_in_place::<u32>(
+                                    out_starts,
+                                    obls_start as u32
+                                ) && |dynamic_buffer|::push_in_place::<u32>(out_lens, obls_len as u32),
+                            false -> false
+                        };
+                        match ok_row {
+                            false -> false,
+                            true ->
+                                collect_ops(
+                                    ops,
+                                    first_op,
+                                    op_count,
+                                    out_vals,
+                                    out_obls,
+                                    out_op_ids,
+                                    out_callees,
+                                    out_traps,
+                                    out_starts,
+                                    out_lens,
+                                    out_op_obls,
+                                    op_off + 1u64
+                                )
+                        }
+                    },
+                    false -> true
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+// Standalone scratch for `extract_psi_index_from_psi_bytes`, allocated via
+// OS virtual pages so stack usage stays O(1) on every host.
+data StandaloneInspectScratch {
+    block_literals: [u8; 4096];
+    record_rows: [|inputs|::Input; 256];
+    proof_rows: [[u64; 4]; 256];
+    rt_rows: [|scalar|::RuntimeIndex; 256];
+    rr_rows: [|inputs|::RecordResult; 256];
+    ids: [|prefix|::IdentitySlot; 4096];
+    decl_scratch: [u8; 65536];
+    goals: [|evidence|::GoalLink; 512];
+    types: [u32; 512];
+    graph_rows: [|scope|::GraphMachine; 512];
+    rl_places: [|retained|::Place; 1024];
+    rl_fields: [|retained|::Field; 2048];
+    rl_keys: [u64; 4096];
+    rl_domains: [|retained|::DomainRow; 256];
+    rl_clauses: [|conditions|::Comparison; 256];
+}
+
+// Standalone TCB entry: decodes ONLY raw `PSIART\0\0` bytes without any backend state.
+public machine extract_psi_index_from_psi_bytes(
+    psi_bytes: @[u8],
+    target: @[u8]
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PsiExtractOutcome = match |pages|::allocate_zeroed::<|scalar_insp|::InspectionWorkspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+        |pages|::ZeroedAllocation::Ready { storage as ws_raw } -> {
+            mutable ws_buf: |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace> = move ws_raw;
+            match |pages|::allocate_zeroed::<StandaloneInspectScratch>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> {
+                    |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
+                    PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                },
+                |pages|::ZeroedAllocation::Ready { storage as sc_raw } -> {
+                    mutable sc_buf: |pages|::PageBuffer<StandaloneInspectScratch> = move sc_raw;
+                    let res: PsiExtractOutcome = run_standalone_inspect(psi_bytes, target, @mutable ws_buf, @mutable sc_buf);
+                    |pages|::release_plain::<StandaloneInspectScratch>(move sc_buf);
+                    |pages|::release_plain::<|scalar_insp|::InspectionWorkspace>(move ws_buf);
+                    res
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_standalone_inspect(
+        bytes: @[u8],
+        tgt: @[u8],
+        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
+        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>
+    ) -> PsiExtractOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_insp|::MachineSummary>(2048u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as m_raw } -> {
+                mutable machines: |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary> = move m_raw;
+                match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(8192u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as p_raw } -> {
+                        mutable params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue> = move p_raw;
+                        match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(32768u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+                                |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                                PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as o_raw } -> {
+                                mutable ops: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation> = move o_raw;
+                                let out3: PsiExtractOutcome = run_with_core_tables(bytes, tgt, ws_buf, sc_buf, @mutable machines, @mutable params, @mutable ops);
+                                |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move ops);
+                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move params);
+                                |dynamic_buffer|::release::<|scalar_insp|::MachineSummary>(move machines);
+                                out3
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_with_core_tables(
+        bytes: @[u8],
+        tgt: @[u8],
+        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
+        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
+        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
+        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>
+    ) -> PsiExtractOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: PsiExtractOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(16384u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as a_raw } -> {
+                mutable args: |dynamic_buffer|::DynamicBuffer<u64> = move a_raw;
+                match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(4096u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u64>(move args);
+                        PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as b_raw } -> {
+                        mutable block_rows: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock> = move b_raw;
+                        match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(4096u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
+                                |dynamic_buffer|::release::<u64>(move args);
+                                PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as bp_raw } -> {
+                                mutable block_params: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue> = move bp_raw;
+                                let out3: PsiExtractOutcome = run_with_aux_tables(
+                                    bytes,
+                                    tgt,
+                                    ws_buf,
+                                    sc_buf,
+                                    machines_buf,
+                                    params_buf,
+                                    ops_buf,
+                                    @mutable args,
+                                    @mutable block_rows,
+                                    @mutable block_params
+                                );
+                                |dynamic_buffer|::release::<|scalar|::ScalarValue>(move block_params);
+                                |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move block_rows);
+                                |dynamic_buffer|::release::<u64>(move args);
+                                out3
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_with_aux_tables(
+        bytes: @[u8],
+        tgt: @[u8],
+        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
+        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
+        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
+        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>,
+        args_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        block_rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock>,
+        block_params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>
+    ) -> PsiExtractOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let inspected: bool8 = run_inspect_into(bytes, tgt, ws_buf, sc_buf, machines_buf, params_buf, ops_buf, args_buf, block_rows_buf, block_params_buf);
+        let outcome: PsiExtractOutcome = match inspected {
+            false -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+            true ->
+                extract_from_buffers(
+                    bytes,
+                    |pages|::as_slice::<|scalar_insp|::InspectionWorkspace>(ws_buf),
+                    |dynamic_buffer|::as_slice::<|scalar_insp|::MachineSummary>(machines_buf),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(params_buf),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarOperation>(ops_buf),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarBlock>(block_rows_buf),
+                    |dynamic_buffer|::as_slice::<|scalar|::ScalarValue>(block_params_buf)
+                )
+        };
+        outcome
+    }
+
+    machine run_inspect_into(
+        bytes: @[u8],
+        tgt: @[u8],
+        ws_buf: @mutable |pages|::PageBuffer<|scalar_insp|::InspectionWorkspace>,
+        sc_buf: @mutable |pages|::PageBuffer<StandaloneInspectScratch>,
+        machines_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_insp|::MachineSummary>,
+        params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>,
+        ops_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation>,
+        args_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        block_rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarBlock>,
+        block_params_buf: @mutable |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue>
+    ) -> bool8
+        reaches none
+    {
+        let ws_slice: @mutable [|scalar_insp|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_insp|::InspectionWorkspace>(ws_buf);
+        let sc_slice: @mutable [StandaloneInspectScratch] = |pages|::as_mut_slice::<StandaloneInspectScratch>(sc_buf);
+        let outcome: bool8 = match ws_slice.length == 0u64 || sc_slice.length == 0u64 {
+            true -> false,
+            false -> {
+                let machines: @mutable [|scalar_insp|::MachineSummary] = |dynamic_buffer|::as_mut_slice::<|scalar_insp|::MachineSummary>(machines_buf);
+                let params: @mutable [|scalar|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(params_buf);
+                let ops: @mutable [|scalar|::ScalarOperation] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarOperation>(ops_buf);
+                let args: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(args_buf);
+                let block_rows: @mutable [|scalar|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarBlock>(block_rows_buf);
+                let block_params: @mutable [|scalar|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar|::ScalarValue>(block_params_buf);
+                invoke_inspect_with_scratch(bytes, tgt, machines, params, ops, args, block_rows, block_params, @mutable ws_slice[0u64], @mutable sc_slice[0u64])
+            }
+        };
+        outcome
+    }
+
+    machine invoke_inspect_with_scratch(
+        bytes: @[u8],
+        tgt: @[u8],
+        machines: @mutable [|scalar_insp|::MachineSummary],
+        params: @mutable [|scalar|::ScalarValue],
+        ops: @mutable [|scalar|::ScalarOperation],
+        args: @mutable [u64],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        block_params: @mutable [|scalar|::ScalarValue],
+        ws: @mutable |scalar_insp|::InspectionWorkspace,
+        sc: @mutable StandaloneInspectScratch
+    ) -> bool8
+        reaches none
+    {
+        let status: |scalar_insp|::InspectionStatus = |scalar_insp|::inspect_program(
+            bytes,
+            |closed|::default_load_limits(),
+            tgt,
+            machines,
+            params,
+            ops,
+            args,
+            block_rows,
+            block_params,
+            @mutable sc.block_literals[..],
+            @mutable sc.record_rows[..],
+            @mutable sc.proof_rows[..],
+            @mutable sc.rt_rows[..],
+            @mutable sc.rr_rows[..],
+            true,
+            @mutable sc.ids[..],
+            ws,
+            @mutable sc.decl_scratch[..],
+            @mutable sc.goals[..],
+            @mutable sc.types[..],
+            @mutable sc.graph_rows[..],
+            @mutable sc.rl_places[..],
+            @mutable sc.rl_fields[..],
+            @mutable sc.rl_keys[..],
+            @mutable sc.rl_domains[..],
+            @mutable sc.rl_clauses[..]
+        );
+        let ok: bool8 = match status {
+            |scalar_insp|::InspectionStatus::Program -> true,
+            _ -> false
+        };
+        ok
+    }
+
+    machine extract_from_buffers(
+        bytes: @[u8],
+        ws_ro: @[|scalar_insp|::InspectionWorkspace],
+        machines: @[|scalar_insp|::MachineSummary],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue]
+    ) -> PsiExtractOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: PsiExtractOutcome = match ws_ro.length == 0u64 {
+            true -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
+            false -> extract_psi_index_from_inspected_psi(bytes, @ws_ro[0u64].summary, machines, params, ops, block_rows, block_params)
+        };
+        outcome
+    }
+}
+
+machine sort_and_dedup_u32_tail(
+    slice: @mutable [u32],
+    start: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match start <= slice.length {
+        true -> {
+            let end_pos: u64 = slice.length;
+            sort_u32_slice(@mutable slice[start..end_pos]);
+            dedup_sorted_u32(@mutable slice[start..end_pos])
+        },
+        false -> 0u64
+    };
+    outcome
+}
+
+machine sort_ops_tail(
+    slice: @mutable [PsiOpSummary],
+    start: u64
+)
+    reaches none
+{
+    match start <= slice.length {
+        true -> {
+            let end_pos: u64 = slice.length;
+            sort_ops_slice(@mutable slice[start..end_pos]);
+        },
+        false -> {}
+    };
+}
+
+// ============================================================================
+// Internal O(N log N) Heapsorts & Binary Search
+// ============================================================================
+
+machine binary_search_u32(
+    items: @[u32],
+    target: u32
+) -> bool8
+    reaches none
+{
+    search(items, target, 0u64, items.length)
+
+    machine search(
+        slice: @[u32],
+        needle: u32,
+        lo: u64,
+        hi: u64
+    ) -> bool8
+        requires lo <= hi && hi <= slice.length
+        terminates by hi - lo
+        reaches none
+    {
+        let transition_result: bool8 = match lo == hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let value: u32 = slice[mid];
+                match {
+                    value == needle -> true,
+                    value < needle -> search(slice, needle, mid + 1u64, hi),
+                    _ -> search(slice, needle, lo, mid)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+machine sort_u32_slice(
+    items: @mutable [u32]
+)
+    reaches none
+{
+    match items.length >= 2u64 {
+        true -> {
+            build_heap(items, items.length / 2u64);
+            drain_heap(items, items.length - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        slice: @mutable [u32],
+        root: u64,
+        end: u64
+    )
+        requires root <= end && end <= slice.length
+        terminates by end - root
+        reaches none
+    {
+        let left: u64 = (root *% 2u64) +% 1u64;
+        match root < end && left > root && left < end {
+            true -> {
+                let best_left: u64 = match slice[left] > slice[root] {
+                    true -> left,
+                    false -> root
+                };
+                let right: u64 = left +| 1u64;
+                let best: u64 = match right < end && best_left < end {
+                    true ->
+                        match slice[right] > slice[best_left] {
+                            true -> right,
+                            false -> best_left
+                        },
+                    false -> best_left
+                };
+                match best > root && best < end {
+                    true -> {
+                        let temp: u32 = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = temp;
+                        sift_down(slice, best, end)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        };
+    }
+
+    machine build_heap(
+        slice: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= slice.length
+        terminates by remaining
+        reaches none
+    {
+        match remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down(slice, idx, slice.length);
+                build_heap(slice, idx)
+            },
+            false -> {}
+        };
+    }
+
+    machine drain_heap(
+        slice: @mutable [u32],
+        end: u64
+    )
+        requires end < slice.length
+        terminates by end
+        reaches none
+    {
+        match end > 0u64 {
+            true -> {
+                let temp: u32 = slice[0u64];
+                slice[0u64] = slice[end];
+                slice[end] = temp;
+                sift_down(slice, 0u64, end);
+                drain_heap(slice, end - 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine dedup_sorted_u32(
+    items: @mutable [u32]
+) -> u64
+    reaches none
+{
+    let dedup_len: u64 = match items.length == 0u64 {
+        true -> 0u64,
+        false -> dedup_loop(items, 1u64, 1u64)
+    };
+    dedup_len
+
+    machine dedup_loop(
+        slice: @mutable [u32],
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires write_idx >= 1u64 && write_idx <= read_idx && read_idx <= slice.length
+        terminates by slice.length - read_idx
+        reaches none
+    {
+        let transition_result: u64 = match read_idx == slice.length {
+            true -> write_idx,
+            false -> {
+                let candidate: u32 = slice[read_idx];
+                match candidate != slice[write_idx - 1u64] {
+                    true -> {
+                        slice[write_idx] = candidate;
+                        dedup_loop(slice, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    false -> dedup_loop(slice, read_idx + 1u64, write_idx)
+                }
+            }
+        };
+        transition_result
+    }
+}
+
+machine sort_ops_slice(
+    items: @mutable [PsiOpSummary]
+)
+    reaches none
+{
+    match items.length >= 2u64 {
+        true -> {
+            build_heap(items, items.length / 2u64);
+            drain_heap(items, items.length - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        slice: @mutable [PsiOpSummary],
+        root: u64,
+        end: u64
+    )
+        requires root <= end && end <= slice.length
+        terminates by end - root
+        reaches none
+    {
+        let left: u64 = (root *% 2u64) +% 1u64;
+        match root < end && left > root && left < end {
+            true -> {
+                let best_left: u64 = match slice[left].id > slice[root].id {
+                    true -> left,
+                    false -> root
+                };
+                let right: u64 = left +| 1u64;
+                let best: u64 = match right < end && best_left < end {
+                    true ->
+                        match slice[right].id > slice[best_left].id {
+                            true -> right,
+                            false -> best_left
+                        },
+                    false -> best_left
+                };
+                match best > root && best < end {
+                    true -> {
+                        let temp: PsiOpSummary = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = temp;
+                        sift_down(slice, best, end)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        };
+    }
+
+    machine build_heap(
+        slice: @mutable [PsiOpSummary],
+        remaining: u64
+    )
+        requires remaining <= slice.length
+        terminates by remaining
+        reaches none
+    {
+        match remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down(slice, idx, slice.length);
+                build_heap(slice, idx)
+            },
+            false -> {}
+        };
+    }
+
+    machine drain_heap(
+        slice: @mutable [PsiOpSummary],
+        end: u64
+    )
+        requires end < slice.length
+        terminates by end
+        reaches none
+    {
+        match end > 0u64 {
+            true -> {
+                let temp: PsiOpSummary = slice[0u64];
+                slice[0u64] = slice[end];
+                slice[end] = temp;
+                sift_down(slice, 0u64, end);
+                drain_heap(slice, end - 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine sort_machines_slice(
+    items: @mutable [PsiMachineRow]
+)
+    reaches none
+{
+    match items.length >= 2u64 {
+        true -> {
+            build_heap(items, items.length / 2u64);
+            drain_heap(items, items.length - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        slice: @mutable [PsiMachineRow],
+        root: u64,
+        end: u64
+    )
+        requires root <= end && end <= slice.length
+        terminates by end - root
+        reaches none
+    {
+        let left: u64 = (root *% 2u64) +% 1u64;
+        match root < end && left > root && left < end {
+            true -> {
+                let best_left: u64 = match slice[left].machine_id > slice[root].machine_id {
+                    true -> left,
+                    false -> root
+                };
+                let right: u64 = left +| 1u64;
+                let best: u64 = match right < end && best_left < end {
+                    true ->
+                        match slice[right].machine_id > slice[best_left].machine_id {
+                            true -> right,
+                            false -> best_left
+                        },
+                    false -> best_left
+                };
+                match best > root && best < end {
+                    true -> {
+                        let temp: PsiMachineRow = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = temp;
+                        sift_down(slice, best, end)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        };
+    }
+
+    machine build_heap(
+        slice: @mutable [PsiMachineRow],
+        remaining: u64
+    )
+        requires remaining <= slice.length
+        terminates by remaining
+        reaches none
+    {
+        match remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down(slice, idx, slice.length);
+                build_heap(slice, idx)
+            },
+            false -> {}
+        };
+    }
+
+    machine drain_heap(
+        slice: @mutable [PsiMachineRow],
+        end: u64
+    )
+        requires end < slice.length
+        terminates by end
+        reaches none
+    {
+        match end > 0u64 {
+            true -> {
+                let temp: PsiMachineRow = slice[0u64];
+                slice[0u64] = slice[end];
+                slice[end] = temp;
+                sift_down(slice, 0u64, end);
+                drain_heap(slice, end - 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine sort_seals_slice(
+    items: @mutable [LedgerSealRecord]
+)
+    reaches none
+{
+    match items.length >= 2u64 {
+        true -> {
+            build_heap(items, items.length / 2u64);
+            drain_heap(items, items.length - 1u64);
+        },
+        false -> {}
+    };
+
+    machine sift_down(
+        slice: @mutable [LedgerSealRecord],
+        root: u64,
+        end: u64
+    )
+        requires root <= end && end <= slice.length
+        terminates by end - root
+        reaches none
+    {
+        let left: u64 = (root *% 2u64) +% 1u64;
+        match root < end && left > root && left < end {
+            true -> {
+                let best_left: u64 = match seal_less(slice[root], slice[left]) {
+                    true -> left,
+                    false -> root
+                };
+                let right: u64 = left +| 1u64;
+                let best: u64 = match right < end && best_left < end {
+                    true ->
+                        match seal_less(slice[best_left], slice[right]) {
+                            true -> right,
+                            false -> best_left
+                        },
+                    false -> best_left
+                };
+                match best > root && best < end {
+                    true -> {
+                        let temp: LedgerSealRecord = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = temp;
+                        sift_down(slice, best, end)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        };
+    }
+
+    machine build_heap(
+        slice: @mutable [LedgerSealRecord],
+        remaining: u64
+    )
+        requires remaining <= slice.length
+        terminates by remaining
+        reaches none
+    {
+        match remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down(slice, idx, slice.length);
+                build_heap(slice, idx)
+            },
+            false -> {}
+        };
+    }
+
+    machine drain_heap(
+        slice: @mutable [LedgerSealRecord],
+        end: u64
+    )
+        requires end < slice.length
+        terminates by end
+        reaches none
+    {
+        match end > 0u64 {
+            true -> {
+                let temp: LedgerSealRecord = slice[0u64];
+                slice[0u64] = slice[end];
+                slice[end] = temp;
+                sift_down(slice, 0u64, end);
+                drain_heap(slice, end - 1u64)
+            },
+            false -> {}
+        };
+    }
+}

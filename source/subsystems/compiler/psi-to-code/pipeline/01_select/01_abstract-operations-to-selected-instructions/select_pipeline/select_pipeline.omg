@@ -248,11 +248,10 @@ machine init_block_state(
                 false -> MAX_TRACKED_VREGS
             }
     };
-    let previous_limit: u64 = match
-    state.highest_vreg <= MAX_TRACKED_VREGS {
-        true -> state.highest_vreg, false -> MAX_TRACKED_VREGS
-    }
-    ;
+    let previous_limit: u64 = match state.highest_vreg <= MAX_TRACKED_VREGS {
+        true -> state.highest_vreg,
+        false -> MAX_TRACKED_VREGS
+    };
     let clear_limit: u64 = match previous_limit > parameter_limit {
         true -> previous_limit,
         false -> parameter_limit
@@ -4814,6 +4813,7 @@ machine remap_frame_op(
         literal: raw_operation.literal,
         psi_machine: mapped_psi_machine,
         psi_operation: raw_operation.psi_operation,
+        obligation: raw_operation.obligation,
         result_value_id: mapped_res,
         left_value_id: mapped_left,
         right_value_id: mapped_right,
@@ -7814,6 +7814,7 @@ machine select_block_operations_loop(
     let outcome: u32 = match operation_cursor < operation_end {
         true -> {
             let current_operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_cursor];
+            let pcc_inst_start: u64 = output_selected.instruction_count;
             let empty_origins: [|inline_prov|::InlinedOperationOrigin; 0] = [];
             let gplan: |acyclic_inline|::GuardBranchInlinePlan = match current_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 false -> |acyclic_inline|::skipped_guard_plan(),
@@ -7914,7 +7915,17 @@ machine select_block_operations_loop(
             };
             match status != |selected_ir|::SELECT_OK {
                 true -> status,
-                false ->
+                false -> {
+                    let pcc_inlined_call: bool8 = gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length
+                        && gplan.blocks_len <= blocks.length - gplan.blocks_start && gplan.blocks_len <= terminators.length - gplan.blocks_start;
+                    stamp_selected_operation_provenance(
+                        selected_instructions,
+                        pcc_inst_start,
+                        output_selected.instruction_count,
+                        state.machine_id,
+                        current_operation,
+                        pcc_inlined_call
+                    );
                     select_block_operations_loop(
                         record_rows,
                         target_arch,
@@ -7953,6 +7964,7 @@ machine select_block_operations_loop(
                         b_count_block,
                         b_use_counts
                     )
+                }
             }
         },
         false -> |selected_ir|::SELECT_OK
@@ -10297,11 +10309,10 @@ machine select_functions_loop(
                                     fields
                                 ).indirect {
                                 true -> {
-                                    let pointer: u64 = match
-                                    state.highest_vreg == 0 {
-                                        true -> 1, false -> state.highest_vreg
-                                    }
-                                    ;
+                                    let pointer: u64 = match state.highest_vreg == 0 {
+                                        true -> 1,
+                                        false -> state.highest_vreg
+                                    };
                                     state.result_pointer = pointer;
                                     _ = note_vreg_defined(state, pointer, b_use_owner, b_defined, b_count_block, b_use_counts);
                                 },
@@ -11320,4 +11331,117 @@ machine append_result_pointer(
         selected_argument_parameter_bits,
         @instruction
     )
+}
+
+machine clamp_provenance_u32(
+    value: u64
+) -> u32
+    reaches none
+{
+    transition value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+machine stamp_selected_operation_provenance(
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    inst_start: u64,
+    inst_end: u64,
+    enclosing_machine_id: u64,
+    source_op: @|abstract_ir|::AbstractOperationEntry,
+    was_inlined_call: bool8
+)
+    reaches none
+{
+    match inst_start < inst_end && inst_end <= selected_instructions.length {
+        false -> {},
+        true -> {
+            let owner_u64: u64 = match {
+                was_inlined_call -> source_op.call_target_id,
+                source_op.psi_machine != 0u64 -> source_op.psi_machine,
+                _ -> enclosing_machine_id
+            };
+            let is_local: bool8 = !was_inlined_call && owner_u64 == enclosing_machine_id;
+            let owner_u32: u32 = clamp_provenance_u32(owner_u64);
+            let op_u32: u32 = match is_local {
+                true -> clamp_provenance_u32(source_op.psi_operation),
+                false -> 0u32
+            };
+            let obl_u32: u32 = match was_inlined_call {
+                true -> 0u32,
+                false -> clamp_provenance_u32(source_op.obligation)
+            };
+            let res_u32: u32 = match is_local {
+                true -> clamp_provenance_u32(source_op.result_value_id),
+                false -> 0u32
+            };
+            let last_dest_slot: u64 = find_last_dest_slot(selected_instructions, inst_start, inst_end);
+            stamp_loop(selected_instructions, inst_start, inst_start, inst_end, owner_u32, op_u32, obl_u32, res_u32, last_dest_slot);
+        }
+    };
+
+    machine find_last_dest_slot(
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        start: u64,
+        cursor: u64
+    ) -> u64
+        requires start <= cursor && cursor <= insts.length
+        terminates by cursor - start
+        reaches none
+    {
+        let outcome: u64 = match cursor == start {
+            true -> insts.length,
+            false -> {
+                let slot: u64 = cursor - 1u64;
+                match insts[slot].destination_vreg != 0u16 {
+                    true -> slot,
+                    false -> find_last_dest_slot(insts, start, slot)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine stamp_loop(
+        insts: @mutable [|selected_ir|::SelectedInstructionEntry],
+        first_slot: u64,
+        cursor: u64,
+        end_slot: u64,
+        owner_id: u32,
+        op_id: u32,
+        obl_id: u32,
+        res_id: u32,
+        last_dest: u64
+    )
+        requires first_slot <= cursor && cursor <= end_slot && end_slot <= insts.length
+        terminates by end_slot - cursor
+        reaches none
+    {
+        match cursor < end_slot {
+            true -> {
+                match insts[cursor].psi_owner_machine == 0u32 {
+                    true -> {
+                        insts[cursor].psi_owner_machine = owner_id;
+                        insts[cursor].psi_operation = op_id;
+                    },
+                    false -> {}
+                };
+                match cursor == first_slot && insts[cursor].psi_obligation == 0u32 && obl_id != 0u32 {
+                    true -> {
+                        insts[cursor].psi_obligation = obl_id;
+                    },
+                    false -> {}
+                };
+                match cursor == last_dest && insts[cursor].psi_result_value == 0u32 && res_id != 0u32 {
+                    true -> {
+                        insts[cursor].psi_result_value = res_id;
+                    },
+                    false -> {}
+                };
+                stamp_loop(insts, first_slot, cursor + 1u64, end_slot, owner_id, op_id, obl_id, res_id, last_dest)
+            },
+            false -> {}
+        };
+    }
 }

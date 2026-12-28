@@ -1,0 +1,628 @@
+// Independent linear-time single-pass `aarch64` instruction decoder.
+//
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/src/aarch64_decode.rs`
+// 1:1, and additionally decodes pre-indexed/post-indexed frame saves/restores
+// (`stp ... [sp, #-N]!`, `ldp ... [sp], #N`, `str ... [sp, #-N]!`, `ldr ... [sp], #N`)
+// emitted by `source/`'s `emit_pipeline`. Fixed 4-byte little-endian instruction words;
+// fails closed on misaligned slices, `udf` (`0x0000_0000`), or unrecognized encodings.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/codec_bytes.omg;
+
+public const AARCH64_REG_SP_OR_ZR: u8 = 31u8;
+public const AARCH64_REG_LR: u8 = 30u8;
+public const AARCH64_REG_FP: u8 = 29u8;
+
+public machine xreg_bit(
+    register: u8
+) -> u32
+    reaches none
+{
+    transition register < 31u8 {
+        true -> 1u32 << (register as u32),
+        false -> 0u32
+    }
+}
+
+public machine vreg_bit(
+    register: u8
+) -> u32
+    reaches none
+{
+    1u32 << ((register & 31u8) as u32)
+}
+
+public data Aarch64DecodeError [copy] {
+    case None;
+    case TruncatedWord;
+    case UnknownEncoding(word: u32);
+}
+
+public data Aarch64InsnKind [copy] {
+    case Nop;
+    case Trap;
+    case StackAdjust(delta: i32);
+    case StackProbeTouch;
+    case SaveCalleeRegs(gpr_mask: u32, vec_mask: u32);
+    case RestoreCalleeRegs(gpr_mask: u32, vec_mask: u32);
+    case Move;
+    case Alu;
+    case Load;
+    case Store;
+    case VectorOrFloat;
+    case BranchRel;
+    case CondBranchRel;
+    case BranchIndirect;
+    case CallRel;
+    case CallIndirect;
+    case Return;
+    case SystemOrBarrier;
+}
+
+public data DecodedAarch64Insn [copy] {
+    kind: Aarch64InsnKind;
+    gpr_reads: u32;
+    gpr_writes: u32;
+    vec_reads: u32;
+    vec_writes: u32;
+    stack_delta: i32;
+    has_rel_branch_target: bool8;
+    rel_branch_target: i32;
+}
+
+public data Aarch64DecodeOutcome [copy] {
+    case Ok(insn: DecodedAarch64Insn);
+    case Failed(error: Aarch64DecodeError);
+}
+
+machine sign_extend_bits(
+    value: u32,
+    bits: u32
+) -> i32
+    requires bits > 0u32 && bits <= 26u32
+    reaches none
+{
+    let sign_bit: u32 = 1u32 << (bits - 1u32);
+    let value_mask: u32 = (1u32 << bits) - 1u32;
+    let masked: u32 = value & value_mask;
+    let outcome: i32 = match (masked & sign_bit) != 0u32 {
+        true -> {
+            let extended_bits: u32 = masked | (value_mask ^ 4294967295u32);
+            |codec_bytes|::i32_from_u32_bits(extended_bits)
+        },
+        false -> masked as i32
+    };
+    outcome
+}
+
+machine simple_insn(
+    kind: Aarch64InsnKind
+) -> Aarch64DecodeOutcome
+    reaches none
+{
+    Aarch64DecodeOutcome::Ok {
+        insn: DecodedAarch64Insn {
+            kind: kind,
+            gpr_reads: 0u32,
+            gpr_writes: 0u32,
+            vec_reads: 0u32,
+            vec_writes: 0u32,
+            stack_delta: 0i32,
+            has_rel_branch_target: false,
+            rel_branch_target: 0i32
+        }
+    }
+}
+
+public machine decode_aarch64_word(
+    bytes: @[u8]
+) -> Aarch64DecodeOutcome
+    reaches none
+{
+    let outcome: Aarch64DecodeOutcome = match bytes.length < 4u64 {
+        true -> Aarch64DecodeOutcome::Failed { error: Aarch64DecodeError::TruncatedWord },
+        false -> decode_word_value(|byte_obs|::load_u32_le(bytes, 0u64))
+    };
+    outcome
+}
+
+public machine decode_word_value(
+    word: u32
+) -> Aarch64DecodeOutcome
+    reaches none
+{
+    let outcome: Aarch64DecodeOutcome = match {
+        word == 0u32 -> Aarch64DecodeOutcome::Failed { error: Aarch64DecodeError::UnknownEncoding { word: word } },
+        word == 0xd503_201fu32 -> simple_insn(Aarch64InsnKind::Nop),
+        // `brk #imm16`
+        (word & 0xffe0_001fu32) == 0xd420_0000u32 -> simple_insn(Aarch64InsnKind::Trap),
+        // `ldr xzr, [sp]` stack probe touch (`0xf940_03ff`)
+        word == 0xf940_03ffu32 -> simple_insn(Aarch64InsnKind::StackProbeTouch),
+        // `ret [xn]`
+        (word & 0xffff_fc1fu32) == 0xd65f_0000u32 -> {
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::Return,
+                    gpr_reads: xreg_bit(rn),
+                    gpr_writes: 0u32,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // `br xn`
+        (word & 0xffff_fc1fu32) == 0xd61f_0000u32 -> {
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::BranchIndirect,
+                    gpr_reads: xreg_bit(rn),
+                    gpr_writes: 0u32,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // `blr xn`
+        (word & 0xffff_fc1fu32) == 0xd63f_0000u32 -> {
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::CallIndirect,
+                    gpr_reads: xreg_bit(rn),
+                    gpr_writes: xreg_bit(AARCH64_REG_LR),
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // `b imm26` / `bl imm26`
+        (word & 0x7c00_0000u32) == 0x1400_0000u32 -> {
+            let is_link: bool8 = (word & 0x8000_0000u32) != 0u32;
+            let offset: i32 = sign_extend_bits(word & 0x03ff_ffffu32, 26u32) *% 4i32;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: match is_link {
+                        true -> Aarch64InsnKind::CallRel,
+                        false -> Aarch64InsnKind::BranchRel
+                    },
+                    gpr_reads: 0u32,
+                    gpr_writes: match is_link {
+                        true -> xreg_bit(AARCH64_REG_LR),
+                        false -> 0u32
+                    },
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: true,
+                    rel_branch_target: offset
+                }
+            }
+        },
+        // `b.cond imm19`
+        (word & 0xff00_0010u32) == 0x5400_0000u32 -> {
+            let offset: i32 = sign_extend_bits((word >> 5u32) & 0x7ffffu32, 19u32) *% 4i32;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::CondBranchRel,
+                    gpr_reads: 0u32,
+                    gpr_writes: 0u32,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: true,
+                    rel_branch_target: offset
+                }
+            }
+        },
+        // `cbz` / `cbnz`
+        (word & 0x7e00_0000u32) == 0x3400_0000u32 -> {
+            let rt: u8 = (word & 31u32) as u8;
+            let offset: i32 = sign_extend_bits((word >> 5u32) & 0x7ffffu32, 19u32) *% 4i32;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::CondBranchRel,
+                    gpr_reads: xreg_bit(rt),
+                    gpr_writes: 0u32,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: true,
+                    rel_branch_target: offset
+                }
+            }
+        },
+        // `tbz` / `tbnz`
+        (word & 0x7e00_0000u32) == 0x3600_0000u32 -> {
+            let rt: u8 = (word & 31u32) as u8;
+            let offset: i32 = sign_extend_bits((word >> 5u32) & 0x3fffu32, 14u32) *% 4i32;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::CondBranchRel,
+                    gpr_reads: xreg_bit(rt),
+                    gpr_writes: 0u32,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: true,
+                    rel_branch_target: offset
+                }
+            }
+        },
+        _ -> decode_word_data_and_mem(word)
+    };
+    outcome
+}
+
+machine decode_word_data_and_mem(
+    word: u32
+) -> Aarch64DecodeOutcome
+    reaches none
+{
+    let outcome: Aarch64DecodeOutcome = match {
+        // `add/sub (immediate)` 32/64-bit
+        (word & 0x1f80_0000u32) == 0x1100_0000u32 -> {
+            let is_sub: bool8 = (word & 0x4000_0000u32) != 0u32;
+            let sets_flags: bool8 = (word & 0x2000_0000u32) != 0u32;
+            let shift12: bool8 = ((word >> 22u32) & 1u32) != 0u32;
+            let imm12: i32 = ((word >> 10u32) & 0xfffu32) as i32;
+            let imm: i32 = match shift12 {
+                true -> imm12 * 4096i32,
+                false -> imm12
+            };
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let rd: u8 = (word & 31u32) as u8;
+            match !sets_flags && rn == AARCH64_REG_SP_OR_ZR && rd == AARCH64_REG_SP_OR_ZR {
+                true -> {
+                    let delta: i32 = match is_sub {
+                        true -> 0i32 - imm,
+                        false -> imm
+                    };
+                    Aarch64DecodeOutcome::Ok {
+                        insn: DecodedAarch64Insn {
+                            kind: Aarch64InsnKind::StackAdjust { delta: delta },
+                            gpr_reads: 0u32,
+                            gpr_writes: 0u32,
+                            vec_reads: 0u32,
+                            vec_writes: 0u32,
+                            stack_delta: delta,
+                            has_rel_branch_target: false,
+                            rel_branch_target: 0i32
+                        }
+                    }
+                },
+                false ->
+                    Aarch64DecodeOutcome::Ok {
+                        insn: DecodedAarch64Insn {
+                            kind: Aarch64InsnKind::Alu,
+                            gpr_reads: xreg_bit(rn),
+                            gpr_writes: match sets_flags && rd == AARCH64_REG_SP_OR_ZR {
+                                true -> 0u32,
+                                false -> xreg_bit(rd)
+                            },
+                            vec_reads: 0u32,
+                            vec_writes: 0u32,
+                            stack_delta: 0i32,
+                            has_rel_branch_target: false,
+                            rel_branch_target: 0i32
+                        }
+                    }
+            }
+        },
+        // Pre-indexed STP (`0xa980_0000`) and post-indexed LDP (`0xa8c0_0000`) of 64-bit GPRs.
+        (word & 0xffc0_0000u32) == 0xa980_0000u32 || (word & 0xffc0_0000u32) == 0xa8c0_0000u32 -> {
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let rt1: u8 = (word & 31u32) as u8;
+            let rt2: u8 = ((word >> 10u32) & 31u32) as u8;
+            let mask: u32 = xreg_bit(rt1) | xreg_bit(rt2);
+            let imm_bytes: i32 = sign_extend_bits((word >> 15u32) & 0x7fu32, 7u32) *% 8i32;
+            let stack_delta: i32 = match rn == AARCH64_REG_SP_OR_ZR {
+                true -> imm_bytes,
+                false -> 0i32
+            };
+            let kind: Aarch64InsnKind = match rn == AARCH64_REG_SP_OR_ZR {
+                true ->
+                    match is_load {
+                        true -> Aarch64InsnKind::RestoreCalleeRegs { gpr_mask: mask, vec_mask: 0u32 },
+                        false -> Aarch64InsnKind::SaveCalleeRegs { gpr_mask: mask, vec_mask: 0u32 }
+                    },
+                false ->
+                    match is_load {
+                        true -> Aarch64InsnKind::Load,
+                        false -> Aarch64InsnKind::Store
+                    }
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: kind,
+                    gpr_reads: xreg_bit(rn) | (
+                        match is_load {
+                            true -> 0u32,
+                            false -> mask
+                        }
+                    ),
+                    gpr_writes: match is_load {
+                        true -> mask | xreg_bit(rn),
+                        false -> xreg_bit(rn)
+                    },
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: stack_delta,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // Pre-indexed STR (`0xf800_0c00`) and post-indexed LDR (`0xf840_0400`) of 64-bit GPR.
+        (word & 0xffe0_0c00u32) == 0xf800_0c00u32 || (word & 0xffe0_0c00u32) == 0xf840_0400u32 -> {
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let rt: u8 = (word & 31u32) as u8;
+            let mask: u32 = xreg_bit(rt);
+            let imm_bytes: i32 = sign_extend_bits((word >> 12u32) & 0x1ffu32, 9u32);
+            let stack_delta: i32 = match rn == AARCH64_REG_SP_OR_ZR {
+                true -> imm_bytes,
+                false -> 0i32
+            };
+            let kind: Aarch64InsnKind = match rn == AARCH64_REG_SP_OR_ZR {
+                true ->
+                    match is_load {
+                        true -> Aarch64InsnKind::RestoreCalleeRegs { gpr_mask: mask, vec_mask: 0u32 },
+                        false -> Aarch64InsnKind::SaveCalleeRegs { gpr_mask: mask, vec_mask: 0u32 }
+                    },
+                false ->
+                    match is_load {
+                        true -> Aarch64InsnKind::Load,
+                        false -> Aarch64InsnKind::Store
+                    }
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: kind,
+                    gpr_reads: xreg_bit(rn) | (
+                        match is_load {
+                            true -> 0u32,
+                            false -> mask
+                        }
+                    ),
+                    gpr_writes: match is_load {
+                        true -> mask | xreg_bit(rn),
+                        false -> xreg_bit(rn)
+                    },
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: stack_delta,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // Signed-offset STP/LDP of 64-bit GPRs.
+        (word & 0xffc0_0000u32) == 0xa900_0000u32 || (word & 0xffc0_0000u32) == 0xa940_0000u32 -> {
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let rt1: u8 = (word & 31u32) as u8;
+            let rt2: u8 = ((word >> 10u32) & 31u32) as u8;
+            let mask: u32 = xreg_bit(rt1) | xreg_bit(rt2);
+            let kind: Aarch64InsnKind = match rn == AARCH64_REG_SP_OR_ZR {
+                true ->
+                    match is_load {
+                        true -> Aarch64InsnKind::RestoreCalleeRegs { gpr_mask: mask, vec_mask: 0u32 },
+                        false -> Aarch64InsnKind::SaveCalleeRegs { gpr_mask: mask, vec_mask: 0u32 }
+                    },
+                false ->
+                    match is_load {
+                        true -> Aarch64InsnKind::Load,
+                        false -> Aarch64InsnKind::Store
+                    }
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: kind,
+                    gpr_reads: xreg_bit(rn) | (
+                        match is_load {
+                            true -> 0u32,
+                            false -> mask
+                        }
+                    ),
+                    gpr_writes: match is_load {
+                        true -> mask,
+                        false -> 0u32
+                    },
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // AAPCS64 D-register frame saves/restores: signed-offset STP/LDP D pairs or unsigned-offset STR/LDR D singles.
+        (word & 0xff80_0000u32) == 0x6d00_0000u32 || (word & 0xff80_0000u32) == 0xfd00_0000u32 -> {
+            let double_pair: bool8 = (word & 0xff80_0000u32) == 0x6d00_0000u32;
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let low_mask: u32 = vreg_bit((word & 31u32) as u8);
+            let mask: u32 = match double_pair {
+                true -> low_mask | vreg_bit(((word >> 10u32) & 31u32) as u8),
+                false -> low_mask
+            };
+            let kind: Aarch64InsnKind = match rn == AARCH64_REG_SP_OR_ZR {
+                true ->
+                    match is_load {
+                        true -> Aarch64InsnKind::RestoreCalleeRegs { gpr_mask: 0u32, vec_mask: mask },
+                        false -> Aarch64InsnKind::SaveCalleeRegs { gpr_mask: 0u32, vec_mask: mask }
+                    },
+                false -> Aarch64InsnKind::VectorOrFloat
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: kind,
+                    gpr_reads: xreg_bit(rn),
+                    gpr_writes: 0u32,
+                    vec_reads: match is_load {
+                        true -> 0u32,
+                        false -> mask
+                    },
+                    vec_writes: match is_load {
+                        true -> mask,
+                        false -> 0u32
+                    },
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        // Single unsigned-offset `str`/`ldr` Xn to `[sp, #imm]` (`0xf900_0000` / `0xf940_0000`).
+        (word & 0xffc0_0000u32) == 0xf900_0000u32 || (word & 0xffc0_0000u32) == 0xf940_0000u32 -> {
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+            let rt: u8 = (word & 31u32) as u8;
+            let mask: u32 = xreg_bit(rt);
+            let kind: Aarch64InsnKind = match rn == AARCH64_REG_SP_OR_ZR {
+                true ->
+                    match is_load {
+                        true -> Aarch64InsnKind::RestoreCalleeRegs { gpr_mask: mask, vec_mask: 0u32 },
+                        false -> Aarch64InsnKind::SaveCalleeRegs { gpr_mask: mask, vec_mask: 0u32 }
+                    },
+                false ->
+                    match is_load {
+                        true -> Aarch64InsnKind::Load,
+                        false -> Aarch64InsnKind::Store
+                    }
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: kind,
+                    gpr_reads: xreg_bit(rn) | (
+                        match is_load {
+                            true -> 0u32,
+                            false -> mask
+                        }
+                    ),
+                    gpr_writes: match is_load {
+                        true -> mask,
+                        false -> 0u32
+                    },
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        _ -> decode_word_op0_group(word)
+    };
+    outcome
+}
+
+machine decode_word_op0_group(
+    word: u32
+) -> Aarch64DecodeOutcome
+    reaches none
+{
+    let op0: u32 = (word >> 25u32) & 15u32;
+    let rd: u8 = (word & 31u32) as u8;
+    let rn: u8 = ((word >> 5u32) & 31u32) as u8;
+    let rm: u8 = ((word >> 16u32) & 31u32) as u8;
+    let outcome: Aarch64DecodeOutcome = match {
+        op0 == 8u32 || op0 == 9u32 ->
+            // Data processing immediate (`movz`/`movn`/`movk`, `adr`/`adrp`, bitfield, logical imm)
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::Alu,
+                    gpr_reads: xreg_bit(rn),
+                    gpr_writes: xreg_bit(rd),
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            },
+        op0 == 10u32 || op0 == 11u32 ->
+            // System / barrier / exception (`svc`, `mrs`, `msr`, `dmb`, `dsb`, `isb`)
+            simple_insn(Aarch64InsnKind::SystemOrBarrier),
+        op0 == 4u32 || op0 == 6u32 || op0 == 12u32 || op0 == 14u32 -> {
+            // Loads and stores (byte/half/word/double/simd/atomic)
+            let is_simd: bool8 = (word & 0x0400_0000u32) != 0u32;
+            let is_load: bool8 = (word & 0x0040_0000u32) != 0u32;
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: match is_simd {
+                        true -> Aarch64InsnKind::VectorOrFloat,
+                        false ->
+                            match is_load {
+                                true -> Aarch64InsnKind::Load,
+                                false -> Aarch64InsnKind::Store
+                            }
+                    },
+                    gpr_reads: xreg_bit(rn) | (
+                        match !is_simd && !is_load {
+                            true -> xreg_bit(rd),
+                            false -> 0u32
+                        }
+                    ),
+                    gpr_writes: match !is_simd && is_load {
+                        true -> xreg_bit(rd),
+                        false -> 0u32
+                    },
+                    vec_reads: match is_simd && !is_load {
+                        true -> vreg_bit(rd),
+                        false -> 0u32
+                    },
+                    vec_writes: match is_simd && is_load {
+                        true -> vreg_bit(rd),
+                        false -> 0u32
+                    },
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
+        op0 == 5u32 || op0 == 13u32 ->
+            // Data processing register (`add`/`sub`/`and`/`orr`/`eor`/`csel`/`madd`/`udiv`/`sdiv`)
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::Alu,
+                    gpr_reads: xreg_bit(rn) | xreg_bit(rm),
+                    gpr_writes: xreg_bit(rd),
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            },
+        op0 == 7u32 || op0 == 15u32 ->
+            // Scalar FP and Advanced SIMD data processing
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::VectorOrFloat,
+                    gpr_reads: 0u32,
+                    gpr_writes: 0u32,
+                    vec_reads: vreg_bit(rn) | vreg_bit(rm),
+                    vec_writes: vreg_bit(rd),
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            },
+        _ -> Aarch64DecodeOutcome::Failed { error: Aarch64DecodeError::UnknownEncoding { word: word } }
+    };
+    outcome
+}

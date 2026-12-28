@@ -914,7 +914,9 @@ machine finalize_pe_coff_image(
         text_byte_length: text_length,
         text_file_offset: text_raw,
         entry_address: entry_rva as u64,
-        image_byte_length: final_bytes
+        image_byte_length: final_bytes,
+        pcc_text_byte_length: 0u64,
+        pcc_witness_byte_length: 0u64
     }
 }
 
@@ -1536,7 +1538,9 @@ machine emit_container_with_unwind(
                         text_byte_length: text_length,
                         text_file_offset: emitted.sections.text_offset,
                         entry_address: emitted.entry_address,
-                        image_byte_length: final_bytes
+                        image_byte_length: final_bytes,
+                        pcc_text_byte_length: 0u64,
+                        pcc_witness_byte_length: 0u64
                     }
                 },
                 |elf_static|::ELF_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
@@ -1868,7 +1872,9 @@ machine emit_container_with_unwind(
                                 text_byte_length: text_length,
                                 text_file_offset: emitted.plan.text_offset,
                                 entry_address: emitted.plan.text_offset +% entry_offset,
-                                image_byte_length: emitted.bytes_written
+                                image_byte_length: emitted.bytes_written,
+                                pcc_text_byte_length: 0u64,
+                                pcc_witness_byte_length: 0u64
                             },
                         |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
@@ -1954,7 +1960,9 @@ machine emit_macho_checked(
                         text_byte_length: text_length,
                         text_file_offset: emitted.plan.text_offset,
                         entry_address: emitted.plan.text_offset +% entry_offset,
-                        image_byte_length: emitted.bytes_written
+                        image_byte_length: emitted.bytes_written,
+                        pcc_text_byte_length: 0u64,
+                        pcc_witness_byte_length: 0u64
                     },
                 |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                 _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)

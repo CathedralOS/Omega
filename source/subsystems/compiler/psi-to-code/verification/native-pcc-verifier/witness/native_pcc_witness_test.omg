@@ -1,0 +1,369 @@
+use native_pcc_witness.omg as witness;
+use {omega}/language/core/collections/slice.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait NativePccWitnessTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine fill_array_32(
+    value: u8
+) -> [u8; 32]
+    reaches none
+{
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}
+
+machine check_every_truncation(
+    encoded: @[u8],
+    cut: u64
+)
+    requires cut <= encoded.length
+    reaches none
+    crashes? Trap
+    terminates by encoded.length - cut
+{
+    match cut < encoded.length {
+        true -> {
+            let parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(@encoded[0u64..cut]);
+            require_ok(parsed in |witness|::WitnessParseOutcome::Failed);
+            check_every_truncation(encoded, cut + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine check_every_bit_flip(
+    scratch: @mutable [u8],
+    byte_index: u64
+)
+    requires byte_index <= scratch.length
+    reaches none
+    crashes? Trap
+    terminates by scratch.length - byte_index
+{
+    match byte_index < scratch.length {
+        true -> {
+            let original: u8 = scratch[byte_index];
+            scratch[byte_index] = original ^ 1u8;
+            let parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(@scratch[..]);
+            require_ok(parsed in |witness|::WitnessParseOutcome::Failed);
+            scratch[byte_index] = original;
+            check_every_bit_flip(scratch, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+public machine test_round_trip_and_every_byte_tamper_resistance()
+    satisfies NativePccWitnessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let text_bytes: [u8; 6] = [0x53u8, 0x48u8, 0x01u8, 0xf8u8, 0x5bu8, 0xc3u8];
+    let fingerprint: [u8; 32] = fill_array_32(0x42u8);
+    let created: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(
+        |witness|::ARCH_X86_64,
+        |witness|::ABI_SYSV_AMD64,
+        330u16,
+        fingerprint
+    );
+    match created {
+        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
+            crash Trap;
+        },
+        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_builder } -> {
+            mutable builder: |witness|::WitnessBuilder = move raw_builder;
+            let span: |witness|::OpSpan = |witness|::OpSpan {
+                psi_op_id: 7u32,
+                code_offset: 1u32,
+                code_len: 3u32,
+                flags: |witness|::OP_SPAN_FLAG_BODY_OP
+            };
+            let home: |witness|::HomeEntry = |witness|::HomeEntry {
+                psi_value_id: 3u32,
+                home_kind: |witness|::HOME_KIND_GPR,
+                home_flags: |witness|::HOME_FLAG_OP_RESULT,
+                reg_or_slot: 0u16,
+                live_start: 1u32,
+                live_end: 5u32
+            };
+            let obligation: |witness|::ObligationEntry = |witness|::ObligationEntry {
+                obligation_id: 9u32,
+                kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
+                flags: |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+                owner_machine_id: 0u32,
+                cert_or_trap_offset: 4u32,
+                psi_op_id: 7u32
+            };
+            let spans: [|witness|::OpSpan; 1] = [span];
+            let homes: [|witness|::HomeEntry; 1] = [home];
+            let obligations: [|witness|::ObligationEntry; 1] = [obligation];
+            let push_err: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(
+                @mutable builder,
+                |witness|::FunctionWitnessDescriptor {
+                    machine_id: 1u64,
+                    section_offset: 0u32,
+                    code_byte_count: 6u32,
+                    prologue_len: 1u32,
+                    epilogue_count: 1u16,
+                    committed_frame_bytes: 8u32,
+                    red_zone_bytes: 0u16,
+                    stack_probe_touches: 0u32,
+                    callee_saved_gpr_mask: 8u32,
+                    callee_saved_vec_mask: 0u32,
+                    function_flags: 0u16
+                },
+                @spans[..],
+                @homes[..],
+                @obligations[..]
+            );
+            require_ok(push_err in |witness|::WitnessCodecError::None);
+            match |dynamic_buffer|::allocate::<u8>(256u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |witness|::witness_builder_release(move builder);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_out } -> {
+                    mutable encoded_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_out;
+                    let finish_err: |witness|::WitnessCodecError = |witness|::witness_builder_finish_into(@builder, @text_bytes[..], @mutable encoded_buf);
+                    require_ok(finish_err in |witness|::WitnessCodecError::None);
+                    let encoded: @[u8] = |dynamic_buffer|::as_slice::<u8>(@encoded_buf);
+                    // 100 header + 68 fn + 16 span + 16 home + 20 obl + 32 commitment = 252 bytes.
+                    require_ok(encoded.length == 252u64);
+                    match |witness|::parse_witness_view(encoded) {
+                        |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                            |witness|::witness_builder_release(move builder);
+                            crash Trap;
+                        },
+                        |witness|::WitnessParseOutcome::Ok { view } -> {
+                            require_ok(view.header.function_count == 1u32);
+                            require_ok(view.header.psi_vocabulary_marker == 330u16);
+                            let expected_text_digest: [u8; 32] = |witness|::compute_text_digest(@text_bytes[..]);
+                            require_ok(|slice|::bytes_equal(@view.header.text_digest[..], @expected_text_digest[..]));
+                            match |witness|::witness_function(view, encoded, 0u64) {
+                                |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                                    |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                    |witness|::witness_builder_release(move builder);
+                                    crash Trap;
+                                },
+                                |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                                    require_ok(header.machine_id == 1u64);
+                                    match |witness|::witness_function_op_span(view, encoded, @header, 0u64) {
+                                        |witness|::OpSpanReadOutcome::Ok { span as decoded_span } -> {
+                                            require_ok(decoded_span.psi_op_id == 7u32 && decoded_span.code_offset == 1u32 && decoded_span.code_len == 3u32
+                                                && decoded_span.flags == |witness|::OP_SPAN_FLAG_BODY_OP);
+                                        },
+                                        _ -> {
+                                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                            |witness|::witness_builder_release(move builder);
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |witness|::witness_function_home(view, encoded, @header, 0u64) {
+                                        |witness|::HomeEntryReadOutcome::Ok { home as decoded_home } -> {
+                                            require_ok(decoded_home.psi_value_id == 3u32 && decoded_home.home_kind == |witness|::HOME_KIND_GPR
+                                                && decoded_home.live_end == 5u32);
+                                        },
+                                        _ -> {
+                                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                            |witness|::witness_builder_release(move builder);
+                                            crash Trap;
+                                        }
+                                    };
+                                    match |witness|::witness_function_obligation(view, encoded, @header, 0u64) {
+                                        |witness|::ObligationEntryReadOutcome::Ok { obligation as decoded_obl } -> {
+                                            require_ok(decoded_obl.obligation_id == 9u32 && decoded_obl.kind == |witness|::OBLIGATION_KIND_HARDWARE_TRAP
+                                                && decoded_obl.cert_or_trap_offset == 4u32);
+                                        },
+                                        _ -> {
+                                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                            |witness|::witness_builder_release(move builder);
+                                            crash Trap;
+                                        }
+                                    };
+                                }
+                            };
+                            check_every_truncation(encoded, 0u64);
+                        }
+                    };
+                    // Every single bit flip must fail closed.
+                    check_every_bit_flip(|dynamic_buffer|::as_mut_slice::<u8>(@mutable encoded_buf), 0u64);
+                    // Trailing byte must fail closed.
+                    require_ok(|dynamic_buffer|::push_in_place::<u8>(@mutable encoded_buf, 0u8));
+                    let extended: @[u8] = |dynamic_buffer|::as_slice::<u8>(@encoded_buf);
+                    require_ok(|witness|::parse_witness_view(extended) in |witness|::WitnessParseOutcome::Failed);
+                    |dynamic_buffer|::release::<u8>(move encoded_buf);
+                    |witness|::witness_builder_release(move builder);
+                }
+            };
+        }
+    };
+}
+
+public machine test_large_span_and_large_prologue_and_reserved_rejection()
+    satisfies NativePccWitnessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8];
+    let fingerprint: [u8; 32] = fill_array_32(0x33u8);
+    let created: |witness|::WitnessBuilderCreateOutcome = |witness|::witness_builder_create(
+        |witness|::ARCH_AARCH64,
+        |witness|::ABI_DARWIN_AAPCS64,
+        330u16,
+        fingerprint
+    );
+    match created {
+        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> {
+            crash Trap;
+        },
+        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_builder } -> {
+            mutable builder: |witness|::WitnessBuilder = move raw_builder;
+            let prologue_span: |witness|::OpSpan = |witness|::OpSpan {
+                psi_op_id: 0u32,
+                code_offset: 0u32,
+                code_len: 196628u32,
+                flags: |witness|::OP_SPAN_FLAG_PROLOGUE
+            };
+            let spans: [|witness|::OpSpan; 1] = [prologue_span];
+            let homes: [|witness|::HomeEntry; 0] = [];
+            let obligations: [|witness|::ObligationEntry; 0] = [];
+            let push_err: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(
+                @mutable builder,
+                |witness|::FunctionWitnessDescriptor {
+                    machine_id: 27431u64,
+                    section_offset: 0u32,
+                    code_byte_count: 200000u32,
+                    prologue_len: 196628u32,
+                    epilogue_count: 1u16,
+                    committed_frame_bytes: 402653184u32,
+                    red_zone_bytes: 0u16,
+                    stack_probe_touches: 98304u32,
+                    callee_saved_gpr_mask: 0u32,
+                    callee_saved_vec_mask: 0u32,
+                    function_flags: 0u16
+                },
+                @spans[..],
+                @homes[..],
+                @obligations[..]
+            );
+            require_ok(push_err in |witness|::WitnessCodecError::None);
+            match |dynamic_buffer|::allocate::<u8>(256u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |witness|::witness_builder_release(move builder);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_out } -> {
+                    mutable encoded_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_out;
+                    let finish_err: |witness|::WitnessCodecError = |witness|::witness_builder_finish_into(@builder, @text_bytes[..], @mutable encoded_buf);
+                    require_ok(finish_err in |witness|::WitnessCodecError::None);
+                    let encoded: @[u8] = |dynamic_buffer|::as_slice::<u8>(@encoded_buf);
+                    match |witness|::parse_witness_view(encoded) {
+                        |witness|::WitnessParseOutcome::Ok { view } -> {
+                            match |witness|::witness_function(view, encoded, 0u64) {
+                                |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                                    require_ok(header.prologue_len == 196628u32);
+                                    require_ok(header.stack_probe_touches == 98304u32);
+                                    require_ok(header.committed_frame_bytes == 402653184u32);
+                                    match |witness|::witness_function_op_span(view, encoded, @header, 0u64) {
+                                        |witness|::OpSpanReadOutcome::Ok { span } -> {
+                                            require_ok(span.code_len == 196628u32);
+                                        },
+                                        _ -> {
+                                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                            |witness|::witness_builder_release(move builder);
+                                            crash Trap;
+                                        }
+                                    };
+                                },
+                                _ -> {
+                                    |dynamic_buffer|::release::<u8>(move encoded_buf);
+                                    |witness|::witness_builder_release(move builder);
+                                    crash Trap;
+                                }
+                            };
+                        },
+                        _ -> {
+                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                            |witness|::witness_builder_release(move builder);
+                            crash Trap;
+                        }
+                    };
+                    // Flipping reserved byte [HEADER_BYTES + 42] and recomputing outer hashes
+                    // MUST still fail closed with NonZeroReservedField!
+                    let mutable_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable encoded_buf);
+                    require_ok(mutable_slice.length > |witness|::HEADER_BYTES + 42u64);
+                    mutable_slice[|witness|::HEADER_BYTES + 42u64] = 1u8;
+                    let rehash_err: |witness|::WitnessCodecError = |witness|::recompute_witness_outer_hashes(mutable_slice, @text_bytes[..]);
+                    require_ok(rehash_err in |witness|::WitnessCodecError::None);
+                    let tampered_parse: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(@mutable_slice[..]);
+                    match tampered_parse {
+                        |witness|::WitnessParseOutcome::Failed { error } -> {
+                            require_ok(error in |witness|::WitnessCodecError::NonZeroReservedField);
+                        },
+                        |witness|::WitnessParseOutcome::Ok { view as _ } -> {
+                            |dynamic_buffer|::release::<u8>(move encoded_buf);
+                            |witness|::witness_builder_release(move builder);
+                            crash Trap;
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move encoded_buf);
+                    |witness|::witness_builder_release(move builder);
+                }
+            };
+        }
+    };
+}

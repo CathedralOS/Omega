@@ -1,0 +1,238 @@
+// Unit tests for the independent x86-64 and AArch64 Native PCC decoders.
+//
+// Mirrors unit tests in `x86_64_decode.rs` and `aarch64_decode.rs`, plus coverage
+// for AArch64 pre/post-indexed frame transfers emitted by `source/`.
+
+use x86_64_decode.omg as x86;
+use aarch64_decode.omg as a64;
+
+public trait NativePccVerifierTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine check_x86_sample(
+    bytes: @[u8],
+    expected_len: u8
+) -> |x86|::DecodedX86Insn
+    crashes? Trap
+{
+    let out: |x86|::X86DecodeOutcome = |x86|::decode_x86_64_instruction(bytes);
+    let insn_res: |x86|::DecodedX86Insn = match out {
+        |x86|::X86DecodeOutcome::Ok { insn } -> {
+            require_ok(insn.len == expected_len);
+            insn
+        },
+        |x86|::X86DecodeOutcome::Failed { error as _ } -> {
+            crash Trap;
+        }
+    };
+    insn_res
+}
+
+machine check_a64_word(
+    word: u32
+) -> |a64|::DecodedAarch64Insn
+    crashes? Trap
+{
+    let raw: [u8; 4] = [
+        (word & 255u32) as u8,
+        ((word >> 8u32) & 255u32) as u8,
+        ((word >> 16u32) & 255u32) as u8,
+        ((word >> 24u32) & 255u32) as u8
+    ];
+    let out: |a64|::Aarch64DecodeOutcome = |a64|::decode_aarch64_word(@raw[..]);
+    let insn_res: |a64|::DecodedAarch64Insn = match out {
+        |a64|::Aarch64DecodeOutcome::Ok { insn } -> insn,
+        |a64|::Aarch64DecodeOutcome::Failed { error as _ } -> {
+            crash Trap;
+        }
+    };
+    insn_res
+}
+
+public machine test_x86_64_decoder_core_and_fail_closed()
+    satisfies NativePccVerifierTests::run
+    crashes? Trap
+{
+    // push rbx
+    let b_push_rbx: [u8; 1] = [0x53u8];
+    let d_push_rbx: |x86|::DecodedX86Insn = check_x86_sample(@b_push_rbx[..], 1u8);
+    match d_push_rbx.kind {
+        |x86|::X86InsnKind::Push { reg } -> {
+            require_ok(reg == |x86|::X86_REG_RBX && d_push_rbx.stack_delta == -8i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // push r12
+    let b_push_r12: [u8; 2] = [0x41u8, 0x54u8];
+    let d_push_r12: |x86|::DecodedX86Insn = check_x86_sample(@b_push_r12[..], 2u8);
+    match d_push_r12.kind {
+        |x86|::X86InsnKind::Push { reg } -> {
+            require_ok(reg == |x86|::X86_REG_R12 && d_push_r12.stack_delta == -8i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // sub rsp, 32
+    let b_sub_rsp: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 0x20u8];
+    let d_sub_rsp: |x86|::DecodedX86Insn = check_x86_sample(@b_sub_rsp[..], 4u8);
+    match d_sub_rsp.kind {
+        |x86|::X86InsnKind::StackAdjust { delta } -> {
+            require_ok(delta == -32i32 && d_sub_rsp.stack_delta == -32i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // cmp byte ptr [rsp], 0 (stack probe touch)
+    let b_probe: [u8; 4] = [0x80u8, 0x3cu8, 0x24u8, 0x00u8];
+    let d_probe: |x86|::DecodedX86Insn = check_x86_sample(@b_probe[..], 4u8);
+    require_ok(d_probe.kind in |x86|::X86InsnKind::StackProbeTouch);
+
+    // add rax, rdi
+    let b_add: [u8; 3] = [0x48u8, 0x01u8, 0xf8u8];
+    let d_add: |x86|::DecodedX86Insn = check_x86_sample(@b_add[..], 3u8);
+    require_ok((d_add.kind in |x86|::X86InsnKind::Alu) && (d_add.gpr_writes & |x86|::gpr_bit(|x86|::X86_REG_RAX)) != 0u16);
+
+    // xor eax, eax (zero idiom)
+    let b_xor: [u8; 2] = [0x31u8, 0xc0u8];
+    let d_xor: |x86|::DecodedX86Insn = check_x86_sample(@b_xor[..], 2u8);
+    require_ok((d_xor.kind in |x86|::X86InsnKind::Alu) && d_xor.is_zero_idiom);
+
+    // ud2
+    let b_ud2: [u8; 2] = [0x0fu8, 0x0bu8];
+    let d_ud2: |x86|::DecodedX86Insn = check_x86_sample(@b_ud2[..], 2u8);
+    require_ok(d_ud2.kind in |x86|::X86InsnKind::Trap);
+
+    // add rsp, 32
+    let b_add_rsp: [u8; 4] = [0x48u8, 0x83u8, 0xc4u8, 0x20u8];
+    let d_add_rsp: |x86|::DecodedX86Insn = check_x86_sample(@b_add_rsp[..], 4u8);
+    match d_add_rsp.kind {
+        |x86|::X86InsnKind::StackAdjust { delta } -> {
+            require_ok(delta == 32i32 && d_add_rsp.stack_delta == 32i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // pop r12 / pop rbx / ret / multi-byte nop
+    let b_pop_r12: [u8; 2] = [0x41u8, 0x5cu8];
+    let d_pop_r12: |x86|::DecodedX86Insn = check_x86_sample(@b_pop_r12[..], 2u8);
+    match d_pop_r12.kind {
+        |x86|::X86InsnKind::Pop { reg } -> {
+            require_ok(reg == |x86|::X86_REG_R12 && d_pop_r12.stack_delta == 8i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let b_pop_rbx: [u8; 1] = [0x5bu8];
+    let d_pop_rbx: |x86|::DecodedX86Insn = check_x86_sample(@b_pop_rbx[..], 1u8);
+    match d_pop_rbx.kind {
+        |x86|::X86InsnKind::Pop { reg } -> {
+            require_ok(reg == |x86|::X86_REG_RBX && d_pop_rbx.stack_delta == 8i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let b_ret: [u8; 1] = [0xc3u8];
+    let d_ret: |x86|::DecodedX86Insn = check_x86_sample(@b_ret[..], 1u8);
+    require_ok(d_ret.kind in |x86|::X86InsnKind::Return);
+
+    let b_nop5: [u8; 5] = [0x0fu8, 0x1fu8, 0x44u8, 0x00u8, 0x00u8];
+    let d_nop5: |x86|::DecodedX86Insn = check_x86_sample(@b_nop5[..], 5u8);
+    require_ok(d_nop5.kind in |x86|::X86InsnKind::Nop);
+
+    // Fail-closed on invalid/unknown/truncated opcodes.
+    let bad_06: [u8; 1] = [0x06u8];
+    require_ok(|x86|::decode_x86_64_instruction(@bad_06[..]) in |x86|::X86DecodeOutcome::Failed);
+    let bad_0fff: [u8; 2] = [0x0fu8, 0xffu8];
+    require_ok(|x86|::decode_x86_64_instruction(@bad_0fff[..]) in |x86|::X86DecodeOutcome::Failed);
+    let trunc_83: [u8; 2] = [0x48u8, 0x83u8];
+    require_ok(|x86|::decode_x86_64_instruction(@trunc_83[..]) in |x86|::X86DecodeOutcome::Failed);
+}
+
+public machine test_aarch64_decoder_core_and_pre_post_index_frame_ops()
+    satisfies NativePccVerifierTests::run
+    crashes? Trap
+{
+    // nop
+    let d_nop: |a64|::DecodedAarch64Insn = check_a64_word(0xd503_201fu32);
+    require_ok(d_nop.kind in |a64|::Aarch64InsnKind::Nop);
+
+    // brk #0
+    let d_brk: |a64|::DecodedAarch64Insn = check_a64_word(0xd420_0000u32);
+    require_ok(d_brk.kind in |a64|::Aarch64InsnKind::Trap);
+
+    // ret
+    let d_ret: |a64|::DecodedAarch64Insn = check_a64_word(0xd65f_03c0u32);
+    require_ok(d_ret.kind in |a64|::Aarch64InsnKind::Return);
+
+    // sub sp, sp, #32
+    let d_sub: |a64|::DecodedAarch64Insn = check_a64_word(0xd100_83ffu32);
+    require_ok(d_sub.stack_delta == -32i32);
+
+    // add sp, sp, #32
+    let d_add: |a64|::DecodedAarch64Insn = check_a64_word(0x9100_83ffu32);
+    require_ok(d_add.stack_delta == 32i32);
+
+    // ldr xzr, [sp] (stack probe touch)
+    let d_probe: |a64|::DecodedAarch64Insn = check_a64_word(0xf940_03ffu32);
+    require_ok(d_probe.kind in |a64|::Aarch64InsnKind::StackProbeTouch);
+
+    // stp x29, x30, [sp, #-16]! (pre-indexed frame save: stack_delta == -16 AND saves x29, x30)
+    let d_stp_pre: |a64|::DecodedAarch64Insn = check_a64_word(0xa9bf_7bfdu32);
+    match d_stp_pre.kind {
+        |a64|::Aarch64InsnKind::SaveCalleeRegs { gpr_mask, vec_mask } -> {
+            let want_fp_lr: u32 = |a64|::xreg_bit(29u8) | |a64|::xreg_bit(30u8);
+            require_ok(gpr_mask == want_fp_lr && vec_mask == 0u32 && d_stp_pre.stack_delta == -16i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // ldp x29, x30, [sp], #16 (post-indexed frame restore: stack_delta == +16 AND restores x29, x30)
+    let d_ldp_post: |a64|::DecodedAarch64Insn = check_a64_word(0xa8c1_7bfdu32);
+    match d_ldp_post.kind {
+        |a64|::Aarch64InsnKind::RestoreCalleeRegs { gpr_mask, vec_mask } -> {
+            let want_fp_lr: u32 = |a64|::xreg_bit(29u8) | |a64|::xreg_bit(30u8);
+            require_ok(gpr_mask == want_fp_lr && vec_mask == 0u32 && d_ldp_post.stack_delta == 16i32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // udf #0 (0x0000_0000) MUST fail closed
+    let udf_raw: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|a64|::decode_aarch64_word(@udf_raw[..]) in |a64|::Aarch64DecodeOutcome::Failed);
+
+    // Truncated 2-byte slice MUST fail closed
+    let trunc_raw: [u8; 2] = [0x1fu8, 0x20u8];
+    require_ok(|a64|::decode_aarch64_word(@trunc_raw[..]) in |a64|::Aarch64DecodeOutcome::Failed);
+}

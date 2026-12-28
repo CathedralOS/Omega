@@ -1,0 +1,1498 @@
+// Flat POD wire format (`PSINWIT\0`) for end-to-end native Proof-Carrying Code.
+//
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/witness/src/lib.rs`
+// bit-for-bit. Zero dependencies on compiler lowering, instruction selection,
+// optimization, register allocation, or target ISA internals. Both the untrusted
+// backend emitter (`emit_pipeline`) and the trusted standalone verifier
+// (`native_pcc_verifier`) share only this compact POD schema:
+//   - `FunctionWitnessHeader`: per-function bounds, ABI frame summary, and table slices (68 B)
+//   - `OpSpan`: `(psi_op_id, code_offset, code_len, flags)` machine-byte to Psi-op map (16 B)
+//   - `HomeEntry`: `(psi_value_id, home_kind, home_flags, reg_or_slot, live_start, live_end)` (16 B)
+//   - `ObligationEntry`: `(obligation_id, kind, flags, owner_machine_id, cert_or_trap_offset, psi_op_id)` (20 B)
+//
+// Every `PSINWIT\0` blob ends with a domain-separated 32-byte BLAKE3 commitment over
+// all preceding bytes and binds both the checked `.psi` `TerminalPsiIdentity` and the
+// emitted `.text` digest. Decoding is zero-copy over borrowed `@[u8]` with zero heap
+// trees and fails closed on any truncation, trailing byte, reserved bit, unknown tag,
+// or non-contiguous table slice.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/blake3.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const WITNESS_REVISION: u32 = 1u32;
+
+public const HEADER_BYTES: u64 = 100u64;
+public const FUNCTION_HEADER_BYTES: u64 = 68u64;
+public const OP_SPAN_BYTES: u64 = 16u64;
+public const HOME_ENTRY_BYTES: u64 = 16u64;
+public const OBLIGATION_ENTRY_BYTES: u64 = 20u64;
+public const COMMITMENT_BYTES: u64 = 32u64;
+
+public const TEXT_DIGEST_OFFSET: u64 = 52u64;
+public const TEXT_DIGEST_END: u64 = 84u64;
+
+public const FUNCTION_FLAG_CONTAINS_CALL: u16 = 1u16;
+public const FUNCTION_FLAG_CHECKED_ASSEMBLY: u16 = 2u16;
+public const FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH: u16 = 4u16;
+public const FUNCTION_FLAG_KNOWN_MASK: u16 = 7u16;
+
+public const OP_SPAN_FLAG_PROLOGUE: u16 = 1u16;
+public const OP_SPAN_FLAG_EPILOGUE: u16 = 2u16;
+public const OP_SPAN_FLAG_BODY_OP: u16 = 4u16;
+public const OP_SPAN_FLAG_CONTROL: u16 = 8u16;
+public const OP_SPAN_FLAG_CALL: u16 = 16u16;
+public const OP_SPAN_FLAG_TRAP: u16 = 32u16;
+public const OP_SPAN_FLAG_RETURN: u16 = 64u16;
+public const OP_SPAN_FLAG_SPILL_OR_COPY: u16 = 128u16;
+public const OP_SPAN_FLAG_TAIL_CALL: u16 = 256u16;
+public const OP_SPAN_FLAG_EXTERNAL_FIXUP: u16 = 512u16;
+public const OP_SPAN_FLAG_KNOWN_MASK: u16 = 1023u16;
+
+public const HOME_FLAG_ENTRY_PARAM: u8 = 1u8;
+public const HOME_FLAG_BLOCK_PARAM: u8 = 2u8;
+public const HOME_FLAG_OP_RESULT: u8 = 4u8;
+public const HOME_FLAG_SPILLED: u8 = 8u8;
+public const HOME_FLAG_KNOWN_MASK: u8 = 15u8;
+
+public const OBLIGATION_FLAG_INLINED: u8 = 1u8;
+public const OBLIGATION_FLAG_DOMINATING_BRANCH: u8 = 2u8;
+public const OBLIGATION_FLAG_KNOWN_MASK: u8 = 3u8;
+
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_AARCH64: u8 = 2u8;
+
+public const ABI_SYSV_AMD64: u8 = 1u8;
+public const ABI_MICROSOFT_X64: u8 = 2u8;
+public const ABI_AAPCS64: u8 = 3u8;
+public const ABI_DARWIN_AAPCS64: u8 = 4u8;
+
+public const HOME_KIND_GPR: u8 = 1u8;
+public const HOME_KIND_VECTOR: u8 = 2u8;
+public const HOME_KIND_STACK_SLOT_BYTES: u8 = 3u8;
+public const HOME_KIND_STACK_SLOT_SCALED8: u8 = 4u8;
+public const HOME_KIND_CONSTANT_FOLDED: u8 = 5u8;
+
+public const OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE: u8 = 1u8;
+public const OBLIGATION_KIND_HARDWARE_TRAP: u8 = 2u8;
+public const OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE: u8 = 3u8;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+
+public data WitnessHeader [copy] {
+    revision: u32;
+    architecture: u8;
+    abi: u8;
+    psi_vocabulary_marker: u16;
+    psi_fingerprint: [u8; 32];
+    text_digest: [u8; 32];
+    function_count: u32;
+    total_op_spans: u32;
+    total_home_entries: u32;
+    total_obligation_entries: u32;
+}
+
+public data FunctionWitnessHeader [copy] {
+    machine_id: u64;
+    section_offset: u32;
+    code_byte_count: u32;
+    prologue_len: u32;
+    epilogue_count: u16;
+    committed_frame_bytes: u32;
+    red_zone_bytes: u16;
+    stack_probe_touches: u32;
+    callee_saved_gpr_mask: u32;
+    callee_saved_vec_mask: u32;
+    function_flags: u16;
+    op_span_start: u32;
+    op_span_count: u32;
+    home_start: u32;
+    home_count: u32;
+    obligation_start: u32;
+    obligation_count: u32;
+}
+
+public data FunctionWitnessDescriptor [copy] {
+    machine_id: u64;
+    section_offset: u32;
+    code_byte_count: u32;
+    prologue_len: u32;
+    epilogue_count: u16;
+    committed_frame_bytes: u32;
+    red_zone_bytes: u16;
+    stack_probe_touches: u32;
+    callee_saved_gpr_mask: u32;
+    callee_saved_vec_mask: u32;
+    function_flags: u16;
+}
+
+public data OpSpan [copy] {
+    psi_op_id: u32;
+    code_offset: u32;
+    code_len: u32;
+    flags: u16;
+}
+
+public data HomeEntry [copy] {
+    psi_value_id: u32;
+    home_kind: u8;
+    home_flags: u8;
+    reg_or_slot: u16;
+    live_start: u32;
+    live_end: u32;
+}
+
+public data ObligationEntry [copy] {
+    obligation_id: u32;
+    kind: u8;
+    flags: u8;
+    owner_machine_id: u32;
+    cert_or_trap_offset: u32;
+    psi_op_id: u32;
+}
+
+public data WitnessCodecError [copy] {
+    case None;
+    case Truncated;
+    case InvalidMagic;
+    case UnsupportedRevision(revision: u32);
+    case UnknownArchitecture(tag: u8);
+    case UnknownAbi(tag: u8);
+    case ArchitectureAbiMismatch;
+    case NonZeroReservedField;
+    case UnknownFlagBits;
+    case UnknownHomeKind(tag: u8);
+    case UnknownObligationKind(tag: u8);
+    case CommitmentMismatch;
+    case LengthMismatch;
+    case TableRangeMismatch;
+    case CountOverflow;
+    case AllocationFailed;
+}
+
+public machine architecture_valid(
+    architecture: u8
+) -> bool8
+    reaches none
+{
+    architecture == ARCH_X86_64 || architecture == ARCH_AARCH64
+}
+
+public machine abi_valid(
+    abi: u8
+) -> bool8
+    reaches none
+{
+    abi == ABI_SYSV_AMD64 || abi == ABI_MICROSOFT_X64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64
+}
+
+public machine abi_matches_architecture(
+    abi: u8,
+    architecture: u8
+) -> bool8
+    reaches none
+{
+    transition {
+        architecture == ARCH_X86_64 -> abi == ABI_SYSV_AMD64 || abi == ABI_MICROSOFT_X64,
+        architecture == ARCH_AARCH64 -> abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64,
+        _ -> false
+    }
+}
+
+public machine home_kind_valid(
+    home_kind: u8
+) -> bool8
+    reaches none
+{
+    home_kind == HOME_KIND_GPR || home_kind == HOME_KIND_VECTOR || home_kind == HOME_KIND_STACK_SLOT_BYTES || home_kind == HOME_KIND_STACK_SLOT_SCALED8
+        || home_kind == HOME_KIND_CONSTANT_FOLDED
+}
+
+public machine obligation_kind_valid(
+    obligation_kind: u8
+) -> bool8
+    reaches none
+{
+    obligation_kind == OBLIGATION_KIND_PSI_SECTION6_CERTIFICATE || obligation_kind == OBLIGATION_KIND_HARDWARE_TRAP || obligation_kind == OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE
+}
+
+machine u64_to_le_array(
+    value: u64
+) -> [u8; 8]
+    reaches none
+{
+    [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ]
+}
+
+public machine compute_text_digest(
+    text_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher;
+    |blake3|::hasher_init(@mutable hasher);
+    |blake3|::hasher_update(@mutable hasher, "omega.native-pcc-witness.text.v1\0");
+    let length_bytes: [u8; 8] = u64_to_le_array(text_bytes.length);
+    |blake3|::hasher_update(@mutable hasher, @length_bytes[..]);
+    |blake3|::hasher_update(@mutable hasher, text_bytes);
+    let digest: |blake3|::Hash = |blake3|::hasher_finalize(@hasher);
+    digest.bytes
+}
+
+public machine compute_witness_commitment(
+    payload_without_commitment: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |blake3|::Hasher;
+    |blake3|::hasher_init(@mutable hasher);
+    |blake3|::hasher_update(@mutable hasher, "omega.native-pcc-witness.commitment.v1\0");
+    let length_bytes: [u8; 8] = u64_to_le_array(payload_without_commitment.length);
+    |blake3|::hasher_update(@mutable hasher, @length_bytes[..]);
+    |blake3|::hasher_update(@mutable hasher, payload_without_commitment);
+    let digest: |blake3|::Hash = |blake3|::hasher_finalize(@hasher);
+    digest.bytes
+}
+
+machine copy_fixed_32(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8; 32]
+)
+    requires destination.length >= 32u64 && destination_offset <= destination.length - 32u64
+    reaches none
+{
+    let dst: @mutable [u8] = @mutable destination[destination_offset..destination_offset + 32u64];
+    |byte_obs|::store_u64_le(dst, 0u64, |byte_obs|::load_u64_le(@source[..], 0u64));
+    |byte_obs|::store_u64_le(dst, 8u64, |byte_obs|::load_u64_le(@source[..], 8u64));
+    |byte_obs|::store_u64_le(dst, 16u64, |byte_obs|::load_u64_le(@source[..], 16u64));
+    |byte_obs|::store_u64_le(dst, 24u64, |byte_obs|::load_u64_le(@source[..], 24u64));
+}
+
+machine read_fixed_32(
+    source: @[u8],
+    source_offset: u64
+) -> [u8; 32]
+    requires source.length >= 32u64 && source_offset <= source.length - 32u64
+    reaches none
+{
+    let src: @[u8] = @source[source_offset..source_offset + 32u64];
+    mutable result_bytes: [u8; 32];
+    |byte_obs|::store_u64_le(@mutable result_bytes[..], 0u64, |byte_obs|::load_u64_le(src, 0u64));
+    |byte_obs|::store_u64_le(@mutable result_bytes[..], 8u64, |byte_obs|::load_u64_le(src, 8u64));
+    |byte_obs|::store_u64_le(@mutable result_bytes[..], 16u64, |byte_obs|::load_u64_le(src, 16u64));
+    |byte_obs|::store_u64_le(@mutable result_bytes[..], 24u64, |byte_obs|::load_u64_le(src, 24u64));
+    result_bytes
+}
+
+machine load_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+    reaches none
+{
+    let pair: @[u8] = @bytes[offset..offset + 2u64];
+    |codec_bytes|::u16_from_le_bytes(pair[0u64], pair[1u64])
+}
+
+machine store_u16_le(
+    bytes: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+    reaches none
+{
+    let pair: @mutable [u8] = @mutable bytes[offset..offset + 2u64];
+    pair[0u64] = (value & 255u16) as u8;
+    pair[1u64] = ((value >> 8u16) & 255u16) as u8;
+}
+
+// Recomputes both `text_digest` and the trailing BLAKE3 commitment on a raw
+// `PSINWIT\0` byte buffer. Used by adversarial tamper tests to prove that
+// recomputing outer hashes never fools the structural/semantic verifier.
+public machine recompute_witness_outer_hashes(
+    witness_bytes: @mutable [u8],
+    text_bytes: @[u8]
+) -> WitnessCodecError
+    reaches none
+{
+    let outcome: WitnessCodecError = match witness_bytes.length < HEADER_BYTES + COMMITMENT_BYTES {
+        true -> WitnessCodecError::Truncated,
+        false -> {
+            let text_digest: [u8; 32] = compute_text_digest(text_bytes);
+            copy_fixed_32(witness_bytes, TEXT_DIGEST_OFFSET, @text_digest);
+            let split: u64 = witness_bytes.length - COMMITMENT_BYTES;
+            let commitment: [u8; 32] = compute_witness_commitment(@witness_bytes[0u64..split]);
+            copy_fixed_32(witness_bytes, split, @commitment);
+            WitnessCodecError::None
+        }
+    };
+    outcome
+}
+
+data EncodedFunctionRow [copy] {
+    bytes: [u8; 68];
+}
+
+data EncodedOpSpanRow [copy] {
+    bytes: [u8; 16];
+}
+
+data EncodedHomeRow [copy] {
+    bytes: [u8; 16];
+}
+
+data EncodedObligationRow [copy] {
+    bytes: [u8; 20];
+}
+
+machine encode_function_row(
+    function: @FunctionWitnessHeader
+) -> EncodedFunctionRow
+    reaches none
+{
+    mutable row: [u8; 68];
+    |byte_obs|::store_u64_le(@mutable row[..], 0u64, function.machine_id);
+    |byte_obs|::store_u32_le(@mutable row[..], 8u64, function.section_offset);
+    |byte_obs|::store_u32_le(@mutable row[..], 12u64, function.code_byte_count);
+    |byte_obs|::store_u32_le(@mutable row[..], 16u64, function.prologue_len);
+    |byte_obs|::store_u32_le(@mutable row[..], 20u64, function.committed_frame_bytes);
+    |byte_obs|::store_u32_le(@mutable row[..], 24u64, function.stack_probe_touches);
+    |byte_obs|::store_u32_le(@mutable row[..], 28u64, function.callee_saved_gpr_mask);
+    |byte_obs|::store_u32_le(@mutable row[..], 32u64, function.callee_saved_vec_mask);
+    store_u16_le(@mutable row[..], 36u64, function.epilogue_count);
+    store_u16_le(@mutable row[..], 38u64, function.red_zone_bytes);
+    store_u16_le(@mutable row[..], 40u64, function.function_flags);
+    store_u16_le(@mutable row[..], 42u64, 0u16);
+    |byte_obs|::store_u32_le(@mutable row[..], 44u64, function.op_span_start);
+    |byte_obs|::store_u32_le(@mutable row[..], 48u64, function.op_span_count);
+    |byte_obs|::store_u32_le(@mutable row[..], 52u64, function.home_start);
+    |byte_obs|::store_u32_le(@mutable row[..], 56u64, function.home_count);
+    |byte_obs|::store_u32_le(@mutable row[..], 60u64, function.obligation_start);
+    |byte_obs|::store_u32_le(@mutable row[..], 64u64, function.obligation_count);
+    EncodedFunctionRow { bytes: row }
+}
+
+machine encode_op_span_row(
+    span: @OpSpan
+) -> EncodedOpSpanRow
+    reaches none
+{
+    mutable row: [u8; 16];
+    |byte_obs|::store_u32_le(@mutable row[..], 0u64, span.psi_op_id);
+    |byte_obs|::store_u32_le(@mutable row[..], 4u64, span.code_offset);
+    |byte_obs|::store_u32_le(@mutable row[..], 8u64, span.code_len);
+    store_u16_le(@mutable row[..], 12u64, span.flags);
+    store_u16_le(@mutable row[..], 14u64, 0u16);
+    EncodedOpSpanRow { bytes: row }
+}
+
+machine encode_home_row(
+    home: @HomeEntry
+) -> EncodedHomeRow
+    reaches none
+{
+    mutable row: [u8; 16];
+    |byte_obs|::store_u32_le(@mutable row[..], 0u64, home.psi_value_id);
+    row[4u64] = home.home_kind;
+    row[5u64] = home.home_flags;
+    store_u16_le(@mutable row[..], 6u64, home.reg_or_slot);
+    |byte_obs|::store_u32_le(@mutable row[..], 8u64, home.live_start);
+    |byte_obs|::store_u32_le(@mutable row[..], 12u64, home.live_end);
+    EncodedHomeRow { bytes: row }
+}
+
+machine encode_obligation_row(
+    obligation: @ObligationEntry
+) -> EncodedObligationRow
+    reaches none
+{
+    mutable row: [u8; 20];
+    |byte_obs|::store_u32_le(@mutable row[..], 0u64, obligation.obligation_id);
+    row[4u64] = obligation.kind;
+    row[5u64] = obligation.flags;
+    store_u16_le(@mutable row[..], 6u64, 0u16);
+    |byte_obs|::store_u32_le(@mutable row[..], 8u64, obligation.owner_machine_id);
+    |byte_obs|::store_u32_le(@mutable row[..], 12u64, obligation.cert_or_trap_offset);
+    |byte_obs|::store_u32_le(@mutable row[..], 16u64, obligation.psi_op_id);
+    EncodedObligationRow { bytes: row }
+}
+
+public data CheckedPayloadBytes [copy] {
+    ok: bool8;
+    bytes: u64;
+}
+
+public machine expected_payload_bytes(
+    function_count: u32,
+    total_op_spans: u32,
+    total_home_entries: u32,
+    total_obligation_entries: u32
+) -> CheckedPayloadBytes
+    reaches none
+{
+    let function_bytes: u64 = (function_count as u64) * FUNCTION_HEADER_BYTES;
+    let op_span_bytes: u64 = (total_op_spans as u64) * OP_SPAN_BYTES;
+    let home_bytes: u64 = (total_home_entries as u64) * HOME_ENTRY_BYTES;
+    let obligation_bytes: u64 = (total_obligation_entries as u64) * OBLIGATION_ENTRY_BYTES;
+    let total: u64 = HEADER_BYTES + function_bytes + op_span_bytes + home_bytes + obligation_bytes;
+    CheckedPayloadBytes { ok: true, bytes: total }
+}
+
+// Flat streaming builder for one `PSINWIT\0` witness blob.
+public data WitnessBuilder [linear] {
+    architecture: u8;
+    abi: u8;
+    psi_vocabulary_marker: u16;
+    psi_fingerprint: [u8; 32];
+    functions: |dynamic_buffer|::DynamicBuffer<EncodedFunctionRow>;
+    op_spans: |dynamic_buffer|::DynamicBuffer<EncodedOpSpanRow>;
+    homes: |dynamic_buffer|::DynamicBuffer<EncodedHomeRow>;
+    obligations: |dynamic_buffer|::DynamicBuffer<EncodedObligationRow>;
+}
+
+public data WitnessBuilderCreateOutcome {
+    case Ok(builder: WitnessBuilder);
+    case Failed(error: WitnessCodecError);
+}
+
+public machine witness_builder_create(
+    architecture: u8,
+    abi: u8,
+    psi_vocabulary_marker: u16,
+    psi_fingerprint: [u8; 32]
+) -> WitnessBuilderCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WitnessBuilderCreateOutcome = match {
+        !architecture_valid(architecture) -> WitnessBuilderCreateOutcome::Failed {
+                error: WitnessCodecError::UnknownArchitecture { tag: architecture }
+            },
+        !abi_valid(abi) -> WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::UnknownAbi { tag: abi } },
+        !abi_matches_architecture(abi, architecture) -> WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::ArchitectureAbiMismatch },
+        _ ->
+            match |dynamic_buffer|::allocate::<EncodedFunctionRow>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::AllocationFailed },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as functions_buf } ->
+                    match |dynamic_buffer|::allocate::<EncodedOpSpanRow>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<EncodedFunctionRow>(move functions_buf);
+                            WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::AllocationFailed }
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_buf } ->
+                            match |dynamic_buffer|::allocate::<EncodedHomeRow>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<EncodedOpSpanRow>(move spans_buf);
+                                    |dynamic_buffer|::release::<EncodedFunctionRow>(move functions_buf);
+                                    WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::AllocationFailed }
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as homes_buf } ->
+                                    match |dynamic_buffer|::allocate::<EncodedObligationRow>(32u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<EncodedHomeRow>(move homes_buf);
+                                            |dynamic_buffer|::release::<EncodedOpSpanRow>(move spans_buf);
+                                            |dynamic_buffer|::release::<EncodedFunctionRow>(move functions_buf);
+                                            WitnessBuilderCreateOutcome::Failed { error: WitnessCodecError::AllocationFailed }
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as obligations_buf } ->
+                                            WitnessBuilderCreateOutcome::Ok {
+                                                builder: WitnessBuilder {
+                                                    architecture: architecture,
+                                                    abi: abi,
+                                                    psi_vocabulary_marker: psi_vocabulary_marker,
+                                                    psi_fingerprint: psi_fingerprint,
+                                                    functions: move functions_buf,
+                                                    op_spans: move spans_buf,
+                                                    homes: move homes_buf,
+                                                    obligations: move obligations_buf
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine witness_builder_release(
+    builder: WitnessBuilder
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let WitnessBuilder {
+        architecture as _,
+        abi as _,
+        psi_vocabulary_marker as _,
+        psi_fingerprint as _,
+        functions,
+        op_spans,
+        homes,
+        obligations
+    } = move builder;
+    |dynamic_buffer|::release::<EncodedObligationRow>(move obligations);
+    |dynamic_buffer|::release::<EncodedHomeRow>(move homes);
+    |dynamic_buffer|::release::<EncodedOpSpanRow>(move op_spans);
+    |dynamic_buffer|::release::<EncodedFunctionRow>(move functions);
+}
+
+public machine witness_builder_reset(
+    builder: @mutable WitnessBuilder,
+    architecture: u8,
+    abi: u8,
+    psi_vocabulary_marker: u16,
+    psi_fingerprint: [u8; 32]
+) -> WitnessCodecError
+    reaches none
+{
+    let outcome: WitnessCodecError = match {
+        !architecture_valid(architecture) -> WitnessCodecError::UnknownArchitecture { tag: architecture },
+        !abi_valid(abi) -> WitnessCodecError::UnknownAbi { tag: abi },
+        !abi_matches_architecture(abi, architecture) -> WitnessCodecError::ArchitectureAbiMismatch,
+        _ -> {
+            builder.architecture = architecture;
+            builder.abi = abi;
+            builder.psi_vocabulary_marker = psi_vocabulary_marker;
+            builder.psi_fingerprint = psi_fingerprint;
+            |dynamic_buffer|::clear::<EncodedFunctionRow>(@mutable builder.functions);
+            |dynamic_buffer|::clear::<EncodedOpSpanRow>(@mutable builder.op_spans);
+            |dynamic_buffer|::clear::<EncodedHomeRow>(@mutable builder.homes);
+            |dynamic_buffer|::clear::<EncodedObligationRow>(@mutable builder.obligations);
+            WitnessCodecError::None
+        }
+    };
+    outcome
+}
+
+public machine witness_builder_reset(
+    builder: @mutable WitnessBuilder,
+    architecture: u8,
+    abi: u8,
+    psi_vocabulary_marker: u16,
+    psi_fingerprint: [u8; 32]
+) -> WitnessCodecError
+    reaches none
+{
+    let outcome: WitnessCodecError = match {
+        !architecture_valid(architecture) -> WitnessCodecError::UnknownArchitecture { tag: architecture },
+        !abi_valid(abi) -> WitnessCodecError::UnknownAbi { tag: abi },
+        !abi_matches_architecture(abi, architecture) -> WitnessCodecError::ArchitectureAbiMismatch,
+        _ -> {
+            builder.architecture = architecture;
+            builder.abi = abi;
+            builder.psi_vocabulary_marker = psi_vocabulary_marker;
+            builder.psi_fingerprint = psi_fingerprint;
+            |dynamic_buffer|::clear::<EncodedFunctionRow>(@mutable builder.functions);
+            |dynamic_buffer|::clear::<EncodedOpSpanRow>(@mutable builder.op_spans);
+            |dynamic_buffer|::clear::<EncodedHomeRow>(@mutable builder.homes);
+            |dynamic_buffer|::clear::<EncodedObligationRow>(@mutable builder.obligations);
+            WitnessCodecError::None
+        }
+    };
+    outcome
+}
+
+machine validate_op_spans(
+    op_spans: @[OpSpan],
+    span_index: u64
+) -> WitnessCodecError
+    requires span_index <= op_spans.length
+    reaches none
+    terminates by op_spans.length - span_index
+{
+    let outcome: WitnessCodecError = match span_index < op_spans.length {
+        false -> WitnessCodecError::None,
+        true ->
+            match (op_spans[span_index].flags & (OP_SPAN_FLAG_KNOWN_MASK ^ 65535u16)) != 0u16 {
+                true -> WitnessCodecError::UnknownFlagBits,
+                false -> validate_op_spans(op_spans, span_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine validate_homes(
+    homes: @[HomeEntry],
+    home_index: u64
+) -> WitnessCodecError
+    requires home_index <= homes.length
+    reaches none
+    terminates by homes.length - home_index
+{
+    let outcome: WitnessCodecError = match home_index < homes.length {
+        false -> WitnessCodecError::None,
+        true -> {
+            let entry: HomeEntry = homes[home_index];
+            match {
+                !home_kind_valid(entry.home_kind) -> WitnessCodecError::UnknownHomeKind { tag: entry.home_kind },
+                (entry.home_flags & (HOME_FLAG_KNOWN_MASK ^ 255u8)) != 0u8 -> WitnessCodecError::UnknownFlagBits,
+                _ -> validate_homes(homes, home_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_obligations(
+    obligations: @[ObligationEntry],
+    obligation_index: u64
+) -> WitnessCodecError
+    requires obligation_index <= obligations.length
+    reaches none
+    terminates by obligations.length - obligation_index
+{
+    let outcome: WitnessCodecError = match obligation_index < obligations.length {
+        false -> WitnessCodecError::None,
+        true -> {
+            let entry: ObligationEntry = obligations[obligation_index];
+            match {
+                !obligation_kind_valid(entry.kind) -> WitnessCodecError::UnknownObligationKind { tag: entry.kind },
+                (entry.flags & (OBLIGATION_FLAG_KNOWN_MASK ^ 255u8)) != 0u8 -> WitnessCodecError::UnknownFlagBits,
+                _ -> validate_obligations(obligations, obligation_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine append_op_spans(
+    target: @mutable |dynamic_buffer|::DynamicBuffer<EncodedOpSpanRow>,
+    op_spans: @[OpSpan],
+    span_index: u64
+) -> bool8
+    requires span_index <= op_spans.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by op_spans.length - span_index
+{
+    let outcome: bool8 = match span_index < op_spans.length {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<EncodedOpSpanRow>(target, encode_op_span_row(@op_spans[span_index])) {
+                false -> false,
+                true -> append_op_spans(target, op_spans, span_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_homes(
+    target: @mutable |dynamic_buffer|::DynamicBuffer<EncodedHomeRow>,
+    homes: @[HomeEntry],
+    home_index: u64
+) -> bool8
+    requires home_index <= homes.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by homes.length - home_index
+{
+    let outcome: bool8 = match home_index < homes.length {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<EncodedHomeRow>(target, encode_home_row(@homes[home_index])) {
+                false -> false,
+                true -> append_homes(target, homes, home_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_obligations(
+    target: @mutable |dynamic_buffer|::DynamicBuffer<EncodedObligationRow>,
+    obligations: @[ObligationEntry],
+    obligation_index: u64
+) -> bool8
+    requires obligation_index <= obligations.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by obligations.length - obligation_index
+{
+    let outcome: bool8 = match obligation_index < obligations.length {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<EncodedObligationRow>(target, encode_obligation_row(@obligations[obligation_index])) {
+                false -> false,
+                true -> append_obligations(target, obligations, obligation_index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine witness_builder_push_function(
+    builder: @mutable WitnessBuilder,
+    descriptor: FunctionWitnessDescriptor,
+    op_spans: @[OpSpan],
+    homes: @[HomeEntry],
+    obligations: @[ObligationEntry]
+) -> WitnessCodecError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let op_span_start_u64: u64 = builder.op_spans.length;
+    let home_start_u64: u64 = builder.homes.length;
+    let obligation_start_u64: u64 = builder.obligations.length;
+    let fn_count_u64: u64 = builder.functions.length;
+    let spans_err: WitnessCodecError = validate_op_spans(op_spans, 0u64);
+    let homes_err: WitnessCodecError = validate_homes(homes, 0u64);
+    let obls_err: WitnessCodecError = validate_obligations(obligations, 0u64);
+    let outcome: WitnessCodecError = match {
+        (descriptor.function_flags & (FUNCTION_FLAG_KNOWN_MASK ^ 65535u16)) != 0u16 -> WitnessCodecError::UnknownFlagBits,
+        !(spans_err in WitnessCodecError::None) -> spans_err,
+        !(homes_err in WitnessCodecError::None) -> homes_err,
+        !(obls_err in WitnessCodecError::None) -> obls_err,
+        fn_count_u64 >= MAX_U32_U64 -> WitnessCodecError::CountOverflow,
+        op_span_start_u64 > MAX_U32_U64 || op_spans.length > MAX_U32_U64 - op_span_start_u64 -> WitnessCodecError::CountOverflow,
+        home_start_u64 > MAX_U32_U64 || homes.length > MAX_U32_U64 - home_start_u64 -> WitnessCodecError::CountOverflow,
+        obligation_start_u64 > MAX_U32_U64 || obligations.length > MAX_U32_U64 - obligation_start_u64 -> WitnessCodecError::CountOverflow,
+        _ -> {
+            let header: FunctionWitnessHeader = FunctionWitnessHeader {
+                machine_id: descriptor.machine_id,
+                section_offset: descriptor.section_offset,
+                code_byte_count: descriptor.code_byte_count,
+                prologue_len: descriptor.prologue_len,
+                epilogue_count: descriptor.epilogue_count,
+                committed_frame_bytes: descriptor.committed_frame_bytes,
+                red_zone_bytes: descriptor.red_zone_bytes,
+                stack_probe_touches: descriptor.stack_probe_touches,
+                callee_saved_gpr_mask: descriptor.callee_saved_gpr_mask,
+                callee_saved_vec_mask: descriptor.callee_saved_vec_mask,
+                function_flags: descriptor.function_flags,
+                op_span_start: op_span_start_u64 as u32,
+                op_span_count: op_spans.length as u32,
+                home_start: home_start_u64 as u32,
+                home_count: homes.length as u32,
+                obligation_start: obligation_start_u64 as u32,
+                obligation_count: obligations.length as u32
+            };
+            let ok_spans: bool8 = append_op_spans(@mutable builder.op_spans, op_spans, 0u64);
+            let ok_homes: bool8 = match ok_spans {
+                true -> append_homes(@mutable builder.homes, homes, 0u64),
+                false -> false
+            };
+            let ok_obls: bool8 = match ok_homes {
+                true -> append_obligations(@mutable builder.obligations, obligations, 0u64),
+                false -> false
+            };
+            let ok_fn: bool8 = match ok_obls {
+                true -> |dynamic_buffer|::push_in_place::<EncodedFunctionRow>(@mutable builder.functions, encode_function_row(@header)),
+                false -> false
+            };
+            match ok_fn {
+                true -> WitnessCodecError::None,
+                false -> WitnessCodecError::AllocationFailed
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_row_bytes(
+    destination: @mutable [u8],
+    source: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= source.length && source.length <= destination.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
+        true -> {
+            destination[byte_index] = source[byte_index];
+            copy_row_bytes(destination, source, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine write_function_rows(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    rows: @[EncodedFunctionRow],
+    row_index: u64
+)
+    requires row_index <= rows.length && destination_offset <= destination.length
+    reaches none
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length && destination.length - destination_offset >= FUNCTION_HEADER_BYTES {
+        true -> {
+            let row: EncodedFunctionRow = rows[row_index];
+            copy_row_bytes(@mutable destination[destination_offset..destination_offset + FUNCTION_HEADER_BYTES], @row.bytes[..], 0u64);
+            write_function_rows(destination, destination_offset + FUNCTION_HEADER_BYTES, rows, row_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine write_op_span_rows(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    rows: @[EncodedOpSpanRow],
+    row_index: u64
+)
+    requires row_index <= rows.length && destination_offset <= destination.length
+    reaches none
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length && destination.length - destination_offset >= OP_SPAN_BYTES {
+        true -> {
+            let row: EncodedOpSpanRow = rows[row_index];
+            copy_row_bytes(@mutable destination[destination_offset..destination_offset + OP_SPAN_BYTES], @row.bytes[..], 0u64);
+            write_op_span_rows(destination, destination_offset + OP_SPAN_BYTES, rows, row_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine write_home_rows(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    rows: @[EncodedHomeRow],
+    row_index: u64
+)
+    requires row_index <= rows.length && destination_offset <= destination.length
+    reaches none
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length && destination.length - destination_offset >= HOME_ENTRY_BYTES {
+        true -> {
+            let row: EncodedHomeRow = rows[row_index];
+            copy_row_bytes(@mutable destination[destination_offset..destination_offset + HOME_ENTRY_BYTES], @row.bytes[..], 0u64);
+            write_home_rows(destination, destination_offset + HOME_ENTRY_BYTES, rows, row_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine write_obligation_rows(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    rows: @[EncodedObligationRow],
+    row_index: u64
+)
+    requires row_index <= rows.length && destination_offset <= destination.length
+    reaches none
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length && destination.length - destination_offset >= OBLIGATION_ENTRY_BYTES {
+        true -> {
+            let row: EncodedObligationRow = rows[row_index];
+            copy_row_bytes(@mutable destination[destination_offset..destination_offset + OBLIGATION_ENTRY_BYTES], @row.bytes[..], 0u64);
+            write_obligation_rows(destination, destination_offset + OBLIGATION_ENTRY_BYTES, rows, row_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+public machine witness_builder_finish_into(
+    builder: @WitnessBuilder,
+    text_bytes: @[u8],
+    output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> WitnessCodecError
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fn_rows: @[EncodedFunctionRow] = |dynamic_buffer|::as_slice::<EncodedFunctionRow>(@builder.functions);
+    let span_rows: @[EncodedOpSpanRow] = |dynamic_buffer|::as_slice::<EncodedOpSpanRow>(@builder.op_spans);
+    let home_rows: @[EncodedHomeRow] = |dynamic_buffer|::as_slice::<EncodedHomeRow>(@builder.homes);
+    let obl_rows: @[EncodedObligationRow] = |dynamic_buffer|::as_slice::<EncodedObligationRow>(@builder.obligations);
+    let outcome: WitnessCodecError = match {
+        fn_rows.length > MAX_U32_U64 || span_rows.length > MAX_U32_U64 || home_rows.length > MAX_U32_U64 || obl_rows.length > MAX_U32_U64 ->
+            WitnessCodecError::CountOverflow,
+        _ -> {
+            let function_count: u32 = fn_rows.length as u32;
+            let total_op_spans: u32 = span_rows.length as u32;
+            let total_home_entries: u32 = home_rows.length as u32;
+            let total_obligation_entries: u32 = obl_rows.length as u32;
+            let payload_info: CheckedPayloadBytes = expected_payload_bytes(function_count, total_op_spans, total_home_entries, total_obligation_entries);
+            let max_payload: u64 = 18446744073709551615u64 - COMMITMENT_BYTES;
+            match !payload_info.ok || payload_info.bytes < HEADER_BYTES || payload_info.bytes > max_payload {
+                true -> WitnessCodecError::CountOverflow,
+                false -> {
+                    let total_len: u64 = payload_info.bytes + COMMITMENT_BYTES;
+                    |dynamic_buffer|::clear::<u8>(output);
+                    match !|dynamic_buffer|::resize_zeroed_in_place::<u8>(output, total_len) || output.length != total_len {
+                        true -> WitnessCodecError::AllocationFailed,
+                        false -> {
+                            let out_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(output);
+                            let functions_offset: u64 = HEADER_BYTES;
+                            let op_spans_offset: u64 = functions_offset +| (function_count as u64) *% FUNCTION_HEADER_BYTES;
+                            let homes_offset: u64 = op_spans_offset +| (total_op_spans as u64) *% OP_SPAN_BYTES;
+                            let obligations_offset: u64 = homes_offset +| (total_home_entries as u64) *% HOME_ENTRY_BYTES;
+                            match out_slice.length < HEADER_BYTES + COMMITMENT_BYTES || payload_info.bytes > out_slice.length - COMMITMENT_BYTES
+                                    || functions_offset > out_slice.length || op_spans_offset > out_slice.length || homes_offset > out_slice.length
+                                    || obligations_offset > out_slice.length {
+                                true -> WitnessCodecError::AllocationFailed,
+                                false -> {
+                                    let text_digest: [u8; 32] = compute_text_digest(text_bytes);
+                                    let hdr: @mutable [u8] = @mutable out_slice[0u64..HEADER_BYTES];
+                                    // Magic "PSINWIT\0"
+                                    hdr[0u64] = 80u8;
+                                    hdr[1u64] = 83u8;
+                                    hdr[2u64] = 73u8;
+                                    hdr[3u64] = 78u8;
+                                    hdr[4u64] = 87u8;
+                                    hdr[5u64] = 73u8;
+                                    hdr[6u64] = 84u8;
+                                    hdr[7u64] = 0u8;
+                                    |byte_obs|::store_u32_le(hdr, 8u64, WITNESS_REVISION);
+                                    hdr[12u64] = builder.architecture;
+                                    hdr[13u64] = builder.abi;
+                                    store_u16_le(hdr, 14u64, 0u16);
+                                    store_u16_le(hdr, 16u64, builder.psi_vocabulary_marker);
+                                    store_u16_le(hdr, 18u64, 0u16);
+                                    copy_fixed_32(hdr, 20u64, @builder.psi_fingerprint);
+                                    copy_fixed_32(hdr, TEXT_DIGEST_OFFSET, @text_digest);
+                                    |byte_obs|::store_u32_le(hdr, 84u64, function_count);
+                                    |byte_obs|::store_u32_le(hdr, 88u64, total_op_spans);
+                                    |byte_obs|::store_u32_le(hdr, 92u64, total_home_entries);
+                                    |byte_obs|::store_u32_le(hdr, 96u64, total_obligation_entries);
+
+                                    write_function_rows(out_slice, functions_offset, fn_rows, 0u64);
+                                    write_op_span_rows(out_slice, op_spans_offset, span_rows, 0u64);
+                                    write_home_rows(out_slice, homes_offset, home_rows, 0u64);
+                                    write_obligation_rows(out_slice, obligations_offset, obl_rows, 0u64);
+
+                                    let commitment: [u8; 32] = compute_witness_commitment(@out_slice[0u64..payload_info.bytes]);
+                                    copy_fixed_32(out_slice, payload_info.bytes, @commitment);
+                                    WitnessCodecError::None
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data WitnessFinishOutcome {
+    case Ok(bytes: |dynamic_buffer|::DynamicBuffer<u8>);
+    case Failed(error: WitnessCodecError);
+}
+
+public machine witness_builder_finish(
+    builder: @WitnessBuilder,
+    text_bytes: @[u8]
+) -> WitnessFinishOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WitnessFinishOutcome = match |dynamic_buffer|::allocate::<u8>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> WitnessFinishOutcome::Failed { error: WitnessCodecError::AllocationFailed },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_buf } -> {
+            mutable buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_buf;
+            let err: WitnessCodecError = witness_builder_finish_into(builder, text_bytes, @mutable buf);
+            match err {
+                WitnessCodecError::None -> WitnessFinishOutcome::Ok { bytes: move buf },
+                _ -> {
+                    |dynamic_buffer|::release::<u8>(move buf);
+                    WitnessFinishOutcome::Failed { error: err }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Zero-copy validated view over a `PSINWIT\0` POD wire buffer.
+public data WitnessView [copy] {
+    header: WitnessHeader;
+    functions_offset: u64;
+    op_spans_offset: u64;
+    homes_offset: u64;
+    obligations_offset: u64;
+    payload_len: u64;
+}
+
+public data WitnessParseOutcome [copy] {
+    case Ok(view: WitnessView);
+    case Failed(error: WitnessCodecError);
+}
+
+public data FunctionHeaderReadOutcome [copy] {
+    case Ok(header: FunctionWitnessHeader);
+    case Failed(error: WitnessCodecError);
+}
+
+public data OpSpanReadOutcome [copy] {
+    case Ok(span: OpSpan);
+    case Failed(error: WitnessCodecError);
+}
+
+public data HomeEntryReadOutcome [copy] {
+    case Ok(home: HomeEntry);
+    case Failed(error: WitnessCodecError);
+}
+
+public data ObligationEntryReadOutcome [copy] {
+    case Ok(obligation: ObligationEntry);
+    case Failed(error: WitnessCodecError);
+}
+
+machine check_witness_magic(
+    bytes: @[u8]
+) -> bool8
+    requires bytes.length >= 8u64
+    reaches none
+{
+    bytes[0u64] == 80u8 && bytes[1u64] == 83u8 && bytes[2u64] == 73u8 && bytes[3u64] == 78u8 && bytes[4u64] == 87u8 && bytes[5u64] == 73u8 && bytes[6u64] == 84u8
+        && bytes[7u64] == 0u8
+}
+
+machine read_function_header_at(
+    bytes: @[u8],
+    table_offset: u64,
+    function_index: u64
+) -> FunctionHeaderReadOutcome
+    reaches none
+{
+    let outcome: FunctionHeaderReadOutcome = match function_index > MAX_U32_U64 {
+        true -> FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::CountOverflow },
+        false -> {
+            let relative_start: u64 = function_index * FUNCTION_HEADER_BYTES;
+            match table_offset > bytes.length || relative_start > bytes.length - table_offset {
+                true -> FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                false -> {
+                    let row_offset: u64 = table_offset + relative_start;
+                    let tail: @[u8] = @bytes[row_offset..bytes.length];
+                    match tail.length < FUNCTION_HEADER_BYTES {
+                        true -> FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                        false -> {
+                            let row: @[u8] = @tail[0u64..FUNCTION_HEADER_BYTES];
+                            let machine_id: u64 = |byte_obs|::load_u64_le(row, 0u64);
+                            let section_offset: u32 = |byte_obs|::load_u32_le(row, 8u64);
+                            let code_byte_count: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                            let prologue_len: u32 = |byte_obs|::load_u32_le(row, 16u64);
+                            let committed_frame_bytes: u32 = |byte_obs|::load_u32_le(row, 20u64);
+                            let stack_probe_touches: u32 = |byte_obs|::load_u32_le(row, 24u64);
+                            let callee_saved_gpr_mask: u32 = |byte_obs|::load_u32_le(row, 28u64);
+                            let callee_saved_vec_mask: u32 = |byte_obs|::load_u32_le(row, 32u64);
+                            let epilogue_count: u16 = load_u16_le(row, 36u64);
+                            let red_zone_bytes: u16 = load_u16_le(row, 38u64);
+                            let function_flags: u16 = load_u16_le(row, 40u64);
+                            let reserved: u16 = load_u16_le(row, 42u64);
+                            let op_span_start: u32 = |byte_obs|::load_u32_le(row, 44u64);
+                            let op_span_count: u32 = |byte_obs|::load_u32_le(row, 48u64);
+                            let home_start: u32 = |byte_obs|::load_u32_le(row, 52u64);
+                            let home_count: u32 = |byte_obs|::load_u32_le(row, 56u64);
+                            let obligation_start: u32 = |byte_obs|::load_u32_le(row, 60u64);
+                            let obligation_count: u32 = |byte_obs|::load_u32_le(row, 64u64);
+                            match {
+                                (function_flags & (FUNCTION_FLAG_KNOWN_MASK ^ 65535u16)) != 0u16 ->
+                                    FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::UnknownFlagBits },
+                                reserved != 0u16 -> FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::NonZeroReservedField },
+                                _ ->
+                                    FunctionHeaderReadOutcome::Ok {
+                                        header: FunctionWitnessHeader {
+                                            machine_id: machine_id,
+                                            section_offset: section_offset,
+                                            code_byte_count: code_byte_count,
+                                            prologue_len: prologue_len,
+                                            epilogue_count: epilogue_count,
+                                            committed_frame_bytes: committed_frame_bytes,
+                                            red_zone_bytes: red_zone_bytes,
+                                            stack_probe_touches: stack_probe_touches,
+                                            callee_saved_gpr_mask: callee_saved_gpr_mask,
+                                            callee_saved_vec_mask: callee_saved_vec_mask,
+                                            function_flags: function_flags,
+                                            op_span_start: op_span_start,
+                                            op_span_count: op_span_count,
+                                            home_start: home_start,
+                                            home_count: home_count,
+                                            obligation_start: obligation_start,
+                                            obligation_count: obligation_count
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_op_span_at(
+    bytes: @[u8],
+    table_offset: u64,
+    span_index: u64
+) -> OpSpanReadOutcome
+    reaches none
+{
+    let outcome: OpSpanReadOutcome = match span_index > MAX_U32_U64 {
+        true -> OpSpanReadOutcome::Failed { error: WitnessCodecError::CountOverflow },
+        false -> {
+            let relative_start: u64 = span_index * OP_SPAN_BYTES;
+            match table_offset > bytes.length || relative_start > bytes.length - table_offset {
+                true -> OpSpanReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                false -> {
+                    let row_offset: u64 = table_offset + relative_start;
+                    let tail: @[u8] = @bytes[row_offset..bytes.length];
+                    match tail.length < OP_SPAN_BYTES {
+                        true -> OpSpanReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                        false -> {
+                            let row: @[u8] = @tail[0u64..OP_SPAN_BYTES];
+                            let psi_op_id: u32 = |byte_obs|::load_u32_le(row, 0u64);
+                            let code_offset: u32 = |byte_obs|::load_u32_le(row, 4u64);
+                            let code_len: u32 = |byte_obs|::load_u32_le(row, 8u64);
+                            let flags: u16 = load_u16_le(row, 12u64);
+                            let reserved: u16 = load_u16_le(row, 14u64);
+                            match {
+                                reserved != 0u16 -> OpSpanReadOutcome::Failed { error: WitnessCodecError::NonZeroReservedField },
+                                (flags & (OP_SPAN_FLAG_KNOWN_MASK ^ 65535u16)) != 0u16 ->
+                                    OpSpanReadOutcome::Failed { error: WitnessCodecError::UnknownFlagBits },
+                                _ -> OpSpanReadOutcome::Ok {
+                                        span: OpSpan {
+                                            psi_op_id: psi_op_id,
+                                            code_offset: code_offset,
+                                            code_len: code_len,
+                                            flags: flags
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_home_entry_at(
+    bytes: @[u8],
+    table_offset: u64,
+    home_index: u64
+) -> HomeEntryReadOutcome
+    reaches none
+{
+    let outcome: HomeEntryReadOutcome = match home_index > MAX_U32_U64 {
+        true -> HomeEntryReadOutcome::Failed { error: WitnessCodecError::CountOverflow },
+        false -> {
+            let relative_start: u64 = home_index * HOME_ENTRY_BYTES;
+            match table_offset > bytes.length || relative_start > bytes.length - table_offset {
+                true -> HomeEntryReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                false -> {
+                    let row_offset: u64 = table_offset + relative_start;
+                    let tail: @[u8] = @bytes[row_offset..bytes.length];
+                    match tail.length < HOME_ENTRY_BYTES {
+                        true -> HomeEntryReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                        false -> {
+                            let row: @[u8] = @tail[0u64..HOME_ENTRY_BYTES];
+                            let psi_value_id: u32 = |byte_obs|::load_u32_le(row, 0u64);
+                            let home_kind: u8 = row[4u64];
+                            let home_flags: u8 = row[5u64];
+                            let reg_or_slot: u16 = load_u16_le(row, 6u64);
+                            let live_start: u32 = |byte_obs|::load_u32_le(row, 8u64);
+                            let live_end: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                            match {
+                                !home_kind_valid(home_kind) -> HomeEntryReadOutcome::Failed { error: WitnessCodecError::UnknownHomeKind { tag: home_kind } },
+                                (home_flags & (HOME_FLAG_KNOWN_MASK ^ 255u8)) != 0u8 ->
+                                    HomeEntryReadOutcome::Failed { error: WitnessCodecError::UnknownFlagBits },
+                                _ ->
+                                    HomeEntryReadOutcome::Ok {
+                                        home: HomeEntry {
+                                            psi_value_id: psi_value_id,
+                                            home_kind: home_kind,
+                                            home_flags: home_flags,
+                                            reg_or_slot: reg_or_slot,
+                                            live_start: live_start,
+                                            live_end: live_end
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_obligation_entry_at(
+    bytes: @[u8],
+    table_offset: u64,
+    obligation_index: u64
+) -> ObligationEntryReadOutcome
+    reaches none
+{
+    let outcome: ObligationEntryReadOutcome = match obligation_index > MAX_U32_U64 {
+        true -> ObligationEntryReadOutcome::Failed { error: WitnessCodecError::CountOverflow },
+        false -> {
+            let relative_start: u64 = obligation_index * OBLIGATION_ENTRY_BYTES;
+            match table_offset > bytes.length || relative_start > bytes.length - table_offset {
+                true -> ObligationEntryReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                false -> {
+                    let row_offset: u64 = table_offset + relative_start;
+                    let tail: @[u8] = @bytes[row_offset..bytes.length];
+                    match tail.length < OBLIGATION_ENTRY_BYTES {
+                        true -> ObligationEntryReadOutcome::Failed { error: WitnessCodecError::Truncated },
+                        false -> {
+                            let row: @[u8] = @tail[0u64..OBLIGATION_ENTRY_BYTES];
+                            let obligation_id: u32 = |byte_obs|::load_u32_le(row, 0u64);
+                            let kind_tag: u8 = row[4u64];
+                            let flags: u8 = row[5u64];
+                            let reserved: u16 = load_u16_le(row, 6u64);
+                            let owner_machine_id: u32 = |byte_obs|::load_u32_le(row, 8u64);
+                            let cert_or_trap_offset: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                            let psi_op_id: u32 = |byte_obs|::load_u32_le(row, 16u64);
+                            match {
+                                !obligation_kind_valid(kind_tag) ->
+                                    ObligationEntryReadOutcome::Failed {
+                                        error: WitnessCodecError::UnknownObligationKind { tag: kind_tag }
+                                    },
+                                (flags & (OBLIGATION_FLAG_KNOWN_MASK ^ 255u8)) != 0u8 ->
+                                    ObligationEntryReadOutcome::Failed { error: WitnessCodecError::UnknownFlagBits },
+                                reserved != 0u16 -> ObligationEntryReadOutcome::Failed { error: WitnessCodecError::NonZeroReservedField },
+                                _ ->
+                                    ObligationEntryReadOutcome::Ok {
+                                        obligation: ObligationEntry {
+                                            obligation_id: obligation_id,
+                                            kind: kind_tag,
+                                            flags: flags,
+                                            owner_machine_id: owner_machine_id,
+                                            cert_or_trap_offset: cert_or_trap_offset,
+                                            psi_op_id: psi_op_id
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_function_ranges(
+    payload: @[u8],
+    functions_offset: u64,
+    function_count: u64,
+    function_index: u64,
+    expected_op_span: u64,
+    expected_home: u64,
+    expected_obligation: u64,
+    total_op_spans: u64,
+    total_home_entries: u64,
+    total_obligation_entries: u64
+) -> WitnessCodecError
+    requires function_index <= function_count
+    reaches none
+    terminates by function_count - function_index
+{
+    let outcome: WitnessCodecError = match function_index < function_count {
+        false ->
+            match expected_op_span == total_op_spans && expected_home == total_home_entries && expected_obligation == total_obligation_entries {
+                true -> WitnessCodecError::None,
+                false -> WitnessCodecError::TableRangeMismatch
+            },
+        true ->
+            match read_function_header_at(payload, functions_offset, function_index) {
+                FunctionHeaderReadOutcome::Failed { error } -> error,
+                FunctionHeaderReadOutcome::Ok { header } ->
+                    match {
+                        (header.op_span_start as u64) != expected_op_span || (header.home_start as u64) != expected_home || (header.obligation_start as u64) != expected_obligation ->
+                            WitnessCodecError::TableRangeMismatch,
+                        (header.op_span_count as u64) > MAX_U32_U64 - expected_op_span || (header.home_count as u64) > MAX_U32_U64 - expected_home || (header.obligation_count as u64) > MAX_U32_U64 - expected_obligation ->
+                            WitnessCodecError::CountOverflow,
+                        _ ->
+                            verify_function_ranges(
+                                payload,
+                                functions_offset,
+                                function_count,
+                                function_index + 1u64,
+                                expected_op_span + (header.op_span_count as u64),
+                                expected_home + (header.home_count as u64),
+                                expected_obligation + (header.obligation_count as u64),
+                                total_op_spans,
+                                total_home_entries,
+                                total_obligation_entries
+                            )
+                    }
+            }
+    };
+    outcome
+}
+
+public machine parse_witness_view(
+    bytes: @[u8]
+) -> WitnessParseOutcome
+    reaches none
+{
+    let outcome: WitnessParseOutcome = match bytes.length < HEADER_BYTES + COMMITMENT_BYTES {
+        true -> WitnessParseOutcome::Failed { error: WitnessCodecError::Truncated },
+        false -> {
+            let split: u64 = bytes.length - COMMITMENT_BYTES;
+            let payload: @[u8] = @bytes[0u64..split];
+            let stored_commitment: @[u8] = @bytes[split..bytes.length];
+            let computed_commitment: [u8; 32] = compute_witness_commitment(payload);
+            match !|slice|::bytes_equal(@computed_commitment[..], stored_commitment) {
+                true -> WitnessParseOutcome::Failed { error: WitnessCodecError::CommitmentMismatch },
+                false -> {
+                    let revision: u32 = |byte_obs|::load_u32_le(payload, 8u64);
+                    let arch_tag: u8 = payload[12u64];
+                    let abi_tag: u8 = payload[13u64];
+                    let header_flags: u16 = load_u16_le(payload, 14u64);
+                    let psi_vocabulary_marker: u16 = load_u16_le(payload, 16u64);
+                    let reserved_u16: u16 = load_u16_le(payload, 18u64);
+                    let psi_fingerprint: [u8; 32] = read_fixed_32(payload, 20u64);
+                    let text_digest: [u8; 32] = read_fixed_32(payload, TEXT_DIGEST_OFFSET);
+                    let function_count: u32 = |byte_obs|::load_u32_le(payload, 84u64);
+                    let total_op_spans: u32 = |byte_obs|::load_u32_le(payload, 88u64);
+                    let total_home_entries: u32 = |byte_obs|::load_u32_le(payload, 92u64);
+                    let total_obligation_entries: u32 = |byte_obs|::load_u32_le(payload, 96u64);
+                    let payload_info: CheckedPayloadBytes = expected_payload_bytes(function_count, total_op_spans, total_home_entries, total_obligation_entries);
+                    match {
+                        !check_witness_magic(payload) -> WitnessParseOutcome::Failed { error: WitnessCodecError::InvalidMagic },
+                        revision != WITNESS_REVISION -> WitnessParseOutcome::Failed {
+                                error: WitnessCodecError::UnsupportedRevision { revision: revision }
+                            },
+                        !architecture_valid(arch_tag) -> WitnessParseOutcome::Failed {
+                                error: WitnessCodecError::UnknownArchitecture { tag: arch_tag }
+                            },
+                        !abi_valid(abi_tag) -> WitnessParseOutcome::Failed { error: WitnessCodecError::UnknownAbi { tag: abi_tag } },
+                        !abi_matches_architecture(abi_tag, arch_tag) -> WitnessParseOutcome::Failed { error: WitnessCodecError::ArchitectureAbiMismatch },
+                        header_flags != 0u16 || reserved_u16 != 0u16 -> WitnessParseOutcome::Failed { error: WitnessCodecError::NonZeroReservedField },
+                        payload.length != payload_info.bytes -> WitnessParseOutcome::Failed { error: WitnessCodecError::LengthMismatch },
+                        _ -> {
+                            let functions_offset: u64 = HEADER_BYTES;
+                            let op_spans_offset: u64 = functions_offset + (function_count as u64) * FUNCTION_HEADER_BYTES;
+                            let homes_offset: u64 = op_spans_offset + (total_op_spans as u64) * OP_SPAN_BYTES;
+                            let obligations_offset: u64 = homes_offset + (total_home_entries as u64) * HOME_ENTRY_BYTES;
+                            let range_err: WitnessCodecError = verify_function_ranges(
+                                payload,
+                                functions_offset,
+                                function_count as u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                total_op_spans as u64,
+                                total_home_entries as u64,
+                                total_obligation_entries as u64
+                            );
+                            match range_err {
+                                WitnessCodecError::None ->
+                                    WitnessParseOutcome::Ok {
+                                        view: WitnessView {
+                                            header: WitnessHeader {
+                                                revision: revision,
+                                                architecture: arch_tag,
+                                                abi: abi_tag,
+                                                psi_vocabulary_marker: psi_vocabulary_marker,
+                                                psi_fingerprint: psi_fingerprint,
+                                                text_digest: text_digest,
+                                                function_count: function_count,
+                                                total_op_spans: total_op_spans,
+                                                total_home_entries: total_home_entries,
+                                                total_obligation_entries: total_obligation_entries
+                                            },
+                                            functions_offset: functions_offset,
+                                            op_spans_offset: op_spans_offset,
+                                            homes_offset: homes_offset,
+                                            obligations_offset: obligations_offset,
+                                            payload_len: payload.length
+                                        }
+                                    },
+                                _ -> WitnessParseOutcome::Failed { error: range_err }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine witness_function(
+    view: WitnessView,
+    bytes: @[u8],
+    function_index: u64
+) -> FunctionHeaderReadOutcome
+    reaches none
+{
+    transition function_index >= (view.header.function_count as u64) || view.payload_len > bytes.length {
+        true -> FunctionHeaderReadOutcome::Failed { error: WitnessCodecError::TableRangeMismatch },
+        false -> read_function_header_at(@bytes[0u64..view.payload_len], view.functions_offset, function_index)
+    }
+}
+
+public machine witness_function_op_span(
+    view: WitnessView,
+    bytes: @[u8],
+    function: @FunctionWitnessHeader,
+    local_index: u64
+) -> OpSpanReadOutcome
+    reaches none
+{
+    transition local_index >= (function.op_span_count as u64) || view.payload_len > bytes.length {
+        true -> OpSpanReadOutcome::Failed { error: WitnessCodecError::TableRangeMismatch },
+        false -> read_op_span_at(@bytes[0u64..view.payload_len], view.op_spans_offset, (function.op_span_start as u64) + local_index)
+    }
+}
+
+public machine witness_function_home(
+    view: WitnessView,
+    bytes: @[u8],
+    function: @FunctionWitnessHeader,
+    local_index: u64
+) -> HomeEntryReadOutcome
+    reaches none
+{
+    transition local_index >= (function.home_count as u64) || view.payload_len > bytes.length {
+        true -> HomeEntryReadOutcome::Failed { error: WitnessCodecError::TableRangeMismatch },
+        false -> read_home_entry_at(@bytes[0u64..view.payload_len], view.homes_offset, (function.home_start as u64) + local_index)
+    }
+}
+
+public machine witness_function_obligation(
+    view: WitnessView,
+    bytes: @[u8],
+    function: @FunctionWitnessHeader,
+    local_index: u64
+) -> ObligationEntryReadOutcome
+    reaches none
+{
+    transition local_index >= (function.obligation_count as u64) || view.payload_len > bytes.length {
+        true -> ObligationEntryReadOutcome::Failed { error: WitnessCodecError::TableRangeMismatch },
+        false -> read_obligation_entry_at(@bytes[0u64..view.payload_len], view.obligations_offset, (function.obligation_start as u64) + local_index)
+    }
+}
+
+public machine op_spans_table_offset(
+    view: WitnessView
+) -> u64
+    reaches none
+{
+    view.op_spans_offset
+}
+
+public machine homes_table_offset(
+    view: WitnessView
+) -> u64
+    reaches none
+{
+    view.homes_offset
+}
+
+public machine obligations_table_offset(
+    view: WitnessView
+) -> u64
+    reaches none
+{
+    view.obligations_offset
+}

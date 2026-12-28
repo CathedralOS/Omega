@@ -810,6 +810,7 @@ public data AbstractOperationEntry [copy] {
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
     psi_operation: u64;
+    obligation: u64;
     result_value_id: u64;
     left_value_id: u64;
     right_value_id: u64;
