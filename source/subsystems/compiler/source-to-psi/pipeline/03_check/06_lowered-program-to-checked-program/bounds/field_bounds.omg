@@ -643,9 +643,8 @@ machine ref_param_unmodified_in_entry_block(
         terminates by cursor - start
     {
         let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-        let target_local: u32 = |projection_bounds|::write_target_local(program, candidate_instruction.arg_a);
         let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
-            && |projection_bounds|::is_disjoint_write_root(program, facts, target_local, param_local);
+            && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local);
         let safe_field_write: bool8 = field_offset_plus_one > 0u64 && is_disjoint_param_field_write(
             program,
             facts,
@@ -656,13 +655,8 @@ machine ref_param_unmodified_in_entry_block(
         let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
             && |projection_bounds|::call_preserves_field(program, facts, candidate_instruction, param_local, field_offset_plus_one);
         let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
-            && (|projection_bounds|::is_disjoint_write_root(program, facts, target_local, param_local) || (field_offset_plus_one > 0u64 && is_disjoint_param_field_borrow(
-            program,
-            facts,
-            candidate_instruction,
-            param_local,
-            field_offset_plus_one - 1u64
-        )));
+            && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, param_local) || (field_offset_plus_one > 0u64
+            && is_disjoint_param_field_borrow(program, facts, candidate_instruction, param_local, field_offset_plus_one - 1u64)));
         let mutating: bool8 = ((candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
             && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
             && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_AUTHORED_ASSEMBLY
@@ -746,14 +740,13 @@ machine mutable_copy_of_param_unmodified(
                 }
             },
             false -> {
-                let target_local: u32 = |projection_bounds|::write_target_local(program, candidate_instruction.arg_a);
                 let safe_local_write: bool8 = (candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE)
-                    && |projection_bounds|::is_disjoint_write_root(program, facts, target_local, local_id);
+                    && |projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, local_id);
                 let safe_field_write: bool8 = is_disjoint_param_field_write(program, facts, candidate_instruction, local_id, protected_field);
                 let safe_call: bool8 = (candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
                     && |projection_bounds|::call_preserves_parameter(program, facts, candidate_instruction, local_id);
                 let safe_borrow: bool8 = candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
-                    && (|projection_bounds|::is_disjoint_write_root(program, facts, target_local, local_id) || is_disjoint_param_field_target(
+                    && (|projection_bounds|::is_disjoint_write_value(program, facts, candidate_instruction.arg_a, local_id) || is_disjoint_param_field_target(
                     program,
                     candidate_instruction.arg_a,
                     local_id,
