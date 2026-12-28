@@ -1,0 +1,87 @@
+data Extent [copy]
+    requires self.length == 0u64
+        || embed(self.base) + embed(self.length) <= 18446744073709551615, self.length == 0u64
+        || embed(self.base) % 16 == 0, embed(self.length) % 16 == 0
+{
+    base: u64;
+    length: u64;
+}
+
+data Run [copy]
+    requires self.stride == 8u64, embed(self.count) * 8 <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * 8
+{
+    base: u64;
+    count: u64;
+    stride: u64;
+    byte_length: u64;
+}
+
+data PageRun [copy]
+    requires self.run.count == 0u64
+        || embed(self.run.base) % 16 == 0, embed(self.run.count) * 8 + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || self.run.count == 0u64
+        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * 8
+{
+    run: Run;
+    tail_slack: Extent;
+}
+
+data SlabChunk [copy]
+    requires self.page_run.run.base == self.base, self.page_run.run.count > 0u64, embed(self.page_run.run.count) * 8 + embed(self.page_run.tail_slack.length) == embed(self.byte_length), embed(self.page_run.run.count) * 8 + embed(self.page_run.tail_slack.length) <= 18446744073709551615, self.page_run.tail_slack.length == 0u64
+        || embed(self.page_run.tail_slack.base) == embed(self.page_run.run.base) + embed(self.page_run.run.count) * 8, self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
+    base: u64;
+    byte_length: u64;
+    page_run: PageRun;
+}
+
+data Split2 [copy]
+    requires self.left.base == self.base, self.left.count > 0u64, self.right.count > 0u64, embed(self.right.base) == embed(self.left.base) + embed(self.left.count) * 8, embed(self.left.count) + embed(self.right.count) == embed(self.count), embed(self.count) * 8 <= 18446744073709551615
+{
+    base: u64;
+    count: u64;
+    left: Run;
+    right: Run;
+}
+
+data ChunkSplit2 [copy]
+    requires self.tree.base == self.base, self.tree.count > 0u64, embed(self.tree.count) * 8 + embed(self.tail_slack.length) == embed(self.byte_length), embed(self.tree.count) * 8 + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.count) * 8, self.byte_length > 0u64, embed(self.byte_length) % 16 == 0, embed(self.base) % 16 == 0
+{
+    base: u64;
+    byte_length: u64;
+    tail_slack: Extent;
+    tree: Split2;
+}
+
+machine split2(
+    whole: Run,
+    first_count: u64
+) -> Split2
+    requires first_count > 0u64, first_count < whole.count
+    ensures result.base == whole.base, result.count == whole.count, result.left.count == first_count, result.right.count == whole.count - first_count
+    crashes? Trap
+    reaches none
+{
+    crash Trap;
+}
+
+machine chunk_to_split2_bad(
+    chunk: SlabChunk,
+    c0: u64
+) -> ChunkSplit2
+    requires c0 > 0u64, c0 <= chunk.page_run.run.count
+    ensures result.base == chunk.base, result.byte_length == chunk.byte_length
+    crashes? Trap
+    reaches none
+{
+    let SlabChunk { base, byte_length, page_run } = chunk;
+    let PageRun { run, tail_slack } = page_run;
+    let tree: Split2 = split2(run, c0);
+    ChunkSplit2 {
+        base: base,
+        byte_length: byte_length,
+        tail_slack: tail_slack,
+        tree: tree
+    }
+}

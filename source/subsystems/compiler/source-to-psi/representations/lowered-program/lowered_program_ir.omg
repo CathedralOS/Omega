@@ -203,7 +203,7 @@ public data ParameterRelation [copy] {
 
 // The owner is the zero-based machine slot. Both subjects are
 // one-based parameter local IDs in that machine.
-public const MAX_PARAMETER_COMPARISONS: u64 = 32768u64;
+public const MAX_PARAMETER_COMPARISONS: u64 = MAX_ROW_COUNT;
 public const MAX_ENSURES_COMPARISONS: u64 = MAX_ROW_COUNT;
 public const MAX_ENSURES_GUARDS: u64 = MAX_ROW_COUNT;
 
@@ -787,7 +787,7 @@ public data ResultLowerBound [copy] {
     strict: bool8;
 }
 
-public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 32768u64;
+public const MAX_PARAMETER_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 public const MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
@@ -894,7 +894,7 @@ public data ResultBinary [copy] {
     suffix: u64;
 }
 
-public const MAX_RESULT_FIELD_IDENTITIES: u64 = 2048u64;
+public const MAX_RESULT_FIELD_IDENTITIES: u64 = MAX_ROW_COUNT;
 
 public data ResultFieldIdentity [copy] {
     preserves_source: bool8;
@@ -978,8 +978,8 @@ public data DomainBounds [copy] {
     interval: EntryRange;
 }
 
-public const MAX_DOMAIN_BOUNDS: u64 = 4096u64;
-public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 2048u64;
+public const MAX_DOMAIN_BOUNDS: u64 = MAX_ROW_COUNT;
+public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data DomainElementBound [copy] {
     domain_symbol: u32;
@@ -1025,7 +1025,7 @@ public data ResultExcludedVariant [copy] {
     variant_symbol: u32;
 }
 
-public const MAX_RESULT_CASE_DISJUNCTIONS: u64 = 1024u64;
+public const MAX_RESULT_CASE_DISJUNCTIONS: u64 = MAX_ROW_COUNT;
 public const MAX_CASE_DISJUNCTION_VARIANTS: u64 = 8u64;
 
 public data ResultCaseDisjunction [copy] {
@@ -1069,7 +1069,7 @@ public data ProgramExtent [copy] {
     case Rows(count: u64);
 }
 
-public const MAX_RANK_COMPONENTS: u64 = 32768u64;
+public const MAX_RANK_COMPONENTS: u64 = MAX_ROW_COUNT;
 public const MAX_FIELD_PREFIXES: u64 = MAX_ROW_COUNT;
 
 // Per-machine metadata packed into one growable buffer (replaces 14 separate arrays).

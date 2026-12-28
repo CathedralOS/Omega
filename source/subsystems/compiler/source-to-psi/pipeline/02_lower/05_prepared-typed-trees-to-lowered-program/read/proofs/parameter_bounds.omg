@@ -976,9 +976,10 @@ public machine collect(
                                         left_operand,
                                         right_operand,
                                         program
-                                    ) || ((postcondition || expression.operator in |exprs|::BinaryOperator::Equal) && !expression.negation && id > 0u64
-                                        && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, id - 1u64) == 0u32
-                                        && |embed_equations|::retain_plain_field_comparison(
+                                    ) || (!expression.negation && id > 0u64 && id <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
+                                        typed,
+                                        id - 1u64
+                                    ) == 0u32 && |embed_equations|::retain_plain_field_comparison(
                                         tables,
                                         resolved,
                                         typed,

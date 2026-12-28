@@ -5498,7 +5498,7 @@ machine proves_ensures_guards(
             requires offset <= count
             terminates by count - offset
         {
-            let outcome: bool8 = match offset >= count || start > 1048576u64 || offset > 1048576u64 || start + offset >= program.locals.length {
+            let outcome: bool8 = match offset >= count || start > 2147483647u64 || offset > 2147483647u64 || start + offset >= program.locals.length {
                 true -> false,
                 false -> {
                     let type_id: u32 = |lowered_program|::locals_at(program, start + offset).type_id as u32;

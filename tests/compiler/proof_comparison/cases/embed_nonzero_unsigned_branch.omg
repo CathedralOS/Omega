@@ -1,0 +1,75 @@
+data Extent [copy] {
+    base: u64;
+    length: u64;
+}
+
+data Run [copy]
+    requires self.stride == 8u64, embed(self.count) * 8 <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * 8
+{
+    base: u64;
+    count: u64;
+    stride: u64;
+    byte_length: u64;
+}
+
+data PageRun [copy]
+    requires embed(self.run.count) * 8 + embed(self.tail_slack.length) <= 18446744073709551615, self.run.count != 0u64
+        || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * 8
+{
+    run: Run;
+    tail_slack: Extent;
+}
+
+machine merge_extents(
+    left: Extent,
+    right: Extent
+) -> Extent
+    requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0u64
+        || right.length == 0u64
+        || embed(right.base) == embed(left.base) + embed(left.length)
+    ensures embed(result.length) == embed(left.length) + embed(right.length), left.length == 0u64
+        || result.base == left.base, left.length != 0u64
+        || result.base == right.base
+    crashes? Trap
+    reaches none
+{
+    crash Trap;
+}
+
+machine retire_run(
+    run: Run
+) -> Extent
+    ensures result.base == run.base, embed(result.length) == embed(run.count) * 8
+    reaches none
+{
+    Extent { base: run.base, length: run.byte_length }
+}
+
+machine retire_page(
+    page_run: PageRun
+) -> Extent
+    ensures result.base == page_run.run.base, embed(result.length) == embed(page_run.run.count) * 8 + embed(page_run.tail_slack.length)
+    crashes? Trap
+    reaches none
+{
+    let { run, tail_slack } = page_run;
+    let outcome: Extent = match run.count == 0u64 {
+        true -> tail_slack,
+        false -> {
+            let prefix: Extent = retire_run(run);
+            merge_extents(prefix, tail_slack)
+        }
+    };
+    outcome
+}
+
+machine main()
+    crashes? Trap
+{
+    let pr: PageRun = PageRun {
+        run: Run { base: 4096u64, count: 4u64, stride: 8u64, byte_length: 32u64 },
+        tail_slack: Extent { base: 4128u64, length: 64u64 }
+    };
+    _ = retire_page(pr);
+}

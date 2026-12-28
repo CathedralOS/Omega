@@ -484,7 +484,16 @@ machine establishes_path(
             false,
         inst.op != |lowered_program|::OP_STRUCT_INIT ->
             depth == 1u64 && bound.depth >= 2u64 && bound.equal_field == 0u64 && bound.ordered_field == 0u64 && bound.multiple == 0u64 && (bound.lower
-                || bound.upper) && establishes_field_via_call_ensures(program, id, bound, verdict),
+                || bound.upper) && (establishes_field_via_call_ensures(program, id, bound, verdict) || |embed_equations|::proves_subrecord_field_bound(
+                program,
+                facts,
+                verdict,
+                workspace,
+                machine_idx,
+                block_local_slot,
+                id,
+                bound
+            )),
         kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
         _ -> {
             let value: u32 = argument(program, facts, owner, inst, bound.offsets[depth - 1] as u64);
@@ -498,7 +507,17 @@ machine establishes_path(
                 bound.ordered_field != 0 ->
                     ordered_relation_holds(program, facts, machine_idx, workspace, block_local_slot, owner, inst, id, value, bound, verdict),
                 depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, |lowered_program|::insts_at(program, operand - 1).type_id as u32) -> false,
-                depth == 1 -> proves(bound, operand, masks, bits, inst_base, verdict),
+                depth == 1 ->
+                    proves(bound, operand, masks, bits, inst_base, verdict) || |embed_equations|::proves_scalar_field_bound(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        value,
+                        bound
+                    ),
                 _ ->
                     establishes_path(
                         machine_idx,

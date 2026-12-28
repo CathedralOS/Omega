@@ -1,0 +1,58 @@
+data Run [copy]
+    requires self.stride == 8u64, embed(self.count) * 8 <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * 8
+{
+    base: u64;
+    count: u64;
+    stride: u64;
+    byte_length: u64;
+}
+
+data RunParts [copy] {
+    left: Run;
+    right: Run;
+}
+
+data Split2 [copy]
+    requires self.left.base == self.base, self.left.count > 0u64, self.right.count > 0u64, embed(self.right.base) == embed(self.left.base) + embed(self.left.count) * 8, embed(self.left.count) + embed(self.right.count) == embed(self.count), embed(self.count) * 8 <= 18446744073709551615
+{
+    base: u64;
+    count: u64;
+    left: Run;
+    right: Run;
+}
+
+machine split_run(
+    run: Run,
+    cut: u64
+) -> RunParts
+    requires cut <= run.count
+    ensures result.left.base == run.base, result.left.count == cut, result.right.count == run.count - cut, result.right.count == 0u64
+        || embed(result.right.base) == embed(run.base) + embed(cut) * 8
+    crashes? Trap
+    reaches none
+{
+    crash Trap;
+}
+
+machine split2(
+    whole: Run,
+    first_count: u64
+) -> Split2
+    requires first_count > 0u64, first_count < whole.count
+    ensures result.base == whole.base, result.count == whole.count, result.left.count == first_count, result.right.count == whole.count - first_count
+    crashes? Trap
+    reaches none
+{
+    let base: u64 = whole.base;
+    let total: u64 = whole.count;
+    let parts: RunParts = split_run(whole, first_count);
+    let { left, right } = parts;
+    Split2 { base: base, count: total, left: left, right: right }
+}
+
+machine main()
+    crashes? Trap
+{
+    let run: Run = Run { base: 4096u64, count: 4u64, stride: 8u64, byte_length: 32u64 };
+    _ = split2(run, 2u64);
+}

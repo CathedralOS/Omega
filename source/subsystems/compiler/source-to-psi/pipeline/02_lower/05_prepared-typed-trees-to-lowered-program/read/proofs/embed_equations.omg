@@ -813,6 +813,188 @@ machine parse_embed_call_atom(
     outcome
 }
 
+machine parse_embed_arg_poly_leaf(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    arg_slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> ParsedPoly {
+    let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+    let natural: i128 = natural_const(prepared, arg_slot);
+    let outcome: ParsedPoly = match {
+        natural >= 0i128 && natural <= 4611686018427387904i128 -> {
+            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+            let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
+            poly_add_term(ParsedPoly { valid: true,.. }, mono)
+        },
+        _ -> {
+            let atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                arg_slot,
+                program
+            );
+            match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
+                true -> {
+                    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                    poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
+                },
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+// Unwrap exact (checked, non-wrapping, non-saturating) unsigned binary arithmetic
+// inside `embed(a - b)`, `embed(a + b)`, or `embed(a * b)`. Because checked integer
+// arithmetic traps/refuses overflow and underflow rather than wrapping, the embedded
+// value equals the exact mathematical polynomial `embed(a) op embed(b)`.
+machine parse_embed_call_poly(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    embed_symbol: u32,
+    slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> ParsedPoly {
+    let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+    let outcome: ParsedPoly = match {
+        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
+            invalid,
+        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) ->
+            invalid,
+        |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
+            invalid,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                    let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                    let first: u64 = value.arguments.start.arena_index as u64;
+                    match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
+                            && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1
+                            && value.arguments.start.generation == generation && first > 0u64 && first <= (tables.expressions.handle_count as u64)
+                            && first <= tables.expressions.expression_handles.length {
+                        false -> invalid,
+                        true -> {
+                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let argument_index: u64 = argument_handle.arena_index as u64;
+                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot {
+                                false -> invalid,
+                                true -> {
+                                    let arg_slot: u64 = argument_index - 1u64;
+                                    match arg_slot < typed.expr_types.length && is_unsigned_or_address(
+                                            @typed.pool,
+                                            |typed_syntax_side_table|::expr_types_get(typed, arg_slot)
+                                        ) {
+                                        false -> invalid,
+                                        true ->
+                                            match |exprs|::expr_nodes_get(@tables.expressions, arg_slot) {
+                                                |exprs|::ExpressionNode::Binary { expression } -> {
+                                                    let left_index: u64 = expression.left.arena_index as u64;
+                                                    let right_index: u64 = expression.right.arena_index as u64;
+                                                    let exact_policy: bool8 = |binary|::written_suffix(expression.policy) == 0u64;
+                                                    let supported_op: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                                                        || expression.operator in |exprs|::BinaryOperator::Multiply;
+                                                    match !expression.negation && exact_policy && supported_op && expression.left.generation == generation
+                                                            && expression.right.generation == generation && left_index > 0u64 && left_index <= arg_slot
+                                                            && right_index > 0u64 && right_index <= arg_slot {
+                                                        false -> invalid,
+                                                        true -> {
+                                                            let left_slot: u64 = left_index - 1u64;
+                                                            let right_slot: u64 = right_index - 1u64;
+                                                            let types_ok: bool8 = left_slot < typed.expr_types.length && right_slot < typed.expr_types.length
+                                                                && is_unsigned_or_address(
+                                                                @typed.pool,
+                                                                |typed_syntax_side_table|::expr_types_get(typed, left_slot)
+                                                            ) && is_unsigned_or_address(
+                                                                @typed.pool,
+                                                                |typed_syntax_side_table|::expr_types_get(typed, right_slot)
+                                                            );
+                                                            match types_ok {
+                                                                false -> invalid,
+                                                                true -> {
+                                                                    let left_poly: ParsedPoly = parse_embed_arg_poly_leaf(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        owner_is_machine,
+                                                                        machine_index,
+                                                                        is_postcondition,
+                                                                        record_sym,
+                                                                        record_subject,
+                                                                        generation,
+                                                                        left_slot,
+                                                                        program
+                                                                    );
+                                                                    let right_poly: ParsedPoly = parse_embed_arg_poly_leaf(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        owner_is_machine,
+                                                                        machine_index,
+                                                                        is_postcondition,
+                                                                        record_sym,
+                                                                        record_subject,
+                                                                        generation,
+                                                                        right_slot,
+                                                                        program
+                                                                    );
+                                                                    match left_poly.valid && right_poly.valid {
+                                                                        false -> invalid,
+                                                                        true ->
+                                                                            match {
+                                                                                expression.operator in |exprs|::BinaryOperator::Add ->
+                                                                                    poly_combine(left_poly, right_poly, 1i64),
+                                                                                expression.operator in |exprs|::BinaryOperator::Subtract ->
+                                                                                    poly_combine(left_poly, right_poly, -1i64),
+                                                                                _ -> poly_multiply(left_poly, right_poly)
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> invalid
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> invalid
+            }
+    };
+    outcome
+}
+
 data PolyFrame [copy] {
     slot: u64;
     stage: u8;
@@ -913,7 +1095,22 @@ machine parse_embed_poly(
                         let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
                         poly_add_term(ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
                     },
-                    false -> ParsedPoly { valid: false, .. }
+                    false ->
+                        parse_embed_call_poly(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            owner_is_machine,
+                            machine_index,
+                            is_postcondition,
+                            record_sym,
+                            record_subject,
+                            generation,
+                            embed_symbol,
+                            slot,
+                            program
+                        )
                 }
             }
         };
@@ -1384,14 +1581,6 @@ machine parse_plain_unsigned_term(
 // A plain parameter/layout equality has the same mathematical meaning as
 // embedding both operands. Only admit direct atoms here. Other preconditions
 // still need their own lowering, including any arithmetic safety obligations.
-machine parameter_layout_pair(
-    parameter: ParsedPoly,
-    layout: ParsedPoly
-) -> bool8 {
-    parameter.term_count == 1u8 && layout.term_count == 1u8 && parameter.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM && (layout.terms[0].second.kind == |lowered_program|::EMBED_ATOM_SIZE_OF
-        || layout.terms[0].second.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF)
-}
-
 machine retain_plain_field_comparison_guarded(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1457,10 +1646,7 @@ machine retain_plain_field_comparison_guarded(
                 right_slot,
                 program
             );
-            match !left_poly.valid || !right_poly.valid || (precondition && (!is_eq || (!parameter_layout_pair(left_poly, right_poly) && !parameter_layout_pair(
-                    right_poly,
-                    left_poly
-                )))) {
+            match !left_poly.valid || !right_poly.valid {
                 true -> false,
                 false -> {
                     let base_diff: ParsedPoly = match is_ge || is_gt {

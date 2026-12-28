@@ -1,0 +1,53 @@
+data Extent [copy]
+    requires self.length == 0u64
+        || embed(self.base) + embed(self.length) <= 18446744073709551615, self.length == 0u64
+        || embed(self.base) % 16 == 0, embed(self.length) % 16 == 0
+{
+    base: u64;
+    length: u64;
+}
+
+data SplitExtent [copy] {
+    taken: Extent;
+    rest: Extent;
+}
+
+machine split_extent(
+    storage: Extent,
+    prefix_bytes: u64
+) -> SplitExtent
+    requires prefix_bytes <= storage.length, embed(prefix_bytes) % 16 == 0
+    ensures result.taken.base == storage.base, result.taken.length == prefix_bytes, result.rest.length == storage.length - prefix_bytes, result.rest.length == 0u64
+        || embed(result.rest.base) == embed(storage.base) + embed(prefix_bytes)
+    crashes? Trap
+    reaches none
+{
+    crash Trap;
+}
+
+machine adopt_chunk(
+    storage: Extent,
+    count: u64
+) -> u64
+    requires count > 0u64, storage.length > 0u64, embed(count) * 8 <= embed(storage.length)
+    reaches none
+{
+    count
+}
+
+machine split_and_adopt(
+    storage: Extent,
+    ba: u64,
+    ca: u64,
+    cb: u64
+) -> u64
+    requires ba > 0u64, ba < storage.length, embed(ba) % 16 == 0, ca > 0u64, cb > 0u64, embed(ca) * 8 <= embed(ba), embed(cb) * 8 <= embed(storage.length - ba)
+    crashes? Trap
+    reaches none
+{
+    let split: SplitExtent = split_extent(storage, ba);
+    let { taken, rest } = split;
+    let first: u64 = adopt_chunk(taken, ca);
+    _ = adopt_chunk(rest, cb);
+    first
+}
