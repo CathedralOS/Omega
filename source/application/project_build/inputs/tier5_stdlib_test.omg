@@ -282,3 +282,253 @@ public machine test_section6_build_companion_and_source_digests()
     check(!|bundle|::is_absolute_path("off", true));
     check(!|bundle|::is_absolute_path("stdlib", true));
 }
+
+public machine test_section6_duplicate_nominal_identity_spans_preserved()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    mutable prefix_buf: [u8; 64];
+    let prefix_len: u64 = write_minimal_psiart_prefix(@mutable prefix_buf[..]);
+    check(prefix_len == 47u64);
+
+    let compiler_id: [u8; 32] = make_digest(21u8);
+    let decl_digest: [u8; 32] = make_digest(22u8);
+    let source_digest: [u8; 32] = make_digest(23u8);
+    let shared_identity: [u8; 32] = make_digest(88u8);
+    let other_identity: [u8; 32] = make_digest(99u8);
+
+    let blob_zero: @[u8] = "PSIOEVD0-NESTED-A";
+    let blob_one: @[u8] = "PSIOEVD0-OTHER";
+    let blob_two: @[u8] = "PSIOEVD0-NESTED-B-LONGER";
+    mutable seal_blobs: [u8; 96];
+    let write_zero: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable seal_blobs[..], 0u64, blob_zero);
+    let write_one: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable seal_blobs[..], write_zero.next_pos, blob_one);
+    let write_two: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable seal_blobs[..], write_one.next_pos, blob_two);
+    check(write_zero.ok && write_one.ok && write_two.ok && write_two.next_pos <= seal_blobs.length);
+
+    let rows: [|section6|::StdlibMachineRow; 3] = [
+        |section6|::StdlibMachineRow {
+            abi_hash: make_digest(1u8),
+            content_sha256: make_digest(2u8),
+            identity_hash: shared_identity,
+            seal_count: 1u32,
+            seal_blob_offset: 0u64,
+            seal_blob_len: blob_zero.length as u32
+        },
+        |section6|::StdlibMachineRow {
+            abi_hash: make_digest(3u8),
+            content_sha256: make_digest(4u8),
+            identity_hash: other_identity,
+            seal_count: 1u32,
+            seal_blob_offset: blob_zero.length,
+            seal_blob_len: blob_one.length as u32
+        },
+        |section6|::StdlibMachineRow {
+            abi_hash: make_digest(5u8),
+            content_sha256: make_digest(6u8),
+            identity_hash: shared_identity,
+            seal_count: 3u32,
+            seal_blob_offset: blob_zero.length +| blob_one.length,
+            seal_blob_len: blob_two.length as u32
+        }
+    ];
+
+    mutable encoded: [u8; 2048];
+    let total_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @source_digest,
+        @rows[..],
+        "",
+        @seal_blobs[..write_two.next_pos],
+        @mutable encoded[..]
+    );
+    check(total_len > prefix_len && total_len <= encoded.length);
+
+    let header: |section6|::VerifiedSection6Header = |section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @source_digest, false);
+    check(header.ok && header.machine_count == 3u32);
+
+    // Every matching row for `shared_identity` (slots 0 and 2) must be preserved in slot order.
+    mutable collected: [|section6|::MappedSealSlice; 4];
+    let collected_count: u64 = |section6|::collect_machine_seal_spans(@encoded[..total_len], @header, @shared_identity, @mutable collected[..]);
+    check(collected_count == 2u64);
+    check(collected[0u64].found && collected[0u64].machine_slot == 0u32 && collected[0u64].seal_count == 1u32 && collected[0u64].byte_len == blob_zero.length);
+    check(collected[1u64].found && collected[1u64].machine_slot == 2u32 && collected[1u64].seal_count == 3u32 && collected[1u64].byte_len == blob_two.length);
+
+    // Cursor scan locates slot 0, then slot 2, then stops cleanly.
+    let first_hit: |section6|::MappedSealSlice = |section6|::lookup_machine_seal_span_from(@encoded[..total_len], @header, @shared_identity, 0u64);
+    let second_hit: |section6|::MappedSealSlice = |section6|::lookup_machine_seal_span_from(@encoded[..total_len], @header, @shared_identity, 1u64);
+    let past_end: |section6|::MappedSealSlice = |section6|::lookup_machine_seal_span_from(@encoded[..total_len], @header, @shared_identity, 3u64);
+    check(first_hit.found && first_hit.machine_slot == 0u32);
+    check(second_hit.found && second_hit.machine_slot == 2u32);
+    check(!past_end.found);
+}
+
+public machine test_stdlib_product_inventory_collision_and_digest_domains()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    // Shared inventory enumeration matches Rust `bundled_products`.
+    let core_set: |bundle|::BundledProductSet = |bundle|::bundled_products("core");
+    check(core_set.count == 1u64);
+    let core_spec: |bundle|::StdlibProductSpec = core_set.items[0u64];
+    check(core_spec.kind in |bundle|::StdlibProductKind::Core && core_spec.name_len == 4u64);
+
+    let system_set: |bundle|::BundledProductSet = |bundle|::bundled_products("system");
+    check(system_set.count == 2u64);
+    let sys_primary: |bundle|::StdlibProductSpec = system_set.items[0u64];
+    let sys_buffers: |bundle|::StdlibProductSpec = system_set.items[1u64];
+    check(sys_primary.kind in |bundle|::StdlibProductKind::Package && sys_primary.name_len == 6u64);
+    check(sys_buffers.kind in |bundle|::StdlibProductKind::Buffers && sys_buffers.name_len == 14u64);
+
+    let window_set: |bundle|::BundledProductSet = |bundle|::bundled_products("window");
+    check(window_set.count == 1u64);
+    let window_spec: |bundle|::StdlibProductSpec = window_set.items[0u64];
+    check(window_spec.kind in |bundle|::StdlibProductKind::Package && window_spec.name_len == 6u64);
+
+    // Empty package owner fails closed.
+    check(|bundle|::bundled_products("").count == 0u64);
+
+    // Case-insensitive collision guard rejects reserved inventory names for catalog packages.
+    check(|bundle|::package_name_collides_with_inventory("core"));
+    check(|bundle|::package_name_collides_with_inventory("CORE"));
+    check(|bundle|::package_name_collides_with_inventory("Core"));
+    check(|bundle|::package_name_collides_with_inventory("system.buffers"));
+    check(|bundle|::package_name_collides_with_inventory("System.Buffers"));
+    check(|bundle|::package_name_collides_with_inventory("SYSTEM.BUFFERS"));
+    check(!|bundle|::package_name_collides_with_inventory("system"));
+    check(!|bundle|::package_name_collides_with_inventory("window"));
+    check(!|bundle|::package_name_collides_with_inventory("allocation"));
+    check(!|bundle|::package_name_collides_with_inventory("core_utils"));
+
+    // Distinct digest domains separate `core`, `system`, and `system.buffers`,
+    // and live tree edits invalidate every affected product.
+    let core_tree: [u8; 32] = make_digest(10u8);
+    let core_tree_edited: [u8; 32] = make_digest(11u8);
+    let system_tree: [u8; 32] = make_digest(20u8);
+    let system_tree_edited: [u8; 32] = make_digest(21u8);
+    mutable zero_tree: [u8; 32];
+
+    let core_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @core_tree, @core_tree);
+    let system_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@sys_primary, "linux_x86_64", @system_tree, @core_tree);
+    let buffers_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@sys_buffers, "linux_x86_64", @system_tree, @core_tree);
+    check(!|section6|::is_zero_digest(@core_digest));
+    check(!|section6|::is_zero_digest(@system_digest));
+    check(!|section6|::is_zero_digest(@buffers_digest));
+    check(!|section6|::digests_equal(@core_digest, @system_digest));
+    check(!|section6|::digests_equal(@core_digest, @buffers_digest));
+    check(!|section6|::digests_equal(@system_digest, @buffers_digest));
+
+    // Even if owner_tree == core_tree, `core` and `system.buffers` still have distinct domains.
+    let buffers_same_tree: [u8; 32] = |bundle|::stdlib_product_source_digest(@sys_buffers, "linux_x86_64", @core_tree, @core_tree);
+    check(!|section6|::digests_equal(@core_digest, @buffers_same_tree));
+
+    // Core edit invalidates core, system, and system.buffers.
+    check(!|section6|::digests_equal(@core_digest, @|bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @core_tree_edited, @core_tree_edited)));
+    check(!|section6|::digests_equal(@system_digest, @|bundle|::stdlib_product_source_digest(@sys_primary, "linux_x86_64", @system_tree, @core_tree_edited)));
+    check(!|section6|::digests_equal(@buffers_digest, @|bundle|::stdlib_product_source_digest(@sys_buffers, "linux_x86_64", @system_tree, @core_tree_edited)));
+
+    // System edit invalidates system and system.buffers while core remains unchanged.
+    check(|section6|::digests_equal(@core_digest, @|bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @system_tree_edited, @core_tree)));
+    check(!|section6|::digests_equal(@system_digest, @|bundle|::stdlib_product_source_digest(@sys_primary, "linux_x86_64", @system_tree_edited, @core_tree)));
+    check(!|section6|::digests_equal(@buffers_digest, @|bundle|::stdlib_product_source_digest(@sys_buffers, "linux_x86_64", @system_tree_edited, @core_tree)));
+
+    // Zero tree digests fail closed to zero digest.
+    check(|section6|::is_zero_digest(@|bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @core_tree, @zero_tree)));
+    check(|section6|::is_zero_digest(@|bundle|::stdlib_product_source_digest(@sys_buffers, "linux_x86_64", @zero_tree, @core_tree)));
+
+    // Embedded release inventories are non-empty.
+    check(|bundle|::stdlib_core_inventory_build_source().length > 0u64);
+    check(|bundle|::stdlib_core_inventory_source().length > 0u64);
+    check(|bundle|::stdlib_buffers_inventory_build_source().length > 0u64);
+    check(|bundle|::stdlib_buffers_inventory_source().length > 0u64);
+}
+
+public machine test_stdlib_product_cross_ledger_substitution_and_core_edit()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    mutable prefix_buf: [u8; 64];
+    let prefix_len: u64 = write_minimal_psiart_prefix(@mutable prefix_buf[..]);
+    check(prefix_len == 47u64);
+
+    let compiler_id: [u8; 32] = make_digest(41u8);
+    let decl_digest: [u8; 32] = make_digest(42u8);
+    let core_tree: [u8; 32] = make_digest(50u8);
+    let core_tree_edited: [u8; 32] = make_digest(51u8);
+    let system_tree: [u8; 32] = make_digest(60u8);
+
+    let core_spec: |bundle|::StdlibProductSpec = |bundle|::make_stdlib_product(|bundle|::StdlibProductKind::Core, "core");
+    let sys_spec: |bundle|::StdlibProductSpec = |bundle|::make_stdlib_product(|bundle|::StdlibProductKind::Package, "system");
+    let buf_spec: |bundle|::StdlibProductSpec = |bundle|::make_stdlib_product(|bundle|::StdlibProductKind::Buffers, "system.buffers");
+
+    let core_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @core_tree, @core_tree);
+    let sys_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@sys_spec, "linux_x86_64", @system_tree, @core_tree);
+    let buf_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@buf_spec, "linux_x86_64", @system_tree, @core_tree);
+    let core_win_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@core_spec, "windows_x86_64", @core_tree, @core_tree);
+
+    let seal_bytes: @[u8] = "PSIOEVD0-VALID";
+    let rows: [|section6|::StdlibMachineRow; 1] = [|section6|::StdlibMachineRow { abi_hash: make_digest(71u8), content_sha256: make_digest(72u8), identity_hash: make_digest(73u8), seal_count: 1u32, seal_blob_offset: 0u64, seal_blob_len: seal_bytes.length as u32 }];
+
+    mutable core_psi: [u8; 1024];
+    mutable sys_psi: [u8; 1024];
+    mutable buf_psi: [u8; 1024];
+    let core_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @core_digest,
+        @rows[..],
+        "",
+        seal_bytes,
+        @mutable core_psi[..]
+    );
+    let sys_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @sys_digest,
+        @rows[..],
+        "",
+        seal_bytes,
+        @mutable sys_psi[..]
+    );
+    let buf_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @buf_digest,
+        @rows[..],
+        "",
+        seal_bytes,
+        @mutable buf_psi[..]
+    );
+    check(core_len > prefix_len && core_len <= core_psi.length);
+    check(sys_len > prefix_len && sys_len <= sys_psi.length);
+    check(buf_len > prefix_len && buf_len <= buf_psi.length);
+
+    // Positive: each ledger verifies under its own domain digest.
+    check(|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @core_digest, false).ok);
+    check(|section6|::verify_section6_mapped(@sys_psi[..sys_len], prefix_len, @compiler_id, @sys_digest, false).ok);
+    check(|section6|::verify_section6_mapped(@buf_psi[..buf_len], prefix_len, @compiler_id, @buf_digest, false).ok);
+
+    // Cross-ledger substitution attacks fail closed across core / system / system.buffers / target.
+    check(!|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @buf_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@sys_psi[..sys_len], prefix_len, @compiler_id, @buf_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@buf_psi[..buf_len], prefix_len, @compiler_id, @sys_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@buf_psi[..buf_len], prefix_len, @compiler_id, @core_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @core_win_digest, false).ok);
+
+    // Core-only live source edit invalidates core, system, and system.buffers together.
+    let core_edited_digest: [u8; 32] = |bundle|::stdlib_product_source_digest(@core_spec, "linux_x86_64", @core_tree_edited, @core_tree_edited);
+    let sys_after_core_edit: [u8; 32] = |bundle|::stdlib_product_source_digest(@sys_spec, "linux_x86_64", @system_tree, @core_tree_edited);
+    let buf_after_core_edit: [u8; 32] = |bundle|::stdlib_product_source_digest(@buf_spec, "linux_x86_64", @system_tree, @core_tree_edited);
+    check(!|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @core_edited_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@sys_psi[..sys_len], prefix_len, @compiler_id, @sys_after_core_edit, false).ok);
+    check(!|section6|::verify_section6_mapped(@buf_psi[..buf_len], prefix_len, @compiler_id, @buf_after_core_edit, false).ok);
+
+    // Single-bit tamper in `core.psi` fails closed.
+    core_psi[prefix_len + 16u64] = core_psi[prefix_len + 16u64] ^ 1u8;
+    check(!|section6|::verify_section6_mapped(@core_psi[..core_len], prefix_len, @compiler_id, @core_digest, false).ok);
+}

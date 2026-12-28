@@ -2238,6 +2238,31 @@ public machine open_project_stdlib_product(
     move outcome
 }
 
+// Path B (multi-product set): Opens and cryptographically verifies the full
+// target-partitioned shipped Product `.psi` ledger set (`core`, every selected
+// bundled package, and `system.buffers` whenever `system` is selected) via
+// zero-copy OS `mmap`. Fails closed cleanly to `Miss` if any required ledger
+// fails admission, tamper verification, or live source/compiler checks.
+public machine open_project_stdlib_product_set(
+    project: @mutable Project,
+    target_name: @[u8],
+    selected_packages: @[|stdlib_bundle|::SelectedBundledPackage],
+    core_tree_digest: @[u8; 32]
+) -> |stdlib_bundle|::MappedStdlibProductSetResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
+    let outcome: |stdlib_bundle|::MappedStdlibProductSetResult = match ready {
+        false -> |stdlib_bundle|::MappedStdlibProductSetResult::Miss,
+        true -> blocks? |stdlib_bundle|::open_verified_stdlib_product_set(false, @project.compiler_identity, target_name, selected_packages, core_tree_digest)
+    };
+    move outcome
+}
+
 machine check_lowered_product(
     loaded: |plan_core|::SourceCheck,
     source: @[u8],

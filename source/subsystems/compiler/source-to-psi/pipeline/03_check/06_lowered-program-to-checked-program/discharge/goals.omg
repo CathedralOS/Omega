@@ -36,6 +36,61 @@ public machine evidence_mode_needs_rows(
     }
 }
 
+// Mirrors Rust `decide_indexed_discharged` (`discharge/goals.rs`):
+// When recording output in `EVIDENCE_MODE_NONE`, consult already-verified goals
+// before adding another premise-free certificate so OFF and ON `.psi` artifacts
+// emit identical canonical evidence with zero redundant rows.
+public machine should_use_premise_free_fast_path(
+    seal_has_no_hypotheses: bool8,
+    record_output: bool8,
+    evidence_mode: u8
+) -> bool8 {
+    let mode_valid: bool8 = evidence_mode == EVIDENCE_MODE_NONE || evidence_mode == EVIDENCE_MODE_COLLECTION || evidence_mode == EVIDENCE_MODE_RETAINED;
+    transition !mode_valid || !seal_has_no_hypotheses {
+        true -> false,
+        false -> !(record_output && evidence_mode == EVIDENCE_MODE_NONE)
+    }
+}
+
+// Returns true when `live_goal_prop` structurally matches any previously
+// verified proposition in `verified_props[0..verified_count]`.
+public machine goal_already_verified(
+    verified_props: @[u32],
+    verified_count: u32,
+    live_cells: @[|graph|::Cell],
+    live_count: u32,
+    live_goal_prop: u32
+) -> bool8 {
+    let limit: u64 = verified_count as u64;
+    let outcome: bool8 = match limit > verified_props.length || (live_count as u64) > live_cells.length {
+        true -> false,
+        false -> scan_verified(verified_props, limit, live_cells, live_count, live_goal_prop, 0u64)
+    };
+    outcome
+
+    machine scan_verified(
+        verified_props: @[u32],
+        limit: u64,
+        live_cells: @[|graph|::Cell],
+        live_count: u32,
+        live_goal_prop: u32,
+        cursor: u64
+    ) -> bool8
+        requires limit <= verified_props.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let matched: bool8 = match cursor == limit {
+            true -> false,
+            false ->
+                match proposition_equal(live_cells, live_count, verified_props[cursor], live_cells, live_count, live_goal_prop, 64u32) {
+                    true -> true,
+                    false -> scan_verified(verified_props, limit, live_cells, live_count, live_goal_prop, cursor + 1u64)
+                }
+        };
+        matched
+    }
+}
+
 public machine append(
     state: @mutable Goals,
     cells: @mutable [|graph|::Cell],
