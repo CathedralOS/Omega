@@ -489,7 +489,7 @@ machine call_bool_guard_difference_bound(
                                         DifferenceBound { .. },
                                     !successor_pair(program, verdict, argument, a_val, b_val) && !successor_pair(program, verdict, argument, b_val, a_val) ->
                                         DifferenceBound { .. },
-                                    row.has_const_bound && upper.local == 0u32 && want_upper_local == 0u32 && !want_upper_length ->
+                                    row.has_const_bound && upper.local == 0u32 && want_upper_local == 0u32 && !want_upper_length && (row.const_bound as i128) <= |bounds|::carrier(|types|::type_data_b(@facts.pool, carrier_ty), false).maximum ->
                                         DifferenceBound {
                                             proved: true,
                                             upper_range: |checks|::unsigned_interval(row.const_bound, row.const_bound),
@@ -3469,6 +3469,18 @@ machine offset_order(
     outcome
 }
 
+machine strict_below_guard_val(
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    operation: |bounds|::Operand,
+    v_local: u32
+) -> bool8 {
+    let v_op: |bounds|::Operand = |bounds|::Operand { local: v_local, delta: 0i128, .. };
+    let ordering: |bounds|::Order = |bounds|::relative(branches, positive, negative, operation, v_op);
+    operation.local != 0u32 && ordering.less && !ordering.equal && !ordering.greater
+}
+
 machine addend_matches_guard_subject(
     program: @|lowered_program|::LoweredProgram,
     operation: Addend,
@@ -3602,6 +3614,45 @@ machine strict_below_guard_field(
     }
 }
 
+machine param_strict_below(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    low_local: u32,
+    high_local: u32
+) -> bool8 {
+    let limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    low_local != 0u32 && high_local != 0u32 && scan(program, owner, low_local, high_local, 0u64, limit)
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        owner: u64,
+        low_local: u32,
+        high_local: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.comparisons.length
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot == limit {
+            true -> false,
+            false -> {
+                let count: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot);
+                let match_found: bool8 = count.owner == owner && count.carrier == |types|::TYPE_U64 && !count.left_length && !count.right_length
+                    && count.left == low_local && count.right == high_local && (count.relation in |lowered_program|::ParameterRelation::Less);
+                match match_found {
+                    true -> true,
+                    false -> scan(program, owner, low_local, high_local, slot + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine strict_below_guard_subject(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -3616,10 +3667,9 @@ machine strict_below_guard_subject(
 ) -> bool8 {
     let outcome: bool8 = match {
         subj.is_length || subj.local == 0u32 -> false,
-        subj.field == 0u32 -> {
-            let ordering: |bounds|::Order = offset_order(program, facts, verdict, caller, branches, positive, negative, operation.value, subj.local);
-            operation.value.local != 0u32 && ordering.less && !ordering.equal && !ordering.greater
-        },
+        subj.field == 0u32 ->
+            strict_below_guard_val(branches, positive, negative, operation.value, subj.local) || (caller > 0u32 && operation.value.local != 0u32
+                && operation.value.delta == 0i128 && param_strict_below(program, (caller - 1u32) as u64, operation.value.local, subj.local)),
         _ -> strict_below_guard_field(program, facts, verdict, history, branches, positive, negative, operation, subj, 0u64)
     };
     outcome

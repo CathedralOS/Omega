@@ -16923,3 +16923,70 @@ machine guarded_successor(
         ));
     }
 }
+
+// The extrema for subtraction use the opposite end of the second
+// interval. Each negative twin crosses a single carrier limit by one.
+public machine test_signed_wide_extrema_twins()
+    satisfies Shard3ArithAndResultsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let maximum: i128 = 170141183460469231731687303715884105727i128;
+    let minimum: i128 = -1i128 -% maximum;
+    let add: u8 = |lowered_program|::OP_ADD;
+    let subtract: u8 = |lowered_program|::OP_SUB;
+    let proved: u8 = |cverdict|::CHECK_REFUSAL_NONE;
+    let overflow: u8 = |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    require_ok(wide_case(add, minimum +% 2i128, maximum -% 1i128, -2i128, 1i128) == proved);
+    require_ok(wide_case(add, minimum +% 1i128, maximum -% 1i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(add, minimum +% 2i128, maximum, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, minimum +% 1i128, maximum -% 2i128, -2i128, 1i128) == proved);
+    require_ok(wide_case(subtract, minimum, maximum -% 2i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, minimum +% 1i128, maximum -% 1i128, -2i128, 1i128) == overflow);
+    require_ok(wide_case(subtract, 0i128, 0i128, 0i128, 18446744073709551615i128) == proved);
+    require_ok(wide_case(subtract, -1i128, -1i128, minimum, minimum) == proved);
+    require_ok(wide_case(subtract, 0i128, 0i128, minimum, minimum) == overflow);
+
+    machine wide_case(
+        operation: u8,
+        left_minimum: i128,
+        left_maximum: i128,
+        right_minimum: i128,
+        right_maximum: i128
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let integer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 128u32, 0u32);
+        |lowered_program|::init_lowered_program(@mutable program);
+        let left_local: u32 = |lowered_program|::append_local(@mutable program, 1u32, integer, true, false);
+        let right_local: u32 = |lowered_program|::append_local(@mutable program, 2u32, integer, true, false);
+        |lowered_program|::set_local_entry_range(
+            @mutable program,
+            0u64,
+            |lowered_program|::EntryRange::Bounded { minimum: left_minimum, maximum: left_maximum }
+        );
+        |lowered_program|::set_local_entry_range(
+            @mutable program,
+            1u64,
+            |lowered_program|::EntryRange::Bounded { minimum: right_minimum, maximum: right_maximum }
+        );
+        let block: u32 = |lowered_program|::append_block(@mutable program);
+        let left: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, integer, left_local, 0u32, 0u64);
+        let right: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, integer, right_local, 0u32, 0u64);
+        let value: u32 = |lowered_program|::append_inst(@mutable program, block, operation, integer, left, right, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, block, |lowered_program|::TERM_RETURN, value, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, integer, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
+        );
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        let kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        kind
+    }
+}

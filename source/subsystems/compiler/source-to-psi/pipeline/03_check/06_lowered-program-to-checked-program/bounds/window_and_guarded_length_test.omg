@@ -537,5 +537,34 @@ public machine test_symbolic_guarded_length_twins()
     require_ok(run_guarded_len_case(SYMBOLIC_INVALIDATED) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_guarded_len_case(SYMBOLIC_DIFFERENT_FIELD) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(run_guarded_len_case(SYMBOLIC_FAILURE_EDGE) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    require_ok(run_guarded_len_case(SYMBOLIC_VIEW_WRITES_LENGTH) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+// A view that resets its own length can also fail its result contract.
+// Inspect the caller independently so an earlier refusal cannot mask an
+// invalid use of the guarded length at the index write.
+public machine test_view_must_preserve_guarded_field()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    check_caller(SYMBOLIC_NEXT, |cverdict|::CHECK_REFUSAL_NONE);
+    check_caller(SYMBOLIC_VIEW_WRITES_LENGTH, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    machine check_caller(
+        mode: u8,
+        expected: u8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        let types: GuardedLenTypes = setup_guarded_len_types(@mutable program);
+        build_guarded_len_callees(@mutable program, types, mode);
+        build_guarded_len_caller(@mutable program, types, mode);
+        mutable rows: [|cverdict|::CheckRefusal; 3];
+        require_ok(|checker|::diagnose_bodies(@program, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, @mutable rows[..]));
+        require_ok(rows[2].kind == expected);
+        require_ok(expected == |cverdict|::CHECK_REFUSAL_NONE || rows[2].machine_index == 3u32);
+        |lpir|::lowered_program_release(move program);
+    }
 }
