@@ -4,9 +4,13 @@ use super::{
     renumber_function,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
-use selected_instruction_analyses::FunctionMachineContext;
-use selected_instructions::{SelectedBlockId, SelectedProgramContracts, VectorWidthBits};
+use selected_instruction_analyses::{
+    BlockHotness, FunctionMachineContext,
+    simd_cost::{ExecutionPortMask, MicroarchModel, PORT_COUNT, PortPressure, ScheduleEntry},
+};
 use selected_instructions::{
+    InstructionSchedulingClass, MemoryEffect, SelectedBlockId, SelectedProgramContracts,
+    VectorWidthBits,
     compaction::{EdgeRegister, successor_registers},
     scratch::{StampMap, StampSet},
     terminator_instruction, terminator_successors,
@@ -14,6 +18,7 @@ use selected_instructions::{
 use std::cmp::Reverse;
 
 const WIDTH: usize = 256;
+const MAX_INPUTS: usize = 3;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Registers(Box<[u64]>);
@@ -51,6 +56,8 @@ pub(crate) struct Capacity {
     vectors: Registers,
     gpr: u16,
     machine: Option<FunctionMachineContext>,
+    hotness: Option<BlockHotness>,
+    microarch: Option<&'static MicroarchModel>,
 }
 
 impl Capacity {
@@ -60,6 +67,23 @@ impl Capacity {
             vectors: Registers::empty(0),
             gpr,
             machine: None,
+            hotness: None,
+            microarch: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn scalar_for_model(
+        gpr: u16,
+        model: &'static MicroarchModel,
+        hotness: BlockHotness,
+    ) -> Self {
+        Self {
+            vectors: Registers::empty(0),
+            gpr,
+            machine: None,
+            hotness: Some(hotness),
+            microarch: Some(model),
         }
     }
 
@@ -96,8 +120,12 @@ impl Capacity {
         }
         let machine = FunctionMachineContext::new(function, contracts, environment)?;
         let gpr = scalar_limit.min(machine.gpr_capacity());
+        let microarch = machine.microarch_model();
+        let hotness = machine.block_hotness(function);
+        let has_hot_blocks = (0..function.blocks.len()).any(|index| hotness.is_hot(index));
         if function.virtual_registers.len() - count <= usize::from(gpr)
             && count <= usize::from(vector_limit.min(machine.baseline_vector_capacity()))
+            && !has_hot_blocks
         {
             return None;
         }
@@ -105,7 +133,19 @@ impl Capacity {
             vectors,
             gpr,
             machine: (count != 0).then_some(machine),
+            hotness: has_hot_blocks.then_some(hotness),
+            microarch: Some(microarch),
         })
+    }
+
+    fn is_hot_block(&self, block_index: usize) -> bool {
+        self.hotness
+            .as_ref()
+            .is_some_and(|hotness| hotness.is_hot(block_index))
+    }
+
+    fn is_vector(&self, value: VirtualRegisterId) -> bool {
+        self.machine.is_some() && self.vectors.contains(value)
     }
 
     fn vector_limit(&self, block: SelectedBlockId, window: &[SelectedInstruction]) -> u16 {
@@ -200,6 +240,15 @@ pub(super) fn load(kind: Kind) -> bool {
             | Kind::Load32 { .. }
             | Kind::Load16 { .. }
             | Kind::Load8 { .. }
+            | Kind::Load64Frame { .. }
+            | Kind::Load32Frame { .. }
+            | Kind::Load16Frame { .. }
+            | Kind::Load8Frame { .. }
+            | Kind::Load64Indexed
+            | Kind::Load32Indexed
+            | Kind::Load16Indexed
+            | Kind::Load8Indexed
+            | Kind::LoadIndexed { .. }
             | Kind::PackedLoad128 { .. }
             | Kind::PackedLoad256 { .. }
             | Kind::PackedLoad512 { .. }
@@ -219,79 +268,83 @@ fn copy(kind: Kind) -> bool {
     )
 }
 
-// Admit only register forms. Some packed arithmetic has implicit memory
-// operands, and floating operations can observe or update FP state.
-fn packed(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::PackedIntegerBinary512 { .. }
-            | Kind::PackedIntegerUnary512 { .. }
-            | Kind::PackedBroadcastGpr512 { .. }
-            | Kind::PackedBroadcastGpr256 { .. }
-            | Kind::PackedBroadcastGpr { .. }
-            | Kind::PackedMaterializeZero
-            | Kind::PackedMaterializeZero256
-            | Kind::PackedMaterializeZero512
-            | Kind::PackedBitAndI16x8Reg
-            | Kind::PackedBitAndNotI16x8Reg
-            | Kind::PackedBitAndU32x4Reg
-            | Kind::PackedBitOrU32x4Reg
-            | Kind::PackedAddU64x2Reg
-            | Kind::PackedSubU64x2Reg
-            | Kind::PackedBitXorU64x2Reg
-            | Kind::PackedWidenU8x32ToI16x32Reg
-            | Kind::PackedWidenU8x16ToI16x16Reg
-            | Kind::PackedAddI16x8Reg
-            | Kind::PackedSubI16x8Reg
-            | Kind::PackedMulI16x8Reg
-            | Kind::PackedMinI16x8Reg
-            | Kind::PackedMaxI16x8Reg
-            | Kind::PackedAbsI16x8Reg
-            | Kind::PackedAddU8x16Reg
-            | Kind::PackedSubU8x16Reg
-            | Kind::PackedBitAndU8x16Reg
-            | Kind::PackedBitOrU8x16Reg
-            | Kind::PackedAddU32x4Reg
-            | Kind::PackedBitXorU32x4Reg
-            | Kind::PackedAddI16x16Reg
-            | Kind::PackedSubI16x16Reg
-            | Kind::PackedMulI16x16Reg
-            | Kind::PackedMinI16x16Reg
-            | Kind::PackedMaxI16x16Reg
-            | Kind::PackedAbsI16x16Reg
-            | Kind::PackedCmpGtI16x16Reg
-            | Kind::PackedCmpEqI16x16Reg
-            | Kind::PackedSraI16x16Reg { .. }
-            | Kind::PackedAddI32x8Reg
-            | Kind::PackedSubI32x8Reg
-            | Kind::PackedMulI32x8Reg
-            | Kind::PackedAddU8x32Reg
-            | Kind::PackedSubU8x32Reg
-            | Kind::PackedAndU8x32Reg
-            | Kind::PackedOrU8x32Reg
-            | Kind::PackedXorU8x32Reg
-            | Kind::PackedAndNotU8x32Reg
-    )
+// Admit pure register-only scalar and packed integer forms via the exhaustive
+// instruction effect and scheduling-class tables. Floating-point instructions
+// stay excluded because they can observe or update FP control/status state,
+// and address anchors (`ImageAddress`, `FrameAddress`) stay pinned.
+fn pure_register_op(kind: Kind) -> bool {
+    let effect = kind.effect();
+    if effect.memory != MemoryEffect::None
+        || effect.may_trap
+        || effect.call_or_barrier
+        || effect.control_flow
+        || (!effect.pure_scalar_dce && !effect.pure_packed_dce)
+    {
+        return false;
+    }
+    if matches!(kind, Kind::ImageAddress { .. } | Kind::FrameAddress { .. }) {
+        return false;
+    }
+    match kind.scheduling_class() {
+        InstructionSchedulingClass::ZeroIdiom
+        | InstructionSchedulingClass::ScalarMove
+        | InstructionSchedulingClass::ScalarAlu
+        | InstructionSchedulingClass::ScalarLea
+        | InstructionSchedulingClass::ScalarShift
+        | InstructionSchedulingClass::ScalarShiftedAlu
+        | InstructionSchedulingClass::ScalarMul
+        | InstructionSchedulingClass::ScalarMadd
+        | InstructionSchedulingClass::VecZero
+        | InstructionSchedulingClass::VecCopy
+        | InstructionSchedulingClass::VecIntAlu
+        | InstructionSchedulingClass::VecSatAlu
+        | InstructionSchedulingClass::VecShift
+        | InstructionSchedulingClass::VecMulI16
+        | InstructionSchedulingClass::VecMulI32
+        | InstructionSchedulingClass::VecMlaI16
+        | InstructionSchedulingClass::VecMlaI32
+        | InstructionSchedulingClass::VecNarrow
+        | InstructionSchedulingClass::VecWiden
+        | InstructionSchedulingClass::VecWidenHigh
+        | InstructionSchedulingClass::VecShuffleInLane
+        | InstructionSchedulingClass::VecPermuteCrossLane
+        | InstructionSchedulingClass::VecLaneInsertReg
+        | InstructionSchedulingClass::VecLaneExtractReg
+        | InstructionSchedulingClass::VecTernlog
+        | InstructionSchedulingClass::VecCrypto
+        | InstructionSchedulingClass::VecGprTransfer
+        | InstructionSchedulingClass::VecReduce => true,
+        InstructionSchedulingClass::ScalarSelect
+        | InstructionSchedulingClass::ScalarDiv
+        | InstructionSchedulingClass::ScalarLoad
+        | InstructionSchedulingClass::ScalarStore
+        | InstructionSchedulingClass::ScalarFpMove
+        | InstructionSchedulingClass::ScalarFpAlu
+        | InstructionSchedulingClass::ScalarFpMul
+        | InstructionSchedulingClass::ScalarFpFma
+        | InstructionSchedulingClass::ScalarFpDiv
+        | InstructionSchedulingClass::VecF32Alu
+        | InstructionSchedulingClass::VecF64Alu
+        | InstructionSchedulingClass::VecF32Mul
+        | InstructionSchedulingClass::VecF64Mul
+        | InstructionSchedulingClass::VecFpFma
+        | InstructionSchedulingClass::VecFpDiv
+        | InstructionSchedulingClass::VecConvert
+        | InstructionSchedulingClass::VecLaneInsertMem
+        | InstructionSchedulingClass::VecLaneExtractMem
+        | InstructionSchedulingClass::VecLoad
+        | InstructionSchedulingClass::VecStore
+        | InstructionSchedulingClass::Branch
+        | InstructionSchedulingClass::CallOrBarrier => false,
+    }
 }
 
 pub(super) fn movable(row: &SelectedInstruction) -> bool {
     let Some((output, inputs)) = row.operands.split_last() else {
         return false;
     };
-    (super::reduction(row)
-        || load(row.kind)
-        || copy(row.kind)
-        || packed(row.kind)
-        || matches!(
-            row.kind,
-            Kind::BitwiseXorI64Immediate { .. }
-                | Kind::BitwiseOrI64Immediate { .. }
-                | Kind::BitwiseAndI64Immediate { .. }
-                | Kind::MaterializeI64 { .. }
-                | Kind::WrappingMultiplyI64Immediate { .. }
-                | Kind::WrappingAddI64Immediate { .. }
-        ))
-        && inputs.len() <= 2
+    (load(row.kind) || copy(row.kind) || pure_register_op(row.kind))
+        && inputs.len() <= MAX_INPUTS
         && output.access == RegisterOperandAccess::Def
         && inputs
             .iter()
@@ -326,6 +379,17 @@ impl Cost {
     }
 }
 
+fn bank_counts(set: &Registers, capacity: &Capacity) -> (u32, u32) {
+    let mut gpr = 0;
+    let mut vector = 0;
+    for (index, &word) in set.0.iter().enumerate() {
+        let mask = capacity.vectors.0.get(index).copied().unwrap_or(0);
+        vector += (word & mask).count_ones();
+        gpr += (word & !mask).count_ones();
+    }
+    (gpr, vector)
+}
+
 fn cost<'a>(
     reverse: impl Iterator<Item = &'a SelectedInstruction>,
     live_out: &Registers,
@@ -334,13 +398,7 @@ fn cost<'a>(
     let mut live = live_out.clone();
     let mut result = Cost::default();
     let mut measure = |set: &Registers| {
-        let mut gpr = 0;
-        let mut vector = 0;
-        for (index, &word) in set.0.iter().enumerate() {
-            let mask = capacity.vectors.0.get(index).copied().unwrap_or(0);
-            vector += (word & mask).count_ones();
-            gpr += (word & !mask).count_ones();
-        }
+        let (gpr, vector) = bank_counts(set, capacity);
         result.gpr = result.gpr.max(gpr);
         result.vector = result.vector.max(vector);
     };
@@ -366,7 +424,7 @@ struct WindowScratch {
 // loads can invalidate a tree's optimal order. Visit each producer once.
 fn demand_order(
     rows: &[SelectedInstruction],
-    inputs: &mut [[Option<usize>; 2]],
+    inputs: &mut [[Option<usize>; MAX_INPUTS]],
     producer: &mut StampMap<usize>,
 ) -> Vec<usize> {
     producer.clear();
@@ -379,13 +437,19 @@ fn demand_order(
                 roots[parent] = false;
             }
         }
-        inputs[index].sort_by_key(|input| Reverse(input.map(|parent| demand[parent])));
-        if let [Some(first), second] = inputs[index] {
-            demand[index] = demand[first]
-                + u8::from(
-                    second.is_some_and(|other| other != first && demand[other] == demand[first]),
-                );
+        inputs[index].sort_by_key(|input| (Reverse(input.map(|parent| demand[parent])), *input));
+        let mut node_demand = 1u8;
+        let mut previous_parent = None;
+        let mut distinct_parents = 0u8;
+        for parent in inputs[index].into_iter().flatten() {
+            if previous_parent == Some(parent) {
+                continue;
+            }
+            previous_parent = Some(parent);
+            node_demand = node_demand.max(demand[parent].saturating_add(distinct_parents));
+            distinct_parents = distinct_parents.saturating_add(1);
         }
+        demand[index] = node_demand;
         producer.insert(row.vreg_defs().next().unwrap().0, index);
     }
     let mut rank = vec![usize::MAX; rows.len()];
@@ -418,13 +482,17 @@ fn demand_order(
     rank
 }
 
-fn plan(
+type WindowDag = (
+    Vec<[Option<usize>; MAX_INPUTS]>,
+    Vec<usize>,
+    Vec<[u64; WIDTH / 64]>,
+);
+
+fn build_window_dag(
     rows: &[SelectedInstruction],
-    live_out: &Registers,
-    in_bank: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut WindowScratch,
-) -> Option<Vec<usize>> {
-    let mut inputs = vec![[None; 2]; rows.len()];
+) -> Option<WindowDag> {
+    let mut inputs = vec![[None; MAX_INPUTS]; rows.len()];
     let rank = demand_order(rows, &mut inputs, &mut scratch.producer);
     let readers = &mut scratch.readers;
     let seen = &mut scratch.seen;
@@ -464,6 +532,17 @@ fn plan(
             }
         }
     }
+    Some((inputs, rank, required))
+}
+
+fn plan(
+    rows: &[SelectedInstruction],
+    live_out: &Registers,
+    in_bank: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut WindowScratch,
+) -> Option<Vec<usize>> {
+    let (_inputs, rank, required) = build_window_dag(rows, scratch)?;
+    let readers = &mut scratch.readers;
     let mut pending: Vec<_> = (0..rows.len()).collect();
     let mut issued = [0u64; WIDTH / 64];
     let mut order = Vec::with_capacity(rows.len());
@@ -480,9 +559,10 @@ fn plan(
             .min_by_key(|&(_, &index)| {
                 let row = &rows[index];
                 let mut killed = 0;
-                let mut previous = None;
+                let mut counted = [None::<VirtualRegisterId>; MAX_INPUTS];
+                let mut counted_len = 0usize;
                 for value in row.vreg_uses() {
-                    if previous != Some(value)
+                    if !counted[..counted_len].contains(&Some(value))
                         && in_bank(value)
                         && !live_out.contains(value)
                         && readers.get(value.0).copied()
@@ -490,7 +570,10 @@ fn plan(
                     {
                         killed += 1;
                     }
-                    previous = Some(value);
+                    if counted_len < MAX_INPUTS {
+                        counted[counted_len] = Some(value);
+                        counted_len += 1;
+                    }
                 }
                 let produced = row.vreg_defs().any(|value| {
                     in_bank(value)
@@ -512,6 +595,273 @@ fn plan(
         order.push(chosen);
     }
     Some(order)
+}
+
+#[inline]
+fn port_busy_cycles(entry: ScheduleEntry) -> u32 {
+    let ports = entry.execution_port_mask.port_count();
+    if ports == 0 {
+        return 0;
+    }
+    let scaled_cycles = u32::from(entry.cycles_per_issue_quarter_cycles).saturating_mul(ports) / 4;
+    scaled_cycles.max(u32::from(entry.uops)).max(1)
+}
+
+#[inline]
+fn earliest_free_port(
+    mask: ExecutionPortMask,
+    port_free: &[u32; PORT_COUNT],
+) -> Option<(usize, u32)> {
+    let mut bits = mask.0;
+    let mut best_port = usize::MAX;
+    let mut best_cycle = u32::MAX;
+    while bits != 0 {
+        let port = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        if port < PORT_COUNT && port_free[port] < best_cycle {
+            best_cycle = port_free[port];
+            best_port = port;
+        }
+    }
+    (best_port != usize::MAX).then_some((best_port, best_cycle))
+}
+
+/// Out-of-order frontend dispatch + execution-port + data-dependency cycle
+/// simulator for a candidate schedule `order` over `rows`.
+///
+/// Frontend dispatches in program order up to `model.frontend.issue_width`
+/// micro-ops per cycle; each instruction executes as soon as it is dispatched,
+/// all RAW data producers have completed, and one eligible execution port from
+/// `model.instruction_entry(kind).execution_port_mask` is free.
+fn simulate_window_ooo(
+    rows: &[SelectedInstruction],
+    order: &[usize],
+    data_inputs: &[[Option<usize>; MAX_INPUTS]],
+    model: &MicroarchModel,
+) -> u32 {
+    let issue_width = model.frontend.issue_width.max(1);
+    let mut finish = [0u32; WIDTH];
+    let mut port_free = [0u32; PORT_COUNT];
+    let mut dispatch_cycle = 0u32;
+    let mut dispatch_uops = 0u32;
+    let mut makespan = 0u32;
+
+    for &original_index in order {
+        let entry = model.instruction_entry(rows[original_index].kind);
+        let uops = u32::from(entry.uops).max(1);
+        if dispatch_uops > 0 && dispatch_uops + uops > issue_width {
+            dispatch_cycle += 1;
+            dispatch_uops = 0;
+        }
+        dispatch_uops += uops;
+
+        let mut data_ready = 0u32;
+        for &parent in data_inputs[original_index].iter().flatten() {
+            data_ready = data_ready.max(finish[parent]);
+        }
+        let earliest_start = dispatch_cycle.max(data_ready);
+        let exec_cycle = if let Some((port, free_at)) =
+            earliest_free_port(entry.execution_port_mask, &port_free)
+        {
+            let start = earliest_start.max(free_at);
+            port_free[port] = start + port_busy_cycles(entry);
+            start
+        } else {
+            earliest_start
+        };
+        let done_cycle = exec_cycle + u32::from(entry.latency_cycles);
+        finish[original_index] = done_cycle;
+        makespan = makespan.max(done_cycle);
+    }
+    makespan
+}
+
+/// Pressure-bounded critical-path and execution-port list scheduler for hot
+/// blocks that already fit within both scalar and vector register budgets.
+fn plan_latency(
+    rows: &[SelectedInstruction],
+    live_out: &Registers,
+    capacity: &Capacity,
+    vector_limit: u16,
+    model: &MicroarchModel,
+    scratch: &mut WindowScratch,
+) -> Option<(Vec<usize>, Vec<[Option<usize>; MAX_INPUTS]>)> {
+    let (inputs, _rank, required) = build_window_dag(rows, scratch)?;
+    let readers = &mut scratch.readers;
+    let count = rows.len();
+
+    let mut entries = [ScheduleEntry::ZERO; WIDTH];
+    let mut remaining_pressure = PortPressure::new();
+    for (index, row) in rows.iter().enumerate() {
+        let entry = model.instruction_entry(row.kind);
+        entries[index] = entry;
+        remaining_pressure.add_entry(entry);
+    }
+
+    // Critical-path height from each instruction to window exit: RAW edges
+    // contribute producer latency while pure ordering edges (load-load or
+    // clobber preservation) contribute zero latency.
+    let mut height = [0u32; WIDTH];
+    for index in (0..count).rev() {
+        let latency = u32::from(entries[index].latency_cycles);
+        let mut node_height = latency.max(1);
+        for child in (index + 1)..count {
+            if (required[child][index / 64] & (1u64 << (index % 64))) == 0 {
+                continue;
+            }
+            let edge_latency = if inputs[child].contains(&Some(index)) {
+                latency
+            } else {
+                0
+            };
+            node_height = node_height.max(edge_latency + height[child]);
+        }
+        height[index] = node_height;
+    }
+
+    // Compute exact live GPR/vector counts at window entry so we enforce the
+    // register budget dynamically at every scheduling step.
+    let mut live_entry = live_out.clone();
+    for row in rows.iter().rev() {
+        live_entry.before(row);
+    }
+    let (mut live_gpr, mut live_vec) = bank_counts(&live_entry, capacity);
+    let gpr_limit = u32::from(capacity.gpr);
+    let vec_limit = u32::from(vector_limit);
+
+    let issue_width = model.frontend.issue_width.max(1);
+    let mut finish = [0u32; WIDTH];
+    let mut port_free = [0u32; PORT_COUNT];
+    let mut issued_pressure = PortPressure::new();
+    let mut dispatch_cycle = 0u32;
+    let mut dispatch_uops = 0u32;
+
+    let mut pending: Vec<usize> = (0..count).collect();
+    let mut issued = [0u64; WIDTH / 64];
+    let mut order = Vec::with_capacity(count);
+
+    let live_deltas = |row: &SelectedInstruction, readers: &StampMap<usize>| -> (i32, i32) {
+        let mut delta_gpr = 0i32;
+        let mut delta_vec = 0i32;
+        let mut counted = [None::<VirtualRegisterId>; MAX_INPUTS];
+        let mut counted_len = 0usize;
+        for value in row.vreg_uses() {
+            if !counted[..counted_len].contains(&Some(value))
+                && !live_out.contains(value)
+                && readers.get(value.0).copied()
+                    == Some(row.vreg_uses().filter(|&input| input == value).count())
+            {
+                if capacity.is_vector(value) {
+                    delta_vec -= 1;
+                } else {
+                    delta_gpr -= 1;
+                }
+            }
+            if counted_len < MAX_INPUTS {
+                counted[counted_len] = Some(value);
+                counted_len += 1;
+            }
+        }
+        for value in row.vreg_defs() {
+            if live_out.contains(value) || readers.get(value.0).is_some_and(|&count| count != 0) {
+                if capacity.is_vector(value) {
+                    delta_vec += 1;
+                } else {
+                    delta_gpr += 1;
+                }
+            }
+        }
+        (delta_gpr, delta_vec)
+    };
+
+    while !pending.is_empty() {
+        let (slot, &chosen) = pending
+            .iter()
+            .enumerate()
+            .filter(|&(_, &index)| {
+                required[index]
+                    .iter()
+                    .zip(&issued)
+                    .all(|(parents, done)| parents & !done == 0)
+            })
+            .min_by_key(|&(_, &index)| {
+                let entry = entries[index];
+                let uops = u32::from(entry.uops).max(1);
+                let cand_dispatch = if dispatch_uops > 0 && dispatch_uops + uops > issue_width {
+                    dispatch_cycle + 1
+                } else {
+                    dispatch_cycle
+                };
+                let mut data_ready = 0u32;
+                for &parent in inputs[index].iter().flatten() {
+                    data_ready = data_ready.max(finish[parent]);
+                }
+                let port_ready = earliest_free_port(entry.execution_port_mask, &port_free)
+                    .map_or(0, |(_, free_at)| free_at);
+                let effective_ready = cand_dispatch.max(data_ready).max(port_ready);
+                let stall = effective_ready.saturating_sub(cand_dispatch);
+
+                let (delta_gpr, delta_vec) = live_deltas(&rows[index], readers);
+                let next_gpr = (live_gpr as i32 + delta_gpr).max(0) as u32;
+                let next_vec = (live_vec as i32 + delta_vec).max(0) as u32;
+                let exceeds_budget = next_gpr > gpr_limit || next_vec > vec_limit;
+
+                (
+                    exceeds_budget,
+                    stall,
+                    Reverse(height[index]),
+                    issued_pressure.min_port_for_mask_twelfth_cycles(entry.execution_port_mask),
+                    Reverse(
+                        remaining_pressure
+                            .max_port_for_mask_twelfth_cycles(entry.execution_port_mask),
+                    ),
+                    delta_gpr + delta_vec,
+                    index,
+                )
+            })?;
+
+        let (delta_gpr, delta_vec) = live_deltas(&rows[chosen], readers);
+        live_gpr = (live_gpr as i32 + delta_gpr).max(0) as u32;
+        live_vec = (live_vec as i32 + delta_vec).max(0) as u32;
+
+        let entry = entries[chosen];
+        let uops = u32::from(entry.uops).max(1);
+        if dispatch_uops > 0 && dispatch_uops + uops > issue_width {
+            dispatch_cycle += 1;
+            dispatch_uops = 0;
+        }
+        dispatch_uops += uops;
+
+        let mut data_ready = 0u32;
+        for &parent in inputs[chosen].iter().flatten() {
+            data_ready = data_ready.max(finish[parent]);
+        }
+        let earliest_start = dispatch_cycle.max(data_ready);
+        let exec_cycle = if let Some((port, free_at)) =
+            earliest_free_port(entry.execution_port_mask, &port_free)
+        {
+            let start = earliest_start.max(free_at);
+            port_free[port] = start + port_busy_cycles(entry);
+            start
+        } else {
+            earliest_start
+        };
+        finish[chosen] = exec_cycle + u32::from(entry.latency_cycles);
+        issued_pressure.add_entry(entry);
+        remaining_pressure.sub_entry(entry);
+
+        for value in rows[chosen].vreg_uses() {
+            *readers.get_mut(value.0)? -= 1;
+        }
+        issued[chosen / 64] |= 1 << (chosen % 64);
+        pending.swap_remove(slot);
+        order.push(chosen);
+    }
+
+    if order.iter().enumerate().all(|(pos, &orig)| pos == orig) {
+        return None;
+    }
+    Some((order, inputs))
 }
 
 pub(super) fn schedule(
@@ -546,7 +896,7 @@ pub(super) fn schedule(
     // Inspect shared block storage without detaching it. Reordering within
     // a certified window preserves the live set at both boundaries.
     let mut accepted = Vec::new();
-    for (block, mut live) in function.blocks.iter().zip(outgoing) {
+    for (block_index, (block, mut live)) in function.blocks.iter().zip(outgoing).enumerate() {
         live.before(terminator_instruction(&block.terminator));
         let rows = &block.instructions;
         let mut end = rows.len();
@@ -574,43 +924,87 @@ pub(super) fn schedule(
             if window.len() >= 3 && measure + work <= *visits && work <= *checks {
                 *visits -= measure;
                 let old = cost(window.iter().rev(), &live, capacity);
+                let vector_limit = capacity.vector_limit(block.id, window);
                 let scalar_excess = old.gpr.saturating_sub(capacity.gpr.into());
-                let vector_excess = old
-                    .vector
-                    .saturating_sub(capacity.vector_limit(block.id, window).into());
-                let vectors_first = vector_excess >= scalar_excess;
-                for prioritize_vectors in [vectors_first, !vectors_first] {
-                    let excess = if prioritize_vectors {
-                        vector_excess
-                    } else {
-                        scalar_excess
-                    };
-                    if excess == 0 || work > *visits || work > *checks || *candidates == 0 {
+                let vector_excess = old.vector.saturating_sub(vector_limit.into());
+                if scalar_excess > 0 || vector_excess > 0 {
+                    let vectors_first = vector_excess >= scalar_excess;
+                    for prioritize_vectors in [vectors_first, !vectors_first] {
+                        let excess = if prioritize_vectors {
+                            vector_excess
+                        } else {
+                            scalar_excess
+                        };
+                        if excess == 0 || work > *visits || work > *checks || *candidates == 0 {
+                            break;
+                        }
+                        *visits -= work;
+                        *checks -= work;
+                        *candidates -= 1;
+                        let in_bank = |value: VirtualRegisterId| {
+                            capacity.is_vector(value) == prioritize_vectors
+                        };
+                        let Some(order) = plan(window, &live, in_bank, &mut scratch) else {
+                            continue;
+                        };
+                        if !super::certificate::valid_window(
+                            window,
+                            &order,
+                            &edge_transfer_arguments,
+                        ) {
+                            continue;
+                        }
+                        let new = cost(
+                            order.iter().rev().map(|&index| &window[index]),
+                            &live,
+                            capacity,
+                        );
+                        if !new.improves(&old, prioritize_vectors) {
+                            continue;
+                        }
+                        accepted.push((block.id.0 as usize, start, order));
                         break;
                     }
+                } else if capacity.is_hot_block(block_index)
+                    && let Some(model) = capacity.microarch
+                    && work <= *visits
+                    && work <= *checks
+                    && *candidates > 0
+                {
                     *visits -= work;
                     *checks -= work;
                     *candidates -= 1;
-                    let in_bank = |value: VirtualRegisterId| {
-                        let vector = capacity.machine.is_some() && capacity.vectors.contains(value);
-                        vector == prioritize_vectors
-                    };
-                    let Some(order) = plan(window, &live, in_bank, &mut scratch) else {
-                        continue;
-                    };
-                    if !super::certificate::valid_window(window, &order, &edge_transfer_arguments) {
-                        continue;
+                    if let Some((order, data_inputs)) =
+                        plan_latency(window, &live, capacity, vector_limit, model, &mut scratch)
+                        && super::certificate::valid_window(
+                            window,
+                            &order,
+                            &edge_transfer_arguments,
+                        )
+                    {
+                        let new = cost(
+                            order.iter().rev().map(|&index| &window[index]),
+                            &live,
+                            capacity,
+                        );
+                        if new.gpr <= u32::from(capacity.gpr)
+                            && new.vector <= u32::from(vector_limit)
+                            && new.broken <= old.broken
+                        {
+                            let identity: [usize; WIDTH] = std::array::from_fn(|index| index);
+                            let old_cycles = simulate_window_ooo(
+                                window,
+                                &identity[..window.len()],
+                                &data_inputs,
+                                model,
+                            );
+                            let new_cycles =
+                                simulate_window_ooo(window, &order, &data_inputs, model);
+                            if new_cycles < old_cycles {
+                                accepted.push((block.id.0 as usize, start, order));
+                            }
+                        }
                     }
-                    let new = cost(
-                        order.iter().rev().map(|&index| &window[index]),
-                        &live,
-                        capacity,
-                    );
-                    if !new.improves(&old, prioritize_vectors) {
-                        continue;
-                    }
-                    accepted.push((block.id.0 as usize, start, order));
-                    break;
                 }
             }
             for row in window.iter().rev() {

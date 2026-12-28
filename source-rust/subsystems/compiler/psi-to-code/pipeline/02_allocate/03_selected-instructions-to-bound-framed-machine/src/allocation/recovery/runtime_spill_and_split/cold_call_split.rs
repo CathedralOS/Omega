@@ -34,17 +34,22 @@ fn is_body_call_with_clobbers(instruction: &SelectedInstruction) -> bool {
             ))
 }
 
-/// Identify cold call blocks combining structural conditional-loop analysis
-/// with optional empirical `PgoProfile` block execution frequencies.
-fn conditional_loop_blocks(
+const BLOCK_FLAG_COLD: u8 = 1 << 0;
+const BLOCK_FLAG_IN_LOOP: u8 = 1 << 1;
+const BLOCK_FLAG_PGO_HOT: u8 = 1 << 2;
+
+/// Classify each basic block with packed bitflags (`BLOCK_FLAG_COLD`,
+/// `BLOCK_FLAG_IN_LOOP`, `BLOCK_FLAG_PGO_HOT`) plus whether the function has
+/// any natural loops.
+fn analyze_loop_block_flags(
     body: &SelectedFunction,
     dominance: &BlockDominance,
     pgo_profile: &optimization_core::PgoProfile,
-) -> Vec<bool> {
+) -> (Box<[u8]>, bool) {
     let block_count = body.blocks.len();
-    let mut cold = vec![false; block_count];
+    let mut flags = vec![0u8; block_count];
     if block_count < 2 {
-        return cold;
+        return (flags.into_boxed_slice(), false);
     }
     let mut latches: Vec<usize> = Vec::new();
     let mut backedges: Vec<(usize, usize)> = Vec::new();
@@ -70,7 +75,8 @@ fn conditional_loop_blocks(
             latches.push(source_index);
         }
     }
-    if !backedges.is_empty() {
+    let has_natural_loops = !backedges.is_empty();
+    if has_natural_loops {
         // Build flat CSR predecessor list using `arena::CsrBuilder`.
         let mut pred_fill = pred_builder
             .start_fill::<u32>()
@@ -95,26 +101,25 @@ fn conditional_loop_blocks(
             backedges.sort_unstable();
         }
 
-        let mut in_natural_loop = vec![false; block_count];
         let mut stack: Vec<usize> = Vec::new();
         let mut edge_cursor = 0usize;
         while edge_cursor < backedges.len() {
             let header = backedges[edge_cursor].0;
             seen.clear();
             seen.mark(header as u32);
-            in_natural_loop[header] = true;
+            flags[header] |= BLOCK_FLAG_IN_LOOP;
             while edge_cursor < backedges.len() && backedges[edge_cursor].0 == header {
                 let latch = backedges[edge_cursor].1;
                 edge_cursor += 1;
                 if seen.mark(latch as u32) {
-                    in_natural_loop[latch] = true;
+                    flags[latch] |= BLOCK_FLAG_IN_LOOP;
                     stack.push(latch);
                 }
             }
             while let Some(node) = stack.pop() {
                 for &pred in predecessors.row(node as u32) {
                     if seen.mark(pred) {
-                        in_natural_loop[pred as usize] = true;
+                        flags[pred as usize] |= BLOCK_FLAG_IN_LOOP;
                         stack.push(pred as usize);
                     }
                 }
@@ -125,6 +130,7 @@ fn conditional_loop_blocks(
             if block.instructions.is_empty() {
                 continue;
             }
+            let in_loop = (flags[block_position] & BLOCK_FLAG_IN_LOOP) != 0;
             // A conditional error exit can consume loop values after a call
             // without reaching the latch. Require a private exit directly from
             // the loop so a shared continuation cannot be mistaken for cold code.
@@ -133,16 +139,16 @@ fn conditional_loop_blocks(
                     return false;
                 };
                 let predecessor = predecessor as usize;
-                in_natural_loop[predecessor]
+                (flags[predecessor] & BLOCK_FLAG_IN_LOOP) != 0
                     && terminator_successors(&block.terminator).is_empty()
                     && terminator_successors(&body.blocks[predecessor].terminator)
                         .into_iter()
                         .any(|edge| {
                             body.block_index(edge.block)
-                                .is_some_and(|index| in_natural_loop[index])
+                                .is_some_and(|index| (flags[index] & BLOCK_FLAG_IN_LOOP) != 0)
                         })
             };
-            if !in_natural_loop[block_position] && !private_exit() {
+            if !in_loop && !private_exit() {
                 continue;
             }
             if latches
@@ -151,7 +157,7 @@ fn conditional_loop_blocks(
             {
                 continue;
             }
-            cold[block_position] = true;
+            flags[block_position] |= BLOCK_FLAG_COLD;
         }
     }
 
@@ -171,13 +177,30 @@ fn conditional_loop_blocks(
                 continue;
             };
             if sample_count == 0 || sample_count.saturating_mul(20) < machine_max {
-                cold[block_position] = true;
+                flags[block_position] |= BLOCK_FLAG_COLD;
+                flags[block_position] &= !BLOCK_FLAG_PGO_HOT;
             } else if sample_count >= 16 && sample_count.saturating_mul(5) >= machine_max {
-                cold[block_position] = false;
+                flags[block_position] &= !BLOCK_FLAG_COLD;
+                flags[block_position] |= BLOCK_FLAG_PGO_HOT;
             }
         }
     }
-    cold
+    (flags.into_boxed_slice(), has_natural_loops)
+}
+
+/// Identify cold call blocks combining structural conditional-loop analysis
+/// with optional empirical `PgoProfile` block execution frequencies.
+#[cfg(test)]
+fn conditional_loop_blocks(
+    body: &SelectedFunction,
+    dominance: &BlockDominance,
+    pgo_profile: &optimization_core::PgoProfile,
+) -> Vec<bool> {
+    let (flags, _) = analyze_loop_block_flags(body, dominance, pgo_profile);
+    flags
+        .iter()
+        .map(|&flag| (flag & BLOCK_FLAG_COLD) != 0)
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -187,13 +210,15 @@ struct IndexedCallSite {
     inst_idx: usize,
     after_point: LiveRangePoint, // Point immediately after the call (`block_start + 2*inst_idx + 1`).
     is_cold: bool, // True when `block_idx` is a conditional cold call block in a natural loop.
+    outside_loop: bool, // True when the function has natural loops and `block_idx` is an outer non-PGO-hot block.
 }
 
 #[derive(Clone, Copy)]
 struct ColdCallRegSlot {
     range_index: u32, // `u32::MAX` when unmapped.
     rejected: bool,
-    component_non_cold: u8, // 0 = unknown, 1 = no non-cold call crossed, 2 = crosses non-cold call.
+    component_used_in_loop: u8, // 0 = unknown, 1 = not referenced in any loop, 2 = referenced in a loop.
+    component_non_cold: u8, // 0 = unknown, 1 = no unsplittable call crossed, 2 = crosses unsplittable call.
 }
 
 impl Default for ColdCallRegSlot {
@@ -201,6 +226,7 @@ impl Default for ColdCallRegSlot {
         Self {
             range_index: u32::MAX,
             rejected: false,
+            component_used_in_loop: 0,
             component_non_cold: 0,
         }
     }
@@ -208,15 +234,16 @@ impl Default for ColdCallRegSlot {
 
 /// Reusable per-function state for [`ColdCallSplitState::plan_split`].
 ///
-/// `cold_blocks` depends only on CFG edges and dominance (invariant across the
+/// `block_flags` depends only on CFG edges and dominance (invariant across the
 /// entire function recovery loop). The round state (`call_sites`, `pressure`,
 /// and `regs`) depends only on the immutable `(SelectedFunction,
 /// FunctionLiveRanges)` snapshot and is reused across every iteration within a
 /// round until a rewrite changes either `Arc`.
 #[derive(Default)]
 pub(crate) struct ColdCallSplitState {
-    cold_blocks: Option<Vec<bool>>,
+    block_flags: Option<Box<[u8]>>,
     has_cold_blocks: bool,
+    has_natural_loops: bool,
     snapshot_function: Option<Arc<SelectedFunction>>,
     snapshot_ranges: Option<Arc<FunctionLiveRanges>>,
     round_valid: bool,
@@ -251,8 +278,9 @@ impl ColdCallSplitState {
     }
 
     pub(crate) fn clear_for_next_function(&mut self) {
-        self.cold_blocks = None;
+        self.block_flags = None;
         self.has_cold_blocks = false;
+        self.has_natural_loops = false;
         self.snapshot_function = None;
         self.snapshot_ranges = None;
         self.round_valid = false;
@@ -608,17 +636,13 @@ fn emit_cold_reload(
 
 pub(crate) mod regions;
 
-fn word_capacity(
+fn class_capacity(
     environment: &ValidatedTargetRegisterEnvironment,
-) -> Option<(register_model::RegisterClassId, usize)> {
+    class_id: register_model::RegisterClassId,
+) -> Option<usize> {
     let model = environment.physical().model();
     let reserved = environment.reservations().reserved_units();
-    let word = environment
-        .constraint(environment.selected_keys_ref().materialize_i64)?
-        .operands
-        .first()?
-        .class;
-    let class = model.class(word)?;
+    let class = model.class(class_id)?;
     let capacity = class
         .views
         .iter()
@@ -632,22 +656,33 @@ fn word_capacity(
                     .all(|unit| reserved.binary_search(unit).is_err())
         })
         .count();
-    Some((word, capacity))
+    Some(capacity)
+}
+
+fn word_capacity(
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<(register_model::RegisterClassId, usize)> {
+    let word = environment
+        .constraint(environment.selected_keys_ref().materialize_i64)?
+        .operands
+        .first()?
+        .class;
+    Some((word, class_capacity(environment, word)?))
 }
 
 /// Half-open fragments let a dying operand and its replacement share a home.
-fn peak_pressure(
+fn peak_pressure_for_classes(
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
-    cold: &[bool],
-    class: register_model::RegisterClassId,
+    active: &[bool],
+    matches_class: impl Fn(register_model::RegisterClassId) -> bool,
 ) -> Vec<usize> {
-    let block_count = cold.len();
+    let block_count = active.len();
     let mut peaks = vec![0usize; block_count];
     let mut block_offsets = vec![u32::MAX; block_count];
     let mut total_slots = 0usize;
     for block_index in 0..block_count {
-        if cold[block_index] {
+        if active[block_index] {
             let domain = &ranges.block_domains[block_index];
             let len = (domain.end.0 - domain.start.0) as usize + 1;
             block_offsets[block_index] = total_slots as u32;
@@ -673,7 +708,7 @@ fn peak_pressure(
     for range in ranges
         .virtual_registers
         .iter()
-        .filter(|range| range.class == class)
+        .filter(|range| matches_class(range.class))
     {
         for fragment in ranges.fragments(range) {
             let Some(index) = fast_block_index(fragment.block) else {
@@ -714,13 +749,13 @@ fn peak_pressure(
 fn peak_pressure_into(
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
-    cold: &[bool],
+    block_flags: &[u8],
     class: register_model::RegisterClassId,
     capacity: usize,
     scratch: &mut Vec<isize>,
     out_over_capacity: &mut Vec<bool>,
 ) {
-    let block_count = cold.len();
+    let block_count = block_flags.len();
     out_over_capacity.clear();
     out_over_capacity.resize(block_count, false);
     // Pack only cold blocks into one flat difference-array scratch buffer to
@@ -728,7 +763,7 @@ fn peak_pressure_into(
     let mut block_offsets = vec![u32::MAX; block_count];
     let mut total_slots = 0usize;
     for block_index in 0..block_count {
-        if cold[block_index] {
+        if (block_flags[block_index] & BLOCK_FLAG_COLD) != 0 {
             let domain = &ranges.block_domains[block_index];
             let len = (domain.end.0 - domain.start.0) as usize + 1;
             block_offsets[block_index] = total_slots as u32;
@@ -850,13 +885,14 @@ fn plan_cold_call_split<'env>(
     let function_arc = plan.functions.shared_at(function_index)?;
     let function = function_arc.as_ref();
     let ranges = ranges_arc.as_ref();
-    if state.cold_blocks.is_none() {
-        let cold_blocks =
-            conditional_loop_blocks(function, dominance, plan.contracts.pgo_profile());
-        state.has_cold_blocks = cold_blocks.iter().any(|&is_cold| is_cold);
-        state.cold_blocks = Some(cold_blocks);
+    if state.block_flags.is_none() {
+        let (flags, has_natural_loops) =
+            analyze_loop_block_flags(function, dominance, plan.contracts.pgo_profile());
+        state.has_cold_blocks = flags.iter().any(|&flag| (flag & BLOCK_FLAG_COLD) != 0);
+        state.has_natural_loops = has_natural_loops;
+        state.block_flags = Some(flags);
     }
-    if !state.has_cold_blocks {
+    if !state.has_cold_blocks && !state.has_natural_loops {
         return None;
     }
 
@@ -881,7 +917,8 @@ fn plan_cold_call_split<'env>(
         state.round_valid = false;
         state.has_work = false;
         state.call_sites.clear();
-        let cold_blocks = state.cold_blocks.as_deref().unwrap();
+        let block_flags = state.block_flags.as_deref().unwrap();
+        let has_natural_loops = state.has_natural_loops;
         let mut domain_ok = true;
         for (block_idx, sb) in function.blocks.iter().enumerate() {
             let Some(domain) = ranges.block_domains.get(block_idx) else {
@@ -901,7 +938,10 @@ fn plan_cold_call_split<'env>(
                 domain_ok = false;
                 break;
             }
-            let is_cold = cold_blocks[block_idx];
+            let flag = block_flags[block_idx];
+            let is_cold = (flag & BLOCK_FLAG_COLD) != 0;
+            let outside_loop =
+                has_natural_loops && (flag & (BLOCK_FLAG_IN_LOOP | BLOCK_FLAG_PGO_HOT)) == 0;
             for (inst_idx, inst) in sb.instructions.iter().enumerate() {
                 if is_body_call_with_clobbers(inst) {
                     let after_point = LiveRangePoint(domain.start.0 + (inst_idx as u32) * 2 + 1);
@@ -911,6 +951,7 @@ fn plan_cold_call_split<'env>(
                         inst_idx,
                         after_point,
                         is_cold,
+                        outside_loop,
                     });
                 }
             }
@@ -923,7 +964,7 @@ fn plan_cold_call_split<'env>(
         peak_pressure_into(
             function,
             ranges,
-            cold_blocks,
+            block_flags,
             word_class,
             capacity,
             &mut state.pressure_scratch,
@@ -931,7 +972,10 @@ fn plan_cold_call_split<'env>(
         );
         state.round_valid = true;
         state.has_work = state.pressure.iter().any(|&over| over)
-            || state.call_sites.iter().any(|site| site.is_cold);
+            || state
+                .call_sites
+                .iter()
+                .any(|site| site.is_cold || site.outside_loop);
         if !state.has_work {
             return None;
         }
@@ -956,6 +1000,8 @@ fn plan_cold_call_split<'env>(
         return None;
     }
     let word_class = state.word_class?;
+    let block_flags = state.block_flags.as_deref().unwrap();
+    let has_natural_loops = state.has_natural_loops;
 
     for candidate in candidates() {
         let candidate_slot = candidate.0 as usize;
@@ -1016,11 +1062,68 @@ fn plan_cold_call_split<'env>(
             continue;
         }
 
-        // Verify no member of `candidate`'s same-home component crosses a
-        // non-cold call (otherwise splitting only in cold blocks cannot unlock
-        // caller-saved registers for this component). Memoize by component
-        // leader so multi-member components are scanned at most once per round.
+        // Check whether any member of `candidate`'s same-home component is
+        // referenced inside a natural loop. Values actively used in a loop may
+        // also split around outer depth-0 calls (e.g. setup/teardown calls) so
+        // they unlock caller-saved GPRs throughout the hot loop body.
         let leader_slot = same_home.leader(candidate).0 as usize;
+        let used_in_loop = if !has_natural_loops {
+            false
+        } else {
+            match state
+                .regs
+                .get(leader_slot)
+                .map(|slot| slot.component_used_in_loop)
+            {
+                Some(1) => false,
+                Some(2) => true,
+                _ => {
+                    let component_members = same_home.members_slice(candidate);
+                    let result = component_members.iter().any(|&member| {
+                        let Some(slot) = state.regs.get(member.0 as usize) else {
+                            return false;
+                        };
+                        if slot.range_index == u32::MAX {
+                            return false;
+                        }
+                        let range = &ranges.virtual_registers[slot.range_index as usize];
+                        ranges.fragments(range).iter().any(|fragment| {
+                            let block_index = {
+                                let direct = fragment.block.0 as usize;
+                                if function
+                                    .blocks
+                                    .get(direct)
+                                    .is_some_and(|block| block.id == fragment.block)
+                                {
+                                    direct
+                                } else if let Some(found) = function.block_index(fragment.block) {
+                                    found
+                                } else {
+                                    return false;
+                                }
+                            };
+                            (block_flags[block_index] & BLOCK_FLAG_IN_LOOP) != 0
+                                && function
+                                    .blocks
+                                    .block_references_register(block_index, member)
+                        })
+                    });
+                    if let Some(slot) = state.regs.get_mut(leader_slot) {
+                        slot.component_used_in_loop = if result { 2 } else { 1 };
+                    }
+                    result
+                }
+            }
+        };
+
+        let site_is_splittable =
+            |site: IndexedCallSite| site.is_cold || (site.outside_loop && used_in_loop);
+
+        // Verify no member of `candidate`'s same-home component crosses an
+        // unsplittable call (otherwise splitting only around cold/outer calls
+        // cannot unlock caller-saved registers for this component). Memoize by
+        // component leader so multi-member components are scanned at most once
+        // per round.
         let crosses_non_cold = match state
             .regs
             .get(leader_slot)
@@ -1040,7 +1143,7 @@ fn plan_cold_call_split<'env>(
                     let range = &ranges.virtual_registers[slot.range_index as usize];
                     crossed_calls(function, &state.call_sites, ranges, range, member).any(
                         |(site, clobbers)| {
-                            !site.is_cold && clobbers_intersect_class(clobbers, units)
+                            !site_is_splittable(site) && clobbers_intersect_class(clobbers, units)
                         },
                     )
                 });
@@ -1069,7 +1172,7 @@ fn plan_cold_call_split<'env>(
         }
         let cand_range = &ranges.virtual_registers[cand_r_idx as usize];
 
-        // Stream cold-block calls crossed by `candidate` directly into flat
+        // Stream splittable calls crossed by `candidate` directly into flat
         // `(block_idx, start, end)` save/reload intervals (`call_sites` is
         // strictly ascending by `(block_idx, inst_idx)`).
         let mut intervals: Vec<(usize, usize, usize)> = Vec::new();
@@ -1079,7 +1182,7 @@ fn plan_cold_call_split<'env>(
         for (site, clobbers) in
             crossed_calls(function, &state.call_sites, ranges, cand_range, candidate)
         {
-            if site.is_cold && clobbers_intersect_class(clobbers, units) {
+            if site_is_splittable(site) && clobbers_intersect_class(clobbers, units) {
                 if let Some(prev_block) = current_block_index
                     && prev_block != site.block_idx
                 {
@@ -2339,5 +2442,172 @@ mod tests {
             .is_none(),
             "x86-64 cold-call split must refuse when Store64/Load64Frame would clobber live condition flags"
         );
+    }
+
+    #[test]
+    fn outer_depth_zero_call_splits_hot_loop_values_but_not_non_loop_values() {
+        for (target, live_count) in [
+            (NativeTarget::linux_x64(), 8u32),
+            (NativeTarget::macos_arm64(), 12u32),
+        ] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            // Start from a loop with NO in-loop calls (`Pressure` with an empty
+            // cold block turned into a clean loop), and place an outer depth-0
+            // setup call in block 0 after defining `live_count` hot loop values
+            // plus one extra non-loop value used only in the exit block.
+            let mut program = build_loop(target, &env, live_count, LoopPath::Pressure);
+            let plan = Arc::make_mut(&mut program.plan);
+            let func = &mut plan.functions[0];
+            let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+
+            // Create one non-loop value in block 0 before the outer call, used
+            // only in block 4 (outside the loop).
+            let mut next_inst = next_instruction_id(func).unwrap();
+            let mut next_reg = next_register_id(func).unwrap();
+            let copy_id = VirtualRegisterId(next_reg);
+            next_reg += 1;
+            let outer_only_id = VirtualRegisterId(next_reg);
+            let copy_inst_id = next_inst;
+            next_inst += 1;
+            let add_inst_id = next_inst;
+            next_inst += 1;
+            let outer_call_id = next_inst;
+            next_inst += 1;
+            let exit_use_id = next_inst;
+
+            let vregs = &mut Arc::make_mut(&mut func.contracts).virtual_registers;
+            vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
+            vregs.push(make_vreg(outer_only_id.0, gpr_class, add_inst_id));
+
+            let mut entry_insts = func.blocks[0].instructions.clone();
+            entry_insts.push(make_inst(
+                copy_inst_id,
+                &env,
+                keys.copy_i64,
+                SelectedInstructionKind::CopyI64,
+                &[VirtualRegisterId(0), copy_id],
+            ));
+            entry_insts.push(make_inst(
+                add_inst_id,
+                &env,
+                keys.add_i64,
+                SelectedInstructionKind::WrappingAddI64,
+                &[copy_id, VirtualRegisterId(0), outer_only_id],
+            ));
+            entry_insts.push(make_inst(
+                outer_call_id,
+                &env,
+                keys.call_unit[0],
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Callable {
+                        contract: CallableContractId::new(1).unwrap(),
+                    },
+                },
+                &[],
+            ));
+            let entry_term = func.blocks[0].terminator.clone();
+            func.blocks
+                .replace_block_contents(0, entry_insts, entry_term);
+
+            // Empty block 2 so there is zero in-loop cold-block pressure or calls.
+            let block2_term = func.blocks[2].terminator.clone();
+            func.blocks
+                .replace_block_contents(2, Vec::new(), block2_term);
+
+            // Consume `outer_only_id` strictly outside the loop in block 4.
+            let exit_term = func.blocks[4].terminator.clone();
+            func.blocks.replace_block_contents(
+                4,
+                vec![make_inst(
+                    exit_use_id,
+                    &env,
+                    keys.compare_i64_zero,
+                    SelectedInstructionKind::CompareI64Zero,
+                    &[outer_only_id],
+                )],
+                exit_term,
+            );
+
+            // Negative twin: `outer_only_id` is NOT referenced in the loop, so
+            // it must NOT be split around the outer depth-0 call.
+            let liveness = analyze_liveness(&program).unwrap();
+            let ranges = analyze_live_ranges(&program, &liveness).unwrap();
+            let dominance = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
+            let same_home = SameHomeComponents::from_ranges(&ranges.plan().functions[0]);
+            assert!(
+                try_split_cold_call_register(
+                    &program,
+                    0,
+                    &ranges.plan().functions[0],
+                    || vec![outer_only_id],
+                    &same_home,
+                    &env,
+                    &dominance,
+                )
+                .is_none(),
+                "{target:?}: non-loop value crossing outer depth-0 call must not be split"
+            );
+
+            // Positive twin: hot loop values crossing the outer depth-0 call
+            // split around the setup call in block 0, keeping hot loop blocks
+            // (1 and 3) 100% spill-free and unlocking caller-saved GPRs.
+            let (availability, facts, initial_err, pressure, budget) =
+                analyze_and_fail(&program, &env);
+            let recovered =
+                crate::allocation::assignment::runtime_spill::recovery::recover_single_function_with_search(
+                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                        function_index: 0,
+                        initial_program: program.clone(),
+                        initial_facts: facts,
+                        initial_failure: initial_err,
+                        pending_pressure: pressure,
+                        environment: &env,
+                        availability: &availability,
+                        budget,
+                    },
+                    selected_instruction_analyses::RecoverySearch {
+                        cold_call_split: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            for loop_block in [1usize, 3] {
+                assert_eq!(
+                    recovered.function.blocks[loop_block]
+                        .instructions
+                        .iter()
+                        .filter(|inst| is_spill_instruction(inst))
+                        .count(),
+                    0,
+                    "{target:?}: hot loop block {loop_block} must stay spill-free after outer depth-0 call split"
+                );
+            }
+            let entry_after = &recovered.function.blocks[0].instructions;
+            let call_pos = entry_after
+                .iter()
+                .position(|inst| matches!(inst.kind, SelectedInstructionKind::CallUnit { .. }))
+                .expect("outer setup call preserved in entry block");
+            assert!(
+                entry_after[..call_pos]
+                    .iter()
+                    .any(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { .. })),
+                "{target:?}: outer setup call must be preceded by Store64"
+            );
+            assert!(
+                entry_after[call_pos + 1..]
+                    .iter()
+                    .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })),
+                "{target:?}: outer setup call must be followed by Load64Frame"
+            );
+            verify_recovered_invariants(
+                &program,
+                &env,
+                &availability,
+                recovered,
+                "outer depth-0 call split must preserve all post-allocation invariants",
+            );
+        }
     }
 }
