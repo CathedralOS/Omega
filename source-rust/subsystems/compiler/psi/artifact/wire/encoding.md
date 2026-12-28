@@ -2434,11 +2434,16 @@ This physical class adds no portable semantic operation or proof rule.
 The archived native derivation format stored optional operation evidence separately
 from the immutable Psi bytes. Native record `OMGNTI39` appended an optional counted
 byte string after its retained native bindings. The string is an operation-evidence
-companion with magic `PSIOEVD\0`, `u16` format marker 2, `u16` vocabulary marker,
-32-byte module semantic fingerprint and a `u32` seal count followed by one packed table of seal rows. Each seal carries
-its owning machine and obligation ids, canonical goal proposition, counted
-ordered assumptions and axioms, complete ordinary proof evidence, and original
-32-byte seal fingerprint. Seal order and all hypothesis orders are preserved.
+companion with magic `PSIOEVD\0`, `u16` format marker 3, `u16` vocabulary marker,
+32-byte module semantic fingerprint and a `u32` seal count followed by `count` raw 32-byte seal
+SHA-256 fingerprints and one packed columnar body. Inside the packed body, unique propositions are stored
+once in canonical first-seen compact ULEB128 form, followed by columnar seal metadata (`machine`,
+`obligation`, `identity`, `proof_system_marker - 1`, `bit_bytes_len`, `literal_bytes_len`),
+hybrid recent/global and prefix-shared hypothesis pool references, concatenated Necula-Rahul POPL '01
+Oracle-Based PCC bitstreams (0 bits when 1 rule/premise choice applies, `ceil(log2(N))` bits for
+`N`-way choices, top-down and bottom-up deterministic conclusion synthesis, and child-order flip on
+binary transitivity/substitution rules), and concatenated compact literal streams. Seal order and all
+hypothesis orders are preserved, and readers reject format marker 2 or earlier.
 The existing `psi-obligation-evidence-fingerprint\0` domain and fingerprint
 preimage remain unchanged.
 
@@ -3862,39 +3867,46 @@ fingerprint, manifest and execution authority are unchanged. The ledger is
 a source-checking input only. A reader must consume it exactly or reject
 the envelope. A compiler that cannot use a prior reruns the checker.
 
-All integers are little endian. The header contains `PSIALN\0\0`, revision
-`u32` 3, a `u32` machine count, the 32-byte compiler binary identity,
-32-byte declarations digest and 32-byte source digest (zero for ordinary
-modular proof reuse; domain-separated live source digest for shipped stdlib
-Format 330 artifacts). Zero pad to the next 64-byte file offset.
-Each 128-byte machine row starts on a 64-byte boundary. It contains a
-one-based `u64` MachineId, `u32` row offset and length in evidence records,
-32-byte ABI hash, 32-byte content SHA-256, 32-byte nominal machine identity
-hash, a `u64` byte offset into the per-machine evidence region, a `u32`
-per-machine evidence byte length (`0` iff evidence count is `0`) and 4 zero
-bytes. Rows follow
-dense machine order and partition both the record counts and the per-machine
-evidence byte region without gaps. The ABI key
-covers the header, contract and write frame. Content covers one isolated
-machine. The nominal identity hash binds the machine's nominal declaration
-and state identity for cross-program stdlib proof-candidate lookup. The
-declaration key includes the proof policy. For these lookup
-keys only, local machine names use dense identity slots, nominal selection
-commitments use 32 bytes of `0x01` and source-package owners in local callable
-headers use first-occurrence ordinals. This removes file-wide provenance
-from the proof comparison. Preserve shared type names, structural contracts,
-effects and package boundaries. Publication, selection and admission still
-use the complete identities and commitments.
+All integers are little endian. The 146-byte fixed header contains `PSIALN\0\0`,
+revision `u32` 4, a `u32` machine count, the 32-byte compiler binary identity
+(at `+16`), 32-byte declarations digest (at `+48`), 32-byte source digest (at `+80`;
+zero for ordinary modular proof reuse, domain-separated live source digest for
+shipped stdlib Format 330 artifacts), `u16` vocabulary marker (at `+112`), and
+32-byte module semantic fingerprint (at `+114`). Readers reject revision 3 or earlier.
 
-Two reverse adjacency tables follow in ABI then body order. Each contains
-count + 1 cumulative `u32` offsets beginning at zero, then the final offset's
-worth of zero-based `u32` caller slots. Each callee's callers are strictly
-increasing and in range. A `u32` Build companion byte length follows
-(`0` when absent), followed by that many canonical companion bytes for shipped
-stdlib Build artifacts. The remaining payload is the contiguous concatenation
-of per-machine canonical `PSIOEVD\0` records (one per non-empty machine in
-dense machine order), each bound to the published module so zero-copy `mmap`
-readers can decode candidate proofs on demand for matched machines only. Records within each machine follow
+The ABI key covers the header, contract and write frame. Content covers one isolated
+machine. The nominal identity hash binds the machine's nominal declaration and state
+identity for cross-program stdlib proof-candidate lookup. The declaration key includes
+the proof policy. For these lookup keys only, local machine names use dense identity
+slots, nominal selection commitments use 32 bytes of `0x01` and source-package owners
+in local callable headers use first-occurrence ordinals. This removes file-wide
+provenance from the proof comparison. Preserve shared type names, structural contracts,
+effects and package boundaries. Publication, selection and admission still use the
+complete identities and commitments.
+
+When `source_digest` is all zeros (ordinary modular `.psi` artifacts), a 1-byte
+`has_identity_hashes` flag (`0` when all nominal identity hashes are zero, `1`
+otherwise) and dense per-machine raw digests (`abi_hash`, `content_sha256`, and
+optional `identity_hash`) follow directly, followed by one `packed` columnar body
+containing: optional `build_companion` length + bytes, per-machine seal counts,
+delta-coded reverse ABI and body adjacency graphs, a canonical first-seen compact
+proposition pool, columnar seal metadata (`obligation_delta`, `identity - 1`,
+`proof_system_marker - 1`, `bit_bytes_len`, `literal_bytes_len`), hybrid
+recent/global and prefix-shared hypothesis pool references, concatenated Oracle-Based
+PCC bitstreams, and concatenated compact literal streams (per-seal SHA-256
+fingerprints are recomputed under the outer BLAKE3 commitment rather than duplicated
+on disk).
+
+When `source_digest` is non-zero (shipped stdlib Format 330 artifacts for zero-copy
+`mmap` lazy loading), the header is zero-padded to the next 64-byte file offset,
+followed by `count` 128-byte aligned machine rows (`u64` one-based MachineId, `u32`
+first seal index, `u32` seal count, 32-byte ABI hash, 32-byte content SHA-256,
+32-byte nominal machine identity hash, `u64` relative byte offset into the per-machine
+evidence region, `u32` byte length, and 4 zero bytes), raw CSR `u32` ABI and body
+reverse adjacency tables, a `u32` Build companion length + bytes, and the contiguous
+concatenation of per-machine canonical `PSIOEVD\0` format-3 Oracle-PCC records (one
+per non-empty machine in dense machine order) so `MappedStdlibLedger` decodes
+candidate proofs lazily on demand for matched machines only. Records within each machine follow
 strictly increasing obligation IDs. These candidate proofs have no execution
 authority. Stage 06 checks their current subjects and premises independently.
 The final 32 bytes are BLAKE3 over every preceding file byte, including the
@@ -4052,7 +4064,7 @@ outside this codec.
 | --- | --- | --- | --- |
 | semantic module | `PSITERM\0` | 330 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
-| operation evidence | `PSIOEVD\0` | 2 | yes |
+| operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | interface summary | `PSISUM\0\0` | 1 | yes |
 | aligned machine summary view | `PSIALN\0\0` | 1 | yes |

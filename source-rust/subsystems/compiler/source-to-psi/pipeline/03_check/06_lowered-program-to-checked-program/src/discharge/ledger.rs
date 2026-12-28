@@ -522,7 +522,7 @@ impl<'a> Batch<'a> {
         let mut reused = 0;
         let mut hits = 0;
         match self.phase {
-            BatchPhase::PassOne { session, index } => {
+            BatchPhase::PassOne { session, mut index } => {
                 let mut evidence = Vec::with_capacity(self.machines.len());
                 for machine in self.machines {
                     let Ok(mut output) = machine.output.lock() else {
@@ -535,6 +535,14 @@ impl<'a> Batch<'a> {
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
                     evidence.push(records);
+                }
+                if index.source_digest == [0; 32] {
+                    // Nominal `identity_hash` is only read by `MappedStdlibLedger`
+                    // (non-zero `source_digest`), so omit dead per-machine digests
+                    // from ordinary modular `.psi` ledgers.
+                    for machine in &mut index.machines {
+                        machine.identity_hash = [0; 32];
+                    }
                 }
                 if let Ok(mut output) = session.output.lock() {
                     *output = Some(Arc::new(ProofLedger::new(index, evidence)));
@@ -721,12 +729,96 @@ impl MachineProofs {
         if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
             return None;
         }
-        let parts = seal.decode_parts().ok()?;
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
+        if !needs_rows {
+            // Hot path (`None` and `OperationSafety`): stream oracle bitstream
+            // directly through `proof-admission` in O(depth) constant RAM
+            // without allocating a syntactic `ProofNode` AST.
+            let decoded = seal.decode_hypotheses_and_oracle().ok()?;
+            match live {
+                None => {
+                    if !decoded.assumptions.is_empty() || !decoded.axioms.is_empty() {
+                        return None;
+                    }
+                }
+                Some(live) => {
+                    let _ = super::goals::resolve_hypothesis_rows_for_certificate(
+                        shared_knowledge,
+                        &decoded.assumptions,
+                        &decoded.axioms,
+                        live,
+                        false,
+                    )?;
+                }
+            }
+            let observed_axioms =
+                super::knowledge_index::formed_observation_axioms(goal, &decoded.axioms);
+            artifacts::compile_timings::counters::record_kernel_verification();
+            #[cfg(feature = "publication-profile")]
+            let _sample = crate::reports::profile::VERIFY
+                .start(decoded.assumptions.len() + observed_axioms.len());
+            let _route = ObligationEvidenceSeal::verify_oracle_streams_online(
+                context,
+                goal,
+                &decoded.assumptions,
+                &decoded.axioms,
+                &observed_axioms,
+                decoded.identity,
+                decoded.proof_system_marker,
+                decoded.bit_bytes,
+                decoded.literal_bytes,
+            )
+            .ok()?;
+            // A shipped stdlib certificate is rebound to this program's own
+            // (machine, obligation) without reconstructing a `ProofNode` tree.
+            let rebound =
+                if from_stdlib && (seal.machine != machine || seal.obligation != obligation) {
+                    Some(seal.rebind_coordinates(machine, obligation).ok()?)
+                } else {
+                    None
+                };
+            let seal = rebound.as_ref().unwrap_or(seal);
+            let discharged = match seal_mode {
+                super::goals::EvidenceMode::None => super::Discharged::Verified,
+                super::goals::EvidenceMode::OperationSafety => match observed_axioms {
+                    std::borrow::Cow::Borrowed(_) => {
+                        super::Discharged::OperationSeal(Arc::new(seal.clone()))
+                    }
+                    std::borrow::Cow::Owned(observed) => {
+                        let parts = seal.decode_parts().ok()?;
+                        let publication_seal = ObligationEvidenceSeal::seal(
+                            machine,
+                            obligation,
+                            goal,
+                            &parts.assumptions,
+                            &observed,
+                            &parts.proof_evidence,
+                        )
+                        .ok()?;
+                        super::Discharged::OperationSeal(Arc::new(publication_seal))
+                    }
+                },
+                super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained => unreachable!(),
+            };
+            if let Some(verified) = verified {
+                verified.insert(goal.clone(), decoded.assumptions, decoded.axioms);
+            }
+            if self.record_output {
+                if replace_arrival {
+                    self.record_seal_replacing(seal.clone());
+                } else {
+                    self.record_seal(seal.clone());
+                }
+            }
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Some(discharged);
+        }
+        let parts = seal.decode_parts().ok()?;
         // Names in a certificate are untrusted. Resolve each premise in its original
         // role at the current program point before invoking the same kernel as search.
         let mut assumption_rows = Vec::new();
@@ -744,7 +836,7 @@ impl MachineProofs {
                         &parts.assumptions,
                         &parts.axioms,
                         live,
-                        needs_rows,
+                        true,
                     )?;
                 assumption_rows = resolved_assumptions;
                 axiom_rows = resolved_axioms;
@@ -764,59 +856,24 @@ impl MachineProofs {
             parts.proof_evidence.as_ref(),
         )
         .ok()?;
-        // A shipped stdlib certificate is rebound to this program's own
-        // (machine, obligation) before it is published or recorded.
         let rebound = if from_stdlib && (seal.machine != machine || seal.obligation != obligation) {
-            Some(
-                ObligationEvidenceSeal::seal(
-                    machine,
-                    obligation,
-                    goal,
-                    &parts.assumptions,
-                    &parts.axioms,
-                    &parts.proof_evidence,
-                )
-                .ok()?,
-            )
+            Some(seal.rebind_coordinates(machine, obligation).ok()?)
         } else {
             None
         };
         let seal = rebound.as_ref().unwrap_or(seal);
-        let discharged = match seal_mode {
-            super::goals::EvidenceMode::None => super::Discharged::Verified,
-            super::goals::EvidenceMode::OperationSafety => match observed_axioms {
-                std::borrow::Cow::Borrowed(_) => {
-                    super::Discharged::OperationSeal(Arc::new(seal.clone()))
-                }
-                std::borrow::Cow::Owned(observed) => {
-                    let publication_seal = ObligationEvidenceSeal::seal(
-                        machine,
-                        obligation,
-                        goal,
-                        &parts.assumptions,
-                        &observed,
-                        &parts.proof_evidence,
-                    )
-                    .ok()?;
-                    super::Discharged::OperationSeal(Arc::new(publication_seal))
-                }
+        let evidence = super::Evidence {
+            goal: goal.clone(),
+            assumptions: Arc::from(assumption_rows),
+            axioms: Arc::from(axiom_rows),
+            proof_evidence: parts.proof_evidence,
+            fact: proof_admission::AcceptedFact {
+                obligation,
+                proposition: goal.clone(),
+                route,
             },
-            super::goals::EvidenceMode::CollectionRequirement
-            | super::goals::EvidenceMode::Retained => {
-                let evidence = super::Evidence {
-                    goal: goal.clone(),
-                    assumptions: Arc::from(assumption_rows),
-                    axioms: Arc::from(axiom_rows),
-                    proof_evidence: parts.proof_evidence,
-                    fact: proof_admission::AcceptedFact {
-                        obligation,
-                        proposition: goal.clone(),
-                        route,
-                    },
-                };
-                super::Discharged::ProofEvidence(Arc::new(evidence))
-            }
         };
+        let discharged = super::Discharged::ProofEvidence(Arc::new(evidence));
         if let Some(verified) = verified {
             verified.insert(goal.clone(), parts.assumptions, parts.axioms);
         }
