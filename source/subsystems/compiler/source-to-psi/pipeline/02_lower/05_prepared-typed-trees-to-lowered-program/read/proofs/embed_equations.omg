@@ -1381,6 +1381,17 @@ machine parse_plain_unsigned_term(
     outcome
 }
 
+// A plain parameter/layout equality has the same mathematical meaning as
+// embedding both operands. Only admit direct atoms here. Other preconditions
+// still need their own lowering, including any arithmetic safety obligations.
+machine parameter_layout_pair(
+    parameter: ParsedPoly,
+    layout: ParsedPoly
+) -> bool8 {
+    parameter.term_count == 1u8 && layout.term_count == 1u8 && parameter.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM && (layout.terms[0].second.kind == |lowered_program|::EMBED_ATOM_SIZE_OF
+        || layout.terms[0].second.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF)
+}
+
 machine retain_plain_field_comparison_guarded(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1400,6 +1411,7 @@ machine retain_plain_field_comparison_guarded(
     guard_atom: |lowered_program|::EmbedAtom,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
+    let precondition: bool8 = owner_is_machine && !is_postcondition;
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
@@ -1425,7 +1437,7 @@ machine retain_plain_field_comparison_guarded(
                 record_subject,
                 generation,
                 carrier_type,
-                is_eq,
+                is_eq && !precondition,
                 left_slot,
                 program
             );
@@ -1441,11 +1453,14 @@ machine retain_plain_field_comparison_guarded(
                 record_subject,
                 generation,
                 carrier_type,
-                is_eq,
+                is_eq && !precondition,
                 right_slot,
                 program
             );
-            match !left_poly.valid || !right_poly.valid {
+            match !left_poly.valid || !right_poly.valid || (precondition && (!is_eq || (!parameter_layout_pair(left_poly, right_poly) && !parameter_layout_pair(
+                    right_poly,
+                    left_poly
+                )))) {
                 true -> false,
                 false -> {
                     let base_diff: ParsedPoly = match is_ge || is_gt {

@@ -1,0 +1,37 @@
+data Pair [copy] {
+    first: u64;
+    second: u64;
+}
+
+machine require_layout<T>(
+    stride: u64,
+    alignment: u64
+)
+    requires stride == size_of::<T>(), align_of::<T>() == alignment, alignment > 0
+{
+}
+
+machine forward<T>(
+    stride: u64,
+    alignment: u64
+)
+    requires stride == size_of::<T>(), alignment == align_of::<T>(), alignment > 0
+{
+    require_layout::<T>(stride, alignment);
+}
+
+machine allocate<T>(
+    needed: u64
+) {
+    let stride: u64 = size_of::<T>();
+    let alignment: u64 = align_of::<T>();
+    transition stride == 0u64 || alignment == 0u64 || needed == 0u64 {
+        true -> {},
+        false -> forward::<T>(stride, alignment)
+    }
+}
+
+machine main() {
+    allocate::<u8>(1u64);
+    allocate::<Pair>(1u64);
+}

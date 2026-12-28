@@ -1,0 +1,16 @@
+data Pair [copy] {
+    first: u64;
+    second: u64;
+}
+
+machine require_layout<T>(
+    stride: u64,
+    alignment: u64
+)
+    requires stride == size_of::<T>(), align_of::<T>() == alignment, alignment > 0
+{
+}
+
+machine main() {
+    require_layout::<Pair>(size_of::<u64>(), align_of::<Pair>());
+}

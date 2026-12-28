@@ -10,14 +10,17 @@ Build the Rust CLI and the native test executable from the same checkout. Rebuil
 cargo build --release -p omega
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 target/release/omega build --build-dir target/proof-comparison tests/compiler/proof_comparison/build.omg
-target/proof-comparison/omega-program ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
+target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The five controls should exit 0 with one acceptance and four matching refusals. Check the individual rows too.
+The eight controls should exit 0 with two acceptances and six matching refusals. Check the individual rows too.
 
 | File | Expected from both |
 | --- | --- |
 | `adjacent.omg` | Accept |
+| `layout.omg` | Accept for both byte and record specializations |
+| `wrong_size.omg` | Precondition on the stride |
+| `wrong_alignment.omg` | Precondition on the alignment |
 | `missing_adjacency.omg` | Precondition |
 | `bounds.omg` | Bounds |
 | `overflow.omg` | Arithmetic overflow |
@@ -26,7 +29,7 @@ The five controls should exit 0 with one acceptance and four matching refusals. 
 To check the [allocator regression cases](../../fixtures/contracts/pass/slab_merge), run
 
 ```sh
-target/proof-comparison/omega-program ./target/release/omega tests/fixtures/contracts/pass/slab_merge/*.omg
+target/proof-comparison/proof_comparison ./target/release/omega tests/fixtures/contracts/pass/slab_merge/*.omg
 ```
 
 Both allocator cases should be accepted. Start with `adjacency.omg` to isolate record forwarding from the addition in `main.omg`. Any remaining disagreement produces a nonzero status.
