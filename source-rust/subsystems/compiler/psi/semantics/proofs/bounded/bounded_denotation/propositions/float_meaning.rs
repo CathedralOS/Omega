@@ -1291,6 +1291,34 @@ impl Denotation {
         let mut eq = self.constant(bridge.int_to_bin_zero);
         let mut cur_mag: u128 = 0;
 
+        let apply_prefix_step = |denotation: &mut Self,
+                                 int_decl: &mut u32,
+                                 int_term: &mut TermHandle,
+                                 bin_term: &mut TermHandle,
+                                 eq: &mut TermHandle,
+                                 ctor: NumeralCtor,
+                                 lemma_decl: u32,
+                                 bin_op: TermHandle,
+                                 next_bin_term: TermHandle|
+         -> Result<(), BoundedDenotationError> {
+            let next_int_decl = denotation.numeral_prefix(ctor, *int_decl)?;
+            let next_int_term = denotation.constant(next_int_decl);
+            let step1 = denotation.app_const1(lemma_decl, *int_term);
+            let old_to_bin = denotation.app(to_bin, *int_term);
+            let mid1 = denotation.app(bin_op, old_to_bin);
+            let mid2 = denotation.app(bin_op, *bin_term);
+            let step2 =
+                denotation.unary_congruence(bi_ty, bi_ty, bin_op, old_to_bin, *bin_term, *eq);
+            let new_to_bin = denotation.app(to_bin, next_int_term);
+            let step12 = denotation.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
+            let step3 = denotation.refl(bi_ty, next_bin_term);
+            *eq = denotation.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
+            *int_decl = next_int_decl;
+            *int_term = next_int_term;
+            *bin_term = next_bin_term;
+            Ok(())
+        };
+
         let bits = u128::BITS - mag.leading_zeros();
         for bit_index in (0..bits).rev() {
             let bit = (mag & (1u128 << bit_index)) != 0;
@@ -1299,41 +1327,34 @@ impl Denotation {
             } else {
                 (NumeralCtor::Double, bridge.int_to_bin_double, bin_double)
             };
-            let next_int_declaration = self.numeral_prefix(ctor, int_declaration)?;
-            let next_int_term = self.constant(next_int_declaration);
-            let lemma = self.constant(lemma_decl);
-            let step1 = self.app(lemma, int_term);
-            let old_to_bin = self.app(to_bin, int_term);
-            let mid1 = self.app(bin_op, old_to_bin);
-            let mid2 = self.app(bin_op, bin_term);
-            let step2 = self.unary_congruence(bi_ty, bi_ty, bin_op, old_to_bin, bin_term, eq);
             cur_mag = (cur_mag << 1) | u128::from(bit);
             let next_bin_term = bin_int_literal(&mut self.arena, bin, false, cur_mag);
-            let new_to_bin = self.app(to_bin, next_int_term);
-            let step12 = self.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
-            let step3 = self.refl(bi_ty, next_bin_term);
-            eq = self.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
-            int_declaration = next_int_declaration;
-            int_term = next_int_term;
-            bin_term = next_bin_term;
+            apply_prefix_step(
+                self,
+                &mut int_declaration,
+                &mut int_term,
+                &mut bin_term,
+                &mut eq,
+                ctor,
+                lemma_decl,
+                bin_op,
+                next_bin_term,
+            )?;
         }
 
         if neg && mag != 0 {
-            let next_int_declaration = self.numeral_prefix(NumeralCtor::Negate, int_declaration)?;
-            let next_int_term = self.constant(next_int_declaration);
-            let lemma = self.constant(bridge.int_to_bin_neg);
-            let step1 = self.app(lemma, int_term);
-            let old_to_bin = self.app(to_bin, int_term);
-            let mid1 = self.app(bin_neg, old_to_bin);
-            let mid2 = self.app(bin_neg, bin_term);
-            let step2 = self.unary_congruence(bi_ty, bi_ty, bin_neg, old_to_bin, bin_term, eq);
             let next_bin_term = bin_int_literal(&mut self.arena, bin, true, cur_mag);
-            let new_to_bin = self.app(to_bin, next_int_term);
-            let step12 = self.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
-            let step3 = self.refl(bi_ty, next_bin_term);
-            eq = self.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
-            int_term = next_int_term;
-            bin_term = next_bin_term;
+            apply_prefix_step(
+                self,
+                &mut int_declaration,
+                &mut int_term,
+                &mut bin_term,
+                &mut eq,
+                NumeralCtor::Negate,
+                bridge.int_to_bin_neg,
+                bin_neg,
+                next_bin_term,
+            )?;
         }
         Ok((int_term, bin_term, eq))
     }
@@ -1360,19 +1381,16 @@ impl Denotation {
             IeeeFloatFormat::Binary32 => 25u32,
             IeeeFloatFormat::Binary64 => 54u32,
         };
-        let dividend_bit_length = bit_len_u128(dividend.sig);
-        let divisor_bit_length = bit_len_u128(divisor.sig);
-        let dividend_shift = base_shift + divisor_bit_length.saturating_sub(dividend_bit_length);
+        let dividend_shift =
+            base_shift + bit_len_u128(divisor.sig).saturating_sub(bit_len_u128(dividend.sig));
         let scaled_dividend = dividend.sig << dividend_shift;
         let quotient = scaled_dividend / divisor.sig;
         let remainder = scaled_dividend % divisor.sig;
         let quotient_exponent = dividend.exp - divisor.exp - i64::from(dividend_shift);
-        let quotient_is_negative = dividend.neg != divisor.neg;
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
-        let two_type = self.two;
-        let t0 = self.two_zero;
+        let two_ty = self.two;
         let t1 = self.two_one;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
 
@@ -1390,34 +1408,32 @@ impl Denotation {
             quotient_exponent < 0,
             u128::from(quotient_exponent.unsigned_abs()),
         );
-        let neg_t = if quotient_is_negative { t1 } else { t0 };
+        let neg_t = if dividend.neg != divisor.neg {
+            t1
+        } else {
+            self.two_zero
+        };
 
         let bpos_m1 = self.app(bpos_ctor, mag1_t);
         let bpos_m2 = self.app(bpos_ctor, mag2_t);
         let bpos_num = self.app(bpos_ctor, num_t);
         let bpos_q = self.app(bpos_ctor, q_t);
 
-        let dr_mk = self.constant(bds.bin_div_rem_mk);
-        let qr_pair = self.arena.apply_binary(dr_mk, bpos_q, r_t);
-        let from_qr = self.constant(ids.ieee_div_from_qr);
-        let mid = self.arena.apply_arguments(
-            from_qr,
+        let qr_pair = self.app_const2(bds.bin_div_rem_mk, bpos_q, r_t);
+        let mid = self.app_const(
+            ids.ieee_div_from_qr,
             &[format_constant, direction_constant, neg_t, exp_q_t, qr_pair],
         );
-
-        let h_m1 = self.refl(bi_ty, bpos_m1);
-        let h_m2 = self.refl(bi_ty, bpos_m2);
-        let h_neg = self.refl(two_type, neg_t);
-        let h_num = self.refl(p_ty, num_t);
-        let h_den = self.refl(p_ty, sig2_t);
-        let h_exp = self.refl(bi_ty, exp_q_t);
-        let h_div = self.refl(bi_ty, bpos_num);
-        let h_r_lo = self.refl(two_type, t1);
-        let h_r_hi = self.refl(two_type, t1);
-
-        let lemma = self.constant(ids.ieee_div_fin_eq);
-        let step1 = self.arena.apply_arguments(
-            lemma,
+        let refl_t1 = self.refl(two_ty, t1);
+        let refl_m1 = self.refl(bi_ty, bpos_m1);
+        let refl_m2 = self.refl(bi_ty, bpos_m2);
+        let refl_neg = self.refl(two_ty, neg_t);
+        let refl_num = self.refl(p_ty, num_t);
+        let refl_sig2 = self.refl(p_ty, sig2_t);
+        let refl_exp_q = self.refl(bi_ty, exp_q_t);
+        let refl_bpos_num = self.refl(bi_ty, bpos_num);
+        let step1 = self.app_const(
+            ids.ieee_div_fin_eq,
             &[
                 format_constant,
                 direction_constant,
@@ -1431,15 +1447,15 @@ impl Denotation {
                 r_t,
                 exp_q_t,
                 neg_t,
-                h_m1,
-                h_m2,
-                h_neg,
-                h_num,
-                h_den,
-                h_exp,
-                h_div,
-                h_r_lo,
-                h_r_hi,
+                refl_m1,
+                refl_m2,
+                refl_neg,
+                refl_num,
+                refl_sig2,
+                refl_exp_q,
+                refl_bpos_num,
+                refl_t1,
+                refl_t1,
             ],
         );
         let step2 = self.refl(result_carrier, result_term);
@@ -1467,8 +1483,7 @@ impl Denotation {
             IeeeFloatFormat::Binary32 => 50u32,
             IeeeFloatFormat::Binary64 => 108u32,
         };
-        let operand_bit_length = bit_len_u128(operand.sig);
-        let mut significand_shift = target_bit_length - operand_bit_length;
+        let mut significand_shift = target_bit_length - bit_len_u128(operand.sig);
         if (i64::from(significand_shift) & 1) != (operand.exp & 1) {
             significand_shift += 1;
         }
@@ -1478,9 +1493,7 @@ impl Denotation {
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
-        let two_type = self.two;
-        let t0 = self.two_zero;
-        let t1 = self.two_one;
+        let two_ty = self.two;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
 
         let mag_t = bin_pos_literal(&mut self.arena, bin, u128::from(operand.mag));
@@ -1493,27 +1506,26 @@ impl Denotation {
             root_exponent < 0,
             u128::from(root_exponent.unsigned_abs()),
         );
-
         let bpos_rad = self.app(bpos_ctor, rad_t);
         let bpos_s = self.app(bpos_ctor, s_t);
 
-        let dr_mk = self.constant(bds.bin_div_rem_mk);
-        let qr_pair = self.arena.apply_binary(dr_mk, bpos_s, r_t);
-        let from_qr = self.constant(ids.ieee_div_from_qr);
-        let mid = self.arena.apply_arguments(
-            from_qr,
-            &[format_constant, direction_constant, t0, he_t, qr_pair],
+        let qr_pair = self.app_const2(bds.bin_div_rem_mk, bpos_s, r_t);
+        let mid = self.app_const(
+            ids.ieee_div_from_qr,
+            &[
+                format_constant,
+                direction_constant,
+                self.two_zero,
+                he_t,
+                qr_pair,
+            ],
         );
-
-        let h_rad = self.refl(p_ty, rad_t);
-        let h_exp = self.refl(bi_ty, he_t);
-        let h_sq = self.refl(bi_ty, bpos_rad);
-        let h_r_lo = self.refl(two_type, t1);
-        let h_r_hi = self.refl(two_type, t1);
-
-        let lemma = self.constant(ids.ieee_sqrt_fin_eq);
-        let step1 = self.arena.apply_arguments(
-            lemma,
+        let refl_t1 = self.refl(two_ty, self.two_one);
+        let refl_rad = self.refl(p_ty, rad_t);
+        let refl_he = self.refl(bi_ty, he_t);
+        let refl_bpos_rad = self.refl(bi_ty, bpos_rad);
+        let step1 = self.app_const(
+            ids.ieee_sqrt_fin_eq,
             &[
                 format_constant,
                 direction_constant,
@@ -1522,11 +1534,11 @@ impl Denotation {
                 s_t,
                 r_t,
                 he_t,
-                h_rad,
-                h_exp,
-                h_sq,
-                h_r_lo,
-                h_r_hi,
+                refl_rad,
+                refl_he,
+                refl_bpos_rad,
+                refl_t1,
+                refl_t1,
             ],
         );
         let step2 = self.refl(result_carrier, result_term);
@@ -1572,38 +1584,26 @@ struct DecodedFinite {
 }
 
 fn decode_finite_nonzero(value: IeeeFloatValue) -> Option<DecodedFinite> {
-    match value {
-        IeeeFloatValue::Binary32(bits) => {
-            let neg = (bits >> 31) != 0;
-            let mag = u64::from(bits & 0x7fff_ffff);
-            let eb = (mag >> 23) as i64;
-            if eb == 0xff || mag == 0 {
-                return None;
-            }
-            let frac = mag & 0x007f_ffff;
-            let (sig, exp) = if eb == 0 {
-                (u128::from(frac), -149)
-            } else {
-                (u128::from((1u64 << 23) | frac), eb - 150)
-            };
-            Some(DecodedFinite { neg, mag, sig, exp })
-        }
-        IeeeFloatValue::Binary64(bits) => {
-            let neg = (bits >> 63) != 0;
-            let mag = bits & 0x7fff_ffff_ffff_ffff;
-            let eb = (mag >> 52) as i64;
-            if eb == 0x7ff || mag == 0 {
-                return None;
-            }
-            let frac = mag & 0x000f_ffff_ffff_ffff;
-            let (sig, exp) = if eb == 0 {
-                (u128::from(frac), -1074)
-            } else {
-                (u128::from((1u64 << 52) | frac), eb - 1075)
-            };
-            Some(DecodedFinite { neg, mag, sig, exp })
-        }
+    let (bits, sign_shift, frac_bits, exp_mask, subnormal_exp) = match value {
+        IeeeFloatValue::Binary32(bits) => (u64::from(bits), 31u32, 23u32, 0xffi64, -149i64),
+        IeeeFloatValue::Binary64(bits) => (bits, 63u32, 52u32, 0x7ffi64, -1074i64),
+    };
+    let neg = (bits >> sign_shift) != 0;
+    let mag = bits & ((1u64 << sign_shift) - 1);
+    let eb = (mag >> frac_bits) as i64;
+    if eb == exp_mask || mag == 0 {
+        return None;
     }
+    let frac = mag & ((1u64 << frac_bits) - 1);
+    let (sig, exp) = if eb == 0 {
+        (u128::from(frac), subnormal_exp)
+    } else {
+        (
+            u128::from((1u64 << frac_bits) | frac),
+            eb + subnormal_exp - 1,
+        )
+    };
+    Some(DecodedFinite { neg, mag, sig, exp })
 }
 
 fn bit_len_u128(value: u128) -> u32 {

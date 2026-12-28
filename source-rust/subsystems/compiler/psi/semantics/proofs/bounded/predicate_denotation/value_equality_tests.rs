@@ -1,47 +1,100 @@
 // Unit tests for value-equality substitution, budget charging, cycle rejection, and IEEE predicate preservation.
 
+use std::slice::from_ref;
+
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-    ScalarType, ValueId,
+    CanonicalStructuralPathSegment, IeeeFloatComparisonKind as Kind, IeeeFloatValue,
+    IntegerMathTerm, IntegerType, PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType,
+    StructuralFieldId, StructuralPlaceKind,
 };
 
 use super::{
-    CheckedPredicateDenotations, PredicateDenotationError,
-    check_predicate_denotations_with_value_equalities, check_value_equality_denotation,
-    check_value_equality_substitution,
+    CheckedPredicateDenotations, CheckedValueEquations, PredicateDenotationError,
+    check_predicate_denotations, check_predicate_denotations_with_value_equalities,
+    check_value_equality_denotation, check_value_equality_substitution,
 };
-use crate::proof::{assumption_proof, semantic_axiom_proof};
-use crate::{PrimitiveJudgment, ProofNode, ProofRule, proof_node, value_context};
+use crate::proof::assumption_proof;
+use crate::test_dsl::{
+    axiom_arc, bool_not, bool_var, conjunction, disjunction, exact_add, implication, int_context,
+    int_le_term, int_lt_term, int_var, math_add, math_embed, math_eq, math_le, math_lt,
+    math_signed, math_unsigned, math_var, predicate_denotation_proof, proof_of, prop_eq, prop_le,
+    prop_lt, saturating_add, signed_lit, signed_type, transport_proof, truth_proof, typed_context,
+    unsigned_lit, unsigned_type, value_id, wrapping_add,
+};
+use crate::{PrimitiveJudgment, ProofNode, ProofRule};
+
+fn signed32() -> IntegerType {
+    signed_type(32)
+}
+
+fn value(identity: u64) -> ScalarTerm {
+    int_var(identity, signed32())
+}
+
+fn literal(integer: i128) -> ScalarTerm {
+    signed_lit(signed32(), integer)
+}
+
+fn sum(left: ScalarTerm, right: ScalarTerm) -> ScalarTerm {
+    wrapping_add(signed32(), left, right)
+}
+
+fn fixture() -> (PropositionContext, Proposition, Vec<Proposition>) {
+    let integer_type = signed32();
+    let context = typed_context(&[
+        (1, ScalarType::Integer(integer_type)),
+        (2, ScalarType::Integer(integer_type)),
+        (3, ScalarType::Integer(integer_type)),
+        (4, ScalarType::Integer(integer_type)),
+        (5, ScalarType::Boolean),
+    ]);
+    let condition = bool_var(5);
+    let goal = prop_eq(
+        ScalarTerm::Boolean(true),
+        int_le_term(integer_type, value(2), sum(value(1), literal(1))),
+    );
+    let axioms = vec![
+        prop_eq(value(3), literal(1)),
+        prop_eq(value(4), sum(value(1), value(3))),
+        prop_eq(
+            condition.clone(),
+            int_le_term(integer_type, value(2), value(4)),
+        ),
+        prop_le(value(2), value(4)),
+        prop_eq(condition, ScalarTerm::Boolean(true)),
+    ];
+    (context, goal, axioms)
+}
+
+fn citation(checked: &CheckedPredicateDenotations<'_>, index: usize) -> ProofNode {
+    proof_of(checked.goal().clone(), ProofRule::SemanticAxiom { index })
+}
 
 #[test]
 fn projected_float_bits_fold_equally_inside_a_value_definition() {
-    use semantic_vocabulary::IeeeFloatValue::{Binary32, Binary64};
+    use IeeeFloatValue::{Binary32, Binary64};
 
-    for literal in [Binary32(0x80000000), Binary64(0xfff8000000000042)] {
-        let format = literal.format();
+    for float_lit in [Binary32(0x80000000), Binary64(0xfff8000000000042)] {
+        let format = float_lit.format();
         let float_type = ScalarType::IeeeFloat(format);
         let bits_type = ScalarType::Integer(format.bits_type());
-        let source_id = ValueId::new(1).unwrap();
-        let read_id = ValueId::new(2).unwrap();
-        let context =
-            PropositionContext::from_value_types([(source_id, float_type), (read_id, bits_type)])
-                .unwrap();
-        let source = ScalarTerm::value(source_id, float_type);
-        let read = ScalarTerm::value(read_id, bits_type);
+        let context = typed_context(&[(1, float_type), (2, bits_type)]);
+        let source = ScalarTerm::value(value_id(1), float_type);
+        let read = ScalarTerm::value(value_id(2), bits_type);
         let projection = ScalarTerm::ieee_float_bits(format, source.clone()).unwrap();
-        let value = ScalarTerm::IeeeFloatLiteral(literal);
-        let expected = ScalarTerm::ieee_float_bits(format, value.clone()).unwrap();
-        let binding = Proposition::Equal(source, value);
-        let definition = Proposition::Equal(read.clone(), projection.clone());
-        let goal = Proposition::Equal(read, expected.clone());
-        let direct = Proposition::Equal(projection, expected.clone());
+        let literal_term = ScalarTerm::IeeeFloatLiteral(float_lit);
+        let expected = ScalarTerm::ieee_float_bits(format, literal_term.clone()).unwrap();
+        let binding = prop_eq(source, literal_term);
+        let definition = prop_eq(read.clone(), projection.clone());
+        let goal = prop_eq(read, expected.clone());
+        let direct = prop_eq(projection, expected.clone());
 
         assert_eq!(
             check_value_equality_substitution(&context, &goal, [&definition]).unwrap(),
             direct
         );
         let folded = check_value_equality_substitution(&context, &direct, [&binding]).unwrap();
-        assert_eq!(folded, Proposition::Equal(expected.clone(), expected));
+        assert_eq!(folded, prop_eq(expected.clone(), expected));
         assert_eq!(
             check_value_equality_substitution(&context, &goal, [&definition, &binding]).unwrap(),
             folded
@@ -55,23 +108,13 @@ fn projected_float_bits_fold_equally_inside_a_value_definition() {
 
 #[test]
 fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates() {
-    let context = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Boolean),
-        (ValueId::new(2).unwrap(), ScalarType::Boolean),
-    ])
-    .unwrap();
-    let first = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
-    let second = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean);
-    let definition = ScalarTerm::BooleanNot {
-        operand: Box::new(second),
-    };
-    let equation = Proposition::Equal(first.clone(), definition.clone());
-    let original = Proposition::Equal(first, ScalarTerm::Boolean(true));
+    let context = typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)]);
+    let first = bool_var(1);
+    let definition = bool_not(bool_var(2));
+    let equation = prop_eq(first.clone(), definition.clone());
+    let original = prop_eq(first, ScalarTerm::Boolean(true));
     let substituted = check_value_equality_substitution(&context, &original, [&equation]).unwrap();
-    assert_eq!(
-        substituted,
-        Proposition::Equal(definition, ScalarTerm::Boolean(true))
-    );
+    assert_eq!(substituted, prop_eq(definition, ScalarTerm::Boolean(true)));
     assert_ne!(
         substituted,
         check_value_equality_denotation(&context, &original, [&equation]).unwrap()
@@ -80,27 +123,24 @@ fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates()
 
 #[test]
 fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query() {
-    use super::CheckedValueEquations;
-
-    let value_id = ValueId::new(1).unwrap();
-    let context = PropositionContext::from_value_types([(value_id, ScalarType::Boolean)]).unwrap();
-    let value = ScalarTerm::value(value_id, ScalarType::Boolean);
-    let true_equation = Proposition::Equal(value.clone(), ScalarTerm::Boolean(true));
-    let false_equation = Proposition::Equal(value, ScalarTerm::Boolean(false));
-    let true_first_equations =
+    let context = typed_context(&[(1, ScalarType::Boolean)]);
+    let variable = bool_var(1);
+    let true_equation = prop_eq(variable.clone(), ScalarTerm::Boolean(true));
+    let false_equation = prop_eq(variable, ScalarTerm::Boolean(false));
+    let true_first =
         CheckedValueEquations::check(&context, [&true_equation, &false_equation]).unwrap();
-    let false_first_equations =
+    let false_first =
         CheckedValueEquations::check(&context, [&false_equation, &true_equation]).unwrap();
     assert_eq!(
-        true_first_equations.denotation(&true_equation),
+        true_first.denotation(&true_equation),
         Ok(Proposition::Truth)
     );
     assert_eq!(
-        false_first_equations.denotation(&true_equation),
+        false_first.denotation(&true_equation),
         Ok(Proposition::Falsehood)
     );
     assert_eq!(
-        true_first_equations.denotation(&false_equation),
+        true_first.denotation(&false_equation),
         Ok(Proposition::Falsehood)
     );
 
@@ -108,7 +148,7 @@ fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query
     // transported form exceeds the shared limit, including on a later use.
     let equations = vec![&true_equation; 1365];
     let checked = CheckedValueEquations::check(&context, equations.iter().copied()).unwrap();
-    let malformed = Proposition::Conjunction(vec![Proposition::Truth]);
+    let malformed = conjunction([Proposition::Truth]);
     for goal in [&true_equation, &malformed, &Proposition::Truth] {
         assert_eq!(
             checked.denotation(goal),
@@ -131,90 +171,18 @@ fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query
 
 #[test]
 fn value_substitution_bounds_repeated_arithmetic_definitions() {
-    let context = PropositionContext::from_value_types((1..=16).map(|raw| {
-        (
-            ValueId::new(raw).unwrap(),
-            ScalarType::Integer(integer_type()),
-        )
-    }))
-    .unwrap();
-    let mut equations = vec![Proposition::Equal(value(1), literal(1))];
+    let context = int_context(16, signed32());
+    let mut equations = vec![prop_eq(value(1), literal(1))];
     for raw in 2..=15 {
-        equations.push(Proposition::Equal(
+        equations.push(prop_eq(
             value(raw),
-            ScalarTerm::exact_integer_add(integer_type(), value(raw - 1), value(raw - 1)).unwrap(),
+            exact_add(signed32(), value(raw - 1), value(raw - 1)),
         ));
     }
-    let goal = Proposition::Equal(value(16), value(15));
     assert_eq!(
-        check_value_equality_substitution(&context, &goal, &equations),
+        check_value_equality_substitution(&context, &prop_eq(value(16), value(15)), &equations),
         Err(PredicateDenotationError::ResourceLimitExceeded)
     );
-}
-
-fn integer_type() -> IntegerType {
-    IntegerType::new(IntegerSign::Signed, 32).unwrap()
-}
-
-fn value(identity: u64) -> ScalarTerm {
-    ScalarTerm::value(
-        ValueId::new(identity).unwrap(),
-        ScalarType::Integer(integer_type()),
-    )
-}
-
-fn literal(integer: i128) -> ScalarTerm {
-    ScalarTerm::integer(integer_type(), IntegerValue::Signed(integer)).unwrap()
-}
-
-fn sum(left: ScalarTerm, right: ScalarTerm) -> ScalarTerm {
-    ScalarTerm::WrappingIntegerAdd {
-        scalar_type: integer_type(),
-        left: Box::new(left),
-        right: Box::new(right),
-    }
-}
-
-fn fixture() -> (PropositionContext, Proposition, Vec<Proposition>) {
-    let context = PropositionContext::from_value_types((1..=5).map(|identity| {
-        (
-            ValueId::new(identity).unwrap(),
-            if identity == 5 {
-                ScalarType::Boolean
-            } else {
-                ScalarType::Integer(integer_type())
-            },
-        )
-    }))
-    .unwrap();
-    let condition = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
-    let goal = Proposition::Equal(
-        ScalarTerm::Boolean(true),
-        ScalarTerm::IntegerLessOrEqual {
-            scalar_type: integer_type(),
-            left: Box::new(value(2)),
-            right: Box::new(sum(value(1), literal(1))),
-        },
-    );
-    let axioms = vec![
-        Proposition::Equal(value(3), literal(1)),
-        Proposition::Equal(value(4), sum(value(1), value(3))),
-        Proposition::Equal(
-            condition.clone(),
-            ScalarTerm::IntegerLessOrEqual {
-                scalar_type: integer_type(),
-                left: Box::new(value(2)),
-                right: Box::new(value(4)),
-            },
-        ),
-        Proposition::LessOrEqual(value(2), value(4)),
-        Proposition::Equal(condition, ScalarTerm::Boolean(true)),
-    ];
-    (context, goal, axioms)
-}
-
-fn citation(checked: &CheckedPredicateDenotations<'_>, index: usize) -> ProofNode {
-    proof_node!(checked.goal().clone() => ProofRule::SemanticAxiom { index })
 }
 
 #[test]
@@ -224,18 +192,9 @@ fn missing_definitions_or_changed_literal_policy_and_order_cannot_prove_the_guar
         match mutation {
             "constant" => axioms[0] = Proposition::Truth,
             "operation" => axioms[1] = Proposition::Truth,
-            "literal" => axioms[0] = Proposition::Equal(value(3), literal(2)),
-            "policy" => {
-                axioms[1] = Proposition::Equal(
-                    value(4),
-                    ScalarTerm::ExactIntegerAdd {
-                        scalar_type: integer_type(),
-                        left: Box::new(value(1)),
-                        right: Box::new(value(3)),
-                    },
-                );
-            }
-            "order" => axioms[1] = Proposition::Equal(value(4), sum(value(3), value(1))),
+            "literal" => axioms[0] = prop_eq(value(3), literal(2)),
+            "policy" => axioms[1] = prop_eq(value(4), exact_add(signed32(), value(1), value(3))),
+            "order" => axioms[1] = prop_eq(value(4), sum(value(3), value(1))),
             _ => unreachable!(),
         }
         let checked =
@@ -260,18 +219,9 @@ fn requirements_and_conditional_equalities_never_supply_global_definitions() {
         let mut requirements = Vec::new();
         match location {
             "requirements" => requirements.push(definition),
-            "conjunction" => {
-                axioms[0] = Proposition::Conjunction(vec![definition, Proposition::Truth])
-            }
-            "disjunction" => {
-                axioms[0] = Proposition::Disjunction(vec![definition, Proposition::Truth])
-            }
-            "implication" => {
-                axioms[0] = Proposition::Implication {
-                    premise: Box::new(Proposition::Falsehood),
-                    conclusion: Box::new(definition),
-                }
-            }
+            "conjunction" => axioms[0] = conjunction([definition, Proposition::Truth]),
+            "disjunction" => axioms[0] = disjunction([definition, Proposition::Truth]),
+            "implication" => axioms[0] = implication(Proposition::Falsehood, definition),
             _ => unreachable!(),
         }
         let checked = check_predicate_denotations_with_value_equalities(
@@ -289,28 +239,27 @@ fn requirements_and_conditional_equalities_never_supply_global_definitions() {
         );
     }
     let (context, _, _) = fixture();
-    let goal = Proposition::Equal(value(3), literal(1));
+    let goal = prop_eq(value(3), literal(1));
     let checked =
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &[]).unwrap();
     assert!(
-    checked
-        .check_proof_evidence(
-            &context,
-            &proof_node!(checked.goal().clone() => ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality))
-        )
-        .is_err(),
-    "the goal cannot establish its own equality"
-);
+        checked
+            .check_proof_evidence(
+                &context,
+                &proof_of(
+                    checked.goal().clone(),
+                    ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                ),
+            )
+            .is_err(),
+        "the goal cannot establish its own equality"
+    );
 }
 
 #[test]
 fn wrong_carrier_and_changed_replay_context_reject() {
     let (context, goal, mut axioms) = fixture();
-    let wrong = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    axioms[0] = Proposition::Equal(
-        value(3),
-        ScalarTerm::integer(wrong, IntegerValue::Unsigned(1)).unwrap(),
-    );
+    axioms[0] = prop_eq(value(3), unsigned_lit(unsigned_type(32), 1));
     assert!(matches!(
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms),
         Err(PredicateDenotationError::Malformed(_))
@@ -319,7 +268,7 @@ fn wrong_carrier_and_changed_replay_context_reject() {
     let checked =
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms).unwrap();
     let changed = PropositionContext::from_value_types(
-        (1..=5).map(|identity| (ValueId::new(identity).unwrap(), ScalarType::Boolean)),
+        (1..=5).map(|identity| (value_id(identity), ScalarType::Boolean)),
     )
     .unwrap();
     assert!(matches!(
@@ -331,39 +280,42 @@ fn wrong_carrier_and_changed_replay_context_reject() {
 #[test]
 fn cyclic_definitions_reject_but_shared_acyclic_aliases_preserve_identity() {
     let (context, goal, mut axioms) = fixture();
-    axioms[0] = Proposition::Equal(value(3), value(4));
-    axioms[1] = Proposition::Equal(value(4), value(3));
+    axioms[0] = prop_eq(value(3), value(4));
+    axioms[1] = prop_eq(value(4), value(3));
     assert!(matches!(
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms),
         Err(PredicateDenotationError::CyclicValueEquality)
     ));
-    let goal = Proposition::Equal(value(4), sum(value(1), value(1)));
+    let goal = prop_eq(value(4), sum(value(1), value(1)));
     let axioms = [
-        Proposition::Equal(value(3), value(1)),
-        Proposition::Equal(value(4), sum(value(3), value(3))),
+        prop_eq(value(3), value(1)),
+        prop_eq(value(4), sum(value(3), value(3))),
     ];
     let checked =
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms).unwrap();
     checked
-    .check_proof_evidence(
-        &context,
-        &proof_node!(checked.goal().clone() => ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality)),
-    )
-    .unwrap();
+        .check_proof_evidence(
+            &context,
+            &proof_of(
+                checked.goal().clone(),
+                ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+            ),
+        )
+        .unwrap();
 }
 
 #[test]
 fn shared_budget_bounds_input_depth_and_repeated_dag_expansion() {
-    let context = value_context(ScalarType::Integer(integer_type()), 16);
-    let goal = Proposition::Equal(value(16), literal(1));
-    let axioms = (2..=16)
+    let context = int_context(16, signed32());
+    let goal = prop_eq(value(16), literal(1));
+    let axioms: Vec<_> = (2..=16)
         .map(|identity| {
-            Proposition::Equal(
+            prop_eq(
                 value(identity),
                 sum(value(identity - 1), value(identity - 1)),
             )
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert!(matches!(
         check_predicate_denotations_with_value_equalities(&context, &goal, &[], &axioms),
         Err(PredicateDenotationError::ResourceLimitExceeded)
@@ -385,7 +337,7 @@ fn shared_budget_bounds_input_depth_and_repeated_dag_expansion() {
     assert!(matches!(
         check_predicate_denotations_with_value_equalities(
             &context,
-            &Proposition::Equal(value(2), deep),
+            &prop_eq(value(2), deep),
             &[],
             &[]
         ),
@@ -395,52 +347,34 @@ fn shared_budget_bounds_input_depth_and_repeated_dag_expansion() {
 
 #[test]
 fn mixed_integer_predicate_denotation_keeps_exact_value_carriers() {
-    use semantic_vocabulary::IntegerMathTerm;
-    let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let unsigned = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let left_id = ValueId::new(1).unwrap();
-    let right_id = ValueId::new(2).unwrap();
-    let context = PropositionContext::from_value_types([
-        (left_id, ScalarType::Integer(signed)),
-        (right_id, ScalarType::Integer(unsigned)),
-    ])
-    .unwrap();
-    let left = ScalarTerm::value(left_id, ScalarType::Integer(signed));
-    let right = ScalarTerm::value(right_id, ScalarType::Integer(unsigned));
-    let comparison = ScalarTerm::integer_less_than(signed, left, right).unwrap();
-    let goal = Proposition::Equal(comparison, ScalarTerm::Boolean(true));
-    let denotation = super::check_predicate_denotations(&context, &goal, &[], &[]).unwrap();
+    let signed = signed32();
+    let unsigned = unsigned_type(64);
+    let context = typed_context(&[
+        (1, ScalarType::Integer(signed)),
+        (2, ScalarType::Integer(unsigned)),
+    ]);
+    let goal = prop_eq(
+        int_lt_term(signed, int_var(1, signed), int_var(2, unsigned)),
+        ScalarTerm::Boolean(true),
+    );
+    let denotation = check_predicate_denotations(&context, &goal, &[], &[]).unwrap();
     assert_eq!(
         denotation.goal(),
-        &Proposition::IntegerMathLessThan(
-            IntegerMathTerm::MathValue {
-                source_type: signed,
-                value: left_id
-            },
-            IntegerMathTerm::MathValue {
-                source_type: unsigned,
-                value: right_id
-            },
-        )
+        &math_lt(math_var(1, signed), math_var(2, unsigned))
     );
     let proof = assumption_proof(denotation.goal().clone(), 0);
-    let premises = [goal.clone()];
-    let denotation = super::check_predicate_denotations(&context, &goal, &premises, &[]).unwrap();
+    let denotation = check_predicate_denotations(&context, &goal, from_ref(&goal), &[]).unwrap();
     denotation.check_proof_evidence(&context, &proof).unwrap();
 }
 
 #[test]
 fn mixed_math_guard_substitutes_cited_fields_without_a_common_finite_carrier() {
-    use semantic_vocabulary::{
-        CanonicalStructuralPathSegment, IntegerMathTerm, PlaceId, StructuralFieldId,
-        StructuralPlaceKind,
-    };
-    let signed = integer_type();
-    let unsigned = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let signed = signed32();
+    let unsigned = unsigned_type(64);
     let context = PropositionContext::from_value_types_and_places(
         [
-            (ValueId::new(1).unwrap(), ScalarType::Integer(signed)),
-            (ValueId::new(2).unwrap(), ScalarType::Integer(unsigned)),
+            (value_id(1), ScalarType::Integer(signed)),
+            (value_id(2), ScalarType::Integer(unsigned)),
         ],
         [(
             PlaceId::new(1).unwrap(),
@@ -455,61 +389,32 @@ fn mixed_math_guard_substitutes_cited_fields_without_a_common_finite_carrier() {
         )],
         signed,
     );
-    let right = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(unsigned));
-    let guard = Proposition::IntegerMathLessThan(
-        IntegerMathTerm::MathValue {
-            source_type: signed,
-            value: ValueId::new(1).unwrap(),
-        },
-        IntegerMathTerm::MathValue {
-            source_type: unsigned,
-            value: ValueId::new(2).unwrap(),
-        },
-    );
+    let right = int_var(2, unsigned);
+    let guard = math_lt(math_var(1, signed), math_var(2, unsigned));
     for bound in [12, u64::MAX as u128] {
         let equations = [
-            Proposition::Equal(value(1), field.clone()),
-            Proposition::Equal(
-                right.clone(),
-                ScalarTerm::integer(unsigned, IntegerValue::Unsigned(bound)).unwrap(),
-            ),
+            prop_eq(value(1), field.clone()),
+            prop_eq(right.clone(), unsigned_lit(unsigned, bound)),
         ];
         let denotation = check_value_equality_denotation(&context, &guard, &equations).unwrap();
         assert_eq!(
             denotation,
-            Proposition::IntegerMathLessThan(
-                IntegerMathTerm::embed(field.clone()).unwrap(),
-                IntegerMathTerm::literal(IntegerValue::Unsigned(bound)),
-            ),
+            math_lt(math_embed(field.clone()), math_unsigned(bound))
         );
-        let missing = check_value_equality_denotation(&context, &guard, &equations[..1]).unwrap();
-        assert_ne!(missing, denotation);
+        assert_ne!(
+            check_value_equality_denotation(&context, &guard, &equations[..1]).unwrap(),
+            denotation
+        );
     }
 }
 
 #[test]
 fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
-    use semantic_vocabulary::IntegerMathTerm;
     let (context, _, _) = fixture();
-    let embedded = |identity| IntegerMathTerm::MathValue {
-        source_type: integer_type(),
-        value: ValueId::new(identity).unwrap(),
-    };
-    let goal = Proposition::IntegerMathLessOrEqual(
-        IntegerMathTerm::Add(Box::new(embedded(1)), Box::new(embedded(2))),
-        IntegerMathTerm::literal(IntegerValue::Signed(8)),
-    );
-    let equations = vec![
-        Proposition::Equal(value(1), literal(3)),
-        Proposition::Equal(value(2), literal(4)),
-    ];
-    let expected = Proposition::IntegerMathLessOrEqual(
-        IntegerMathTerm::Add(
-            Box::new(IntegerMathTerm::literal(IntegerValue::Signed(3))),
-            Box::new(IntegerMathTerm::literal(IntegerValue::Signed(4))),
-        ),
-        IntegerMathTerm::literal(IntegerValue::Signed(8)),
-    );
+    let embedded = |identity| math_var(identity, signed32());
+    let goal = math_le(math_add(embedded(1), embedded(2)), math_signed(8));
+    let equations = [prop_eq(value(1), literal(3)), prop_eq(value(2), literal(4))];
+    let expected = math_le(math_add(math_signed(3), math_signed(4)), math_signed(8));
     assert_eq!(
         check_value_equality_denotation(&context, &goal, &equations).unwrap(),
         expected
@@ -518,24 +423,16 @@ fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
         check_value_equality_denotation(&context, &goal, &equations[..1]).unwrap(),
         expected
     );
-    let nested = vec![
-        Proposition::Equal(
-            value(1),
-            ScalarTerm::exact_integer_add(integer_type(), value(3), literal(1)).unwrap(),
-        ),
-        Proposition::Equal(value(3), literal(2)),
+
+    let nested = [
+        prop_eq(value(1), exact_add(signed32(), value(3), literal(1))),
+        prop_eq(value(3), literal(2)),
         equations[1].clone(),
     ];
     let transported = check_value_equality_denotation(&context, &goal, &nested).unwrap();
-    let expected_nested = Proposition::IntegerMathLessOrEqual(
-        IntegerMathTerm::Add(
-            Box::new(IntegerMathTerm::Add(
-                Box::new(IntegerMathTerm::literal(IntegerValue::Signed(2))),
-                Box::new(IntegerMathTerm::literal(IntegerValue::Signed(1))),
-            )),
-            Box::new(IntegerMathTerm::literal(IntegerValue::Signed(4))),
-        ),
-        IntegerMathTerm::literal(IntegerValue::Signed(8)),
+    let expected_nested = math_le(
+        math_add(math_add(math_signed(2), math_signed(1)), math_signed(4)),
+        math_signed(8),
     );
     assert_eq!(transported, expected_nested);
     crate::decide_primitive(
@@ -544,161 +441,108 @@ fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
         PrimitiveJudgment::ClosedIntegerRelation,
     )
     .unwrap();
-    let wrapped = vec![
-        Proposition::Equal(value(1), sum(value(3), literal(1))),
+
+    let wrapped = [
+        prop_eq(value(1), sum(value(3), literal(1))),
         equations[1].clone(),
     ];
     let transported = check_value_equality_denotation(&context, &goal, &wrapped).unwrap();
     let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _), _) = &transported else {
         panic!("exact mathematical sum")
     };
-    assert_eq!(
-        **left,
-        IntegerMathTerm::embed(sum(value(3), literal(1))).unwrap(),
-    );
+    assert_eq!(**left, math_embed(sum(value(3), literal(1))));
 }
 
 #[test]
 fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() {
-    use semantic_vocabulary::IntegerMathTerm;
     let (context, _, _) = fixture();
-    let integer_math_value = |identity| IntegerMathTerm::MathValue {
-        source_type: integer_type(),
-        value: ValueId::new(identity).unwrap(),
-    };
-    let original_equality =
-        Proposition::IntegerMathEqual(integer_math_value(1), integer_math_value(4));
-    let expected_equality = Proposition::IntegerMathEqual(
-        integer_math_value(4),
-        IntegerMathTerm::Add(
-            Box::new(integer_math_value(2)),
-            Box::new(integer_math_value(3)),
-        ),
-    );
-    let exact_scalar_equation = Proposition::Equal(
-        value(1),
-        ScalarTerm::exact_integer_add(integer_type(), value(2), value(3)).unwrap(),
-    );
+    let math_v = |identity| math_var(identity, signed32());
+    let original = math_eq(math_v(1), math_v(4));
+    let expected = math_eq(math_v(4), math_add(math_v(2), math_v(3)));
+    let exact = prop_eq(value(1), exact_add(signed32(), value(2), value(3)));
     assert_eq!(
-        check_value_equality_denotation(&context, &original_equality, [&exact_scalar_equation])
-            .unwrap(),
-        expected_equality,
+        check_value_equality_denotation(&context, &original, [&exact]).unwrap(),
+        expected
     );
-    let transport = |equation: &Proposition| ProofNode {
-        conclusion: expected_equality.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(assumption_proof(original_equality.clone(), 0)),
-            equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
-                equation.clone(),
-                0,
-            ))],
-        },
+    let transport = |equation: &Proposition| {
+        transport_proof(
+            expected.clone(),
+            assumption_proof(original.clone(), 0),
+            vec![axiom_arc(equation.clone(), 0)],
+        )
     };
     crate::accept_proof_evidence(
         &context,
-        &expected_equality,
-        std::slice::from_ref(&original_equality),
-        std::slice::from_ref(&exact_scalar_equation),
-        &transport(&exact_scalar_equation),
+        &expected,
+        from_ref(&original),
+        from_ref(&exact),
+        &transport(&exact),
     )
     .expect("canonical equality transport retains its exact input equation");
     for changed in [
-        Proposition::Equal(value(1), literal(7)),
-        Proposition::Equal(
-            value(1),
-            ScalarTerm::wrapping_integer_add(integer_type(), value(2), value(3)).unwrap(),
-        ),
+        prop_eq(value(1), literal(7)),
+        prop_eq(value(1), wrapping_add(signed32(), value(2), value(3))),
     ] {
         assert!(
             crate::accept_proof_evidence(
                 &context,
-                &expected_equality,
-                std::slice::from_ref(&original_equality),
-                std::slice::from_ref(&changed),
+                &expected,
+                from_ref(&original),
+                from_ref(&changed),
                 &transport(&changed)
             )
             .is_err()
         );
     }
     assert_ne!(
-        check_value_equality_denotation(
-            &context,
-            &original_equality,
-            [&Proposition::Equal(value(2), literal(0))]
-        )
-        .unwrap(),
-        expected_equality
+        check_value_equality_denotation(&context, &original, [&prop_eq(value(2), literal(0))])
+            .unwrap(),
+        expected
     );
 }
 
 #[test]
 fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
-    use semantic_vocabulary::IntegerMathTerm;
     let (context, _, _) = fixture();
-    let embedded = |identity| IntegerMathTerm::MathValue {
-        source_type: integer_type(),
-        value: ValueId::new(identity).unwrap(),
-    };
-    let original = Proposition::IntegerMathLessOrEqual(
-        embedded(1),
-        IntegerMathTerm::literal(IntegerValue::Signed(100)),
-    );
-    let expected = Proposition::IntegerMathLessOrEqual(
-        IntegerMathTerm::Add(Box::new(embedded(2)), Box::new(embedded(3))),
-        IntegerMathTerm::literal(IntegerValue::Signed(100)),
-    );
-    let exact = Proposition::Equal(
-        value(1),
-        ScalarTerm::exact_integer_add(integer_type(), value(2), value(3)).unwrap(),
-    );
+    let math_v = |identity| math_var(identity, signed32());
+    let original = math_le(math_v(1), math_signed(100));
+    let expected = math_le(math_add(math_v(2), math_v(3)), math_signed(100));
+    let exact = prop_eq(value(1), exact_add(signed32(), value(2), value(3)));
     assert_eq!(
         check_value_equality_denotation(&context, &original, [&exact]).unwrap(),
-        expected,
+        expected
     );
-    let transport = |equation: &Proposition| ProofNode {
-        conclusion: expected.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(assumption_proof(original.clone(), 0)),
-            equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
-                equation.clone(),
-                0,
-            ))],
-        },
+    let transport = |equation: &Proposition| {
+        transport_proof(
+            expected.clone(),
+            assumption_proof(original.clone(), 0),
+            vec![axiom_arc(equation.clone(), 0)],
+        )
     };
     crate::accept_proof_evidence(
         &context,
         &expected,
-        std::slice::from_ref(&original),
-        std::slice::from_ref(&exact),
+        from_ref(&original),
+        from_ref(&exact),
         &transport(&exact),
     )
     .expect("exact scalar definition and mathematical order share checked denotation");
-
     for changed in [
-        Proposition::Equal(
-            value(1),
-            ScalarTerm::exact_integer_add(integer_type(), value(2), value(4)).unwrap(),
-        ),
-        Proposition::Equal(
-            value(1),
-            ScalarTerm::wrapping_integer_add(integer_type(), value(2), value(3)).unwrap(),
-        ),
-        Proposition::Equal(
-            value(1),
-            ScalarTerm::saturating_integer_add(integer_type(), value(2), value(3)).unwrap(),
-        ),
+        prop_eq(value(1), exact_add(signed32(), value(2), value(4))),
+        prop_eq(value(1), wrapping_add(signed32(), value(2), value(3))),
+        prop_eq(value(1), saturating_add(signed32(), value(2), value(3))),
     ] {
         assert_ne!(
             check_value_equality_denotation(&context, &original, [&changed]).unwrap(),
-            expected,
+            expected
         );
         assert!(
             crate::accept_proof_evidence(
                 &context,
                 &expected,
-                std::slice::from_ref(&original),
-                std::slice::from_ref(&changed),
-                &transport(&changed),
+                from_ref(&original),
+                from_ref(&changed),
+                &transport(&changed)
             )
             .is_err()
         );
@@ -707,9 +551,9 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
         crate::accept_proof_evidence(
             &context,
             &expected,
-            std::slice::from_ref(&original),
+            from_ref(&original),
             &[],
-            &transport(&exact),
+            &transport(&exact)
         )
         .is_err()
     );
@@ -717,7 +561,6 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
 
 #[test]
 fn literal_ieee_comparison_keeps_its_predicate_without_deciding_truth() {
-    use semantic_vocabulary::{IeeeFloatComparisonKind as Kind, IeeeFloatValue};
     // Fact validity keeps a closed IEEE relation as that relation. These
     // literals are the cases a Boolean decision would erase: +0 compared
     // with -0, and a NaN compared with itself.
@@ -769,62 +612,41 @@ fn literal_ieee_comparison_keeps_its_predicate_without_deciding_truth() {
         let goal = Proposition::ScalarIeeeFloatComparison {
             kind,
             format,
-            left,
-            right,
+            left: left.clone(),
+            right: right.clone(),
         };
-        let converted = super::check_predicate_denotations(&context, &goal, &[], &[]).unwrap();
+        let converted = check_predicate_denotations(&context, &goal, &[], &[]).unwrap();
         assert_eq!(
             converted.goal(),
             &goal,
             "{format:?} {kind:?} keeps its exact predicate"
         );
-        let negation = Proposition::Implication {
-            premise: Box::new(goal.clone()),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
-        let Proposition::ScalarIeeeFloatComparison {
+        let negation = implication(goal.clone(), Proposition::Falsehood);
+        let complement = Proposition::ScalarIeeeFloatComparison {
+            kind: kind.negated(),
             format,
             left,
             right,
-            ..
-        } = &goal
-        else {
-            unreachable!()
-        };
-        let complement = Proposition::ScalarIeeeFloatComparison {
-            kind: kind.negated(),
-            format: *format,
-            left: left.clone(),
-            right: right.clone(),
         };
         assert_eq!(
-            super::check_predicate_denotations(&context, &negation, &[], &[])
+            check_predicate_denotations(&context, &negation, &[], &[])
                 .unwrap()
                 .goal(),
             &complement
         );
-        let proof = ProofNode {
-            conclusion: negation.clone(),
-            rule: ProofRule::PredicateDenotation {
-                premise: std::sync::Arc::new(assumption_proof(complement.clone(), 0)),
-            },
-        };
+        let proof =
+            predicate_denotation_proof(negation.clone(), assumption_proof(complement.clone(), 0));
         crate::accept_proof_evidence(&context, &negation, &[complement], &[], &proof).unwrap();
-        let truth = ProofNode {
-            conclusion: Proposition::Truth,
-            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-        };
         assert!(
-            converted.check_proof_evidence(&context, &truth).is_err(),
+            converted
+                .check_proof_evidence(&context, &truth_proof())
+                .is_err(),
             "a proof of Truth must not discharge {format:?} {kind:?}"
         );
     }
-    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let one = ScalarTerm::integer(integer, IntegerValue::Signed(1)).unwrap();
-    let two = ScalarTerm::integer(integer, IntegerValue::Signed(2)).unwrap();
-    let order = Proposition::LessThan(one, two);
+    let order = prop_lt(literal(1), literal(2));
     assert_eq!(
-        super::check_predicate_denotations(&context, &order, &[], &[])
+        check_predicate_denotations(&context, &order, &[], &[])
             .unwrap()
             .goal(),
         &Proposition::Truth,

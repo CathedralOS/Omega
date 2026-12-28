@@ -63,43 +63,41 @@ pub(crate) fn decide_validated_primitive(
 pub(crate) fn check_proposition_integer_math_size(
     proposition: &Proposition,
 ) -> Result<(), KernelError> {
-    let relation = match proposition {
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } if **conclusion == Proposition::Falsehood => premise.as_ref(),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => proposition,
+    let relation = if let Proposition::Implication {
+        premise,
+        conclusion,
+    } = proposition
+        && **conclusion == Proposition::Falsehood
+    {
+        premise.as_ref()
+    } else {
+        proposition
     };
     if let semantic_vocabulary::integer_math_comparison_operands!(left, right) = relation {
         check_integer_math_term_size(left, right).map_err(KernelError::ClosedIntegerEvaluation)?;
     }
     Ok(())
+}
+
+fn ordering_satisfies_relation(proposition: &Proposition, ordering: Ordering) -> bool {
+    if matches!(
+        proposition,
+        Proposition::Equal(..) | Proposition::IntegerMathEqual(..)
+    ) {
+        ordering.is_eq()
+    } else if matches!(
+        proposition,
+        Proposition::LessThan(..) | Proposition::IntegerMathLessThan(..)
+    ) {
+        ordering.is_lt()
+    } else if matches!(
+        proposition,
+        Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+    ) {
+        !ordering.is_gt()
+    } else {
+        false
+    }
 }
 
 pub(crate) fn decide_validated_primitive_after_size_check(
@@ -128,37 +126,8 @@ pub(crate) fn decide_validated_primitive_after_size_check(
         (PrimitiveJudgment::ClosedIntegerRelation, Proposition::Equal(..))
         | (PrimitiveJudgment::ClosedIntegerRelation, Proposition::LessThan(..))
         | (PrimitiveJudgment::ClosedIntegerRelation, Proposition::LessOrEqual(..)) => {
-            let exact = compare_fixed_integer_relation(proposition)?.is_some_and(|ordering| {
-                match proposition {
-                    Proposition::Equal(..) => ordering.is_eq(),
-                    Proposition::LessThan(..) => ordering.is_lt(),
-                    Proposition::LessOrEqual(..) => !ordering.is_gt(),
-                    Proposition::Truth
-                    | Proposition::Falsehood
-                    | Proposition::Atom(_)
-                    | Proposition::CpuSupports(_)
-                    | Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-                    | Proposition::IeeeFloatComparison { .. }
-                    | Proposition::ScalarIeeeFloatComparison { .. }
-                    | Proposition::StructuralCaseMembership { .. }
-                    | Proposition::Conjunction(_)
-                    | Proposition::Disjunction(_)
-                    | Proposition::Implication { .. }
-                    | Proposition::ContentConservation(_)
-                    | Proposition::FloatIntegerConversion(_)
-                    | Proposition::IeeeFloatIntegerExact { .. }
-                    | Proposition::IntegerIeeeFloatExact { .. }
-                    | Proposition::DeclarationIdentity(_)
-                    | Proposition::IsMere(_)
-                    | Proposition::Squash(_)
-                    | Proposition::Boxed(_)
-                    | Proposition::Universal { .. }
-                    | Proposition::PortWritten { .. }
-                    | Proposition::ModelSpecificWritten { .. } => false,
-                }
-            });
+            let exact = compare_fixed_integer_relation(proposition)?
+                .is_some_and(|ordering| ordering_satisfies_relation(proposition, ordering));
             exact
                 || match proposition.as_equal() {
                     Some((left, right)) => {
@@ -267,94 +236,27 @@ fn closed_mathematical_relation(proposition: &Proposition) -> Result<Option<bool
     };
     Ok(compare_integer_math_terms(left, right)
         .map_err(KernelError::ClosedIntegerEvaluation)?
-        .map(|ordering| match proposition {
-            Proposition::IntegerMathEqual(..) => ordering.is_eq(),
-            Proposition::IntegerMathLessThan(..) => ordering.is_lt(),
-            Proposition::IntegerMathLessOrEqual(..) => !ordering.is_gt(),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => false,
-        }))
+        .map(|ordering| ordering_satisfies_relation(proposition, ordering)))
 }
 
 fn integer_carrier_bound(left: &ScalarTerm, right: &ScalarTerm) -> bool {
     use semantic_vocabulary::{IntegerCarrier, ScalarType};
     // A value, or a read of a field such as a sum input's payload, holds a
     // value of its carrier.
-    let carried = |term: &ScalarTerm| match term {
-        ScalarTerm::Value {
+    let carried = |term: &ScalarTerm| {
+        if let ScalarTerm::Value {
             scalar_type: ScalarType::Integer(integer_type),
             ..
         }
         | ScalarTerm::StructuralRead {
             scalar_type: ScalarType::Integer(integer_type),
             ..
-        } => Some(*integer_type),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => None,
+        } = term
+        {
+            Some(*integer_type)
+        } else {
+            None
+        }
     };
     let (literal, value, lower) = match (left, right) {
         (literal @ (ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }), value) => {
@@ -477,32 +379,8 @@ pub(crate) fn compare_integer_literals(left: &ScalarTerm, right: &ScalarTerm) ->
 fn compare_fixed_integer_relation(
     proposition: &Proposition,
 ) -> Result<Option<Ordering>, KernelError> {
-    let (left, right) = match proposition {
-        semantic_vocabulary::ordered_comparison_operands!(left, right) => (left, right),
-        semantic_vocabulary::Proposition::Truth
-        | semantic_vocabulary::Proposition::Falsehood
-        | semantic_vocabulary::Proposition::Atom(_)
-        | semantic_vocabulary::Proposition::CpuSupports(_)
-        | semantic_vocabulary::Proposition::IntegerMathEqual(..)
-        | semantic_vocabulary::Proposition::IntegerMathLessThan(..)
-        | semantic_vocabulary::Proposition::IntegerMathLessOrEqual(..)
-        | semantic_vocabulary::Proposition::IeeeFloatComparison { .. }
-        | semantic_vocabulary::Proposition::ScalarIeeeFloatComparison { .. }
-        | semantic_vocabulary::Proposition::StructuralCaseMembership { .. }
-        | semantic_vocabulary::Proposition::Conjunction(_)
-        | semantic_vocabulary::Proposition::Disjunction(_)
-        | semantic_vocabulary::Proposition::Implication { .. }
-        | semantic_vocabulary::Proposition::ContentConservation(_)
-        | semantic_vocabulary::Proposition::FloatIntegerConversion(_)
-        | semantic_vocabulary::Proposition::IeeeFloatIntegerExact { .. }
-        | semantic_vocabulary::Proposition::IntegerIeeeFloatExact { .. }
-        | semantic_vocabulary::Proposition::DeclarationIdentity(_)
-        | semantic_vocabulary::Proposition::IsMere(_)
-        | semantic_vocabulary::Proposition::Squash(_)
-        | semantic_vocabulary::Proposition::Boxed(_)
-        | semantic_vocabulary::Proposition::Universal { .. }
-        | semantic_vocabulary::Proposition::PortWritten { .. }
-        | semantic_vocabulary::Proposition::ModelSpecificWritten { .. } => return Ok(None),
+    let semantic_vocabulary::ordered_comparison_operands!(left, right) = proposition else {
+        return Ok(None);
     };
     if let Some(ordering) = compare_integer_literals(left, right) {
         return Ok(Some(ordering));

@@ -37,6 +37,26 @@ struct IdentityGraph {
 }
 
 impl IdentityGraph {
+    fn lookup_sorted_term(terms: &[TermHandle], term: TermHandle) -> Option<usize> {
+        let key = term.arena_index();
+        let first = terms.first()?.arena_index();
+        if key <= first {
+            return (key == first).then_some(0);
+        }
+        let last_slot = terms.len() - 1;
+        let last = terms[last_slot].arena_index();
+        if key >= last {
+            return (key == last).then_some(last_slot);
+        }
+        if last_slot <= 1 {
+            return None;
+        }
+        terms[1..last_slot]
+            .binary_search_by_key(&key, |entry| entry.arena_index())
+            .ok()
+            .map(|offset| 1 + offset)
+    }
+
     fn new(edges: &[Equation]) -> Self {
         // Only cited endpoints need graph rows, even in a large term arena.
         let mut terms = Vec::with_capacity(edges.len() * 2);
@@ -51,23 +71,11 @@ impl IdentityGraph {
         let term_count = terms.len();
         let mut resolved_edges = Vec::with_capacity(edges.len());
         let mut degrees = vec![0usize; term_count];
-        let lookup_term = |term: TermHandle| -> usize {
-            let key = term.arena_index();
-            let first = terms[0].arena_index();
-            if key == first {
-                return 0;
-            }
-            let last_slot = term_count - 1;
-            if key == terms[last_slot].arena_index() {
-                return last_slot;
-            }
-            1 + terms[1..last_slot]
-                .binary_search_by_key(&key, |term| term.arena_index())
-                .expect("edge endpoint was collected into terms")
-        };
         for &edge in edges {
-            let from = lookup_term(edge.from);
-            let to = lookup_term(edge.to);
+            let from = Self::lookup_sorted_term(&terms, edge.from)
+                .expect("edge endpoint was collected into terms");
+            let to = Self::lookup_sorted_term(&terms, edge.to)
+                .expect("edge endpoint was collected into terms");
             degrees[from] += 1;
             degrees[to] += 1;
             resolved_edges.push((from, to, edge));
@@ -100,23 +108,7 @@ impl IdentityGraph {
     }
 
     fn index(&self, term: TermHandle) -> Option<usize> {
-        let key = term.arena_index();
-        let first = self.terms.first()?.arena_index();
-        if key <= first {
-            return (key == first).then_some(0);
-        }
-        let last_slot = self.terms.len() - 1;
-        let last = self.terms[last_slot].arena_index();
-        if key >= last {
-            return (key == last).then_some(last_slot);
-        }
-        if last_slot <= 1 {
-            return None;
-        }
-        self.terms[1..last_slot]
-            .binary_search_by_key(&key, |term| term.arena_index())
-            .ok()
-            .map(|offset| 1 + offset)
+        Self::lookup_sorted_term(&self.terms, term)
     }
 
     // Search from the end so each predecessor leads toward the desired endpoint.
@@ -472,6 +464,43 @@ impl Denotation {
             .map(Some)
     }
 
+    fn binary_scalar_correspondence_congruence(
+        &mut self,
+        int: TermHandle,
+        scalar_term: TermHandle,
+        head: TermHandle,
+        left_scalar: &ScalarTerm,
+        right_scalar: &ScalarTerm,
+        left_math: &IntegerMathTerm,
+        right_math: &IntegerMathTerm,
+    ) -> Result<Option<(TermHandle, TermHandle, TermHandle, TermHandle)>, BoundedDenotationError>
+    {
+        let (scalar_left, scalar_right, math_left, math_right) = (
+            self.fixed_scalar_term(left_scalar)?,
+            self.fixed_scalar_term(right_scalar)?,
+            self.math_term(left_math)?,
+            self.math_term(right_math)?,
+        );
+        let (Some(left_eq), Some(right_eq)) = (
+            self.exact_scalar_correspondence(left_scalar, left_math)?,
+            self.exact_scalar_correspondence(right_scalar, right_math)?,
+        ) else {
+            return Ok(None);
+        };
+        let (rebuilt, congruence) = self.source_binary_congruence(
+            int,
+            head,
+            scalar_term,
+            scalar_left,
+            scalar_right,
+            math_left,
+            left_eq,
+            math_right,
+            right_eq,
+        )?;
+        Ok(Some((rebuilt, congruence, math_left, math_right)))
+    }
+
     pub(super) fn exact_scalar_correspondence(
         &mut self,
         scalar: &ScalarTerm,
@@ -490,16 +519,8 @@ impl Denotation {
                     operand,
                 },
                 _,
-            ) => {
-                let operation = IntegerOperation::Unary(UnaryOp::Widen(*target_type), *source_type);
-                let s_op = self.fixed_scalar_term(operand)?;
-                let cast_eq = self.law(CoreLaw::CastId(operation), &[s_op])?;
-                let Some(inner_eq) = self.exact_scalar_correspondence(operand, math)? else {
-                    return Ok(None);
-                };
-                Some(self.transitivity(int, st, s_op, mt, cast_eq, inner_eq))
-            }
-            (
+            )
+            | (
                 ScalarTerm::IntegerExactCast {
                     source_type,
                     target_type,
@@ -507,14 +528,18 @@ impl Denotation {
                 },
                 _,
             ) => {
-                let operation =
-                    IntegerOperation::Unary(UnaryOp::ExactCast(*target_type), *source_type);
-                let s_op = self.fixed_scalar_term(operand)?;
-                let cast_eq = self.law(CoreLaw::CastId(operation), &[s_op])?;
+                let unary_op = if matches!(scalar, ScalarTerm::IntegerWiden { .. }) {
+                    UnaryOp::Widen(*target_type)
+                } else {
+                    UnaryOp::ExactCast(*target_type)
+                };
+                let operation = IntegerOperation::Unary(unary_op, *source_type);
+                let operand_term = self.fixed_scalar_term(operand)?;
+                let cast_eq = self.law(CoreLaw::CastId(operation), &[operand_term])?;
                 let Some(inner_eq) = self.exact_scalar_correspondence(operand, math)? else {
                     return Ok(None);
                 };
-                Some(self.transitivity(int, st, s_op, mt, cast_eq, inner_eq))
+                Some(self.transitivity(int, st, operand_term, mt, cast_eq, inner_eq))
             }
             (ScalarTerm::ExactIntegerAdd { left, right, .. }, IntegerMathTerm::Add(ml, mr))
             | (
@@ -525,68 +550,20 @@ impl Denotation {
                 ScalarTerm::ExactIntegerMultiply { left, right, .. },
                 IntegerMathTerm::Multiply(ml, mr),
             ) => {
-                let bin_op = match scalar {
-                    ScalarTerm::ExactIntegerAdd { .. } => BinaryOp::Add,
-                    ScalarTerm::ExactIntegerSubtract { .. } => BinaryOp::Sub,
-                    ScalarTerm::DeclarationApplication { .. }
-                    | ScalarTerm::Application { .. }
-                    | ScalarTerm::StructuralRead { .. }
-                    | ScalarTerm::IeeeFloatLiteral(_)
-                    | ScalarTerm::Value { .. }
-                    | ScalarTerm::BooleanField { .. }
-                    | ScalarTerm::IntegerField { .. }
-                    | ScalarTerm::IeeeFloatField { .. }
-                    | ScalarTerm::ViewExtent { .. }
-                    | ScalarTerm::Boolean(_)
-                    | ScalarTerm::BooleanNot { .. }
-                    | ScalarTerm::BooleanEqual { .. }
-                    | ScalarTerm::IntegerEqual { .. }
-                    | ScalarTerm::IntegerLessThan { .. }
-                    | ScalarTerm::IntegerLessOrEqual { .. }
-                    | ScalarTerm::IntegerBitwiseAnd { .. }
-                    | ScalarTerm::IntegerBitwiseNot { .. }
-                    | ScalarTerm::IntegerWiden { .. }
-                    | ScalarTerm::IntegerExactCast { .. }
-                    | ScalarTerm::IntegerBitwiseOr { .. }
-                    | ScalarTerm::IntegerBitwiseXor { .. }
-                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                    | ScalarTerm::WrappingIntegerShiftRight { .. }
-                    | ScalarTerm::ExactIntegerShiftLeft { .. }
-                    | ScalarTerm::ExactIntegerShiftRight { .. }
-                    | ScalarTerm::ExactIntegerMultiply { .. }
-                    | ScalarTerm::ExactIntegerDivide { .. }
-                    | ScalarTerm::ExactIntegerRemainder { .. }
-                    | ScalarTerm::WrappingIntegerDivide { .. }
-                    | ScalarTerm::WrappingIntegerRemainder { .. }
-                    | ScalarTerm::SaturatingIntegerDivide { .. }
-                    | ScalarTerm::SaturatingIntegerRemainder { .. }
-                    | ScalarTerm::Integer { .. }
-                    | ScalarTerm::WrappingIntegerAdd { .. }
-                    | ScalarTerm::SaturatingIntegerAdd { .. }
-                    | ScalarTerm::WrappingIntegerSubtract { .. }
-                    | ScalarTerm::SaturatingIntegerSubtract { .. }
-                    | ScalarTerm::WrappingIntegerMultiply { .. }
-                    | ScalarTerm::SaturatingIntegerMultiply { .. }
-                    | ScalarTerm::ByteSequencePredicate { .. }
-                    | ScalarTerm::WideInteger { .. }
-                    | ScalarTerm::IeeeFloatBits { .. } => BinaryOp::Mul,
-                };
-                let (s_l, s_r, m_l, m_r) = (
-                    self.fixed_scalar_term(left)?,
-                    self.fixed_scalar_term(right)?,
-                    self.math_term(ml)?,
-                    self.math_term(mr)?,
-                );
-                let (Some(eq_l), Some(eq_r)) = (
-                    self.exact_scalar_correspondence(left, ml)?,
-                    self.exact_scalar_correspondence(right, mr)?,
-                ) else {
-                    return Ok(None);
+                let bin_op = if matches!(scalar, ScalarTerm::ExactIntegerAdd { .. }) {
+                    BinaryOp::Add
+                } else if matches!(scalar, ScalarTerm::ExactIntegerSubtract { .. }) {
+                    BinaryOp::Sub
+                } else {
+                    BinaryOp::Mul
                 };
                 let head_pos = self.binary_op_position(bin_op)?;
                 let head = self.constant(head_pos);
-                let (mid, cong) =
-                    self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
+                let Some((mid, cong, _, _)) = self
+                    .binary_scalar_correspondence_congruence(int, st, head, left, right, ml, mr)?
+                else {
+                    return Ok(None);
+                };
                 if self.arena.structurally_equal(mid, mt)
                     || eval_closed_math(math)?.is_some_and(|closed_val| {
                         closed_predicates::PredicateBudget::admits_literal_bits(
@@ -618,26 +595,14 @@ impl Denotation {
             ) if matches!(scalar, ScalarTerm::ExactIntegerDivide { .. })
                 || scalar_type.sign() == IntegerSign::Unsigned =>
             {
-                let (s_l, s_r, m_l, m_r) = (
-                    self.fixed_scalar_term(left)?,
-                    self.fixed_scalar_term(right)?,
-                    self.math_term(ml)?,
-                    self.math_term(mr)?,
-                );
-                let (Some(eq_l), Some(eq_r)) = (
-                    self.exact_scalar_correspondence(left, ml)?,
-                    self.exact_scalar_correspondence(right, mr)?,
-                ) else {
-                    return Ok(None);
-                };
                 let (_, ops) = self.integer_div_ops()?;
                 let head = self.constant(ops.int_quot);
-                let (mid, cong) =
-                    self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
-                if self.arena.structurally_equal(mid, mt) {
-                    return Ok(Some(cong));
-                }
-                None
+                let Some((mid, cong, _, _)) = self
+                    .binary_scalar_correspondence_congruence(int, st, head, left, right, ml, mr)?
+                else {
+                    return Ok(None);
+                };
+                self.arena.structurally_equal(mid, mt).then_some(cong)
             }
             (
                 ScalarTerm::ExactIntegerRemainder { left, right, .. }
@@ -645,26 +610,14 @@ impl Denotation {
                 | ScalarTerm::SaturatingIntegerRemainder { left, right, .. },
                 IntegerMathTerm::Remainder(ml, mr),
             ) => {
-                let (s_l, s_r, m_l, m_r) = (
-                    self.fixed_scalar_term(left)?,
-                    self.fixed_scalar_term(right)?,
-                    self.math_term(ml)?,
-                    self.math_term(mr)?,
-                );
-                let (Some(eq_l), Some(eq_r)) = (
-                    self.exact_scalar_correspondence(left, ml)?,
-                    self.exact_scalar_correspondence(right, mr)?,
-                ) else {
-                    return Ok(None);
-                };
                 let (_, ops) = self.integer_div_ops()?;
                 let head = self.constant(ops.int_rem);
-                let (mid, cong) =
-                    self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
-                if self.arena.structurally_equal(mid, mt) {
-                    return Ok(Some(cong));
-                }
-                None
+                let Some((mid, cong, _, _)) = self
+                    .binary_scalar_correspondence_congruence(int, st, head, left, right, ml, mr)?
+                else {
+                    return Ok(None);
+                };
+                self.arena.structurally_equal(mid, mt).then_some(cong)
             }
             (
                 ScalarTerm::WrappingIntegerDivide { left, right, .. }
@@ -674,32 +627,19 @@ impl Denotation {
                 let Some((operation, _, _)) = IntegerOperation::from_scalar_term(scalar) else {
                     return Ok(None);
                 };
-                let (s_l, s_r, m_l, m_r) = (
-                    self.fixed_scalar_term(left)?,
-                    self.fixed_scalar_term(right)?,
-                    self.math_term(ml)?,
-                    self.math_term(mr)?,
-                );
-                let (Some(eq_l), Some(eq_r)) = (
-                    self.exact_scalar_correspondence(left, ml)?,
-                    self.exact_scalar_correspondence(right, mr)?,
-                ) else {
-                    return Ok(None);
-                };
                 let op_pos = self.integer_operation(operation)?;
                 let op_head = self.constant(op_pos);
-                let (op_m, cong) = self
-                    .source_binary_congruence(int, op_head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
-                let law_eq = self.law(CoreLaw::ExactOperationId(operation), &[m_l, m_r])?;
-                let math_app = if matches!(math, IntegerMathTerm::Quotient(..)) {
-                    self.int_quot_terms(m_l, m_r)?
-                } else {
-                    self.int_rem_terms(m_l, m_r)?
+                let Some((op_m, cong, m_l, m_r)) = self.binary_scalar_correspondence_congruence(
+                    int, st, op_head, left, right, ml, mr,
+                )?
+                else {
+                    return Ok(None);
                 };
-                if self.arena.structurally_equal(math_app, mt) {
-                    return Ok(Some(self.transitivity(int, st, op_m, mt, cong, law_eq)));
-                }
-                None
+                let law_eq = self.law(CoreLaw::ExactOperationId(operation), &[m_l, m_r])?;
+                let math_app = self.int_quot_terms(m_l, m_r)?;
+                self.arena
+                    .structurally_equal(math_app, mt)
+                    .then(|| self.transitivity(int, st, op_m, mt, cong, law_eq))
             }
             (
                 ScalarTerm::ExactIntegerShiftLeft { value, count, .. },
@@ -728,12 +668,7 @@ impl Denotation {
                 let eq_pow = if self.arena.structurally_equal(s_c, m_c) {
                     self.refl(int, pow_s)
                 } else {
-                    let shifted_l = shift(&mut self.arena, pow_s, 0, 2);
-                    let v1 = self.var(1);
-                    let right_operand = self.app(pow2_head, v1);
-                    let body = self.id(int, shifted_l, right_operand);
-                    let base = self.refl(int, pow_s);
-                    self.id_elim(int, s_c, m_c, eq_c, base, body)
+                    self.cong_unary(int, pow2_head, s_c, m_c, eq_c)
                 };
                 let (mul_pow, eq) = self.source_binary_congruence(
                     int, mul_head, st, s_v, pow_s, m_v, eq_v, pow, eq_pow,
@@ -746,8 +681,7 @@ impl Denotation {
                         .is_some_and(|closed_val| closed_val.to_u64() == Some(1))
                 {
                     let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
-                    let one_left_head = self.constant(mul_laws.int_mul_one_left);
-                    let one_left = self.app(one_left_head, pow);
+                    let one_left = self.app_const1(mul_laws.int_mul_one_left, pow);
                     return Ok(Some(self.transitivity(int, st, mul_pow, pow, eq, one_left)));
                 }
                 if let Some(cv) = eval_closed_math(math)?
@@ -780,8 +714,7 @@ impl Denotation {
                         let eq_to_p2 = self.transitivity(int, st, mul_pow, mul_p2, eq, eq_p2);
                         if self.arena.structurally_equal(p2_t, mt) && av.to_u64() == Some(1) {
                             let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
-                            let one_left_head = self.constant(mul_laws.int_mul_one_left);
-                            let one_left = self.app(one_left_head, p2_t);
+                            let one_left = self.app_const1(mul_laws.int_mul_one_left, p2_t);
                             return Ok(Some(
                                 self.transitivity(int, st, mul_p2, mt, eq_to_p2, one_left),
                             ));
@@ -814,69 +747,20 @@ impl Denotation {
         evidence: TermHandle,
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (strict, ml, mr) = match lifted {
-            Proposition::IntegerMathLessThan(left_term, right_term) => {
+        let (strict, ml, mr) =
+            if let Proposition::IntegerMathLessThan(left_term, right_term) = lifted {
                 (true, left_term, right_term)
-            }
-            Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
+            } else if let Proposition::IntegerMathLessOrEqual(left_term, right_term) = lifted {
                 (false, left_term, right_term)
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
-        };
-        let (sl, sr) = match goal {
-            Proposition::LessThan(left_term, right_term) if strict => (left_term, right_term),
-            Proposition::LessOrEqual(left_term, right_term) if !strict => (left_term, right_term),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
+            } else {
+                return Ok(None);
+            };
+        let (sl, sr) = if strict && let Proposition::LessThan(left_term, right_term) = goal {
+            (left_term, right_term)
+        } else if !strict && let Proposition::LessOrEqual(left_term, right_term) = goal {
+            (left_term, right_term)
+        } else {
+            return Ok(None);
         };
         let int = self.integer_constant()?;
         let (ml_t, mr_t, sl_t, sr_t) = (
@@ -1050,77 +934,54 @@ impl Denotation {
                     }
                 }
             } else {
-                match self.arena.get(current_goal) {
-                    Term::Sigma { domain, codomain } if !self.occurs_free(codomain, 0) => {
-                        pending.push(P::First(codomain));
-                        current_goal = domain;
-                        continue 'descend;
-                    }
-                    Term::Sigma { domain, codomain }
-                        if self.arena.structurally_equal(domain, self.two) =>
+                let node = self.arena.get(current_goal);
+                if let Term::Sigma { domain, codomain } = node
+                    && !self.occurs_free(codomain, 0)
+                {
+                    pending.push(P::First(codomain));
+                    current_goal = domain;
+                    continue 'descend;
+                } else if let Term::Sigma { domain, codomain } = node
+                    && self.arena.structurally_equal(domain, self.two)
+                {
+                    if let Term::CaseTwo {
+                        zero_branch: zero_arm,
+                        one_branch: one_arm,
+                        scrutinee: scrutinee_term,
+                        ..
+                    } = self.arena.get(codomain)
+                        && matches!(self.arena.get(scrutinee_term), Term::Variable(0))
                     {
-                        if let Term::CaseTwo {
-                            zero_branch: zero_arm,
-                            one_branch: one_arm,
-                            scrutinee: scrutinee_term,
-                            ..
-                        } = self.arena.get(codomain)
-                            && matches!(self.arena.get(scrutinee_term), Term::Variable(0))
-                        {
-                            if !self.occurs_free(zero_arm, 0) {
-                                pending.push(P::Zero(one_arm));
-                                current_goal = zero_arm;
-                                continue 'descend;
-                            }
-                            if !self.occurs_free(one_arm, 0) {
-                                pending.push(P::One);
-                                current_goal = one_arm;
-                                continue 'descend;
-                            }
+                        if !self.occurs_free(zero_arm, 0) {
+                            pending.push(P::Zero(one_arm));
+                            current_goal = zero_arm;
+                            continue 'descend;
                         }
-                        None
-                    }
-                    Term::Pi { domain, codomain } if !self.occurs_free(codomain, 0) => {
-                        let shifted_domain = shift(&mut self.arena, domain, 0, 1);
-                        let bound = self.var(0);
-                        if self.arena.structurally_equal(shifted_domain, codomain) {
-                            Some(self.lam(domain, bound))
-                        } else if let Some(refuted) =
-                            self.closed_relation_refutation(shifted_domain, bound, codomain)?
-                        {
-                            Some(self.lam(domain, refuted))
-                        } else {
-                            pending.push(P::Body(domain));
-                            current_goal = codomain;
+                        if !self.occurs_free(one_arm, 0) {
+                            pending.push(P::One);
+                            current_goal = one_arm;
                             continue 'descend;
                         }
                     }
-                    Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Pi { .. }
-                    | Term::Lambda { .. }
-                    | Term::Apply { .. }
-                    | Term::Sigma { .. }
-                    | Term::Pair { .. }
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::Refl { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => None,
+                    None
+                } else if let Term::Pi { domain, codomain } = node
+                    && !self.occurs_free(codomain, 0)
+                {
+                    let shifted_domain = shift(&mut self.arena, domain, 0, 1);
+                    let bound = self.var(0);
+                    if self.arena.structurally_equal(shifted_domain, codomain) {
+                        Some(self.lam(domain, bound))
+                    } else if let Some(refuted) =
+                        self.closed_relation_refutation(shifted_domain, bound, codomain)?
+                    {
+                        Some(self.lam(domain, refuted))
+                    } else {
+                        pending.push(P::Body(domain));
+                        current_goal = codomain;
+                        continue 'descend;
+                    }
+                } else {
+                    None
                 }
             };
             loop {

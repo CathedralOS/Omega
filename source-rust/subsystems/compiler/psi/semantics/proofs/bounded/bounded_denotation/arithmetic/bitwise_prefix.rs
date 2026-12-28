@@ -5,135 +5,6 @@
 use super::*;
 
 impl Denotation {
-    fn bw_app1(&mut self, declaration: u32, term_handle: TermHandle) -> TermHandle {
-        let head = self.constant(declaration);
-        self.app(head, term_handle)
-    }
-
-    fn bw_app2(&mut self, declaration: u32, a: TermHandle, b: TermHandle) -> TermHandle {
-        let head = self.constant(declaration);
-        self.arena.apply_binary(head, a, b)
-    }
-
-    fn bw_apps(&mut self, declaration: u32, arguments: &[TermHandle]) -> TermHandle {
-        let head = self.constant(declaration);
-        self.arena.apply_arguments(head, arguments)
-    }
-
-    fn bw_orient_eq(
-        &mut self,
-        eq_ty: TermHandle,
-        want_lhs: TermHandle,
-        want_rhs: TermHandle,
-        ev: TermHandle,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        match self.arena.get(eq_ty) {
-            Term::Id { left, right, .. } if left == want_lhs && right == want_rhs => Ok(ev),
-            Term::Id { ty, left, right } if left == want_rhs && right == want_lhs => {
-                Ok(self.symmetry(ty, left, right, ev))
-            }
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Sort(_)
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Apply { .. }
-            | Term::Sigma { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::CaseTwo { .. }
-            | Term::Id { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
-            | Term::Constant { .. } => Err(BoundedDenotationError::Unsupported(
-                "unexpected equality orientation in bitwise prefix",
-            )),
-        }
-    }
-
-    fn bw_cong_bin_left(
-        &mut self,
-        int: TermHandle,
-        op_decl: u32,
-        fixed_right: TermHandle,
-        from: TermHandle,
-        to: TermHandle,
-        eq: TermHandle,
-    ) -> TermHandle {
-        let op_h = self.constant(op_decl);
-        let f_from = self.arena.apply_binary(op_h, from, fixed_right);
-        let v0 = self.var(0);
-        let v1 = self.var(1);
-        let f_v1 = self.arena.apply_binary(op_h, v1, fixed_right);
-        let inner = self.id(int, f_from, f_v1);
-        let dom = self.id(int, from, v0);
-        let inner_lam = self.lam(dom, inner);
-        let motive = self.lam(int, inner_lam);
-        let base = self.refl(int, f_from);
-        self.arena.insert(Term::IdElim {
-            motive,
-            base,
-            endpoint: to,
-            proof: eq,
-        })
-    }
-
-    fn bw_cong_bin_right(
-        &mut self,
-        int: TermHandle,
-        op_decl: u32,
-        fixed_left: TermHandle,
-        from: TermHandle,
-        to: TermHandle,
-        eq: TermHandle,
-    ) -> TermHandle {
-        let op_h = self.constant(op_decl);
-        let f_from = self.arena.apply_binary(op_h, fixed_left, from);
-        let v0 = self.var(0);
-        let v1 = self.var(1);
-        let f_v1 = self.arena.apply_binary(op_h, fixed_left, v1);
-        let inner = self.id(int, f_from, f_v1);
-        let dom = self.id(int, from, v0);
-        let inner_lam = self.lam(dom, inner);
-        let motive = self.lam(int, inner_lam);
-        let base = self.refl(int, f_from);
-        self.arena.insert(Term::IdElim {
-            motive,
-            base,
-            endpoint: to,
-            proof: eq,
-        })
-    }
-
-    fn bw_applied_u128(&mut self, magnitude: u128) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, _) = self.integer_bitwise_ops()?;
-        let mut numeral_term = self.binary_term(false, 0)?;
-        let double_constructor = self.constant(core.int_double);
-        let odd_constructor = self.constant(core.int_odd);
-        let bit_count = u128::BITS - magnitude.leading_zeros();
-        for bit_index in (0..bit_count).rev() {
-            let constructor = if ((magnitude >> bit_index) & 1) != 0 {
-                odd_constructor
-            } else {
-                double_constructor
-            };
-            numeral_term = self.app(constructor, numeral_term);
-        }
-        Ok(numeral_term)
-    }
-
     fn bw_nat_literal(
         &mut self,
         successor_count: usize,
@@ -147,151 +18,11 @@ impl Denotation {
         Ok(natural_term)
     }
 
-    /// Prove `Id Int (int_add (applied_u128 n) int_one) (applied_u128 (n + 1))`
-    /// without assumptions in `O(trailing_ones(n) + 1)` zero-conversion steps.
-    fn bw_eval_succ_u128(&mut self, n: u128) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
-        let int = self.constant(core.int);
-        let next = n.checked_add(1).ok_or(BoundedDenotationError::Unsupported(
-            "u128 successor overflow",
-        ))?;
-        let n_t = self.bw_applied_u128(n)?;
-        let next_t = self.bw_applied_u128(next)?;
-        if n == 0 {
-            let eq_dx = self.constant(order.int_double_zero);
-            let eq_ox = self.refl(int, next_t);
-            return Ok(self.bw_apps(bw_laws.int_succ_double, &[n_t, n_t, next_t, eq_dx, eq_ox]));
-        }
-        let half = n >> 1;
-        let h_t = self.bw_applied_u128(half)?;
-        if (n & 1) == 0 {
-            let eq_dx = self.refl(int, n_t);
-            let eq_ox = self.refl(int, next_t);
-            Ok(self.bw_apps(bw_laws.int_succ_double, &[h_t, n_t, next_t, eq_dx, eq_ox]))
-        } else {
-            let h1_t = self.bw_applied_u128(half + 1)?;
-            let eq_ox = self.refl(int, n_t);
-            let eq_h1 = self.bw_eval_succ_u128(half)?;
-            let eq_ds = self.refl(int, next_t);
-            Ok(self.bw_apps(
-                bw_laws.int_succ_odd,
-                &[h_t, h1_t, n_t, next_t, eq_ox, eq_h1, eq_ds],
-            ))
-        }
-    }
-
-    /// Prove `Id Int (int_add (applied_u128 a) (applied_u128 b)) (applied_u128 (a + b))`
-    /// without assumptions in `O(bit_length)` zero-conversion steps.
     fn bw_eval_add_u128(&mut self, a: u128, b: u128) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
-        let int = self.constant(core.int);
-        let at = self.bw_applied_u128(a)?;
-        let bt = self.bw_applied_u128(b)?;
-        if a == 0 {
-            return Ok(self.bw_app1(order.int_add_zero_left, bt));
-        }
-        if b == 0 {
-            return Ok(self.bw_app1(order.int_add_zero_right, at));
-        }
-        let _sum = a.checked_add(b).ok_or(BoundedDenotationError::Unsupported(
+        let _ = a.checked_add(b).ok_or(BoundedDenotationError::Unsupported(
             "u128 addition overflow",
         ))?;
-        let bits = u128::BITS - (a | b).leading_zeros();
-        let zero = self.binary_term(false, 0)?;
-        let dbl = self.constant(core.int_double);
-        let odd = self.constant(core.int_odd);
-        let mut cur_a = 0u128;
-        let mut cur_b = 0u128;
-        let mut cur_s = 0u128;
-        let mut ah_t = zero;
-        let mut bh_t = zero;
-        let mut sh_t = zero;
-        let mut cur_eq = self.bw_app1(order.int_add_zero_left, zero);
-        for shift in (0..bits).rev() {
-            let a_odd = ((a >> shift) & 1) != 0;
-            let b_odd = ((b >> shift) & 1) != 0;
-            let next_a = (cur_a << 1) | u128::from(a_odd);
-            let next_b = (cur_b << 1) | u128::from(b_odd);
-            let next_s = next_a + next_b;
-            let na_t = if next_a == 0 {
-                zero
-            } else {
-                self.app(if a_odd { odd } else { dbl }, ah_t)
-            };
-            let nb_t = if next_b == 0 {
-                zero
-            } else {
-                self.app(if b_odd { odd } else { dbl }, bh_t)
-            };
-            let eq_a = if next_a == 0 {
-                self.constant(order.int_double_zero)
-            } else {
-                self.refl(int, na_t)
-            };
-            let eq_b = if next_b == 0 {
-                self.constant(order.int_double_zero)
-            } else {
-                self.refl(int, nb_t)
-            };
-            let ns_t = match (a_odd, b_odd) {
-                (false, false) => {
-                    let ns = if next_s == 0 {
-                        zero
-                    } else {
-                        self.app(dbl, sh_t)
-                    };
-                    let eq_s = if next_s == 0 {
-                        self.constant(order.int_double_zero)
-                    } else {
-                        self.refl(int, ns)
-                    };
-                    cur_eq = self.bw_apps(
-                        bw_laws.int_add_dd,
-                        &[na_t, nb_t, ns, ah_t, bh_t, sh_t, eq_a, eq_b, eq_s, cur_eq],
-                    );
-                    ns
-                }
-                (false, true) => {
-                    let ns = self.app(odd, sh_t);
-                    let eq_s = self.refl(int, ns);
-                    cur_eq = self.bw_apps(
-                        bw_laws.int_add_do,
-                        &[na_t, nb_t, ns, ah_t, bh_t, sh_t, eq_a, eq_b, eq_s, cur_eq],
-                    );
-                    ns
-                }
-                (true, false) => {
-                    let ns = self.app(odd, sh_t);
-                    let eq_s = self.refl(int, ns);
-                    cur_eq = self.bw_apps(
-                        bw_laws.int_add_od,
-                        &[na_t, nb_t, ns, ah_t, bh_t, sh_t, eq_a, eq_b, eq_s, cur_eq],
-                    );
-                    ns
-                }
-                (true, true) => {
-                    let sh1_t = self.bw_applied_u128(cur_s + 1)?;
-                    let ns = self.app(dbl, sh1_t);
-                    let eq_s = self.refl(int, ns);
-                    let eq_sh1 = self.bw_eval_succ_u128(cur_s)?;
-                    cur_eq = self.bw_apps(
-                        bw_laws.int_add_oo,
-                        &[
-                            na_t, nb_t, ns, ah_t, bh_t, sh_t, sh1_t, eq_a, eq_b, eq_s, cur_eq,
-                            eq_sh1,
-                        ],
-                    );
-                    ns
-                }
-            };
-            cur_a = next_a;
-            cur_b = next_b;
-            cur_s = next_s;
-            ah_t = na_t;
-            bh_t = nb_t;
-            sh_t = ns_t;
-        }
-        Ok(cur_eq)
+        Ok(self.rem_eval_add_applied_u128_inner(a, b)?.3)
     }
 
     /// Prove `0 <= applied_u128(a)` in `O(bit_length)` zero-conversion steps.
@@ -300,13 +31,13 @@ impl Denotation {
         let int = self.constant(core.int);
         let zero = self.binary_term(false, 0)?;
         if a == 0 {
-            return Ok(self.bw_app1(order.int_le_refl, zero));
+            return Ok(self.app_const1(order.int_le_refl, zero));
         }
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
         let bits = u128::BITS - a.leading_zeros();
         let mut cur_t = zero;
-        let mut cur_ev = self.bw_app1(order.int_le_refl, zero);
+        let mut cur_ev = self.app_const1(order.int_le_refl, zero);
         for shift in (0..bits).rev() {
             let is_odd = ((a >> shift) & 1) != 0;
             let next_t = self.app(if is_odd { odd } else { dbl }, cur_t);
@@ -316,7 +47,7 @@ impl Denotation {
                 bw_laws.int_double_nonneg
             };
             let eq = self.refl(int, next_t);
-            cur_ev = self.bw_apps(step_declaration, &[cur_t, next_t, eq, cur_ev]);
+            cur_ev = self.app_const(step_declaration, &[cur_t, next_t, eq, cur_ev]);
             cur_t = next_t;
         }
         Ok(cur_ev)
@@ -327,7 +58,7 @@ impl Denotation {
         let (core, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
         let int = self.constant(core.int);
         let dbl = self.constant(core.int_double);
-        let one_lit = self.bw_applied_u128(1)?;
+        let one_lit = self.applied_binary_u128(1)?;
         let mut cur_nat = self.constant(core.nat_zero);
         let mut cur_lit = one_lit;
         let mut cur_eq = self.refl(int, one_lit);
@@ -335,7 +66,7 @@ impl Denotation {
         for _ in 0..k {
             let next_lit = self.app(dbl, cur_lit);
             let eq_next = self.refl(int, next_lit);
-            cur_eq = self.bw_apps(
+            cur_eq = self.app_const(
                 bw_laws.int_pow2_step,
                 &[cur_nat, cur_lit, next_lit, cur_eq, eq_next],
             );
@@ -355,20 +86,20 @@ impl Denotation {
         let (core, _, mul, pow2, _, bw_laws) = self.integer_bitwise_laws()?;
         let int = self.constant(core.int);
         let dbl = self.constant(core.int_double);
-        let at = self.bw_applied_u128(a)?;
+        let at = self.applied_binary_u128(a)?;
         let k_nat = self.bw_nat_literal(k)?;
-        let pk = self.bw_app1(pow2.nat_pow2, k_nat);
+        let pk = self.app_const1(pow2.nat_pow2, k_nat);
         if a == 0 {
-            return Ok(self.bw_app1(mul.int_mul_zero_left, pk));
+            return Ok(self.app_const1(mul.int_mul_zero_left, pk));
         }
         let mut cur_lit = at;
         let mut cur_nat = self.constant(core.nat_zero);
-        let mut cur_eq = self.bw_app1(bw_laws.int_mul_pow2_zero, at);
+        let mut cur_eq = self.app_const1(bw_laws.int_mul_pow2_zero, at);
         let succ = self.constant(core.nat_succ);
         for _ in 0..k {
             let next_lit = self.app(dbl, cur_lit);
             let eq_next = self.refl(int, next_lit);
-            cur_eq = self.bw_apps(
+            cur_eq = self.app_const(
                 bw_laws.int_mul_pow2_step,
                 &[at, cur_nat, cur_lit, next_lit, cur_eq, eq_next],
             );
@@ -388,23 +119,23 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
         let int = self.constant(core.int);
-        let at = self.bw_applied_u128(a)?;
-        let bt = self.bw_applied_u128(b)?;
+        let at = self.applied_binary_u128(a)?;
+        let bt = self.applied_binary_u128(b)?;
+        let zero_left = if is_and {
+            bw_laws.int_and_zero_left
+        } else {
+            bw_laws.int_or_zero_left
+        };
+        let zero_right = if is_and {
+            bw_laws.int_and_zero_right
+        } else {
+            bw_laws.int_or_zero_right
+        };
         if a == 0 {
-            let decl = if is_and {
-                bw_laws.int_and_zero_left
-            } else {
-                bw_laws.int_or_zero_left
-            };
-            return Ok(self.bw_app1(decl, bt));
+            return Ok(self.app_const1(zero_left, bt));
         }
         if b == 0 {
-            let decl = if is_and {
-                bw_laws.int_and_zero_right
-            } else {
-                bw_laws.int_or_zero_right
-            };
-            return Ok(self.bw_app1(decl, at));
+            return Ok(self.app_const1(zero_right, at));
         }
 
         let common_bits = (u128::BITS - a.leading_zeros()).min(u128::BITS - b.leading_zeros());
@@ -417,25 +148,15 @@ impl Denotation {
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
         let mut cur_res = if is_and { ta & tb } else { ta | tb };
-        let mut a_hi_t = self.bw_applied_u128(ta)?;
-        let mut b_hi_t = self.bw_applied_u128(tb)?;
-        let mut res_hi_t = self.bw_applied_u128(cur_res)?;
+        let mut a_hi_t = self.applied_binary_u128(ta)?;
+        let mut b_hi_t = self.applied_binary_u128(tb)?;
+        let mut res_hi_t = self.applied_binary_u128(cur_res)?;
         let mut cur_ha = self.bw_nonneg_u128(ta)?;
         let mut cur_hb = self.bw_nonneg_u128(tb)?;
         let mut cur_eq = if ta == 0 {
-            let decl = if is_and {
-                bw_laws.int_and_zero_left
-            } else {
-                bw_laws.int_or_zero_left
-            };
-            self.bw_app1(decl, b_hi_t)
+            self.app_const1(zero_left, b_hi_t)
         } else {
-            let decl = if is_and {
-                bw_laws.int_and_zero_right
-            } else {
-                bw_laws.int_or_zero_right
-            };
-            self.bw_app1(decl, a_hi_t)
+            self.app_const1(zero_right, a_hi_t)
         };
 
         for shift in (0..common_bits).rev() {
@@ -447,7 +168,6 @@ impl Denotation {
                 a_odd || b_odd
             };
             let next_res = (cur_res << 1) | u128::from(res_odd);
-
             let next_a_t = self.app(if a_odd { odd } else { dbl }, a_hi_t);
             let next_b_t = self.app(if b_odd { odd } else { dbl }, b_hi_t);
             let next_res_t = if next_res == 0 {
@@ -473,7 +193,7 @@ impl Denotation {
                 (false, true, false) => bw_laws.int_or_odd_double,
                 (false, true, true) => bw_laws.int_or_odd_odd,
             };
-            cur_eq = self.bw_apps(
+            cur_eq = self.app_const(
                 step_declaration,
                 &[
                     next_a_t, next_b_t, next_res_t, a_hi_t, b_hi_t, res_hi_t, eq_a, eq_b, eq_r,
@@ -491,8 +211,8 @@ impl Denotation {
             } else {
                 bw_laws.int_double_nonneg
             };
-            cur_ha = self.bw_apps(na_decl, &[a_hi_t, next_a_t, eq_a, cur_ha]);
-            cur_hb = self.bw_apps(nb_decl, &[b_hi_t, next_b_t, eq_b, cur_hb]);
+            cur_ha = self.app_const(na_decl, &[a_hi_t, next_a_t, eq_a, cur_ha]);
+            cur_hb = self.app_const(nb_decl, &[b_hi_t, next_b_t, eq_b, cur_hb]);
             a_hi_t = next_a_t;
             b_hi_t = next_b_t;
             res_hi_t = next_res_t;
@@ -524,124 +244,53 @@ impl Denotation {
             let (ty, big) = term.integer_big()?;
             (ty == expected).then(|| big.to_i128()).flatten()
         };
+        fn bitwise_parts<'a>(
+            term: &'a ScalarTerm,
+            root: &ScalarTerm,
+        ) -> Option<(IntegerType, bool, bool, &'a ScalarTerm)> {
+            let (scalar_type, left, right, is_and) = if let ScalarTerm::IntegerBitwiseAnd {
+                scalar_type,
+                left,
+                right,
+            } = term
+            {
+                (*scalar_type, left.as_ref(), right.as_ref(), true)
+            } else if let ScalarTerm::IntegerBitwiseOr {
+                scalar_type,
+                left,
+                right,
+            } = term
+            {
+                (*scalar_type, left.as_ref(), right.as_ref(), false)
+            } else {
+                return None;
+            };
+            let (commuted, sibling) = if left == root {
+                (false, right)
+            } else if right == root {
+                (true, left)
+            } else {
+                return None;
+            };
+            Some((scalar_type, is_and, commuted, sibling))
+        }
 
         // 1. Extract operation (`&` or `|`), sibling literal/value, commutation, and definition equalities.
-        let Some((integer_type, is_and, commuted, sibling, def_eq_info, lit_defs)) =
-            (match (&witness.target, defs) {
-                (
-                    ScalarTerm::IntegerBitwiseAnd {
-                        scalar_type,
-                        left,
-                        right,
-                    },
-                    [],
-                ) => {
-                    let (comm, sib) = if left.as_ref() == &witness.root {
-                        (false, right.as_ref())
-                    } else if right.as_ref() == &witness.root {
-                        (true, left.as_ref())
-                    } else {
-                        return Ok(None);
-                    };
-                    Some((*scalar_type, true, comm, sib, None, &[][..]))
+        let Some((integer_type, is_and, commuted, sibling, def_eq_info, lit_defs)) = (match defs {
+            [] => bitwise_parts(&witness.target, &witness.root)
+                .map(|(ty, is_and, comm, sib)| (ty, is_and, comm, sib, None, &[][..])),
+            [rest @ .., (def_prop, def_ev)] => {
+                let Proposition::Equal(result_term, expr) = def_prop else {
+                    return Ok(None);
+                };
+                if result_term != &witness.target {
+                    return Ok(None);
                 }
-                (
-                    ScalarTerm::IntegerBitwiseOr {
-                        scalar_type,
-                        left,
-                        right,
-                    },
-                    [],
-                ) => {
-                    let (comm, sib) = if left.as_ref() == &witness.root {
-                        (false, right.as_ref())
-                    } else if right.as_ref() == &witness.root {
-                        (true, left.as_ref())
-                    } else {
-                        return Ok(None);
-                    };
-                    Some((*scalar_type, false, comm, sib, None, &[][..]))
-                }
-                (_, [rest @ .., (def_prop, def_ev)]) => {
-                    let Proposition::Equal(result_term, expr) = def_prop else {
-                        return Ok(None);
-                    };
-                    if result_term != &witness.target {
-                        return Ok(None);
-                    }
-                    let (scalar_type, left, right, is_and) = match expr {
-                        ScalarTerm::IntegerBitwiseAnd {
-                            scalar_type,
-                            left,
-                            right,
-                        } => (*scalar_type, left.as_ref(), right.as_ref(), true),
-                        ScalarTerm::IntegerBitwiseOr {
-                            scalar_type,
-                            left,
-                            right,
-                        } => (*scalar_type, left.as_ref(), right.as_ref(), false),
-                        ScalarTerm::DeclarationApplication { .. }
-                        | ScalarTerm::Application { .. }
-                        | ScalarTerm::StructuralRead { .. }
-                        | ScalarTerm::IeeeFloatLiteral(_)
-                        | ScalarTerm::Value { .. }
-                        | ScalarTerm::BooleanField { .. }
-                        | ScalarTerm::IntegerField { .. }
-                        | ScalarTerm::IeeeFloatField { .. }
-                        | ScalarTerm::ViewExtent { .. }
-                        | ScalarTerm::Boolean(_)
-                        | ScalarTerm::BooleanNot { .. }
-                        | ScalarTerm::BooleanEqual { .. }
-                        | ScalarTerm::IntegerEqual { .. }
-                        | ScalarTerm::IntegerLessThan { .. }
-                        | ScalarTerm::IntegerLessOrEqual { .. }
-                        | ScalarTerm::IntegerBitwiseNot { .. }
-                        | ScalarTerm::IntegerWiden { .. }
-                        | ScalarTerm::IntegerExactCast { .. }
-                        | ScalarTerm::IntegerBitwiseXor { .. }
-                        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                        | ScalarTerm::WrappingIntegerShiftRight { .. }
-                        | ScalarTerm::ExactIntegerShiftLeft { .. }
-                        | ScalarTerm::ExactIntegerShiftRight { .. }
-                        | ScalarTerm::ExactIntegerAdd { .. }
-                        | ScalarTerm::ExactIntegerSubtract { .. }
-                        | ScalarTerm::ExactIntegerMultiply { .. }
-                        | ScalarTerm::ExactIntegerDivide { .. }
-                        | ScalarTerm::ExactIntegerRemainder { .. }
-                        | ScalarTerm::WrappingIntegerDivide { .. }
-                        | ScalarTerm::WrappingIntegerRemainder { .. }
-                        | ScalarTerm::SaturatingIntegerDivide { .. }
-                        | ScalarTerm::SaturatingIntegerRemainder { .. }
-                        | ScalarTerm::Integer { .. }
-                        | ScalarTerm::WrappingIntegerAdd { .. }
-                        | ScalarTerm::SaturatingIntegerAdd { .. }
-                        | ScalarTerm::WrappingIntegerSubtract { .. }
-                        | ScalarTerm::SaturatingIntegerSubtract { .. }
-                        | ScalarTerm::WrappingIntegerMultiply { .. }
-                        | ScalarTerm::SaturatingIntegerMultiply { .. }
-                        | ScalarTerm::ByteSequencePredicate { .. }
-                        | ScalarTerm::WideInteger { .. }
-                        | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
-                    };
-                    let (comm, sib) = if left == &witness.root {
-                        (false, right)
-                    } else if right == &witness.root {
-                        (true, left)
-                    } else {
-                        return Ok(None);
-                    };
-                    Some((
-                        scalar_type,
-                        is_and,
-                        comm,
-                        sib,
-                        Some((def_prop, *def_ev, expr)),
-                        rest,
-                    ))
-                }
-                _ => None,
-            })
-        else {
+                bitwise_parts(expr, &witness.root).map(|(ty, is_and, comm, sib)| {
+                    (ty, is_and, comm, sib, Some((def_prop, *def_ev, expr)), rest)
+                })
+            }
+        }) else {
             return Ok(None);
         };
 
@@ -698,36 +347,15 @@ impl Denotation {
         if mapped_is_lower == other_is_lower {
             return Ok(None);
         }
-        let goal_is_lower = match goal {
-            Proposition::LessOrEqual(_, right_term) if right_term == &witness.target => true,
-            Proposition::LessOrEqual(left_term, _) if left_term == &witness.target => false,
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
+        let Proposition::LessOrEqual(goal_left, goal_right) = goal else {
+            return Ok(None);
+        };
+        let goal_is_lower = if goal_right == &witness.target {
+            true
+        } else if goal_left == &witness.target {
+            false
+        } else {
+            return Ok(None);
         };
         if goal_is_lower != mapped_is_lower {
             return Ok(None);
@@ -750,7 +378,13 @@ impl Denotation {
             let sib_t = self.fixed_scalar_term(sibling)?;
             let lit_t = self.fixed_scalar_term(lit_term)?;
             let eq_ty = self.denote(lit_prop)?;
-            let oriented = self.bw_orient_eq(eq_ty, sib_t, lit_t, lit_ev)?;
+            let oriented = self.orient_eq_type(
+                eq_ty,
+                sib_t,
+                lit_t,
+                lit_ev,
+                "unexpected equality orientation in bitwise prefix",
+            )?;
             Some((sib_t, oriented))
         } else {
             None
@@ -764,8 +398,6 @@ impl Denotation {
         };
 
         // 3. Compute shared prefix parameters.
-        // `k` is the number of low bits where `lower` and `upper` can differ, so
-        // every `x` in `[lower, upper]` shares `prefix_u128` above bit `k`.
         let prefix_bit_count = (128 - (lower ^ upper).leading_zeros()) as usize;
         let low_u128: u128 = if prefix_bit_count >= 127 {
             i128::MAX as u128
@@ -782,16 +414,16 @@ impl Denotation {
         let m_lo_u128 = m_u128 & low_u128;
 
         let x_t = self.fixed_scalar_term(&witness.root)?;
-        let m_lit = self.bw_applied_u128(m_u128)?;
+        let m_lit = self.applied_binary_u128(m_u128)?;
         let m_bin = self.binary_term(false, m_u128)?;
-        let lower_lit = self.bw_applied_u128(lower_u128)?;
-        let upper_lit = self.bw_applied_u128(upper_u128)?;
+        let lower_lit = self.applied_binary_u128(lower_u128)?;
+        let upper_lit = self.applied_binary_u128(upper_u128)?;
         let int_op = if is_and {
             bw_ops.int_and
         } else {
             bw_ops.int_or
         };
-        let op_x_m = self.bw_app2(int_op, x_t, m_lit);
+        let op_x_m = self.app_const2(int_op, x_t, m_lit);
 
         // 4. Derive bound on `op_x_m` (`img_lower <= op_x_m` or `op_x_m <= img_upper`).
         let (img_lit, bound_on_op) = if !is_and
@@ -799,32 +431,32 @@ impl Denotation {
             && lower_u128 >= (prefix_u128 | m_u128)
         {
             let z_le_l = self.bw_nonneg_u128(lower_u128)?;
-            let z_le_x = self.bw_apps(
+            let z_le_x = self.app_const(
                 order.int_le_trans,
                 &[zero, lower_lit, x_t, z_le_l, lower_ev],
             );
             let z_le_m = self.bw_nonneg_u128(m_u128)?;
-            let x_le_or = self.bw_apps(bw_laws.int_or_ge_left, &[x_t, m_lit, z_le_x, z_le_m]);
-            let l_le_or = self.bw_apps(
+            let x_le_or = self.app_const(bw_laws.int_or_ge_left, &[x_t, m_lit, z_le_x, z_le_m]);
+            let l_le_or = self.app_const(
                 order.int_le_trans,
                 &[lower_lit, x_t, op_x_m, lower_ev, x_le_or],
             );
             (lower_lit, l_le_or)
         } else {
             let k_nat = self.bw_nat_literal(prefix_bit_count)?;
-            let pow_t = self.bw_app1(pow2.nat_pow2, k_nat);
-            let pow_lit = self.bw_applied_u128(pow_u128)?;
-            let prefix_lit = self.bw_applied_u128(prefix_u128)?;
-            let p_hi_lit = self.bw_applied_u128(p_hi_u128)?;
-            let m_hi_lit = self.bw_applied_u128(m_hi_u128)?;
-            let m_lo_lit = self.bw_applied_u128(m_lo_u128)?;
+            let pow_t = self.app_const1(pow2.nat_pow2, k_nat);
+            let pow_lit = self.applied_binary_u128(pow_u128)?;
+            let prefix_lit = self.applied_binary_u128(prefix_u128)?;
+            let p_hi_lit = self.applied_binary_u128(p_hi_u128)?;
+            let m_hi_lit = self.applied_binary_u128(m_hi_u128)?;
+            let m_lo_lit = self.applied_binary_u128(m_lo_u128)?;
             let ppow_u128 = prefix_u128 + pow_u128;
-            let ppow_lit = self.bw_applied_u128(ppow_u128)?;
+            let ppow_lit = self.applied_binary_u128(ppow_u128)?;
 
             // x_lo = x - prefix
-            let x_lo = self.bw_app2(core.int_sub, x_t, prefix_lit);
+            let x_lo = self.app_const2(core.int_sub, x_t, prefix_lit);
             let p_le_l = if prefix_u128 == lower_u128 {
-                self.bw_app1(order.int_le_refl, prefix_lit)
+                self.app_const1(order.int_le_refl, prefix_lit)
             } else {
                 let p_lt_l = self.literal_order(
                     IntegerValue::Unsigned(prefix_u128),
@@ -832,18 +464,18 @@ impl Denotation {
                 )?;
                 self.le_of_lt(prefix_lit, lower_lit, p_lt_l)?
             };
-            let p_le_x = self.bw_apps(
+            let p_le_x = self.app_const(
                 order.int_le_trans,
                 &[prefix_lit, lower_lit, x_t, p_le_l, lower_ev],
             );
-            let p_le_p = self.bw_app1(order.int_le_refl, prefix_lit);
-            let sub_self_le = self.bw_apps(
+            let p_le_p = self.app_const1(order.int_le_refl, prefix_lit);
+            let sub_self_le = self.app_const(
                 order.int_sub_monotone_antitone,
                 &[prefix_lit, x_t, prefix_lit, prefix_lit, p_le_x, p_le_p],
             );
-            let p_sub_p = self.bw_app2(core.int_sub, prefix_lit, prefix_lit);
-            let p_sub_p_eq_0 = self.bw_app1(order.int_sub_self_zero, prefix_lit);
-            let zero_le_xlo = self.bw_apps(
+            let p_sub_p = self.app_const2(core.int_sub, prefix_lit, prefix_lit);
+            let p_sub_p_eq_0 = self.app_const1(order.int_sub_self_zero, prefix_lit);
+            let zero_le_xlo = self.app_const(
                 order.int_le_subst_left,
                 &[p_sub_p, zero, x_lo, p_sub_p_eq_0, sub_self_le],
             );
@@ -853,83 +485,85 @@ impl Denotation {
                 IntegerValue::Unsigned(upper_u128),
                 IntegerValue::Unsigned(ppow_u128),
             )?;
-            let x_lt_ppow = self.bw_apps(
+            let x_lt_ppow = self.app_const(
                 order.int_le_lt_trans,
                 &[x_t, upper_lit, ppow_lit, upper_ev, u_lt_ppow],
             );
-            let x1_le_ppow = self.bw_apps(order.int_lt_to_add_one_le, &[x_t, ppow_lit, x_lt_ppow]);
-            let p_plus_pow = self.bw_app2(core.int_add, prefix_lit, pow_lit);
-            let pow_plus_p = self.bw_app2(core.int_add, pow_lit, prefix_lit);
+            let x1_le_ppow =
+                self.app_const(order.int_lt_to_add_one_le, &[x_t, ppow_lit, x_lt_ppow]);
+            let p_plus_pow = self.app_const2(core.int_add, prefix_lit, pow_lit);
+            let pow_plus_p = self.app_const2(core.int_add, pow_lit, prefix_lit);
             let eq_ppow_pow_p = {
                 let p_pow_eq = self.bw_eval_add_u128(prefix_u128, pow_u128)?;
                 let e1 = self.symmetry(int, p_plus_pow, ppow_lit, p_pow_eq);
-                let e2 = self.bw_app2(order.int_add_comm, prefix_lit, pow_lit);
+                let e2 = self.app_const2(order.int_add_comm, prefix_lit, pow_lit);
                 self.transitivity(int, ppow_lit, p_plus_pow, pow_plus_p, e1, e2)
             };
-            let x1 = self.bw_app2(core.int_add, x_t, one);
-            let x1_le_pow_p = self.bw_apps(
+            let x1 = self.app_const2(core.int_add, x_t, one);
+            let x1_le_pow_p = self.app_const(
                 order.int_le_subst_right,
                 &[x1, ppow_lit, pow_plus_p, eq_ppow_pow_p, x1_le_ppow],
             );
-            let x1_sub_p_le_pow = self.bw_apps(
+            let x1_sub_p_le_pow = self.app_const(
                 order.int_sub_cancel_add_right,
                 &[pow_lit, x1, prefix_lit, x1_le_pow_p],
             );
-            // Prove `int_sub (x + 1) P = int_add (int_sub x P) 1` via checked algebra law.
-            let x1_sub_p = self.bw_app2(core.int_sub, x1, prefix_lit);
-            let xlo_plus_1 = self.bw_app2(core.int_add, x_lo, one);
-            let eq_x1subp = self.bw_apps(bw_laws.int_sub_add_one, &[x_t, prefix_lit]);
-            let xlo1_le_pow = self.bw_apps(
+            let x1_sub_p = self.app_const2(core.int_sub, x1, prefix_lit);
+            let xlo_plus_1 = self.app_const2(core.int_add, x_lo, one);
+            let eq_x1subp = self.app_const2(bw_laws.int_sub_add_one, x_t, prefix_lit);
+            let xlo1_le_pow = self.app_const(
                 order.int_le_subst_left,
                 &[x1_sub_p, xlo_plus_1, pow_lit, eq_x1subp, x1_sub_p_le_pow],
             );
             let xlo_lt_pow_lit =
-                self.bw_apps(order.int_add_one_le_to_lt, &[x_lo, pow_lit, xlo1_le_pow]);
+                self.app_const(order.int_add_one_le_to_lt, &[x_lo, pow_lit, xlo1_le_pow]);
             let pow_eq_lit = self.bw_pow2_eq_lit(prefix_bit_count)?;
             let lit_eq_pow = self.symmetry(int, pow_t, pow_lit, pow_eq_lit);
-            let xlo_lt_pow = self.bw_apps(
+            let xlo_lt_pow = self.app_const(
                 order.int_lt_subst_right,
                 &[x_lo, pow_lit, pow_t, lit_eq_pow, xlo_lt_pow_lit],
             );
 
             // Prove `x_full = P_hi * nat_pow2 k + x_lo = x`
-            let p_hi_pow = self.bw_app2(core.int_mul, p_hi_lit, pow_t);
-            let x_full = self.bw_app2(core.int_add, p_hi_pow, x_lo);
+            let p_hi_pow = self.app_const2(core.int_mul, p_hi_lit, pow_t);
+            let x_full = self.app_const2(core.int_add, p_hi_pow, x_lo);
             let eq_x_full = {
                 let p_hi_mul_eq = self.bw_eval_mul_pow2(p_hi_u128, prefix_bit_count)?;
-                let e1 = self.bw_cong_bin_left(
+                let e1 = self.cong_binary_decl_side(
                     int,
                     core.int_add,
+                    false,
                     x_lo,
                     p_hi_pow,
                     prefix_lit,
                     p_hi_mul_eq,
                 );
-                let e2 = self.bw_app2(order.int_add_comm, prefix_lit, x_lo);
-                let e3 = self.bw_app2(order.int_add_cancel_sub, x_t, prefix_lit);
-                let s1 = self.bw_app2(core.int_add, prefix_lit, x_lo);
-                let s2 = self.bw_app2(core.int_add, x_lo, prefix_lit);
+                let e2 = self.app_const2(order.int_add_comm, prefix_lit, x_lo);
+                let e3 = self.app_const2(order.int_add_cancel_sub, x_t, prefix_lit);
+                let s1 = self.app_const2(core.int_add, prefix_lit, x_lo);
+                let s2 = self.app_const2(core.int_add, x_lo, prefix_lit);
                 let e12 = self.transitivity(int, x_full, s1, s2, e1, e2);
                 self.transitivity(int, x_full, s2, x_t, e12, e3)
             };
 
             // Prove `m_full = m_hi * nat_pow2 k + m_lo = m_lit`
-            let m_hi_pow = self.bw_app2(core.int_mul, m_hi_lit, pow_t);
+            let m_hi_pow = self.app_const2(core.int_mul, m_hi_lit, pow_t);
             let m_shifted_u128 = m_hi_u128 << prefix_bit_count;
-            let m_shifted_lit = self.bw_applied_u128(m_shifted_u128)?;
-            let m_full = self.bw_app2(core.int_add, m_hi_pow, m_lo_lit);
+            let m_shifted_lit = self.applied_binary_u128(m_shifted_u128)?;
+            let m_full = self.app_const2(core.int_add, m_hi_pow, m_lo_lit);
             let eq_m_full = {
                 let m_hi_mul_eq = self.bw_eval_mul_pow2(m_hi_u128, prefix_bit_count)?;
-                let e1 = self.bw_cong_bin_left(
+                let e1 = self.cong_binary_decl_side(
                     int,
                     core.int_add,
+                    false,
                     m_lo_lit,
                     m_hi_pow,
                     m_shifted_lit,
                     m_hi_mul_eq,
                 );
                 let e2 = self.bw_eval_add_u128(m_shifted_u128, m_lo_u128)?;
-                let m_mid = self.bw_app2(core.int_add, m_shifted_lit, m_lo_lit);
+                let m_mid = self.app_const2(core.int_add, m_shifted_lit, m_lo_lit);
                 self.transitivity(int, m_full, m_mid, m_lit, e1, e2)
             };
 
@@ -940,7 +574,7 @@ impl Denotation {
                 IntegerValue::Unsigned(m_lo_u128),
                 IntegerValue::Unsigned(pow_u128),
             )?;
-            let mlo_lt_pow = self.bw_apps(
+            let mlo_lt_pow = self.app_const(
                 order.int_lt_subst_right,
                 &[m_lo_lit, pow_lit, pow_t, lit_eq_pow, mlo_lt_pow_lit],
             );
@@ -951,7 +585,7 @@ impl Denotation {
             } else {
                 bw_laws.int_or_split_pow2
             };
-            let split_eq = self.bw_apps(
+            let split_eq = self.app_const(
                 split_declaration,
                 &[
                     k_nat,
@@ -969,41 +603,56 @@ impl Denotation {
             );
 
             // Rewrite left side `op x_full m_full` to `op x m` and right hi-part to `hi_shifted_lit`
-            let op_hi = self.bw_app2(int_op, p_hi_lit, m_hi_lit);
-            let op_lo = self.bw_app2(int_op, x_lo, m_lo_lit);
+            let op_hi = self.app_const2(int_op, p_hi_lit, m_hi_lit);
+            let op_lo = self.app_const2(int_op, x_lo, m_lo_lit);
             let hi_res_u128 = if is_and {
                 p_hi_u128 & m_hi_u128
             } else {
                 p_hi_u128 | m_hi_u128
             };
-            let hi_res_lit = self.bw_applied_u128(hi_res_u128)?;
+            let hi_res_lit = self.applied_binary_u128(hi_res_u128)?;
             let hi_shifted_u128 = hi_res_u128 << prefix_bit_count;
-            let hi_shifted_lit = self.bw_applied_u128(hi_shifted_u128)?;
+            let hi_shifted_lit = self.applied_binary_u128(hi_shifted_u128)?;
 
-            let op_hi_pow = self.bw_app2(core.int_mul, op_hi, pow_t);
-            let hi_res_pow = self.bw_app2(core.int_mul, hi_res_lit, pow_t);
-            let right_raw = self.bw_app2(core.int_add, op_hi_pow, op_lo);
-            let right_mid = self.bw_app2(core.int_add, hi_res_pow, op_lo);
-            let right_fin = self.bw_app2(core.int_add, hi_shifted_lit, op_lo);
+            let op_hi_pow = self.app_const2(core.int_mul, op_hi, pow_t);
+            let hi_res_pow = self.app_const2(core.int_mul, hi_res_lit, pow_t);
+            let right_raw = self.app_const2(core.int_add, op_hi_pow, op_lo);
+            let right_mid = self.app_const2(core.int_add, hi_res_pow, op_lo);
+            let right_fin = self.app_const2(core.int_add, hi_shifted_lit, op_lo);
 
             let eq_op_xm_split = {
-                let op_xf_mf = self.bw_app2(int_op, x_full, m_full);
-                let op_x_mf = self.bw_app2(int_op, x_t, m_full);
+                let op_xf_mf = self.app_const2(int_op, x_full, m_full);
+                let op_x_mf = self.app_const2(int_op, x_t, m_full);
                 let sym_x = self.symmetry(int, x_full, x_t, eq_x_full);
-                let l1 = self.bw_cong_bin_left(int, int_op, m_full, x_t, x_full, sym_x);
+                let l1 = self.cong_binary_decl_side(int, int_op, false, m_full, x_t, x_full, sym_x);
                 let sym_m = self.symmetry(int, m_full, m_lit, eq_m_full);
-                let l2 = self.bw_cong_bin_right(int, int_op, x_t, m_lit, m_full, sym_m);
+                let l2 = self.cong_binary_decl_side(int, int_op, true, x_t, m_lit, m_full, sym_m);
                 let l_all = self.transitivity(int, op_x_m, op_x_mf, op_xf_mf, l2, l1);
 
                 let eval_hi = self.bw_eval_nonneg_op(is_and, p_hi_u128, m_hi_u128)?;
-                let r1_mul =
-                    self.bw_cong_bin_left(int, core.int_mul, pow_t, op_hi, hi_res_lit, eval_hi);
-                let r1 =
-                    self.bw_cong_bin_left(int, core.int_add, op_lo, op_hi_pow, hi_res_pow, r1_mul);
-                let eval_shift = self.bw_eval_mul_pow2(hi_res_u128, prefix_bit_count)?;
-                let r2 = self.bw_cong_bin_left(
+                let r1_mul = self.cong_binary_decl_side(
+                    int,
+                    core.int_mul,
+                    false,
+                    pow_t,
+                    op_hi,
+                    hi_res_lit,
+                    eval_hi,
+                );
+                let r1 = self.cong_binary_decl_side(
                     int,
                     core.int_add,
+                    false,
+                    op_lo,
+                    op_hi_pow,
+                    hi_res_pow,
+                    r1_mul,
+                );
+                let eval_shift = self.bw_eval_mul_pow2(hi_res_u128, prefix_bit_count)?;
+                let r2 = self.cong_binary_decl_side(
+                    int,
+                    core.int_add,
+                    false,
                     op_lo,
                     hi_res_pow,
                     hi_shifted_lit,
@@ -1014,112 +663,36 @@ impl Denotation {
                 self.transitivity(int, op_x_m, right_mid, right_fin, e2, r2)
             };
 
-            let reversed_split_equality = self.symmetry(int, op_x_m, right_fin, eq_op_xm_split);
-            let hi_le_hi = self.bw_app1(order.int_le_refl, hi_shifted_lit);
+            let sym_split = self.symmetry(int, op_x_m, right_fin, eq_op_xm_split);
+            let hi_le_hi = self.app_const1(order.int_le_refl, hi_shifted_lit);
 
-            match (is_and, mapped_is_lower) {
-                (true, true) => {
-                    let lo_nonneg = self.bw_apps(
+            let (lo_bound_u128, lo_bound_lit, lo_bound_ev) = match (is_and, mapped_is_lower) {
+                (true, true) => (
+                    0u128,
+                    zero,
+                    self.app_const(
                         bw_laws.int_and_nonneg,
                         &[x_lo, m_lo_lit, zero_le_xlo, z_le_mlo],
-                    );
-                    let sum_le = self.bw_apps(
-                        order.int_add_monotone_both,
-                        &[
-                            hi_shifted_lit,
-                            hi_shifted_lit,
-                            zero,
-                            op_lo,
-                            hi_le_hi,
-                            lo_nonneg,
-                        ],
-                    );
-                    let hi_plus_0 = self.bw_app2(core.int_add, hi_shifted_lit, zero);
-                    let add_z_r = self.bw_app1(order.int_add_zero_right, hi_shifted_lit);
-                    let s1 = self.bw_apps(
-                        order.int_le_subst_left,
-                        &[hi_plus_0, hi_shifted_lit, right_fin, add_z_r, sum_le],
-                    );
-                    let bound = self.bw_apps(
-                        order.int_le_subst_right,
-                        &[
-                            hi_shifted_lit,
-                            right_fin,
-                            op_x_m,
-                            reversed_split_equality,
-                            s1,
-                        ],
-                    );
-                    (hi_shifted_lit, bound)
-                }
-                (true, false) => {
-                    let lo_le_mlo = self.bw_apps(
+                    ),
+                ),
+                (true, false) => (
+                    m_lo_u128,
+                    m_lo_lit,
+                    self.app_const(
                         bw_laws.int_and_le_right,
                         &[x_lo, m_lo_lit, zero_le_xlo, z_le_mlo],
-                    );
-                    let sum_le = self.bw_apps(
-                        order.int_add_monotone_both,
-                        &[
-                            hi_shifted_lit,
-                            hi_shifted_lit,
-                            op_lo,
-                            m_lo_lit,
-                            hi_le_hi,
-                            lo_le_mlo,
-                        ],
-                    );
-                    let img_u = hi_shifted_u128 + m_lo_u128;
-                    let img_lit = self.bw_applied_u128(img_u)?;
-                    let hi_plus_mlo = self.bw_app2(core.int_add, hi_shifted_lit, m_lo_lit);
-                    let s1 = self.bw_apps(
-                        order.int_le_subst_left,
-                        &[
-                            right_fin,
-                            op_x_m,
-                            hi_plus_mlo,
-                            reversed_split_equality,
-                            sum_le,
-                        ],
-                    );
-                    let add_eq = self.bw_eval_add_u128(hi_shifted_u128, m_lo_u128)?;
-                    let bound = self.bw_apps(
-                        order.int_le_subst_right,
-                        &[op_x_m, hi_plus_mlo, img_lit, add_eq, s1],
-                    );
-                    (img_lit, bound)
-                }
-                (false, true) => {
-                    let mlo_le_lo = self.bw_apps(
+                    ),
+                ),
+                (false, true) => (
+                    m_lo_u128,
+                    m_lo_lit,
+                    self.app_const(
                         bw_laws.int_or_ge_right,
                         &[x_lo, m_lo_lit, zero_le_xlo, z_le_mlo],
-                    );
-                    let sum_le = self.bw_apps(
-                        order.int_add_monotone_both,
-                        &[
-                            hi_shifted_lit,
-                            hi_shifted_lit,
-                            m_lo_lit,
-                            op_lo,
-                            hi_le_hi,
-                            mlo_le_lo,
-                        ],
-                    );
-                    let img_l = hi_shifted_u128 + m_lo_u128;
-                    let img_lit = self.bw_applied_u128(img_l)?;
-                    let hi_plus_mlo = self.bw_app2(core.int_add, hi_shifted_lit, m_lo_lit);
-                    let add_eq = self.bw_eval_add_u128(hi_shifted_u128, m_lo_u128)?;
-                    let s1 = self.bw_apps(
-                        order.int_le_subst_left,
-                        &[hi_plus_mlo, img_lit, right_fin, add_eq, sum_le],
-                    );
-                    let bound = self.bw_apps(
-                        order.int_le_subst_right,
-                        &[img_lit, right_fin, op_x_m, reversed_split_equality, s1],
-                    );
-                    (img_lit, bound)
-                }
+                    ),
+                ),
                 (false, false) => {
-                    let lo_lt_pow = self.bw_apps(
+                    let lo_lt_pow = self.app_const(
                         bw_laws.int_or_lt_pow2,
                         &[
                             k_nat,
@@ -1132,62 +705,88 @@ impl Denotation {
                         ],
                     );
                     let lo1_le_pow_t =
-                        self.bw_apps(order.int_lt_to_add_one_le, &[op_lo, pow_t, lo_lt_pow]);
-                    let lo1 = self.bw_app2(core.int_add, op_lo, one);
-                    let lo1_le_pow = self.bw_apps(
+                        self.app_const(order.int_lt_to_add_one_le, &[op_lo, pow_t, lo_lt_pow]);
+                    let lo1 = self.app_const2(core.int_add, op_lo, one);
+                    let lo1_le_pow = self.app_const(
                         order.int_le_subst_right,
                         &[lo1, pow_t, pow_lit, pow_eq_lit, lo1_le_pow_t],
                     );
-                    let low_lit = self.bw_applied_u128(low_u128)?;
-                    let low_plus_1 = self.bw_app2(core.int_add, low_lit, one);
-                    let low1_eq_pow = self.bw_eval_succ_u128(low_u128)?;
+                    let low_lit = self.applied_binary_u128(low_u128)?;
+                    let low_plus_1 = self.app_const2(core.int_add, low_lit, one);
+                    let _ = low_u128
+                        .checked_add(1)
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "u128 successor overflow",
+                        ))?;
+                    let low1_eq_pow = self.rem_succ_applied_u128_inner(low_u128)?.2;
                     let pow_eq_low1 = self.symmetry(int, low_plus_1, pow_lit, low1_eq_pow);
-                    let lo1_le_low1 = self.bw_apps(
+                    let lo1_le_low1 = self.app_const(
                         order.int_le_subst_right,
                         &[lo1, pow_lit, low_plus_1, pow_eq_low1, lo1_le_pow],
                     );
-                    let lo1_sub1_le_low = self.bw_apps(
+                    let lo1_sub1_le_low = self.app_const(
                         order.int_sub_cancel_add_right,
                         &[low_lit, lo1, one, lo1_le_low1],
                     );
-                    let lo1_sub1 = self.bw_app2(core.int_sub, lo1, one);
-                    let eq_lo1_sub1 = self.bw_apps(bw_laws.int_sub_add_cancel_right, &[op_lo, one]);
-                    let lo_le_low = self.bw_apps(
+                    let lo1_sub1 = self.app_const2(core.int_sub, lo1, one);
+                    let eq_lo1_sub1 = self.app_const2(bw_laws.int_sub_add_cancel_right, op_lo, one);
+                    let lo_le_low = self.app_const(
                         order.int_le_subst_left,
                         &[lo1_sub1, op_lo, low_lit, eq_lo1_sub1, lo1_sub1_le_low],
                     );
-                    let sum_le = self.bw_apps(
-                        order.int_add_monotone_both,
-                        &[
-                            hi_shifted_lit,
-                            hi_shifted_lit,
-                            op_lo,
-                            low_lit,
-                            hi_le_hi,
-                            lo_le_low,
-                        ],
-                    );
-                    let img_u = hi_shifted_u128 + low_u128;
-                    let img_lit = self.bw_applied_u128(img_u)?;
-                    let hi_plus_low = self.bw_app2(core.int_add, hi_shifted_lit, low_lit);
-                    let s1 = self.bw_apps(
-                        order.int_le_subst_left,
-                        &[
-                            right_fin,
-                            op_x_m,
-                            hi_plus_low,
-                            reversed_split_equality,
-                            sum_le,
-                        ],
-                    );
-                    let add_eq = self.bw_eval_add_u128(hi_shifted_u128, low_u128)?;
-                    let bound = self.bw_apps(
-                        order.int_le_subst_right,
-                        &[op_x_m, hi_plus_low, img_lit, add_eq, s1],
-                    );
-                    (img_lit, bound)
+                    (low_u128, low_lit, lo_le_low)
                 }
-            }
+            };
+            let img_u128 = hi_shifted_u128 + lo_bound_u128;
+            let img_lit = self.applied_binary_u128(img_u128)?;
+            let hi_plus_lo = self.app_const2(core.int_add, hi_shifted_lit, lo_bound_lit);
+            let add_eq = if lo_bound_u128 == 0 {
+                self.app_const1(order.int_add_zero_right, hi_shifted_lit)
+            } else {
+                self.bw_eval_add_u128(hi_shifted_u128, lo_bound_u128)?
+            };
+            let bound = if mapped_is_lower {
+                let sum_le = self.app_const(
+                    order.int_add_monotone_both,
+                    &[
+                        hi_shifted_lit,
+                        hi_shifted_lit,
+                        lo_bound_lit,
+                        op_lo,
+                        hi_le_hi,
+                        lo_bound_ev,
+                    ],
+                );
+                let s1 = self.app_const(
+                    order.int_le_subst_left,
+                    &[hi_plus_lo, img_lit, right_fin, add_eq, sum_le],
+                );
+                self.app_const(
+                    order.int_le_subst_right,
+                    &[img_lit, right_fin, op_x_m, sym_split, s1],
+                )
+            } else {
+                let sum_le = self.app_const(
+                    order.int_add_monotone_both,
+                    &[
+                        hi_shifted_lit,
+                        hi_shifted_lit,
+                        op_lo,
+                        lo_bound_lit,
+                        hi_le_hi,
+                        lo_bound_ev,
+                    ],
+                );
+                let s1 = self.app_const(
+                    order.int_le_subst_left,
+                    &[right_fin, op_x_m, hi_plus_lo, sym_split, sum_le],
+                );
+                self.app_const(
+                    order.int_le_subst_right,
+                    &[op_x_m, hi_plus_lo, img_lit, add_eq, s1],
+                )
+            };
+            (img_lit, bound)
         };
 
         // 5. Transport `op_x_m` through commutation, landed sibling equality, and target definition equality.
@@ -1196,16 +795,16 @@ impl Denotation {
         let subst_target =
             |den: &mut Self, from: TermHandle, to: TermHandle, eq: TermHandle, ev: TermHandle| {
                 if mapped_is_lower {
-                    den.bw_apps(order.int_le_subst_right, &[img_lit, from, to, eq, ev])
+                    den.app_const(order.int_le_subst_right, &[img_lit, from, to, eq, ev])
                 } else {
-                    den.bw_apps(order.int_le_subst_left, &[from, to, img_lit, eq, ev])
+                    den.app_const(order.int_le_subst_left, &[from, to, img_lit, eq, ev])
                 }
             };
 
         if let Some((sib_t, sib_eq_lit)) = sibling_eq {
-            let next_term = self.bw_app2(int_op, x_t, sib_t);
+            let next_term = self.app_const2(int_op, x_t, sib_t);
             let lit_eq_sib = self.symmetry(int, sib_t, m_bin, sib_eq_lit);
-            let eq = self.bw_cong_bin_right(int, int_op, x_t, m_lit, sib_t, lit_eq_sib);
+            let eq = self.cong_binary_decl_side(int, int_op, true, x_t, m_lit, sib_t, lit_eq_sib);
             cur_ev = subst_target(self, cur_term, next_term, eq, cur_ev);
             cur_term = next_term;
         }
@@ -1214,13 +813,13 @@ impl Denotation {
                 Some((sib_t, _)) => sib_t,
                 None => m_lit,
             };
-            let next_term = self.bw_app2(int_op, sib_actual, x_t);
-            let comm_declaration = if is_and {
+            let next_term = self.app_const2(int_op, sib_actual, x_t);
+            let comm_decl = if is_and {
                 bw_laws.int_and_comm
             } else {
                 bw_laws.int_or_comm
             };
-            let eq = self.bw_app2(comm_declaration, x_t, sib_actual);
+            let eq = self.app_const2(comm_decl, x_t, sib_actual);
             cur_ev = subst_target(self, cur_term, next_term, eq, cur_ev);
             cur_term = next_term;
         }
@@ -1228,8 +827,14 @@ impl Denotation {
             let target_t = self.fixed_scalar_term(&witness.target)?;
             let expr_t = self.fixed_scalar_term(expr)?;
             let eq_ty = self.denote(def_prop)?;
-            let expression_eq_target = self.bw_orient_eq(eq_ty, expr_t, target_t, def_ev)?;
-            cur_ev = subst_target(self, cur_term, target_t, expression_eq_target, cur_ev);
+            let expr_eq_target = self.orient_eq_type(
+                eq_ty,
+                expr_t,
+                target_t,
+                def_ev,
+                "unexpected equality orientation in bitwise prefix",
+            )?;
+            cur_ev = subst_target(self, cur_term, target_t, expr_eq_target, cur_ev);
         }
 
         Ok(Some(cur_ev))

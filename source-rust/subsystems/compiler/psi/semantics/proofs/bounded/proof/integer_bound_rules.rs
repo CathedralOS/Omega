@@ -204,35 +204,14 @@ pub(crate) fn exact_definition_bound_relation(
     };
     let literal = lower_integer_math_literal(literal, scalar_type)
         .ok_or(ProofError::RulePremiseMismatch(operation.literal_label()))?;
-    let matches_conclusion = match conclusion {
-        Proposition::LessOrEqual(left, right) if lower => *left == literal && right == output,
-        Proposition::LessOrEqual(left, right) => left == output && *right == literal,
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
+    let matches_conclusion = if let Proposition::LessOrEqual(left, right) = conclusion {
+        if lower {
+            *left == literal && right == output
+        } else {
+            left == output && *right == literal
+        }
+    } else {
+        false
     };
     if !matches_conclusion {
         return Err(ProofError::IntegerAffineBoundConversion(
@@ -247,66 +226,36 @@ pub(super) fn check_integer_exact_definition_bound(
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
-    let (left_bound, right_bound, definition_axiom, operation, rule) = match &proof.rule {
-        ProofRule::IntegerExactAddDefinitionBound {
+    let (left_bound, right_bound, definition_axiom, operation, rule) =
+        if let ProofRule::IntegerExactAddDefinitionBound {
             left_bound,
             right_bound,
             definition_axiom,
-        } => (
+        } = &proof.rule
+        {
+            (
+                left_bound,
+                right_bound,
+                definition_axiom,
+                ExactDefinitionOperation::Add,
+                AcceptedProofRule::IntegerExactAddDefinitionBound,
+            )
+        } else if let ProofRule::IntegerExactSubtractDefinitionBound {
             left_bound,
             right_bound,
             definition_axiom,
-            ExactDefinitionOperation::Add,
-            AcceptedProofRule::IntegerExactAddDefinitionBound,
-        ),
-        ProofRule::IntegerExactSubtractDefinitionBound {
-            left_bound,
-            right_bound,
-            definition_axiom,
-        } => (
-            left_bound,
-            right_bound,
-            definition_axiom,
-            ExactDefinitionOperation::Subtract,
-            AcceptedProofRule::IntegerExactSubtractDefinitionBound,
-        ),
-        ProofRule::IntegerFloatExact
-        | ProofRule::StructuralCaseExhaustion
-        | ProofRule::FloatIntegerConversion { .. }
-        | ProofRule::ValueEqualityTransport { .. }
-        | ProofRule::PredicateDenotation { .. }
-        | ProofRule::Primitive(_)
-        | ProofRule::SemanticAxiom { .. }
-        | ProofRule::Assumption { .. }
-        | ProofRule::ConjunctionIntroduction(_)
-        | ProofRule::ConjunctionElimination { .. }
-        | ProofRule::DisjunctionIntroduction { .. }
-        | ProofRule::DisjunctionElimination { .. }
-        | ProofRule::ImplicationIntroduction { .. }
-        | ProofRule::ImplicationElimination { .. }
-        | ProofRule::EqualityTransitivity { .. }
-        | ProofRule::EqualitySymmetry { .. }
-        | ProofRule::IntegerOrderWeakening { .. }
-        | ProofRule::IntegerOrderDiscreteness { .. }
-        | ProofRule::IntegerMathOrderTranslation { .. }
-        | ProofRule::IntegerMultiplyOrder { .. }
-        | ProofRule::IntegerOrderAntisymmetry { .. }
-        | ProofRule::IntegerSubtractOrder { .. }
-        | ProofRule::IntegerAddOrder { .. }
-        | ProofRule::IntegerSubtractAntitone { .. }
-        | ProofRule::IntegerLessOrEqualTransitivity { .. }
-        | ProofRule::IntegerStrictOrderTransitivity { .. }
-        | ProofRule::IntegerOrderSubstitution { .. }
-        | ProofRule::IntegerAffineBound { .. }
-        | ProofRule::IntegerCastBound { .. }
-        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
-        | ProofRule::IntegerPowerOfTwoOrder { .. }
-        | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_)
-        | ProofRule::IntegerMathRemainderZero(_) => {
+        } = &proof.rule
+        {
+            (
+                left_bound,
+                right_bound,
+                definition_axiom,
+                ExactDefinitionOperation::Subtract,
+                AcceptedProofRule::IntegerExactSubtractDefinitionBound,
+            )
+        } else {
             unreachable!("dispatched check_integer_exact_definition_bound")
-        }
-    };
+        };
     let RuleScope {
         context,
         semantic_axioms,
@@ -370,71 +319,36 @@ pub(super) fn check_integer_cited_bound(
         ..
     } = *scope;
     let conclusion = &proof.conclusion;
-    let cited = match &proof.rule {
-        ProofRule::IntegerAffineBound {
-            root_bound,
+    let cited = if let ProofRule::IntegerAffineBound {
+        root_bound,
+        witness,
+    } = &proof.rule
+    {
+        let (rule, cited) = affine_bound_relation(
+            context,
+            semantic_axioms,
+            &root_bound.conclusion,
             witness,
-        } => {
-            let (rule, cited) = affine_bound_relation(
-                context,
-                semantic_axioms,
-                &root_bound.conclusion,
-                witness,
-                conclusion,
-            )?;
-            acceptance.rules.insert(rule);
-            cited
-        }
-        ProofRule::IntegerCastBound {
-            root_bound,
+            conclusion,
+        )?;
+        acceptance.rules.insert(rule);
+        cited
+    } else if let ProofRule::IntegerCastBound {
+        root_bound,
+        witness,
+    } = &proof.rule
+    {
+        acceptance.rules.insert(AcceptedProofRule::IntegerCastBound);
+        let (cited, _chain) = cast_bound_relation(
+            context,
+            semantic_axioms,
+            &root_bound.conclusion,
             witness,
-        } => {
-            acceptance.rules.insert(AcceptedProofRule::IntegerCastBound);
-            let (cited, _chain) = cast_bound_relation(
-                context,
-                semantic_axioms,
-                &root_bound.conclusion,
-                witness,
-                conclusion,
-            )?;
-            cited
-        }
-        ProofRule::IntegerFloatExact
-        | ProofRule::StructuralCaseExhaustion
-        | ProofRule::FloatIntegerConversion { .. }
-        | ProofRule::ValueEqualityTransport { .. }
-        | ProofRule::PredicateDenotation { .. }
-        | ProofRule::Primitive(_)
-        | ProofRule::SemanticAxiom { .. }
-        | ProofRule::Assumption { .. }
-        | ProofRule::ConjunctionIntroduction(_)
-        | ProofRule::ConjunctionElimination { .. }
-        | ProofRule::DisjunctionIntroduction { .. }
-        | ProofRule::DisjunctionElimination { .. }
-        | ProofRule::ImplicationIntroduction { .. }
-        | ProofRule::ImplicationElimination { .. }
-        | ProofRule::EqualityTransitivity { .. }
-        | ProofRule::EqualitySymmetry { .. }
-        | ProofRule::IntegerOrderWeakening { .. }
-        | ProofRule::IntegerOrderDiscreteness { .. }
-        | ProofRule::IntegerMathOrderTranslation { .. }
-        | ProofRule::IntegerMultiplyOrder { .. }
-        | ProofRule::IntegerOrderAntisymmetry { .. }
-        | ProofRule::IntegerSubtractOrder { .. }
-        | ProofRule::IntegerAddOrder { .. }
-        | ProofRule::IntegerSubtractAntitone { .. }
-        | ProofRule::IntegerLessOrEqualTransitivity { .. }
-        | ProofRule::IntegerStrictOrderTransitivity { .. }
-        | ProofRule::IntegerOrderSubstitution { .. }
-        | ProofRule::IntegerExactAddDefinitionBound { .. }
-        | ProofRule::IntegerExactSubtractDefinitionBound { .. }
-        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
-        | ProofRule::IntegerPowerOfTwoOrder { .. }
-        | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_)
-        | ProofRule::IntegerMathRemainderZero(_) => {
-            unreachable!("dispatched check_integer_cited_bound")
-        }
+            conclusion,
+        )?;
+        cited
+    } else {
+        unreachable!("dispatched check_integer_cited_bound")
     };
     record_cited_axioms(acceptance, semantic_axioms, cited);
     Ok(())

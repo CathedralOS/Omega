@@ -71,51 +71,24 @@ pub(crate) fn order_weakening(
     relation: &Proposition,
     conclusion: &Proposition,
 ) -> Result<(), ProofError> {
-    let expected = match relation {
-        Proposition::Equal(left, right) | Proposition::LessThan(left, right)
-            if matches!(left.scalar_type(), ScalarType::Integer(_))
-                && left.scalar_type() == right.scalar_type() =>
+    let expected = if let Proposition::Equal(left, right) | Proposition::LessThan(left, right) =
+        relation
+        && matches!(left.scalar_type(), ScalarType::Integer(_))
+        && left.scalar_type() == right.scalar_type()
+    {
+        if matches!(conclusion, Proposition::LessOrEqual(goal_left, goal_right) if goal_left == left && goal_right == right)
         {
-            if matches!(conclusion, Proposition::LessOrEqual(a, b) if a == left && b == right) {
-                return Ok(());
-            }
-            Proposition::LessOrEqual(left.clone(), right.clone())
+            return Ok(());
         }
-        Proposition::IntegerMathLessThan(left, right) => {
-            if matches!(conclusion, Proposition::IntegerMathLessOrEqual(a, b) if a == left && b == right)
-            {
-                return Ok(());
-            }
-            Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
+        Proposition::LessOrEqual(left.clone(), right.clone())
+    } else if let Proposition::IntegerMathLessThan(left, right) = relation {
+        if matches!(conclusion, Proposition::IntegerMathLessOrEqual(goal_left, goal_right) if goal_left == left && goal_right == right)
+        {
+            return Ok(());
         }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => {
-            return Err(ProofError::RulePremiseMismatch("integer order weakening"));
-        }
+        Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
+    } else {
+        return Err(ProofError::RulePremiseMismatch("integer order weakening"));
     };
     propositions_match_under_integer_math_normalization(&expected, conclusion)
         .then_some(())
@@ -452,34 +425,10 @@ pub(crate) fn order_antisymmetry(
                     "integer order antisymmetry carrier",
                 ));
             }
-            let result = match conclusion {
-                Proposition::Equal(goal_left, goal_right) => Some((goal_left, goal_right)),
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => None,
+            let result = if let Proposition::Equal(goal_left, goal_right) = conclusion {
+                Some((goal_left, goal_right))
+            } else {
+                None
             };
             endpoints(
                 (forward_left, forward_right),
@@ -491,36 +440,10 @@ pub(crate) fn order_antisymmetry(
             Proposition::IntegerMathLessOrEqual(forward_left, forward_right),
             Proposition::IntegerMathLessOrEqual(backward_left, backward_right),
         ) => {
-            let result = match conclusion {
-                Proposition::IntegerMathEqual(goal_left, goal_right) => {
-                    Some((goal_left, goal_right))
-                }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::Equal(..)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => None,
+            let result = if let Proposition::IntegerMathEqual(goal_left, goal_right) = conclusion {
+                Some((goal_left, goal_right))
+            } else {
+                None
             };
             endpoints(
                 (forward_left, forward_right),

@@ -55,54 +55,24 @@ fn closed_with_endpoint_budget(
     proposition
         .validate()
         .map_err(|error| FloatIntegerError::Malformed(std::sync::Arc::new(error)))?;
-    match proposition {
-        Proposition::IeeeFloatIntegerExact { source, target } => {
-            let ScalarTerm::IeeeFloatLiteral(source) = source else {
-                return Ok(None);
-            };
-            let target = semantic_vocabulary::fixed_integer_type(*target)
-                .map_err(FloatIntegerError::Unsupported)?;
-            Ok(Some(match meaning(*source) {
-                FloatMeaning::FiniteNonZero(value) => value
-                    .to_integer_exact()
-                    .is_some_and(|value| target.admits(&value)),
-                FloatMeaning::Zero { negative } => !negative,
-                FloatMeaning::NaN | FloatMeaning::Infinity { .. } => false,
-            }))
-        }
-        Proposition::FloatIntegerConversion(clause) => {
-            closed_predicates::closed_float_integer_conversion(
-                clause,
-                &|_| None,
-                maximum_endpoint_bits,
-            )
+    if let Proposition::IeeeFloatIntegerExact { source, target } = proposition {
+        let ScalarTerm::IeeeFloatLiteral(source) = source else {
+            return Ok(None);
+        };
+        let target = semantic_vocabulary::fixed_integer_type(*target)
+            .map_err(FloatIntegerError::Unsupported)?;
+        Ok(Some(match meaning(*source) {
+            FloatMeaning::FiniteNonZero(value) => value
+                .to_integer_exact()
+                .is_some_and(|value| target.admits(&value)),
+            FloatMeaning::Zero { negative } => !negative,
+            FloatMeaning::NaN | FloatMeaning::Infinity { .. } => false,
+        }))
+    } else if let Proposition::FloatIntegerConversion(clause) = proposition {
+        closed_predicates::closed_float_integer_conversion(clause, &|_| None, maximum_endpoint_bits)
             .map_err(FloatIntegerError::Semantic)
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => Ok(None),
+    } else {
+        Ok(None)
     }
 }
 

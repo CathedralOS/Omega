@@ -1,65 +1,78 @@
 // Integration tests for bounded theorem parameter telescopes, carrier bounds,
 // hypotheses, address subjects, and IEEE float order chains.
 
+use std::slice::from_ref;
+use std::sync::Arc;
+
+use crate::common::*;
 use proof_admission::{
     BoundedTheoremError, Budget, Context, PrimitiveJudgment, ProofNode, ProofRule, Signature, Term,
     denote_bounded_implication_type, infer_sort, verify_bounded_theorem,
 };
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
+    IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue, IntegerType, Proposition, ScalarTerm,
+    ScalarType, ValueId,
 };
 
-fn fixture() -> (IntegerType, ValueId, ScalarTerm, ScalarTerm) {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let id = ValueId::new(1).unwrap();
+fn u8_fixture() -> (ScalarType, ValueId, ScalarTerm, ScalarTerm) {
+    let integer = unsigned_type(8);
+    let id = value_id(1);
     (
-        integer,
+        ScalarType::Integer(integer),
         id,
-        ScalarTerm::value(id, ScalarType::Integer(integer)),
-        ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap(),
+        int_var(1, integer),
+        typed_lit(integer, 0),
+    )
+}
+
+fn address_fixture() -> (ScalarType, ValueId, ScalarTerm, ScalarTerm) {
+    let address = IntegerType::address(64).unwrap();
+    let id = value_id(1);
+    (
+        ScalarType::Integer(address),
+        id,
+        int_var(1, address),
+        typed_lit(address, 0),
+    )
+}
+
+fn carrier_bound_proof(goal: &Proposition) -> ProofNode {
+    proof_of(
+        goal.clone(),
+        ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
     )
 }
 
 #[test]
 fn the_expected_implication_is_formed_without_automatically_proving_it() {
-    let (integer, id, subject, zero) = fixture();
-    let conclusion = Proposition::LessThan(zero, subject);
+    let (scalar, id, subject, zero) = u8_fixture();
     let expected = denote_bounded_implication_type(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
         &[],
         &[],
-        &conclusion,
+        &prop_lt(zero, subject),
         &mut Budget::default(),
     )
     .expect("nonnegativity does not prove strict positivity, but the requirement has a type");
-    let mut body = expected.ty;
-    let mut binders = 0;
-    while let Term::Pi { codomain, .. } = expected.arena.get(body) {
-        binders += 1;
-        body = codomain;
-    }
-    assert_eq!(binders, 3, "the u8 subject and both carrier bounds");
+    let (domains, body) = pi_domains(&expected.arena, expected.ty);
+    assert_eq!(domains.len(), 3, "the u8 subject and both carrier bounds");
     assert!(matches!(expected.arena.get(body), Term::Squash { .. }));
 }
 
 #[test]
 fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
-    let (integer, id, subject, zero) = fixture();
-    let premise = Proposition::LessThan(zero.clone(), subject.clone());
-    let goal = Proposition::LessOrEqual(zero, subject);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
+    let (scalar, id, subject, zero) = u8_fixture();
+    let premise = prop_lt(zero.clone(), subject.clone());
+    let goal = prop_le(zero, subject);
     let mut theorem = verify_bounded_theorem(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
         &[],
         &goal,
-        std::slice::from_ref(&premise),
+        from_ref(&premise),
         &[],
-        &proof,
+        &carrier_bound_proof(&goal),
         &mut Budget::default(),
     )
     .expect("the exact carrier supplies nonnegativity for arbitrary u8 inputs");
@@ -69,12 +82,7 @@ fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
         theorem.denotation.assumptions.is_empty(),
         "the derivation did not use the authored premise"
     );
-    let mut body = proof_evidence.expected;
-    let mut domains = Vec::new();
-    while let Term::Pi { domain, codomain } = theorem.denotation.arena.get(body) {
-        domains.push(domain);
-        body = codomain;
-    }
+    let (domains, body) = pi_domains(&theorem.denotation.arena, proof_evidence.expected);
     assert_eq!(
         domains.len(),
         4,
@@ -105,21 +113,17 @@ fn fixed_subjects_carrier_bounds_and_even_unused_premises_are_bound() {
 
 #[test]
 fn the_same_carrier_cannot_prove_the_next_stricter_bound() {
-    let (integer, id, subject, zero) = fixture();
-    let goal = Proposition::LessThan(zero, subject);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
+    let (scalar, id, subject, zero) = u8_fixture();
+    let goal = prop_lt(zero, subject);
     assert!(
         verify_bounded_theorem(
-            &[(id, ScalarType::Integer(integer))],
+            &[(id, scalar)],
             &[],
             &[],
             &goal,
             &[],
             &[],
-            &proof,
+            &carrier_bound_proof(&goal),
             &mut Budget::default()
         )
         .is_err()
@@ -128,16 +132,14 @@ fn the_same_carrier_cannot_prove_the_next_stricter_bound() {
 
 #[test]
 fn a_duplicated_or_omitted_subject_cannot_change_the_theorem_telescope() {
-    let (integer, id, subject, zero) = fixture();
-    let goal = Proposition::LessOrEqual(zero, subject);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
-    let input = (id, ScalarType::Integer(integer));
-    assert!(matches!(verify_bounded_theorem(
-        &[input, input], &[], &[], &goal, &[], &[], &proof, &mut Budget::default()
-    ), Err(BoundedTheoremError::DuplicateSubject(found)) if found == id));
+    let (scalar, id, subject, zero) = u8_fixture();
+    let goal = prop_le(zero, subject);
+    let proof = carrier_bound_proof(&goal);
+    let input = (id, scalar);
+    assert!(matches!(
+        verify_bounded_theorem(&[input, input], &[], &[], &goal, &[], &[], &proof, &mut Budget::default()),
+        Err(BoundedTheoremError::DuplicateSubject(found)) if found == id
+    ));
     assert!(
         verify_bounded_theorem(
             &[],
@@ -155,14 +157,14 @@ fn a_duplicated_or_omitted_subject_cannot_change_the_theorem_telescope() {
 
 #[test]
 fn a_singleton_conjunction_is_not_a_canonical_contract_conclusion() {
-    let (integer, id, subject, zero) = fixture();
-    let premise = Proposition::Disjunction(vec![
-        Proposition::LessThan(subject.clone(), zero.clone()),
-        Proposition::LessThan(zero.clone(), subject.clone()),
+    let (scalar, id, subject, zero) = u8_fixture();
+    let premise = disjunction([
+        prop_lt(subject.clone(), zero.clone()),
+        prop_lt(zero.clone(), subject.clone()),
     ]);
-    let conclusion = Proposition::Conjunction(vec![Proposition::LessThan(zero, subject)]);
+    let conclusion = conjunction([prop_lt(zero, subject)]);
     let refused = denote_bounded_implication_type(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
         &[],
         &[premise],
@@ -176,39 +178,27 @@ fn a_singleton_conjunction_is_not_a_canonical_contract_conclusion() {
 
 #[test]
 fn a_hypothesis_binds_between_the_subjects_and_the_premises() {
-    let (integer, id, subject, zero) = fixture();
+    let (scalar, id, subject, zero) = u8_fixture();
+    let goal = prop_le(zero, subject);
     let inner = denote_bounded_implication_type(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
         &[],
-        &[],
-        &Proposition::LessOrEqual(zero.clone(), subject.clone()),
-        &mut Budget::default(),
-    )
-    .unwrap();
-    let goal = Proposition::LessOrEqual(zero, subject);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
-    let domains = |arena: &proof_admission::TermArena, mut body| {
-        let mut domains = Vec::new();
-        while let Term::Pi { domain, codomain } = arena.get(body) {
-            domains.push(domain);
-            body = codomain;
-        }
-        domains
-    };
-    let expected = denote_bounded_implication_type(
-        &[(id, ScalarType::Integer(integer))],
-        &[],
-        std::slice::from_ref(&inner),
         &[],
         &goal,
         &mut Budget::default(),
     )
     .unwrap();
-    let expected_domains = domains(&expected.arena, expected.ty);
+    let expected = denote_bounded_implication_type(
+        &[(id, scalar)],
+        &[],
+        from_ref(&inner),
+        &[],
+        &goal,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    let expected_domains = pi_domains(&expected.arena, expected.ty).0;
     assert_eq!(
         expected_domains.len(),
         4,
@@ -218,19 +208,20 @@ fn a_hypothesis_binds_between_the_subjects_and_the_premises() {
         expected.arena.get(expected_domains[3]),
         Term::Pi { .. }
     ));
+
     let mut theorem = verify_bounded_theorem(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
-        std::slice::from_ref(&inner),
+        from_ref(&inner),
         &goal,
         &[],
         &[],
-        &proof,
+        &carrier_bound_proof(&goal),
         &mut Budget::default(),
     )
     .expect("the proof need not use its hypothesis");
     let proof_evidence = &theorem.denotation.proof_evidence;
-    let proved = domains(&theorem.denotation.arena, proof_evidence.expected);
+    let proved = pi_domains(&theorem.denotation.arena, proof_evidence.expected).0;
     assert_eq!(proved.len(), 4, "the proof binds the same hypothesis");
     assert!(matches!(
         theorem.denotation.arena.get(proved[3]),
@@ -248,39 +239,22 @@ fn a_hypothesis_binds_between_the_subjects_and_the_premises() {
     .expect("the hypothesis's declarations arrive with it");
 }
 
-/// `(λ (h : 0 < n). inr h) assumption`: the introduction sits inside an implication proof
-/// that is applied on the spot, so the kernel infers the disjunction's pair rather than
-/// checking it against the goal.
 fn disjunction_under_an_applied_implication(index: usize) -> (Proposition, Proposition, ProofNode) {
-    let (_, _, subject, zero) = fixture();
-    let premise = Proposition::LessThan(zero.clone(), subject.clone());
-    let goal =
-        Proposition::Disjunction(vec![Proposition::LessThan(subject, zero), premise.clone()]);
-    let node = |conclusion, rule| ProofNode { conclusion, rule };
-    let introduced = node(
-        goal.clone(),
-        ProofRule::DisjunctionIntroduction {
-            disjunct: std::sync::Arc::new(node(
-                premise.clone(),
-                ProofRule::Assumption { index: 1 },
-            )),
-            index,
-        },
-    );
-    let implication = node(
-        Proposition::Implication {
-            premise: Box::new(premise.clone()),
-            conclusion: Box::new(goal.clone()),
-        },
+    let (_, _, subject, zero) = u8_fixture();
+    let premise = prop_lt(zero.clone(), subject.clone());
+    let goal = disjunction([prop_lt(subject, zero), premise.clone()]);
+    let introduced = disj_intro_proof(goal.clone(), assumption_proof(premise.clone(), 1), index);
+    let imp = proof_of(
+        implication(premise.clone(), goal.clone()),
         ProofRule::ImplicationIntroduction {
-            body: std::sync::Arc::new(introduced),
+            body: Arc::new(introduced),
         },
     );
-    let proof = node(
+    let proof = proof_of(
         goal.clone(),
         ProofRule::ImplicationElimination {
-            implication: std::sync::Arc::new(implication),
-            premise: std::sync::Arc::new(node(premise.clone(), ProofRule::Assumption { index: 0 })),
+            implication: Arc::new(imp),
+            premise: assume_arc(premise.clone(), 0),
         },
     );
     (premise, goal, proof)
@@ -288,14 +262,14 @@ fn disjunction_under_an_applied_implication(index: usize) -> (Proposition, Propo
 
 #[test]
 fn a_disjunction_introduced_inside_an_applied_implication_keeps_its_type() {
-    let (integer, id, _, _) = fixture();
+    let (scalar, id, _, _) = u8_fixture();
     let (premise, goal, proof) = disjunction_under_an_applied_implication(1);
     verify_bounded_theorem(
-        &[(id, ScalarType::Integer(integer))],
+        &[(id, scalar)],
         &[],
         &[],
         &goal,
-        std::slice::from_ref(&premise),
+        from_ref(&premise),
         &[],
         &proof,
         &mut Budget::default(),
@@ -305,32 +279,21 @@ fn a_disjunction_introduced_inside_an_applied_implication_keeps_its_type() {
 
 #[test]
 fn a_disjunction_introduced_inside_an_applied_implication_still_names_its_disjunct() {
-    let (integer, id, _, _) = fixture();
+    let (scalar, id, _, _) = u8_fixture();
     let (premise, goal, proof) = disjunction_under_an_applied_implication(0);
     assert!(
         verify_bounded_theorem(
-            &[(id, ScalarType::Integer(integer))],
+            &[(id, scalar)],
             &[],
             &[],
             &goal,
-            std::slice::from_ref(&premise),
+            from_ref(&premise),
             &[],
             &proof,
-            &mut Budget::default(),
+            &mut Budget::default()
         )
         .is_err()
     );
-}
-
-fn address_fixture() -> (ScalarType, ValueId, ScalarTerm, ScalarTerm) {
-    let address = IntegerType::address(64).unwrap();
-    let id = ValueId::new(1).unwrap();
-    (
-        ScalarType::Integer(address),
-        id,
-        ScalarTerm::value(id, ScalarType::Integer(address)),
-        ScalarTerm::integer(address, IntegerValue::Unsigned(0)).unwrap(),
-    )
 }
 
 #[test]
@@ -341,18 +304,13 @@ fn an_address_subject_binds_only_its_lower_carrier_bound() {
         &[],
         &[],
         &[],
-        &Proposition::LessOrEqual(zero, subject),
+        &prop_le(zero, subject),
         &mut Budget::default(),
     )
     .expect("an address subject has a logical type");
-    let mut body = expected.ty;
-    let mut binders = 0;
-    while let Term::Pi { codomain, .. } = expected.arena.get(body) {
-        binders += 1;
-        body = codomain;
-    }
     assert_eq!(
-        binders, 2,
+        pi_domains(&expected.arena, expected.ty).0.len(),
+        2,
         "an address is zero or positive on every target; its upper endpoint is the target's"
     );
 }
@@ -360,28 +318,20 @@ fn an_address_subject_binds_only_its_lower_carrier_bound() {
 #[test]
 fn an_address_theorem_is_proved_from_its_premise() {
     let (scalar, id, subject, zero) = address_fixture();
-    let address = scalar.as_integer().unwrap();
-    let one = ScalarTerm::integer(address, IntegerValue::Unsigned(1)).unwrap();
-    let premise = Proposition::Equal(subject.clone(), one.clone());
-    let goal = Proposition::LessThan(zero.clone(), subject.clone());
-    let node = |conclusion, rule| ProofNode { conclusion, rule };
-    let proof = node(
+    let one = typed_lit(scalar.as_integer().unwrap(), 1);
+    let premise = prop_eq(subject.clone(), one.clone());
+    let goal = prop_lt(zero.clone(), subject.clone());
+    let proof = proof_of(
         goal.clone(),
         ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: std::sync::Arc::new(node(
-                Proposition::LessThan(zero, one.clone()),
-                ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            )),
-            middle_to_right: std::sync::Arc::new(node(
-                Proposition::LessOrEqual(one.clone(), subject.clone()),
+            left_to_middle: Arc::new(closed_int_proof(prop_lt(zero, one.clone()))),
+            middle_to_right: Arc::new(proof_of(
+                prop_le(one.clone(), subject.clone()),
                 ProofRule::IntegerOrderWeakening {
-                    relation: std::sync::Arc::new(node(
-                        Proposition::Equal(one, subject),
+                    relation: Arc::new(proof_of(
+                        prop_eq(one, subject),
                         ProofRule::EqualitySymmetry {
-                            equality: std::sync::Arc::new(node(
-                                premise.clone(),
-                                ProofRule::Assumption { index: 0 },
-                            )),
+                            equality: assume_arc(premise.clone(), 0),
                         },
                     )),
                 },
@@ -393,7 +343,7 @@ fn an_address_theorem_is_proved_from_its_premise() {
         &[],
         &[],
         &goal,
-        std::slice::from_ref(&premise),
+        from_ref(&premise),
         &[],
         &proof,
         &mut Budget::default(),
@@ -404,11 +354,7 @@ fn an_address_theorem_is_proved_from_its_premise() {
 #[test]
 fn an_address_theorem_assumes_its_lower_carrier_bound() {
     let (scalar, id, subject, zero) = address_fixture();
-    let goal = Proposition::LessOrEqual(zero, subject);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
+    let goal = prop_le(zero, subject);
     verify_bounded_theorem(
         &[(id, scalar)],
         &[],
@@ -416,7 +362,7 @@ fn an_address_theorem_assumes_its_lower_carrier_bound() {
         &goal,
         &[],
         &[],
-        &proof,
+        &carrier_bound_proof(&goal),
         &mut Budget::default(),
     )
     .expect("every numeric address is zero or positive");
@@ -426,12 +372,7 @@ fn an_address_theorem_assumes_its_lower_carrier_bound() {
 fn an_address_theorem_cannot_assume_an_upper_carrier_bound() {
     let (scalar, id, subject, _) = address_fixture();
     let address = scalar.as_integer().unwrap();
-    let maximum = ScalarTerm::integer(address, address.maximum_value().unwrap()).unwrap();
-    let goal = Proposition::LessOrEqual(subject, maximum);
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
-    };
+    let goal = prop_le(subject, int_lit(address, address.maximum_value().unwrap()));
     assert!(
         verify_bounded_theorem(
             &[(id, scalar)],
@@ -440,8 +381,8 @@ fn an_address_theorem_cannot_assume_an_upper_carrier_bound() {
             &goal,
             &[],
             &[],
-            &proof,
-            &mut Budget::default(),
+            &carrier_bound_proof(&goal),
+            &mut Budget::default()
         )
         .is_err()
     );
@@ -449,46 +390,41 @@ fn an_address_theorem_cannot_assume_an_upper_carrier_bound() {
 
 #[test]
 fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
-    use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
-
     let format = IeeeFloatFormat::Binary64;
     let scalar = ScalarType::IeeeFloat(format);
-    let id = ValueId::new(1).unwrap();
-    let parameter_term = ScalarTerm::value(id, scalar);
-    let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0.0f64.to_bits()));
-    let one = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits()));
+    let id = value_id(1);
+    let subject = float_var(1, format);
+    let float_lit =
+        |value: f64| ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(value.to_bits()));
     let lt = |left, right| Proposition::ScalarIeeeFloatComparison {
         kind: IeeeFloatComparisonKind::LessThan,
         format,
         left,
         right,
     };
-    let premise = lt(one.clone(), parameter_term.clone());
-    let zero_lt_one = lt(zero.clone(), one);
-    let goal = lt(zero, parameter_term.clone());
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::IeeeFloatOrderChain(vec![
-            std::sync::Arc::new(ProofNode {
-                conclusion: zero_lt_one,
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
-            }),
-            std::sync::Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-        ]),
+    let premise = lt(float_lit(1.0), subject.clone());
+    let chain_proof = |goal: &Proposition, closed_step: Proposition| {
+        proof_of(
+            goal.clone(),
+            ProofRule::IeeeFloatOrderChain(vec![
+                Arc::new(proof_of(
+                    closed_step,
+                    ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
+                )),
+                assume_arc(premise.clone(), 0),
+            ]),
+        )
     };
-    let mut budget = Budget::default();
+    let goal = lt(float_lit(0.0), subject.clone());
     let theorem = verify_bounded_theorem(
         &[(id, scalar)],
         &[],
         &[],
         &goal,
-        std::slice::from_ref(&premise),
+        from_ref(&premise),
         &[],
-        &proof,
-        &mut budget,
+        &chain_proof(&goal, lt(float_lit(0.0), float_lit(1.0))),
+        &mut Budget::default(),
     )
     .expect("IEEE float order chain theorem should verify within default budget");
     assert_eq!(
@@ -501,35 +437,19 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
         vec![0]
     );
 
-    // Negative twin: a stronger unproved goal (x > 2.0f64 from x > 1.0f64) is refused.
-    let two = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(2.0f64.to_bits()));
-    let stronger_goal = lt(two.clone(), parameter_term);
-    let forged = ProofNode {
-        conclusion: stronger_goal.clone(),
-        rule: ProofRule::IeeeFloatOrderChain(vec![
-            std::sync::Arc::new(ProofNode {
-                conclusion: lt(
-                    two,
-                    ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits())),
-                ),
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
-            }),
-            std::sync::Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-        ]),
-    };
+    // Negative twin: a stronger unproved goal (subject > 2.0f64 from subject > 1.0f64) is refused.
+    let stronger_goal = lt(float_lit(2.0), subject);
+    let forged = chain_proof(&stronger_goal, lt(float_lit(2.0), float_lit(1.0)));
     assert!(
         verify_bounded_theorem(
             &[(id, scalar)],
             &[],
             &[],
             &stronger_goal,
-            std::slice::from_ref(&premise),
+            from_ref(&premise),
             &[],
             &forged,
-            &mut Budget::default(),
+            &mut Budget::default()
         )
         .is_err()
     );

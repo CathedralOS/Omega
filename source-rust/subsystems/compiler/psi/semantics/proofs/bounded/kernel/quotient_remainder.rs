@@ -12,63 +12,63 @@ fn eval_closed(term: &IntegerMathTerm) -> Result<Option<BigInt>, KernelError> {
         .map_err(KernelError::ClosedIntegerEvaluation)
 }
 
+fn math_order_parts(
+    proposition: &Proposition,
+) -> Option<(&IntegerMathTerm, &IntegerMathTerm, bool)> {
+    if let Proposition::IntegerMathLessOrEqual(left_term, right_term) = proposition {
+        Some((left_term, right_term, false))
+    } else if let Proposition::IntegerMathLessThan(left_term, right_term) = proposition {
+        Some((left_term, right_term, true))
+    } else {
+        None
+    }
+}
+
+fn satisfies_order(left: &BigInt, right: &BigInt, strict: bool) -> bool {
+    if strict { left < right } else { left <= right }
+}
+
+fn tighten_lower(current: &mut Option<BigInt>, candidate: BigInt) {
+    if !current
+        .as_ref()
+        .is_some_and(|existing| candidate <= *existing)
+    {
+        *current = Some(candidate);
+    }
+}
+
+fn tighten_upper(current: &mut Option<BigInt>, candidate: BigInt) {
+    if !current
+        .as_ref()
+        .is_some_and(|existing| candidate >= *existing)
+    {
+        *current = Some(candidate);
+    }
+}
+
 /// Checks unconditional remainder bounds for any closed nonzero divisor `d`:
 /// `-(|d| - 1) <= Remainder(x, d) <= |d| - 1` (and strict `<` equivalents).
-pub(crate) fn unconditional_remainder_bound(prop: &Proposition) -> Result<bool, KernelError> {
-    let (left, right, strict) = match prop {
-        Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
-            (left_term, right_term, false)
-        }
-        Proposition::IntegerMathLessThan(left_term, right_term) => (left_term, right_term, true),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return Ok(false),
+pub(crate) fn unconditional_remainder_bound(
+    proposition: &Proposition,
+) -> Result<bool, KernelError> {
+    let Some((left, right, strict)) = math_order_parts(proposition) else {
+        return Ok(false);
     };
     if let IntegerMathTerm::Remainder(_, divisor) = left
         && let Some(divisor_value) = eval_closed(divisor)?
         && !divisor_value.is_zero()
         && let Some(bound) = eval_closed(right)?
     {
-        let max_rem = divisor_value.abs().sub(&BigInt::from_u64(1));
-        return Ok(if strict {
-            max_rem < bound
-        } else {
-            max_rem <= bound
-        });
+        let maximum_remainder = divisor_value.abs().sub(&BigInt::from_u64(1));
+        return Ok(satisfies_order(&maximum_remainder, &bound, strict));
     }
     if let IntegerMathTerm::Remainder(_, divisor) = right
         && let Some(divisor_value) = eval_closed(divisor)?
         && !divisor_value.is_zero()
         && let Some(bound) = eval_closed(left)?
     {
-        let min_rem = divisor_value.abs().sub(&BigInt::from_u64(1)).negate();
-        return Ok(if strict {
-            bound < min_rem
-        } else {
-            bound <= min_rem
-        });
+        let minimum_remainder = divisor_value.abs().sub(&BigInt::from_u64(1)).negate();
+        return Ok(satisfies_order(&bound, &minimum_remainder, strict));
     }
     Ok(false)
 }
@@ -77,107 +77,62 @@ pub(crate) fn unconditional_remainder_bound(prop: &Proposition) -> Result<bool, 
 /// flattening nested conjunctions into a temporary vector.
 fn visit_dividend_bounds(
     subject: &IntegerMathTerm,
-    prop: &Proposition,
+    proposition: &Proposition,
     one: &BigInt,
     lower: &mut Option<BigInt>,
     upper: &mut Option<BigInt>,
 ) -> Result<(), KernelError> {
-    match prop {
-        Proposition::Conjunction(parts) => {
-            for part in parts {
-                visit_dividend_bounds(subject, part, one, lower, upper)?;
-            }
+    if let Proposition::Conjunction(parts) = proposition {
+        for part in parts {
+            visit_dividend_bounds(subject, part, one, lower, upper)?;
         }
-        Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
-            if left_term == subject
-                && let Some(bound_value) = eval_closed(right_term)?
-                && !upper
-                    .as_ref()
-                    .is_some_and(|current_bound| bound_value >= *current_bound)
-            {
-                *upper = Some(bound_value);
-            }
-            if right_term == subject
-                && let Some(bound_value) = eval_closed(left_term)?
-                && !lower
-                    .as_ref()
-                    .is_some_and(|current_bound| bound_value <= *current_bound)
-            {
-                *lower = Some(bound_value);
-            }
-        }
-        Proposition::IntegerMathLessThan(left_term, right_term) => {
-            if left_term == subject
-                && let Some(bound_value) = eval_closed(right_term)?
-            {
-                let upper_bound = bound_value.sub(one);
-                if !upper
-                    .as_ref()
-                    .is_some_and(|current_bound| upper_bound >= *current_bound)
-                {
-                    *upper = Some(upper_bound);
-                }
-            }
-            if right_term == subject
-                && let Some(bound_value) = eval_closed(left_term)?
-            {
-                let lower_bound = bound_value.add(one);
-                if !lower
-                    .as_ref()
-                    .is_some_and(|current_bound| lower_bound <= *current_bound)
-                {
-                    *lower = Some(lower_bound);
-                }
-            }
-        }
-        Proposition::IntegerMathEqual(left_term, right_term) => {
-            let bound = if left_term == subject {
-                eval_closed(right_term)?
-            } else if right_term == subject {
-                eval_closed(left_term)?
+    } else if let Some((left_term, right_term, strict)) = math_order_parts(proposition) {
+        if left_term == subject
+            && let Some(bound_value) = eval_closed(right_term)?
+        {
+            let upper_bound = if strict {
+                bound_value.sub(one)
             } else {
-                None
+                bound_value
             };
-            if let Some(bound_value) = bound {
-                if !lower
-                    .as_ref()
-                    .is_some_and(|current_bound| bound_value <= *current_bound)
-                {
-                    *lower = Some(bound_value.clone());
-                }
-                if !upper
-                    .as_ref()
-                    .is_some_and(|current_bound| bound_value >= *current_bound)
-                {
-                    *upper = Some(bound_value);
-                }
-            }
+            tighten_upper(upper, upper_bound);
         }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => {}
+        if right_term == subject
+            && let Some(bound_value) = eval_closed(left_term)?
+        {
+            let lower_bound = if strict {
+                bound_value.add(one)
+            } else {
+                bound_value
+            };
+            tighten_lower(lower, lower_bound);
+        }
+    } else if let Proposition::IntegerMathEqual(left_term, right_term) = proposition {
+        let bound = if left_term == subject {
+            eval_closed(right_term)?
+        } else if right_term == subject {
+            eval_closed(left_term)?
+        } else {
+            None
+        };
+        if let Some(bound_value) = bound {
+            tighten_lower(lower, bound_value.clone());
+            tighten_upper(upper, bound_value);
+        }
     }
     Ok(())
+}
+
+fn quotient_or_remainder_operands(
+    term: &IntegerMathTerm,
+) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
+    if let IntegerMathTerm::Quotient(dividend_term, divisor_term) = term {
+        Some((true, dividend_term.as_ref(), divisor_term.as_ref()))
+    } else if let IntegerMathTerm::Remainder(dividend_term, divisor_term) = term {
+        Some((false, dividend_term.as_ref(), divisor_term.as_ref()))
+    } else {
+        None
+    }
 }
 
 /// Sound kernel rules for bounded quotient/remainder implications over any
@@ -194,94 +149,25 @@ pub(crate) fn quotient_or_remainder_implication(
     premise: &Proposition,
     conclusion: &Proposition,
 ) -> Result<bool, KernelError> {
-    let (left, right, strict) = match conclusion {
-        Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
-            (left_term, right_term, false)
-        }
-        Proposition::IntegerMathLessThan(left_term, right_term) => (left_term, right_term, true),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return Ok(false),
-    };
-    let Some((is_quotient, dividend, divisor, bound, term_on_left)) = (match (left, right) {
-        (IntegerMathTerm::Quotient(dividend_term, divisor_term), other) => {
-            let Some(bound_value) = eval_closed(other)? else {
-                return Ok(false);
-            };
-            Some((
-                true,
-                dividend_term.as_ref(),
-                divisor_term.as_ref(),
-                bound_value,
-                true,
-            ))
-        }
-        (other, IntegerMathTerm::Quotient(dividend_term, divisor_term)) => {
-            let Some(bound_value) = eval_closed(other)? else {
-                return Ok(false);
-            };
-            Some((
-                true,
-                dividend_term.as_ref(),
-                divisor_term.as_ref(),
-                bound_value,
-                false,
-            ))
-        }
-        (IntegerMathTerm::Remainder(dividend_term, divisor_term), other) => {
-            let Some(bound_value) = eval_closed(other)? else {
-                return Ok(false);
-            };
-            Some((
-                false,
-                dividend_term.as_ref(),
-                divisor_term.as_ref(),
-                bound_value,
-                true,
-            ))
-        }
-        (other, IntegerMathTerm::Remainder(dividend_term, divisor_term)) => {
-            let Some(bound_value) = eval_closed(other)? else {
-                return Ok(false);
-            };
-            Some((
-                false,
-                dividend_term.as_ref(),
-                divisor_term.as_ref(),
-                bound_value,
-                false,
-            ))
-        }
-        _ => None,
-    }) else {
+    let Some((left, right, strict)) = math_order_parts(conclusion) else {
         return Ok(false);
     };
-    let Some(divisor_term) = eval_closed(divisor)? else {
+    let (is_quotient, dividend, divisor, other_term, term_on_left) =
+        if let Some((is_quotient, dividend, divisor)) = quotient_or_remainder_operands(left) {
+            (is_quotient, dividend, divisor, right, true)
+        } else if let Some((is_quotient, dividend, divisor)) = quotient_or_remainder_operands(right)
+        {
+            (is_quotient, dividend, divisor, left, false)
+        } else {
+            return Ok(false);
+        };
+    let Some(bound) = eval_closed(other_term)? else {
         return Ok(false);
     };
-    if divisor_term.is_zero() {
+    let Some(divisor_value) = eval_closed(divisor)? else {
+        return Ok(false);
+    };
+    if divisor_value.is_zero() {
         return Ok(false);
     }
     let one = BigInt::from_u64(1);
@@ -294,84 +180,59 @@ pub(crate) fn quotient_or_remainder_implication(
         return Ok(false);
     }
     if is_quotient {
-        let positive = !divisor_term.is_negative();
-        if term_on_left {
-            let endpoint = if positive {
-                upper.as_ref()
-            } else {
-                lower.as_ref()
-            };
-            let Some(ep) = endpoint else {
-                return Ok(false);
-            };
-            let (quotient, _) = ep.div_rem(&divisor_term).expect("nonzero divisor");
-            return Ok(if strict {
-                quotient < bound
-            } else {
-                quotient <= bound
-            });
+        let positive = !divisor_value.is_negative();
+        let endpoint = if term_on_left == positive {
+            upper.as_ref()
         } else {
-            let endpoint = if positive {
-                lower.as_ref()
-            } else {
-                upper.as_ref()
-            };
-            let Some(ep) = endpoint else {
-                return Ok(false);
-            };
-            let (quotient, _) = ep.div_rem(&divisor_term).expect("nonzero divisor");
-            return Ok(if strict {
-                bound < quotient
-            } else {
-                bound <= quotient
-            });
-        }
+            lower.as_ref()
+        };
+        let Some(endpoint) = endpoint else {
+            return Ok(false);
+        };
+        let (quotient, _) = endpoint.div_rem(&divisor_value).expect("nonzero divisor");
+        return Ok(if term_on_left {
+            satisfies_order(&quotient, &bound, strict)
+        } else {
+            satisfies_order(&bound, &quotient, strict)
+        });
     }
 
     // Remainder bounds from dividend interval `[lower, upper]`.
-    let nonneg = |value: &BigInt| !value.is_negative();
-    let nonpos = |value: &BigInt| value.is_negative() || value.is_zero();
+    let is_nonnegative = |value: &BigInt| !value.is_negative();
+    let is_nonpositive = |value: &BigInt| value.is_negative() || value.is_zero();
     if let (Some(lower_bound), Some(upper_bound)) = (&lower, &upper) {
-        let same_sign = (nonneg(lower_bound) && nonneg(upper_bound))
-            || (nonpos(lower_bound) && nonpos(upper_bound));
+        let same_sign = (is_nonnegative(lower_bound) && is_nonnegative(upper_bound))
+            || (is_nonpositive(lower_bound) && is_nonpositive(upper_bound));
         if same_sign {
-            let (q_lo, r_lo) = lower_bound.div_rem(&divisor_term).expect("nonzero divisor");
-            let (q_hi, r_hi) = upper_bound.div_rem(&divisor_term).expect("nonzero divisor");
-            if q_lo == q_hi {
+            let (lower_quotient, lower_remainder) = lower_bound
+                .div_rem(&divisor_value)
+                .expect("nonzero divisor");
+            let (upper_quotient, upper_remainder) = upper_bound
+                .div_rem(&divisor_value)
+                .expect("nonzero divisor");
+            if lower_quotient == upper_quotient {
                 return Ok(if term_on_left {
-                    if strict { r_hi < bound } else { r_hi <= bound }
-                } else if strict {
-                    bound < r_lo
+                    satisfies_order(&upper_remainder, &bound, strict)
                 } else {
-                    bound <= r_lo
+                    satisfies_order(&bound, &lower_remainder, strict)
                 });
             }
         }
     }
-    let lo_nonneg = lower.as_ref().is_some_and(nonneg);
-    let hi_nonpos = upper.as_ref().is_some_and(nonpos);
     if term_on_left {
-        let rem_max = if hi_nonpos {
+        let maximum_remainder = if upper.as_ref().is_some_and(is_nonpositive) {
             BigInt::zero()
         } else {
-            divisor_term.abs().sub(&one)
+            divisor_value.abs().sub(&one)
         };
-        Ok(if strict {
-            rem_max < bound
-        } else {
-            rem_max <= bound
-        })
+        Ok(satisfies_order(&maximum_remainder, &bound, strict))
     } else {
-        let rem_min = if lo_nonneg {
+        let minimum_remainder = if lower.as_ref().is_some_and(is_nonnegative) {
             BigInt::zero()
         } else {
-            divisor_term.abs().sub(&one).negate()
+            divisor_value.abs().sub(&one).negate()
         };
-        Ok(if strict {
-            bound < rem_min
-        } else {
-            bound <= rem_min
-        })
+        Ok(satisfies_order(&bound, &minimum_remainder, strict))
     }
 }
 

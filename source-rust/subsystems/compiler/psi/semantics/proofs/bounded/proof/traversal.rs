@@ -253,58 +253,23 @@ pub(super) fn check_node(
                     proof,
                     acceptance,
                 )?;
-                let mut node_uses_local = uses_local_stack.pop().expect("active node frame");
-                match &proof.rule {
-                    ProofRule::Assumption { index } if *index >= ambient_count => {
-                        node_uses_local = true;
-                    }
-                    ProofRule::IntegerCorrelatedForbiddenRoots { witness }
-                        if witness.lower_bound_axiom
-                            >= semantic_axioms.len().saturating_add(ambient_count)
-                            || witness.upper_bound_axiom
-                                >= semantic_axioms.len().saturating_add(ambient_count) =>
-                    {
-                        node_uses_local = true;
-                    }
-                    ProofRule::ImplicationIntroduction { .. }
-                    | ProofRule::DisjunctionElimination { .. } => {
-                        node_uses_local = true;
-                    }
-                    ProofRule::IntegerFloatExact
-                    | ProofRule::StructuralCaseExhaustion
-                    | ProofRule::FloatIntegerConversion { .. }
-                    | ProofRule::ValueEqualityTransport { .. }
-                    | ProofRule::PredicateDenotation { .. }
-                    | ProofRule::Primitive(_)
-                    | ProofRule::SemanticAxiom { .. }
-                    | ProofRule::Assumption { .. }
-                    | ProofRule::ConjunctionIntroduction(_)
-                    | ProofRule::ConjunctionElimination { .. }
-                    | ProofRule::DisjunctionIntroduction { .. }
-                    | ProofRule::ImplicationElimination { .. }
-                    | ProofRule::EqualityTransitivity { .. }
-                    | ProofRule::EqualitySymmetry { .. }
-                    | ProofRule::IntegerOrderWeakening { .. }
-                    | ProofRule::IntegerOrderDiscreteness { .. }
-                    | ProofRule::IntegerMathOrderTranslation { .. }
-                    | ProofRule::IntegerMultiplyOrder { .. }
-                    | ProofRule::IntegerOrderAntisymmetry { .. }
-                    | ProofRule::IntegerSubtractOrder { .. }
-                    | ProofRule::IntegerAddOrder { .. }
-                    | ProofRule::IntegerSubtractAntitone { .. }
-                    | ProofRule::IntegerLessOrEqualTransitivity { .. }
-                    | ProofRule::IntegerStrictOrderTransitivity { .. }
-                    | ProofRule::IntegerOrderSubstitution { .. }
-                    | ProofRule::IntegerAffineBound { .. }
-                    | ProofRule::IntegerExactAddDefinitionBound { .. }
-                    | ProofRule::IntegerExactSubtractDefinitionBound { .. }
-                    | ProofRule::IntegerCastBound { .. }
-                    | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
-                    | ProofRule::IntegerPowerOfTwoOrder { .. }
-                    | ProofRule::IeeeFloatOrderChain(_)
-                    | ProofRule::FloatMeaningNormalization(_)
-                    | ProofRule::IntegerMathRemainderZero(_) => {}
-                }
+                let ambient_ledger_limit = semantic_axioms.len().saturating_add(ambient_count);
+                let node_uses_local = uses_local_stack.pop().expect("active node frame")
+                    || matches!(
+                        &proof.rule,
+                        ProofRule::Assumption { index } if *index >= ambient_count
+                    )
+                    || matches!(
+                        &proof.rule,
+                        ProofRule::IntegerCorrelatedForbiddenRoots { witness }
+                            if witness.lower_bound_axiom >= ambient_ledger_limit
+                                || witness.upper_bound_axiom >= ambient_ledger_limit
+                    )
+                    || matches!(
+                        &proof.rule,
+                        ProofRule::ImplicationIntroduction { .. }
+                            | ProofRule::DisjunctionElimination { .. }
+                    );
                 *uses_local_stack.last_mut().expect("parent frame") |= node_uses_local;
                 let key_scope = if node_uses_local {
                     *scope_stack.last().expect("active scope")

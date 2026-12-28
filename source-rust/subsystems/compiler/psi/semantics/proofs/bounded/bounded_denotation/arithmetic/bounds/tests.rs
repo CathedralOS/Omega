@@ -1,309 +1,265 @@
 // End-to-end tests verifying that quotient/remainder, correlated add/sub/mul, direct
 // saturating/wrapping/shift/div, and wide-carrier NAF integer bounds derive without rule axioms.
 
+use bignum::BigInt;
+use semantic_vocabulary::{
+    IntegerMathTerm, Proposition, PropositionContext, ScalarTerm, ScalarType,
+};
+use terminal_psi::IntegerAffineWitness;
+
 use crate::bounded_denotation::denote_bounded_proof_evidence;
 use crate::proof::assumption_proof;
-use crate::{AcceptedProofRule, affine_witness, value_context};
-use mathematical_kernel::proof_evidence_assumption_closure;
-use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-    ScalarType, ValueId,
-};
-use terminal_psi::{IntegerAffineWitness, ProofNode, ProofRule};
+use crate::test_dsl::*;
+use crate::{AcceptedProofRule, affine_witness};
 
-fn affine_bound(
-    conclusion: &Proposition,
-    root_bound: ProofNode,
+fn two_interval_premise(
+    left: &ScalarTerm,
+    left_lower: ScalarTerm,
+    left_upper: ScalarTerm,
+    right: &ScalarTerm,
+    right_lower: ScalarTerm,
+    right_upper: ScalarTerm,
+    lower_first: bool,
+) -> Proposition {
+    let left_low = prop_le(left_lower, left.clone());
+    let left_high = prop_le(left.clone(), left_upper);
+    let right_low = prop_le(right_lower, right.clone());
+    let right_high = prop_le(right.clone(), right_upper);
+    conjunction(if lower_first {
+        [left_low, left_high, right_low, right_high]
+    } else {
+        [left_high, left_low, right_high, right_low]
+    })
+}
+
+fn verify_direct_closure(
+    context: &PropositionContext,
+    target: ScalarTerm,
+    root: ScalarTerm,
+    premise: Proposition,
+    goal: Proposition,
+    expected_closure: usize,
+    label: &str,
+) {
+    let checked = verify_affine_from_premise(
+        context,
+        Some(&premise),
+        &[],
+        direct_affine_witness(root, target),
+        &goal,
+    )
+    .unwrap_or_else(|error| panic!("{label} failed: {error:?}"));
+    assert_eq!(
+        closure_len(&checked),
+        expected_closure,
+        "{label}: unexpected assumption closure size"
+    );
+}
+
+fn verify_no_pi(
+    label: &str,
+    context: &PropositionContext,
+    premise: Option<&Proposition>,
+    axioms: &[Proposition],
     witness: IntegerAffineWitness,
-) -> ProofNode {
-    ProofNode {
-        conclusion: conclusion.clone(),
-        rule: ProofRule::IntegerAffineBound {
-            root_bound: std::sync::Arc::new(root_bound),
-            witness: std::sync::Arc::new(witness),
-        },
-    }
-}
-
-fn direct_witness(root: ScalarTerm, target: ScalarTerm) -> IntegerAffineWitness {
-    affine_witness(root, target, Vec::new(), Vec::new())
-}
-
-fn truth() -> ProofNode {
-    ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
-    }
+    goal: &Proposition,
+) {
+    let checked = verify_affine_from_premise(context, premise, axioms, witness, goal)
+        .unwrap_or_else(|error| panic!("{label} failed: {error:?}"));
+    assert_closure_has_no_pi(label, &checked);
 }
 
 #[test]
 fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
-    let i16_ty = IntegerType::new(IntegerSign::Signed, 16).unwrap();
-    let dividend_id = ValueId::new(1).unwrap();
-    let divisor_id = ValueId::new(2).unwrap();
-    let result_id = ValueId::new(3).unwrap();
-    let dividend = ScalarTerm::value(dividend_id, ScalarType::Integer(i16_ty));
-    let divisor = ScalarTerm::value(divisor_id, ScalarType::Integer(i16_ty));
-    let result = ScalarTerm::value(result_id, ScalarType::Integer(i16_ty));
-    let lit = |v: i128| ScalarTerm::integer(i16_ty, IntegerValue::Signed(v)).unwrap();
-    let context = PropositionContext::from_value_types([
-        (dividend_id, ScalarType::Integer(i16_ty)),
-        (divisor_id, ScalarType::Integer(i16_ty)),
-        (result_id, ScalarType::Integer(i16_ty)),
-    ])
-    .unwrap();
+    let i16_type = signed_type(16);
+    let (dividend, divisor, result) = (
+        int_var(1, i16_type),
+        int_var(2, i16_type),
+        int_var(3, i16_type),
+    );
+    let literal = |value: i128| signed_lit(i16_type, value);
+    let context = int_context(3, i16_type);
 
-    let quot_def = Proposition::Equal(
+    let quotient_definition = prop_eq(
         result.clone(),
-        ScalarTerm::ExactIntegerDivide {
-            scalar_type: i16_ty,
-            left: Box::new(dividend.clone()),
-            right: Box::new(divisor.clone()),
-        },
+        exact_div(i16_type, dividend.clone(), divisor.clone()),
     );
     let witness = affine_witness(dividend.clone(), result.clone(), vec![0], vec![None]);
 
-    // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < divisor): only {dividend, divisor, result, quot_def} in closure.
-    let p_le = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(lit(2), dividend.clone()),
-        Proposition::LessThan(lit(0), divisor.clone()),
+    // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < divisor): only {dividend, divisor, result} in closure.
+    let nonstrict_premise = conjunction([
+        prop_le(literal(2), dividend.clone()),
+        prop_lt(literal(0), divisor.clone()),
     ]);
-    let g_le = Proposition::LessOrEqual(result.clone(), dividend.clone());
-    let proof_le = affine_bound(&g_le, assumption_proof(p_le.clone(), 0), witness.clone());
-    let d_le = denote_bounded_proof_evidence(
+    let nonstrict_goal = prop_le(result.clone(), dividend.clone());
+    let denoted_nonstrict = denote_bounded_proof_evidence(
         &context,
-        &g_le,
-        std::slice::from_ref(&p_le),
-        std::slice::from_ref(&quot_def),
-        &proof_le,
+        &nonstrict_goal,
+        std::slice::from_ref(&nonstrict_premise),
+        std::slice::from_ref(&quotient_definition),
+        &affine_bound_proof(
+            &nonstrict_goal,
+            assumption_proof(nonstrict_premise.clone(), 0),
+            witness.clone(),
+        ),
     )
     .expect("non-strict quotient bound derives cleanly");
     assert!(
-        d_le.rules
+        denoted_nonstrict
+            .rules
             .contains(&AcceptedProofRule::IntegerQuotientAtMostDividend)
     );
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_le.arena, &d_le.proof_evidence).len(),
-        3,
-        "only dividend, divisor, and result may appear as signature assumptions"
-    );
+    assert_eq!(closure_len(&denoted_nonstrict), 3);
 
     // 2. Quotient < dividend (0 < dividend and 1 < divisor): zero rule_instance or law axioms.
-    let p_lt = Proposition::Conjunction(vec![
-        Proposition::LessThan(lit(0), dividend.clone()),
-        Proposition::LessThan(lit(1), divisor.clone()),
+    let strict_premise = conjunction([
+        prop_lt(literal(0), dividend.clone()),
+        prop_lt(literal(1), divisor.clone()),
     ]);
-    let g_lt = Proposition::LessThan(result.clone(), dividend.clone());
-    let proof_lt = affine_bound(&g_lt, assumption_proof(p_lt.clone(), 0), witness.clone());
-    let d_lt = denote_bounded_proof_evidence(
+    let strict_goal = prop_lt(result.clone(), dividend.clone());
+    let denoted_strict = denote_bounded_proof_evidence(
         &context,
-        &g_lt,
-        std::slice::from_ref(&p_lt),
-        std::slice::from_ref(&quot_def),
-        &proof_lt,
+        &strict_goal,
+        std::slice::from_ref(&strict_premise),
+        std::slice::from_ref(&quotient_definition),
+        &affine_bound_proof(
+            &strict_goal,
+            assumption_proof(strict_premise.clone(), 0),
+            witness.clone(),
+        ),
     )
     .expect("strict quotient bound derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_lt.arena, &d_lt.proof_evidence).len(),
-        3
-    );
+    assert_eq!(closure_len(&denoted_strict), 3);
 
     // 3. Negative twin: strict quotient decrease must fail when divisor is only > 0.
-    let bad_lt = affine_bound(&g_lt, assumption_proof(p_le.clone(), 0), witness.clone());
+    let forged_strict = affine_bound_proof(
+        &strict_goal,
+        assumption_proof(nonstrict_premise.clone(), 0),
+        witness.clone(),
+    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
-            &g_lt,
-            std::slice::from_ref(&p_le),
-            std::slice::from_ref(&quot_def),
-            &bad_lt,
+            &strict_goal,
+            std::slice::from_ref(&nonstrict_premise),
+            std::slice::from_ref(&quotient_definition),
+            &forged_strict,
         )
         .is_err()
     );
 
     // 4. Remainder within dividend (both upper clamping negative U -> 0 and lower clamping positive L -> 0).
-    let rem_def = Proposition::Equal(
+    let remainder_definition = prop_eq(
         result.clone(),
-        ScalarTerm::ExactIntegerRemainder {
-            scalar_type: i16_ty,
-            left: Box::new(dividend.clone()),
-            right: Box::new(divisor.clone()),
-        },
+        exact_rem(i16_type, dividend.clone(), divisor.clone()),
     );
-    for (div_bound, goal) in [
+    for (dividend_bound, goal) in [
         (
-            Proposition::LessOrEqual(dividend.clone(), lit(-5)),
-            Proposition::LessOrEqual(result.clone(), lit(0)),
+            prop_le(dividend.clone(), literal(-5)),
+            prop_le(result.clone(), literal(0)),
         ),
         (
-            Proposition::LessOrEqual(lit(5), dividend.clone()),
-            Proposition::LessOrEqual(lit(0), result.clone()),
+            prop_le(literal(5), dividend.clone()),
+            prop_le(literal(0), result.clone()),
         ),
         (
-            Proposition::LessOrEqual(lit(-9), dividend.clone()),
-            Proposition::LessOrEqual(lit(-9), result.clone()),
+            prop_le(literal(-9), dividend.clone()),
+            prop_le(literal(-9), result.clone()),
         ),
     ] {
-        let p_rem = Proposition::Conjunction(vec![
-            div_bound,
-            Proposition::LessThan(divisor.clone(), lit(-1)),
-        ]);
-        let proof_rem = affine_bound(&goal, assumption_proof(p_rem.clone(), 0), witness.clone());
-        let d_rem = denote_bounded_proof_evidence(
+        let premise = conjunction([dividend_bound, prop_lt(divisor.clone(), literal(-1))]);
+        let denoted = denote_bounded_proof_evidence(
             &context,
             &goal,
-            std::slice::from_ref(&p_rem),
-            std::slice::from_ref(&rem_def),
-            &proof_rem,
+            std::slice::from_ref(&premise),
+            std::slice::from_ref(&remainder_definition),
+            &affine_bound_proof(&goal, assumption_proof(premise.clone(), 0), witness.clone()),
         )
         .expect("remainder dividend bound derives cleanly");
         assert!(
-            d_rem
+            denoted
                 .rules
                 .contains(&AcceptedProofRule::IntegerRemainderWithinDividend)
         );
-        assert_eq!(
-            proof_evidence_assumption_closure(&d_rem.arena, &d_rem.proof_evidence).len(),
-            3
-        );
+        assert_eq!(closure_len(&denoted), 3);
     }
 }
 
 #[test]
 fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
-    use crate::bounded_denotation::verify_bounded_proof_evidence;
-    use mathematical_kernel::Budget;
-    use semantic_vocabulary::IntegerMathTerm;
-
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let pos_id = ValueId::new(1).unwrap();
-    let start_id = ValueId::new(2).unwrap();
-    let cap_id = ValueId::new(3).unwrap();
-    let rem_id = ValueId::new(4).unwrap();
-    let pos = ScalarTerm::value(pos_id, ScalarType::Integer(u64_ty));
-    let start = ScalarTerm::value(start_id, ScalarType::Integer(u64_ty));
-    let cap = ScalarTerm::value(cap_id, ScalarType::Integer(u64_ty));
-    let rem = ScalarTerm::value(rem_id, ScalarType::Integer(u64_ty));
-    let ulit = |v: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(v)).unwrap();
-    let context = PropositionContext::from_value_types([
-        (pos_id, ScalarType::Integer(u64_ty)),
-        (start_id, ScalarType::Integer(u64_ty)),
-        (cap_id, ScalarType::Integer(u64_ty)),
-        (rem_id, ScalarType::Integer(u64_ty)),
-    ])
-    .unwrap();
-
-    let add_target = ScalarTerm::ExactIntegerAdd {
-        scalar_type: u64_ty,
-        left: Box::new(pos.clone()),
-        right: Box::new(start.clone()),
-    };
-    let math_add = IntegerMathTerm::Add(
-        Box::new(IntegerMathTerm::MathValue {
-            source_type: u64_ty,
-            value: pos_id,
-        }),
-        Box::new(IntegerMathTerm::MathValue {
-            source_type: u64_ty,
-            value: start_id,
-        }),
+    let u64_type = unsigned_type(64);
+    let (position, start, capacity, remaining) = (
+        int_var(1, u64_type),
+        int_var(2, u64_type),
+        int_var(3, u64_type),
+        int_var(4, u64_type),
     );
+    let literal = |value: u128| unsigned_lit(u64_type, value);
+    let context = int_context(4, u64_type);
+
+    let add_target = exact_add(u64_type, position.clone(), start.clone());
+    let math_sum = math_add(math_var(1, u64_type), math_var(2, u64_type));
 
     // 1. Non-carrier literal endpoint (`8184`, as in windows_filesystem_reparse_data.omg):
-    //    `pos <= rem` with `rem == 8184 - start` proves `pos + start <= 8184`.
-    let sub_8184 = ScalarTerm::ExactIntegerSubtract {
-        scalar_type: u64_ty,
-        left: Box::new(ulit(8184)),
-        right: Box::new(start.clone()),
-    };
-    let def_rem = Proposition::Equal(rem.clone(), sub_8184);
-    let prem_upper = Proposition::LessOrEqual(pos.clone(), rem.clone());
-    let goal_8184 = Proposition::IntegerMathLessOrEqual(
-        math_add.clone(),
-        IntegerMathTerm::literal(IntegerValue::Unsigned(8184)),
+    //    `position <= remaining` with `remaining == 8184 - start` proves `position + start <= 8184`.
+    let literal_complement = prop_eq(
+        remaining.clone(),
+        exact_sub(u64_type, literal(8184), start.clone()),
     );
-    let checked = verify_bounded_proof_evidence(
+    let upper_premise = prop_le(position, remaining.clone());
+    let goal_8184 = math_le(math_sum.clone(), math_unsigned(8184));
+    let checked = verify_affine_from_premise(
         &context,
+        Some(&upper_premise),
+        std::slice::from_ref(&literal_complement),
+        affine_witness(remaining.clone(), add_target.clone(), vec![0], vec![None]),
         &goal_8184,
-        std::slice::from_ref(&prem_upper),
-        std::slice::from_ref(&def_rem),
-        &affine_bound(
-            &goal_8184,
-            assumption_proof(prem_upper.clone(), 0),
-            affine_witness(rem.clone(), add_target.clone(), vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
     )
     .expect("correlated add with non-carrier literal endpoint 8184 derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
-        3
-    );
+    assert_eq!(closure_len(&checked), 3);
 
-    // 2. Open variable endpoint (`cap`): `pos <= rem` with `rem == cap - start`
-    //    proves `pos + start <= cap` (and lower orientation `cap <= pos + start`).
-    let sub_cap = ScalarTerm::ExactIntegerSubtract {
-        scalar_type: u64_ty,
-        left: Box::new(cap.clone()),
-        right: Box::new(start.clone()),
-    };
-    let def_cap_rem = Proposition::Equal(rem.clone(), sub_cap);
-    let goal_cap = Proposition::IntegerMathLessOrEqual(
-        math_add.clone(),
-        IntegerMathTerm::MathValue {
-            source_type: u64_ty,
-            value: cap_id,
-        },
+    // 2. Open variable endpoint (`capacity`): `position <= remaining` with `remaining == capacity - start`
+    //    proves `position + start <= capacity`.
+    let symbolic_complement = prop_eq(
+        remaining.clone(),
+        exact_sub(u64_type, capacity.clone(), start),
     );
-    verify_bounded_proof_evidence(
+    let goal_capacity = math_le(math_sum.clone(), math_var(3, u64_type));
+    verify_affine_from_premise(
         &context,
-        &goal_cap,
-        std::slice::from_ref(&prem_upper),
-        std::slice::from_ref(&def_cap_rem),
-        &affine_bound(
-            &goal_cap,
-            assumption_proof(prem_upper.clone(), 0),
-            affine_witness(rem.clone(), add_target.clone(), vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
+        Some(&upper_premise),
+        std::slice::from_ref(&symbolic_complement),
+        affine_witness(remaining.clone(), add_target.clone(), vec![0], vec![None]),
+        &goal_capacity,
     )
     .expect("correlated add with open variable endpoint derives cleanly");
 
-    // 3. Landed non-carrier variable endpoint: `cap == 8184`, `rem == cap - start`, `pos <= rem`
-    //    proves `pos + start <= 8184`.
-    let eq_cap_8184 = Proposition::Equal(cap, ulit(8184));
-    let axioms = vec![eq_cap_8184, def_cap_rem];
-    verify_bounded_proof_evidence(
+    // 3. Landed non-carrier variable endpoint: `capacity == 8184`, `remaining == capacity - start`,
+    //    `position <= remaining` proves `position + start <= 8184`.
+    let landed_axioms = [prop_eq(capacity, literal(8184)), symbolic_complement];
+    verify_affine_from_premise(
         &context,
-        &goal_8184,
-        std::slice::from_ref(&prem_upper),
-        &axioms,
-        &affine_bound(
-            &goal_8184,
-            assumption_proof(prem_upper.clone(), 0),
-            affine_witness(rem.clone(), add_target.clone(), vec![1], vec![Some(0)]),
+        Some(&upper_premise),
+        &landed_axioms,
+        affine_witness(
+            remaining.clone(),
+            add_target.clone(),
+            vec![1],
+            vec![Some(0)],
         ),
-        &mut Budget::default(),
+        &goal_8184,
     )
     .expect("correlated add with landed non-carrier endpoint derives cleanly");
 
-    // Negative twin: `pos <= 8184 - start` cannot prove `pos + start <= 8183`.
-    let bad_goal = Proposition::IntegerMathLessOrEqual(
-        math_add,
-        IntegerMathTerm::literal(IntegerValue::Unsigned(8183)),
-    );
+    // Negative twin: `position <= 8184 - start` cannot prove `position + start <= 8183`.
+    let tighter_goal = math_le(math_sum, math_unsigned(8183));
     assert!(
-        verify_bounded_proof_evidence(
+        verify_affine_from_premise(
             &context,
-            &bad_goal,
-            std::slice::from_ref(&prem_upper),
-            std::slice::from_ref(&def_rem),
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(prem_upper.clone(), 0),
-                affine_witness(rem, add_target, vec![0], vec![None])
-            ),
-            &mut Budget::default(),
+            Some(&upper_premise),
+            std::slice::from_ref(&literal_complement),
+            affine_witness(remaining, add_target, vec![0], vec![None]),
+            &tighter_goal,
         )
         .is_err()
     );
@@ -311,119 +267,74 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
 
 #[test]
 fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
-    use crate::bounded_denotation::verify_bounded_proof_evidence;
-    use mathematical_kernel::Budget;
-
-    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let a_id = ValueId::new(1).unwrap();
-    let b_id = ValueId::new(2).unwrap();
-    let r_id = ValueId::new(3).unwrap();
+    let u32_type = unsigned_type(32);
+    let i32_type = signed_type(32);
 
     // 1. CorrelatedUnsignedRemainder: direct `a % b < b` from `0 < b` and defined `r = a % b` from `1 <= b`.
-    let au = ScalarTerm::value(a_id, ScalarType::Integer(u32_ty));
-    let bu = ScalarTerm::value(b_id, ScalarType::Integer(u32_ty));
-    let ru = ScalarTerm::value(r_id, ScalarType::Integer(u32_ty));
-    let ulit = |v: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(v)).unwrap();
-    let uctx = PropositionContext::from_value_types([
-        (a_id, ScalarType::Integer(u32_ty)),
-        (b_id, ScalarType::Integer(u32_ty)),
-        (r_id, ScalarType::Integer(u32_ty)),
-    ])
-    .unwrap();
-    let urem = ScalarTerm::ExactIntegerRemainder {
-        scalar_type: u32_ty,
-        left: Box::new(au.clone()),
-        right: Box::new(bu.clone()),
-    };
-    let p_pos = Proposition::LessThan(ulit(0), bu.clone());
-    let g_direct = Proposition::LessThan(urem.clone(), bu.clone());
-    let d_direct = verify_bounded_proof_evidence(
-        &uctx,
-        &g_direct,
-        std::slice::from_ref(&p_pos),
+    let (unsigned_left, unsigned_right, unsigned_result) = (
+        int_var(1, u32_type),
+        int_var(2, u32_type),
+        int_var(3, u32_type),
+    );
+    let unsigned_context = int_context(3, u32_type);
+    let unsigned_rem = exact_rem(u32_type, unsigned_left, unsigned_right.clone());
+    let positive_divisor = prop_lt(unsigned_lit(u32_type, 0), unsigned_right.clone());
+    let direct_goal = prop_lt(unsigned_rem.clone(), unsigned_right.clone());
+    let direct_checked = verify_affine_from_premise(
+        &unsigned_context,
+        Some(&positive_divisor),
         &[],
-        &affine_bound(
-            &g_direct,
-            assumption_proof(p_pos.clone(), 0),
-            direct_witness(bu.clone(), urem.clone()),
-        ),
-        &mut Budget::default(),
+        direct_affine_witness(unsigned_right.clone(), unsigned_rem.clone()),
+        &direct_goal,
     )
     .expect("direct unsigned correlated remainder derives cleanly");
     assert!(
-        d_direct
+        direct_checked
             .rules
             .contains(&AcceptedProofRule::IntegerAffineBound)
     );
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_direct.arena, &d_direct.proof_evidence).len(),
-        2
-    );
+    assert_eq!(closure_len(&direct_checked), 2);
 
-    let udef = Proposition::Equal(ru.clone(), urem);
-    let p_ge1 = Proposition::LessOrEqual(ulit(1), bu.clone());
-    let g_def = Proposition::LessThan(ru.clone(), bu.clone());
-    let d_def = verify_bounded_proof_evidence(
-        &uctx,
-        &g_def,
-        std::slice::from_ref(&p_ge1),
-        std::slice::from_ref(&udef),
-        &affine_bound(
-            &g_def,
-            assumption_proof(p_ge1.clone(), 0),
-            affine_witness(bu.clone(), ru.clone(), vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
+    let unsigned_def = prop_eq(unsigned_result.clone(), unsigned_rem);
+    let at_least_one = prop_le(unsigned_lit(u32_type, 1), unsigned_right.clone());
+    let defined_goal = prop_lt(unsigned_result.clone(), unsigned_right.clone());
+    let defined_checked = verify_affine_from_premise(
+        &unsigned_context,
+        Some(&at_least_one),
+        std::slice::from_ref(&unsigned_def),
+        affine_witness(unsigned_right, unsigned_result, vec![0], vec![None]),
+        &defined_goal,
     )
     .expect("defined unsigned correlated remainder derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_def.arena, &d_def.proof_evidence).len(),
-        3
-    );
+    assert_eq!(closure_len(&defined_checked), 3);
 
     // 2. CorrelatedSignedRemainder: `r = a % b`, `0 <= a && 1 <= b` => `r < b`.
-    let ai = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
-    let bi = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
-    let ri = ScalarTerm::value(r_id, ScalarType::Integer(i32_ty));
-    let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
-    let ictx = PropositionContext::from_value_types([
-        (a_id, ScalarType::Integer(i32_ty)),
-        (b_id, ScalarType::Integer(i32_ty)),
-        (r_id, ScalarType::Integer(i32_ty)),
-    ])
-    .unwrap();
-    let irem = ScalarTerm::ExactIntegerRemainder {
-        scalar_type: i32_ty,
-        left: Box::new(ai.clone()),
-        right: Box::new(bi.clone()),
-    };
-    let idef = Proposition::Equal(ri.clone(), irem.clone());
-    let p_signed = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(ilit(0), ai.clone()),
-        Proposition::LessOrEqual(ilit(1), bi.clone()),
+    let (signed_left, signed_right, signed_result) = (
+        int_var(1, i32_type),
+        int_var(2, i32_type),
+        int_var(3, i32_type),
+    );
+    let literal = |value: i128| signed_lit(i32_type, value);
+    let signed_context = int_context(3, i32_type);
+    let signed_rem = exact_rem(i32_type, signed_left.clone(), signed_right.clone());
+    let signed_def = prop_eq(signed_result.clone(), signed_rem.clone());
+    let signed_premise = conjunction([
+        prop_le(literal(0), signed_left.clone()),
+        prop_le(literal(1), signed_right.clone()),
     ]);
-    let g_signed = Proposition::LessThan(ri.clone(), bi.clone());
-    let d_signed = verify_bounded_proof_evidence(
-        &ictx,
-        &g_signed,
-        std::slice::from_ref(&p_signed),
-        std::slice::from_ref(&idef),
-        &affine_bound(
-            &g_signed,
-            assumption_proof(p_signed.clone(), 0),
-            affine_witness(bi.clone(), ri, vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
+    let signed_goal = prop_lt(signed_result.clone(), signed_right.clone());
+    let signed_checked = verify_affine_from_premise(
+        &signed_context,
+        Some(&signed_premise),
+        std::slice::from_ref(&signed_def),
+        affine_witness(signed_right.clone(), signed_result, vec![0], vec![None]),
+        &signed_goal,
     )
     .expect("signed correlated remainder derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_signed.arena, &d_signed.proof_evidence).len(),
-        3
-    );
+    assert_eq!(closure_len(&signed_checked), 3);
 
-    // 3. DirectDivision (ExactIntegerRemainder): all 6 positive/negative divisor corners + negative twin.
-    for (a_lo, a_hi, b_lo, b_hi, lower, expected) in [
+    // 3. DirectDivision (ExactIntegerRemainder): all 9 positive/negative divisor corners + negative twin.
+    for (left_lo, left_hi, right_lo, right_hi, lower, expected) in [
         (0i128, 100, 3, 7, true, 0i128),
         (-4, 100, 3, 7, true, -4),
         (-20, 100, 3, 7, true, -6),
@@ -434,65 +345,51 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
         (-20, 100, -7, -3, true, -6),
         (-20, 100, -7, -3, false, 6),
     ] {
-        let p_a_lo = Proposition::LessOrEqual(ilit(a_lo), ai.clone());
-        let p_a_hi = Proposition::LessOrEqual(ai.clone(), ilit(a_hi));
-        let p_b_lo = Proposition::LessOrEqual(ilit(b_lo), bi.clone());
-        let p_b_hi = Proposition::LessOrEqual(bi.clone(), ilit(b_hi));
-        let parts = if lower {
-            vec![p_a_lo, p_a_hi, p_b_lo, p_b_hi]
-        } else {
-            vec![p_a_hi, p_a_lo, p_b_hi, p_b_lo]
-        };
-        let prem = Proposition::Conjunction(parts);
+        let premise = two_interval_premise(
+            &signed_left,
+            literal(left_lo),
+            literal(left_hi),
+            &signed_right,
+            literal(right_lo),
+            literal(right_hi),
+            lower,
+        );
         let goal = if lower {
-            Proposition::LessOrEqual(ilit(expected), irem.clone())
+            prop_le(literal(expected), signed_rem.clone())
         } else {
-            Proposition::LessOrEqual(irem.clone(), ilit(expected))
+            prop_le(signed_rem.clone(), literal(expected))
         };
-        let d = verify_bounded_proof_evidence(
-            &ictx,
-            &goal,
-            std::slice::from_ref(&prem),
-            &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(ai.clone(), irem.clone()),
-            ),
-            &mut Budget::default(),
-        )
-        .unwrap_or_else(|e| {
-            panic!(
-                "direct remainder ({a_lo}..={a_hi}) % ({b_lo}..={b_hi}) lower={lower} failed: {e:?}"
-            )
-        });
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
+        verify_direct_closure(
+            &signed_context,
+            signed_rem.clone(),
+            signed_left.clone(),
+            premise,
+            goal,
             2,
-            "only a and b appear in the assumption closure"
+            &format!(
+                "direct remainder ({left_lo}..={left_hi}) % ({right_lo}..={right_hi}) lower={lower}"
+            ),
         );
     }
 
     // Negative twin: tighter than `right_hi - 1` (`a % b <= 5` for `b in 3..=7`) is refused.
-    let bad_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(ai.clone(), ilit(100)),
-        Proposition::LessOrEqual(ilit(-20), ai.clone()),
-        Proposition::LessOrEqual(bi.clone(), ilit(7)),
-        Proposition::LessOrEqual(ilit(3), bi),
-    ]);
-    let bad_goal = Proposition::LessOrEqual(irem.clone(), ilit(5));
+    let bad_premise = two_interval_premise(
+        &signed_left,
+        literal(-20),
+        literal(100),
+        &signed_right,
+        literal(3),
+        literal(7),
+        false,
+    );
+    let bad_goal = prop_le(signed_rem.clone(), literal(5));
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&bad_premise),
             &[],
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                direct_witness(ai, irem)
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(signed_left, signed_rem),
+            &bad_goal,
         )
         .is_err()
     );
@@ -500,39 +397,15 @@ fn correlated_and_direct_remainder_bounds_derive_without_rule_axioms() {
 
 #[test]
 fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
-    use crate::bounded_denotation::{BigInt, IntegerMathTerm, verify_bounded_proof_evidence};
-    use mathematical_kernel::Budget;
-
-    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let a_id = ValueId::new(1).unwrap();
-    let b_id = ValueId::new(2).unwrap();
-    let a = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
-    let b = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
-    let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
-    let context = PropositionContext::from_value_types([
-        (a_id, ScalarType::Integer(i32_ty)),
-        (b_id, ScalarType::Integer(i32_ty)),
-    ])
-    .unwrap();
+    let i32_type = signed_type(32);
+    let (left, right) = (int_var(1, i32_type), int_var(2, i32_type));
+    let literal = |value: i128| signed_lit(i32_type, value);
+    let context = int_context(2, i32_type);
 
     // 1. DirectMultiply (ExactIntegerMultiply): all sign combinations (lower + upper).
-    let mul_target = ScalarTerm::ExactIntegerMultiply {
-        scalar_type: i32_ty,
-        left: Box::new(a.clone()),
-        right: Box::new(b.clone()),
-    };
-    let mul_math = IntegerMathTerm::Multiply(
-        Box::new(IntegerMathTerm::MathValue {
-            source_type: i32_ty,
-            value: a_id,
-        }),
-        Box::new(IntegerMathTerm::MathValue {
-            source_type: i32_ty,
-            value: b_id,
-        }),
-    );
-    let mul_cases = [
-        // (a_lo, a_hi, b_lo, b_hi, lower, expected)
+    let mul_target = exact_mul(i32_type, left.clone(), right.clone());
+    let mul_math = math_mul(math_var(1, i32_type), math_var(2, i32_type));
+    for (left_lo, left_hi, right_lo, right_hi, lower, expected) in [
         (2, 5, 3, 7, true, 6i64),
         (2, 5, 3, 7, false, 35),
         (-5, 4, -3, 7, true, -35),
@@ -543,146 +416,100 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
         (-4, -1, 3, 9, false, -3),
         (0, 0, -5, 5, true, 0),
         (0, 0, -5, 5, false, 0),
-    ];
-    for (a_lo, a_hi, b_lo, b_hi, lower, expected) in mul_cases {
-        let parts = if lower {
-            vec![
-                Proposition::LessOrEqual(ilit(a_lo), a.clone()),
-                Proposition::LessOrEqual(a.clone(), ilit(a_hi)),
-                Proposition::LessOrEqual(ilit(b_lo), b.clone()),
-                Proposition::LessOrEqual(b.clone(), ilit(b_hi)),
-            ]
-        } else {
-            vec![
-                Proposition::LessOrEqual(a.clone(), ilit(a_hi)),
-                Proposition::LessOrEqual(ilit(a_lo), a.clone()),
-                Proposition::LessOrEqual(b.clone(), ilit(b_hi)),
-                Proposition::LessOrEqual(ilit(b_lo), b.clone()),
-            ]
-        };
-        let prem = Proposition::Conjunction(parts);
-        let literal = IntegerMathTerm::big_literal(&BigInt::from_i64(expected));
+    ] {
+        let premise = two_interval_premise(
+            &left,
+            literal(left_lo),
+            literal(left_hi),
+            &right,
+            literal(right_lo),
+            literal(right_hi),
+            lower,
+        );
+        let bound_literal = IntegerMathTerm::big_literal(&BigInt::from_i64(expected));
         let goal = if lower {
-            Proposition::IntegerMathLessOrEqual(literal, mul_math.clone())
+            math_le(bound_literal, mul_math.clone())
         } else {
-            Proposition::IntegerMathLessOrEqual(mul_math.clone(), literal)
+            math_le(mul_math.clone(), bound_literal)
         };
-        let d = verify_bounded_proof_evidence(
+        verify_direct_closure(
             &context,
-            &goal,
-            std::slice::from_ref(&prem),
-            &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(a.clone(), mul_target.clone()),
-            ),
-            &mut Budget::default(),
-        )
-        .unwrap_or_else(|e| {
-            panic!(
-                "direct multiply ({a_lo}..={a_hi}) * ({b_lo}..={b_hi}) lower={lower} failed: {e:?}"
-            )
-        });
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
+            mul_target.clone(),
+            left.clone(),
+            premise,
+            goal,
             2,
-            "only a and b appear in the assumption closure"
+            &format!(
+                "direct multiply ({left_lo}..={left_hi}) * ({right_lo}..={right_hi}) lower={lower}"
+            ),
         );
     }
 
-    // 2. DirectDivision (ExactIntegerDivide): all 8 sign/direction quadrants including non-divisible corners.
-    let quot_target = ScalarTerm::ExactIntegerDivide {
-        scalar_type: i32_ty,
-        left: Box::new(a.clone()),
-        right: Box::new(b.clone()),
-    };
-    let quot_cases = [
-        // Positive divisor:
-        (7, 20, 3, 5, true, 1i128), // c > 0 lower
-        (7, 20, 3, 5, false, 6),    // c >= 0 upper (strict, 20 < 7*3)
-        (-20, -7, 3, 5, true, -6),  // c <= 0 lower (strict, -7*3 < -20)
-        (-20, -7, 3, 5, false, -1), // c < 0 upper (non-strict, -7 <= -1*5)
-        (-8, 8, 3, 5, true, -2),    // 0-spanning lower (strict, -3*3 < -8)
-        (-8, 8, 3, 5, false, 2),    // 0-spanning upper (strict, 8 < 3*3)
-        (-2, 2, 3, 5, true, 0),     // c == 0 lower (strict, -1*3 < -2)
-        (-2, 2, 3, 5, false, 0),    // c == 0 upper (strict, 2 < 1*3)
-        // Negative divisor:
-        (-20, -7, -5, -3, true, 1), // c > 0 lower (non-strict, -7 <= 1*(-5))
-        (-20, -7, -5, -3, false, 6), // c >= 0 upper (strict, 7*(-3) < -20)
-        (7, 20, -5, -3, true, -6),  // c <= 0 lower (strict, 20 < -7*(-3))
-        (7, 20, -5, -3, false, -1), // c < 0 upper (non-strict, (-1)*(-5) <= 7)
-        (-8, 8, -5, -3, true, -2),  // 0-spanning neg-div lower
-        (-8, 8, -5, -3, false, 2),  // 0-spanning neg-div upper
-        (-2, 2, -5, -3, true, 0),   // c == 0 neg-div lower
-        (-2, 2, -5, -3, false, 0),  // c == 0 neg-div upper
-    ];
-    for (a_lo, a_hi, b_lo, b_hi, lower, expected) in quot_cases {
-        let parts = if lower {
-            vec![
-                Proposition::LessOrEqual(ilit(a_lo), a.clone()),
-                Proposition::LessOrEqual(a.clone(), ilit(a_hi)),
-                Proposition::LessOrEqual(ilit(b_lo), b.clone()),
-                Proposition::LessOrEqual(b.clone(), ilit(b_hi)),
-            ]
-        } else {
-            vec![
-                Proposition::LessOrEqual(a.clone(), ilit(a_hi)),
-                Proposition::LessOrEqual(ilit(a_lo), a.clone()),
-                Proposition::LessOrEqual(b.clone(), ilit(b_hi)),
-                Proposition::LessOrEqual(ilit(b_lo), b.clone()),
-            ]
-        };
-        let prem = Proposition::Conjunction(parts);
+    // 2. DirectDivision (ExactIntegerDivide): all 16 sign/direction quadrants including non-divisible corners.
+    let quot_target = exact_div(i32_type, left.clone(), right.clone());
+    for (left_lo, left_hi, right_lo, right_hi, lower, expected) in [
+        (7, 20, 3, 5, true, 1i128),
+        (7, 20, 3, 5, false, 6),
+        (-20, -7, 3, 5, true, -6),
+        (-20, -7, 3, 5, false, -1),
+        (-8, 8, 3, 5, true, -2),
+        (-8, 8, 3, 5, false, 2),
+        (-2, 2, 3, 5, true, 0),
+        (-2, 2, 3, 5, false, 0),
+        (-20, -7, -5, -3, true, 1),
+        (-20, -7, -5, -3, false, 6),
+        (7, 20, -5, -3, true, -6),
+        (7, 20, -5, -3, false, -1),
+        (-8, 8, -5, -3, true, -2),
+        (-8, 8, -5, -3, false, 2),
+        (-2, 2, -5, -3, true, 0),
+        (-2, 2, -5, -3, false, 0),
+    ] {
+        let premise = two_interval_premise(
+            &left,
+            literal(left_lo),
+            literal(left_hi),
+            &right,
+            literal(right_lo),
+            literal(right_hi),
+            lower,
+        );
         let goal = if lower {
-            Proposition::LessOrEqual(ilit(expected), quot_target.clone())
+            prop_le(literal(expected), quot_target.clone())
         } else {
-            Proposition::LessOrEqual(quot_target.clone(), ilit(expected))
+            prop_le(quot_target.clone(), literal(expected))
         };
-        let d = verify_bounded_proof_evidence(
+        verify_direct_closure(
             &context,
-            &goal,
-            std::slice::from_ref(&prem),
-            &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(a.clone(), quot_target.clone()),
-            ),
-            &mut Budget::default(),
-        )
-        .unwrap_or_else(|e| {
-            panic!(
-                "direct quotient ({a_lo}..={a_hi}) / ({b_lo}..={b_hi}) lower={lower} failed: {e:?}"
-            )
-        });
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
+            quot_target.clone(),
+            left.clone(),
+            premise,
+            goal,
             2,
-            "only a and b appear in the assumption closure"
+            &format!(
+                "direct quotient ({left_lo}..={left_hi}) / ({right_lo}..={right_hi}) lower={lower}"
+            ),
         );
     }
 
     // Negative twin: `a / b <= 5` when `a in 7..=20, b in 3..=5` (20 / 3 = 6 > 5) is refused.
-    let bad_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(a.clone(), ilit(20)),
-        Proposition::LessOrEqual(ilit(7), a.clone()),
-        Proposition::LessOrEqual(b.clone(), ilit(5)),
-        Proposition::LessOrEqual(ilit(3), b),
-    ]);
-    let bad_goal = Proposition::LessOrEqual(quot_target.clone(), ilit(5));
+    let bad_premise = two_interval_premise(
+        &left,
+        literal(7),
+        literal(20),
+        &right,
+        literal(3),
+        literal(5),
+        false,
+    );
+    let bad_goal = prop_le(quot_target.clone(), literal(5));
     assert!(
-        verify_bounded_proof_evidence(
+        verify_affine_from_premise(
             &context,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+            Some(&bad_premise),
             &[],
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                direct_witness(a, quot_target)
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(left, quot_target),
+            &bad_goal,
         )
         .is_err()
     );
@@ -690,306 +517,171 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
 
 #[test]
 fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_axioms() {
-    use crate::bounded_denotation::verify_bounded_proof_evidence;
-    use mathematical_kernel::Budget;
+    let i32_type = signed_type(32);
+    let u32_type = unsigned_type(32);
+    let (root, step1, step2, step3, landed_lit) = (
+        int_var(1, i32_type),
+        int_var(2, i32_type),
+        int_var(3, i32_type),
+        int_var(4, i32_type),
+        int_var(5, i32_type),
+    );
+    let signed = |value: i128| signed_lit(i32_type, value);
+    let signed_context = int_context(5, i32_type);
 
-    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let x_id = ValueId::new(1).unwrap();
-    let v1_id = ValueId::new(2).unwrap();
-    let v2_id = ValueId::new(3).unwrap();
-    let v3_id = ValueId::new(4).unwrap();
-    let lit_id = ValueId::new(5).unwrap();
-
-    let xi = ScalarTerm::value(x_id, ScalarType::Integer(i32_ty));
-    let v1i = ScalarTerm::value(v1_id, ScalarType::Integer(i32_ty));
-    let v2i = ScalarTerm::value(v2_id, ScalarType::Integer(i32_ty));
-    let v3i = ScalarTerm::value(v3_id, ScalarType::Integer(i32_ty));
-    let liti = ScalarTerm::value(lit_id, ScalarType::Integer(i32_ty));
-    let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
-    let ictx = PropositionContext::from_value_types([
-        (x_id, ScalarType::Integer(i32_ty)),
-        (v1_id, ScalarType::Integer(i32_ty)),
-        (v2_id, ScalarType::Integer(i32_ty)),
-        (v3_id, ScalarType::Integer(i32_ty)),
-        (lit_id, ScalarType::Integer(i32_ty)),
-    ])
-    .unwrap();
-
-    let xu = ScalarTerm::value(x_id, ScalarType::Integer(u32_ty));
-    let v1u = ScalarTerm::value(v1_id, ScalarType::Integer(u32_ty));
-    let ulit = |v: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(v)).unwrap();
-    let uctx = PropositionContext::from_value_types([
-        (x_id, ScalarType::Integer(u32_ty)),
-        (v1_id, ScalarType::Integer(u32_ty)),
-    ])
-    .unwrap();
+    let (unsigned_root, unsigned_step1) = (int_var(1, u32_type), int_var(2, u32_type));
+    let unsigned = |value: u128| unsigned_lit(u32_type, value);
+    let unsigned_context = int_context(2, u32_type);
 
     // 1. Multi-step exact chain with landed literal + negative multiply + divide:
-    //    x <= 10, lit = 3, v1 = x + lit (<= 13), v2 = v1 * -2 (>= -26), v3 = v2 / 5 (>= -5).
-    let axioms_chain = vec![
-        Proposition::Equal(liti.clone(), ilit(3)),
-        Proposition::Equal(
-            v1i.clone(),
-            ScalarTerm::ExactIntegerAdd {
-                scalar_type: i32_ty,
-                left: Box::new(xi.clone()),
-                right: Box::new(liti.clone()),
-            },
+    //    root <= 10, lit = 3, step1 = root + lit (<= 13), step2 = step1 * -2 (>= -26), step3 = step2 / 5 (>= -5).
+    let chain_axioms = [
+        prop_eq(landed_lit.clone(), signed(3)),
+        prop_eq(step1.clone(), exact_add(i32_type, root.clone(), landed_lit)),
+        prop_eq(
+            step2.clone(),
+            exact_mul(i32_type, step1.clone(), signed(-2)),
         ),
-        Proposition::Equal(
-            v2i.clone(),
-            ScalarTerm::ExactIntegerMultiply {
-                scalar_type: i32_ty,
-                left: Box::new(v1i.clone()),
-                right: Box::new(ilit(-2)),
-            },
-        ),
-        Proposition::Equal(
-            v3i.clone(),
-            ScalarTerm::ExactIntegerDivide {
-                scalar_type: i32_ty,
-                left: Box::new(v2i.clone()),
-                right: Box::new(ilit(5)),
-            },
-        ),
+        prop_eq(step3.clone(), exact_div(i32_type, step2.clone(), signed(5))),
     ];
-    let prem_chain = Proposition::LessOrEqual(xi.clone(), ilit(10));
-    let goal_chain = Proposition::LessOrEqual(ilit(-5), v3i.clone());
-    let d_chain = verify_bounded_proof_evidence(
-        &ictx,
-        &goal_chain,
-        std::slice::from_ref(&prem_chain),
-        &axioms_chain,
-        &affine_bound(
-            &goal_chain,
-            assumption_proof(prem_chain.clone(), 0),
-            affine_witness(
-                xi.clone(),
-                v3i.clone(),
-                vec![1, 2, 3],
-                vec![Some(0), None, None],
-            ),
+    let chain_checked = verify_affine_from_premise(
+        &signed_context,
+        Some(&prop_le(root.clone(), signed(10))),
+        &chain_axioms,
+        affine_witness(
+            root.clone(),
+            step3,
+            vec![1, 2, 3],
+            vec![Some(0), None, None],
         ),
-        &mut Budget::default(),
+        &prop_le(signed(-5), int_var(4, i32_type)),
     )
     .expect("multi-step exact arithmetic chain derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_chain.arena, &d_chain.proof_evidence).len(),
-        5,
-        "only x, v1, v2, v3, lit appear in the assumption closure"
-    );
+    assert_eq!(closure_len(&chain_checked), 5);
 
-    // 2. Strict translation + inverse exact add: `x < 10`, `x = v1 + 3` => `v1 < 7`.
-    let inv_ax = vec![Proposition::Equal(
-        xi.clone(),
-        ScalarTerm::ExactIntegerAdd {
-            scalar_type: i32_ty,
-            left: Box::new(v1i.clone()),
-            right: Box::new(ilit(3)),
-        },
+    // 2. Strict translation + inverse exact add: `root < 10`, `root = step1 + 3` => `step1 < 7`.
+    let inverse_axioms = [prop_eq(
+        root.clone(),
+        exact_add(i32_type, step1.clone(), signed(3)),
     )];
-    let prem_lt = Proposition::LessThan(xi.clone(), ilit(10));
-    let goal_lt = Proposition::LessThan(v1i.clone(), ilit(7));
-    let d_inv = verify_bounded_proof_evidence(
-        &ictx,
-        &goal_lt,
-        std::slice::from_ref(&prem_lt),
-        &inv_ax,
-        &affine_bound(
-            &goal_lt,
-            assumption_proof(prem_lt.clone(), 0),
-            affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
+    let inverse_checked = verify_affine_from_premise(
+        &signed_context,
+        Some(&prop_lt(root.clone(), signed(10))),
+        &inverse_axioms,
+        affine_witness(root.clone(), step1.clone(), vec![0], vec![None]),
+        &prop_lt(step1.clone(), signed(7)),
     )
     .expect("strict inverse add chain derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_inv.arena, &d_inv.proof_evidence).len(),
-        2
-    );
+    assert_eq!(closure_len(&inverse_checked), 2);
 
-    // 3. Relative translation (positive & negative net displacement):
-    //    `x <= x`, `v1 = x + 5`, `v2 = v1 - 2` => `x < v2`.
-    let rel_pos_ax = vec![
-        Proposition::Equal(
-            v1i.clone(),
-            ScalarTerm::ExactIntegerAdd {
-                scalar_type: i32_ty,
-                left: Box::new(xi.clone()),
-                right: Box::new(ilit(5)),
-            },
-        ),
-        Proposition::Equal(
-            v2i.clone(),
-            ScalarTerm::ExactIntegerSubtract {
-                scalar_type: i32_ty,
-                left: Box::new(v1i.clone()),
-                right: Box::new(ilit(2)),
-            },
-        ),
+    // 3. Relative translation: `root <= root`, `step1 = root + 5`, `step2 = step1 - 2` => `root < step2`.
+    let relative_axioms = [
+        prop_eq(step1.clone(), exact_add(i32_type, root.clone(), signed(5))),
+        prop_eq(step2.clone(), exact_sub(i32_type, step1.clone(), signed(2))),
     ];
-    let prem_refl = Proposition::LessOrEqual(xi.clone(), xi.clone());
-    let goal_rel_pos = Proposition::LessThan(xi.clone(), v2i.clone());
-    let d_rel_pos = verify_bounded_proof_evidence(
-        &ictx,
-        &goal_rel_pos,
-        std::slice::from_ref(&prem_refl),
-        &rel_pos_ax,
-        &affine_bound(
-            &goal_rel_pos,
-            assumption_proof(prem_refl.clone(), 0),
-            affine_witness(xi.clone(), v2i.clone(), vec![0, 1], vec![None, None]),
-        ),
-        &mut Budget::default(),
+    let relative_checked = verify_affine_from_premise(
+        &signed_context,
+        Some(&prop_le(root.clone(), root.clone())),
+        &relative_axioms,
+        affine_witness(root.clone(), step2.clone(), vec![0, 1], vec![None, None]),
+        &prop_lt(root.clone(), step2),
     )
     .expect("positive relative translation derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&d_rel_pos.arena, &d_rel_pos.proof_evidence).len(),
-        3
-    );
+    assert_eq!(closure_len(&relative_checked), 3);
 
-    // 4. Bitwise AND mask (signed Truth-rooted upper & lower) and Bitwise OR image (signed negative, signed nonneg, lower):
-    let and_ax = vec![Proposition::Equal(
-        v1i.clone(),
-        ScalarTerm::IntegerBitwiseAnd {
-            scalar_type: i32_ty,
-            left: Box::new(xi.clone()),
-            right: Box::new(ilit(0x3f)),
-        },
+    // 4. Bitwise AND mask (signed Truth-rooted upper & lower) and Bitwise OR image (3 cases).
+    let and_axioms = [prop_eq(
+        step1.clone(),
+        bit_and(i32_type, root.clone(), signed(0x3f)),
     )];
     for goal in [
-        Proposition::LessOrEqual(ilit(0), v1i.clone()),
-        Proposition::LessOrEqual(v1i.clone(), ilit(0x3f)),
+        prop_le(signed(0), step1.clone()),
+        prop_le(step1.clone(), signed(0x3f)),
     ] {
-        let d = verify_bounded_proof_evidence(
-            &ictx,
+        let checked = verify_affine_from_premise(
+            &signed_context,
+            None,
+            &and_axioms,
+            affine_witness(root.clone(), step1.clone(), vec![0], vec![None]),
             &goal,
-            &[],
-            &and_ax,
-            &affine_bound(
-                &goal,
-                truth(),
-                affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
-            ),
-            &mut Budget::default(),
         )
         .expect("signed bitwise AND mask bound derives cleanly");
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
-            2
-        );
+        assert_eq!(closure_len(&checked), 2);
     }
 
-    let or_ax = vec![Proposition::Equal(
-        v1i.clone(),
-        ScalarTerm::IntegerBitwiseOr {
-            scalar_type: i32_ty,
-            left: Box::new(xi.clone()),
-            right: Box::new(ilit(5)),
-        },
+    let or_axioms = [prop_eq(
+        step1.clone(),
+        bit_or(i32_type, root.clone(), signed(5)),
     )];
-    for (prem, goal) in [
+    for (premise, goal) in [
         (
-            Proposition::LessOrEqual(ilit(-10), xi.clone()),
-            Proposition::LessOrEqual(ilit(-10), v1i.clone()),
+            prop_le(signed(-10), root.clone()),
+            prop_le(signed(-10), step1.clone()),
         ),
         (
-            Proposition::LessOrEqual(xi.clone(), ilit(-2)),
-            Proposition::LessOrEqual(v1i.clone(), ilit(-1)),
+            prop_le(root.clone(), signed(-2)),
+            prop_le(step1.clone(), signed(-1)),
         ),
         (
-            Proposition::LessOrEqual(xi.clone(), ilit(6)),
-            Proposition::LessOrEqual(v1i.clone(), ilit(7)),
+            prop_le(root.clone(), signed(6)),
+            prop_le(step1.clone(), signed(7)),
         ),
     ] {
-        let d = verify_bounded_proof_evidence(
-            &ictx,
+        let checked = verify_affine_from_premise(
+            &signed_context,
+            Some(&premise),
+            &or_axioms,
+            affine_witness(root.clone(), step1.clone(), vec![0], vec![None]),
             &goal,
-            std::slice::from_ref(&prem),
-            &or_ax,
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                affine_witness(xi.clone(), v1i.clone(), vec![0], vec![None]),
-            ),
-            &mut Budget::default(),
         )
         .expect("signed bitwise OR image bound derives cleanly");
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
-            2
-        );
+        assert_eq!(closure_len(&checked), 2);
     }
 
     // 5. Unsigned remainder chain: intersected upper bound from `x <= 4`,
-    //    unconditional image `9` from `Truth`, and rejection of `9` from `x <= 4`:
-    let rem_ax = vec![Proposition::Equal(
-        v1u.clone(),
-        ScalarTerm::ExactIntegerRemainder {
-            scalar_type: u32_ty,
-            left: Box::new(xu.clone()),
-            right: Box::new(ulit(10)),
-        },
+    //    unconditional image `9` from `Truth`, and rejection of `9` from `x <= 4`.
+    let rem_axioms = [prop_eq(
+        unsigned_step1.clone(),
+        exact_rem(u32_type, unsigned_root.clone(), unsigned(10)),
     )];
-    let prem_u = Proposition::LessOrEqual(xu.clone(), ulit(4));
-    let intersected_goal = Proposition::LessOrEqual(v1u.clone(), ulit(4));
-    let intersected_derivation = verify_bounded_proof_evidence(
-        &uctx,
-        &intersected_goal,
-        std::slice::from_ref(&prem_u),
-        &rem_ax,
-        &affine_bound(
-            &intersected_goal,
-            assumption_proof(prem_u.clone(), 0),
-            affine_witness(xu.clone(), v1u.clone(), vec![0], vec![None]),
+    let unsigned_premise = prop_le(unsigned_root.clone(), unsigned(4));
+    let intersected = verify_affine_from_premise(
+        &unsigned_context,
+        Some(&unsigned_premise),
+        &rem_axioms,
+        affine_witness(
+            unsigned_root.clone(),
+            unsigned_step1.clone(),
+            vec![0],
+            vec![None],
         ),
-        &mut Budget::default(),
+        &prop_le(unsigned_step1.clone(), unsigned(4)),
     )
     .expect("unsigned remainder dividend-intersection bound derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(
-            &intersected_derivation.arena,
-            &intersected_derivation.proof_evidence,
-        )
-        .len(),
-        2
-    );
+    assert_eq!(closure_len(&intersected), 2);
 
-    let truth_remainder_goal = Proposition::LessOrEqual(v1u.clone(), ulit(9));
-    let truth_derivation = verify_bounded_proof_evidence(
-        &uctx,
-        &truth_remainder_goal,
-        &[],
-        &rem_ax,
-        &affine_bound(
-            &truth_remainder_goal,
-            truth(),
-            affine_witness(xu.clone(), v1u.clone(), vec![0], vec![None]),
+    let truth_remainder_goal = prop_le(unsigned_step1.clone(), unsigned(9));
+    let truth_derivation = verify_affine_from_premise(
+        &unsigned_context,
+        None,
+        &rem_axioms,
+        affine_witness(
+            unsigned_root.clone(),
+            unsigned_step1.clone(),
+            vec![0],
+            vec![None],
         ),
-        &mut Budget::default(),
+        &truth_remainder_goal,
     )
     .expect("unsigned remainder unconditional Truth-rooted image derives cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(
-            &truth_derivation.arena,
-            &truth_derivation.proof_evidence,
-        )
-        .len(),
-        2
-    );
+    assert_eq!(closure_len(&truth_derivation), 2);
 
-    let rejected_total_image = verify_bounded_proof_evidence(
-        &uctx,
+    let rejected_total_image = verify_affine_from_premise(
+        &unsigned_context,
+        Some(&unsigned_premise),
+        &rem_axioms,
+        affine_witness(unsigned_root, unsigned_step1, vec![0], vec![None]),
         &truth_remainder_goal,
-        std::slice::from_ref(&prem_u),
-        &rem_ax,
-        &affine_bound(
-            &truth_remainder_goal,
-            assumption_proof(prem_u.clone(), 0),
-            affine_witness(xu, v1u, vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
     );
     assert!(matches!(
         rejected_total_image,
@@ -1001,19 +693,13 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
     ));
 
     // Negative twin: tighter than `0x3f` for `x & 0x3f` is refused.
-    let bad_goal = Proposition::LessOrEqual(v1i.clone(), ilit(0x3e));
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            &[],
-            &and_ax,
-            &affine_bound(
-                &bad_goal,
-                truth(),
-                affine_witness(xi, v1i, vec![0], vec![None])
-            ),
-            &mut Budget::default(),
+        verify_affine_from_premise(
+            &signed_context,
+            None,
+            &and_axioms,
+            affine_witness(root, step1.clone(), vec![0], vec![None]),
+            &prop_le(step1, signed(0x3e)),
         )
         .is_err()
     );
@@ -1021,184 +707,144 @@ fn chain_exact_arithmetic_bitwise_and_relative_translation_derive_without_rule_a
 
 #[test]
 fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let uvar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(u8_ty));
-    let ivar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(i8_ty));
-    let ulit = |n: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(n)).unwrap();
-    let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
-    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
-    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
-    let (ux, uy) = (uvar(1), uvar(2));
-    let (ix, iy) = (ivar(1), ivar(2));
+    let u8_type = unsigned_type(8);
+    let i8_type = signed_type(8);
+    let (unsigned_left, unsigned_right) = (int_var(1, u8_type), int_var(2, u8_type));
+    let (signed_left, signed_right) = (int_var(1, i8_type), int_var(2, i8_type));
+    let unsigned = |value: u128| unsigned_lit(u8_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
+    let unsigned_context = int_context(2, u8_type);
+    let signed_context = int_context(2, i8_type);
 
-    let check_direct = |ctx: &PropositionContext,
-                        target: ScalarTerm,
-                        root: ScalarTerm,
-                        prem: Proposition,
-                        goal: Proposition| {
-        let d = verify_bounded_proof_evidence(
-            ctx,
-            &goal,
-            std::slice::from_ref(&prem),
-            &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(root, target),
-            ),
-            &mut Budget::default(),
-        )
-        .expect("direct saturating bound derives cleanly");
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
-            2,
-            "must depend only on the 2 integer variables (zero rule/numeral axioms)"
-        );
-    };
-
-    // 1. Unsigned saturating add: x <= 200 && y <= 100 |- sat_add(x, y) <= 255,
-    //    and 150 <= x && 150 <= y |- 255 <= sat_add(x, y).
-    let u_add = ScalarTerm::SaturatingIntegerAdd {
-        scalar_type: u8_ty,
-        left: Box::new(ux.clone()),
-        right: Box::new(uy.clone()),
-    };
-    check_direct(
-        &uctx,
+    // 1. Unsigned saturating add.
+    let u_add = saturating_add(u8_type, unsigned_left.clone(), unsigned_right.clone());
+    verify_direct_closure(
+        &unsigned_context,
         u_add.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), ulit(200)),
-            Proposition::LessOrEqual(uy.clone(), ulit(100)),
+        unsigned_left.clone(),
+        conjunction([
+            prop_le(unsigned_left.clone(), unsigned(200)),
+            prop_le(unsigned_right.clone(), unsigned(100)),
         ]),
-        Proposition::LessOrEqual(u_add.clone(), ulit(255)),
+        prop_le(u_add.clone(), unsigned(255)),
+        2,
+        "u8 sat_add upper",
     );
-    check_direct(
-        &uctx,
+    verify_direct_closure(
+        &unsigned_context,
         u_add.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ulit(150), ux.clone()),
-            Proposition::LessOrEqual(ulit(150), uy.clone()),
+        unsigned_left.clone(),
+        conjunction([
+            prop_le(unsigned(150), unsigned_left.clone()),
+            prop_le(unsigned(150), unsigned_right.clone()),
         ]),
-        Proposition::LessOrEqual(ulit(255), u_add),
+        prop_le(unsigned(255), u_add),
+        2,
+        "u8 sat_add lower",
     );
 
-    // 2. Signed saturating add: x <= -80 && y <= -80 |- sat_add(x, y) <= -128.
-    let i_add = ScalarTerm::SaturatingIntegerAdd {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(iy.clone()),
-    };
-    check_direct(
-        &ictx,
+    // 2. Signed saturating add.
+    let i_add = saturating_add(i8_type, signed_left.clone(), signed_right.clone());
+    verify_direct_closure(
+        &signed_context,
         i_add.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), ilit(-80)),
-            Proposition::LessOrEqual(iy.clone(), ilit(-80)),
+        signed_left.clone(),
+        conjunction([
+            prop_le(signed_left.clone(), signed(-80)),
+            prop_le(signed_right.clone(), signed(-80)),
         ]),
-        Proposition::LessOrEqual(i_add, ilit(-128)),
+        prop_le(i_add, signed(-128)),
+        2,
+        "i8 sat_add upper",
     );
 
-    // 3. Unsigned saturating sub: x <= 10 && 20 <= y |- sat_sub(x, y) <= 0,
-    //    and 50 <= x && y <= 20 |- 30 <= sat_sub(x, y).
-    let u_sub = ScalarTerm::SaturatingIntegerSubtract {
-        scalar_type: u8_ty,
-        left: Box::new(ux.clone()),
-        right: Box::new(uy.clone()),
-    };
-    check_direct(
-        &uctx,
+    // 3. Unsigned saturating sub.
+    let u_sub = saturating_sub(u8_type, unsigned_left.clone(), unsigned_right.clone());
+    verify_direct_closure(
+        &unsigned_context,
         u_sub.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), ulit(10)),
-            Proposition::LessOrEqual(ulit(20), uy.clone()),
+        unsigned_left.clone(),
+        conjunction([
+            prop_le(unsigned_left.clone(), unsigned(10)),
+            prop_le(unsigned(20), unsigned_right.clone()),
         ]),
-        Proposition::LessOrEqual(u_sub.clone(), ulit(0)),
+        prop_le(u_sub.clone(), unsigned(0)),
+        2,
+        "u8 sat_sub upper",
     );
-    check_direct(
-        &uctx,
+    verify_direct_closure(
+        &unsigned_context,
         u_sub.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ulit(50), ux.clone()),
-            Proposition::LessOrEqual(uy.clone(), ulit(20)),
+        unsigned_left.clone(),
+        conjunction([
+            prop_le(unsigned(50), unsigned_left),
+            prop_le(unsigned_right, unsigned(20)),
         ]),
-        Proposition::LessOrEqual(ulit(30), u_sub),
+        prop_le(unsigned(30), u_sub),
+        2,
+        "u8 sat_sub lower",
     );
 
-    // 4. Signed saturating sub: 100 <= x && y <= -50 |- 127 <= sat_sub(x, y).
-    let i_sub = ScalarTerm::SaturatingIntegerSubtract {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(iy.clone()),
-    };
-    check_direct(
-        &ictx,
+    // 4. Signed saturating sub.
+    let i_sub = saturating_sub(i8_type, signed_left.clone(), signed_right.clone());
+    verify_direct_closure(
+        &signed_context,
         i_sub.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ilit(100), ix.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(-50)),
+        signed_left.clone(),
+        conjunction([
+            prop_le(signed(100), signed_left.clone()),
+            prop_le(signed_right.clone(), signed(-50)),
         ]),
-        Proposition::LessOrEqual(ilit(127), i_sub),
+        prop_le(signed(127), i_sub),
+        2,
+        "i8 sat_sub lower",
     );
 
-    // 5. Signed saturating multiply: -20 <= x <= 10 && -10 <= y <= 20 |- -128 <= sat_mul(x, y) <= 127.
-    let i_mul = ScalarTerm::SaturatingIntegerMultiply {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(iy.clone()),
-    };
-    check_direct(
-        &ictx,
-        i_mul.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ilit(-20), ix.clone()),
-            Proposition::LessOrEqual(ix.clone(), ilit(10)),
-            Proposition::LessOrEqual(ilit(-10), iy.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(20)),
-        ]),
-        Proposition::LessOrEqual(ilit(-128), i_mul.clone()),
-    );
-    check_direct(
-        &ictx,
-        i_mul.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), ilit(10)),
-            Proposition::LessOrEqual(ilit(-20), ix.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(20)),
-            Proposition::LessOrEqual(ilit(-10), iy.clone()),
-        ]),
-        Proposition::LessOrEqual(i_mul.clone(), ilit(127)),
-    );
+    // 5. Signed saturating multiply (lower + upper).
+    let i_mul = saturating_mul(i8_type, signed_left.clone(), signed_right.clone());
+    for (lower, expected) in [(true, -128), (false, 127)] {
+        let premise = two_interval_premise(
+            &signed_left,
+            signed(-20),
+            signed(10),
+            &signed_right,
+            signed(-10),
+            signed(20),
+            lower,
+        );
+        let goal = if lower {
+            prop_le(signed(expected), i_mul.clone())
+        } else {
+            prop_le(i_mul.clone(), signed(expected))
+        };
+        verify_direct_closure(
+            &signed_context,
+            i_mul.clone(),
+            signed_left.clone(),
+            premise,
+            goal,
+            2,
+            "i8 sat_mul",
+        );
+    }
 
     // 6. Negative twin: claiming tighter upper bound 126 when product reaches 200 -> 127 fails.
-    let bad_goal = Proposition::LessOrEqual(i_mul.clone(), ilit(126));
-    let bad_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(ix.clone(), ilit(10)),
-        Proposition::LessOrEqual(ilit(-20), ix.clone()),
-        Proposition::LessOrEqual(iy.clone(), ilit(20)),
-        Proposition::LessOrEqual(ilit(-10), iy),
-    ]);
+    let bad_premise = two_interval_premise(
+        &signed_left,
+        signed(-20),
+        signed(10),
+        &signed_right,
+        signed(-10),
+        signed(20),
+        false,
+    );
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&bad_premise),
             &[],
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                direct_witness(ix, i_mul)
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(signed_left, i_mul.clone()),
+            &prop_le(i_mul, signed(126)),
         )
         .is_err()
     );
@@ -1206,156 +852,116 @@ fn direct_saturating_add_sub_and_multiply_derive_without_rule_axioms() {
 
 #[test]
 fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let uvar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(u8_ty));
-    let ivar = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(i8_ty));
-    let ulit = |n: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(n)).unwrap();
-    let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
-    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
-    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
-    let (ux, uy) = (uvar(1), uvar(2));
-    let (ix, iy) = (ivar(1), ivar(2));
+    let u8_type = unsigned_type(8);
+    let i8_type = signed_type(8);
+    let (unsigned_left, unsigned_right) = (int_var(1, u8_type), int_var(2, u8_type));
+    let (signed_left, signed_right) = (int_var(1, i8_type), int_var(2, i8_type));
+    let unsigned = |value: u128| unsigned_lit(u8_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
+    let unsigned_context = int_context(2, u8_type);
+    let signed_context = int_context(2, i8_type);
 
-    let check_direct = |ctx: &PropositionContext,
-                        target: ScalarTerm,
-                        root: ScalarTerm,
-                        prem: Proposition,
-                        goal: Proposition| {
-        let d = verify_bounded_proof_evidence(
-            ctx,
-            &goal,
-            std::slice::from_ref(&prem),
-            &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(root, target),
-            ),
-            &mut Budget::default(),
-        )
-        .expect("direct wrapping bound derives cleanly");
-        assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
-            2,
-            "must depend only on the 2 integer variables (zero rule/numeral axioms)"
+    // 1. Unsigned wrapping add: 10..=100 + 20..=150 in 30..=250.
+    let u_add = wrapping_add(u8_type, unsigned_left.clone(), unsigned_right.clone());
+    for (lower, expected) in [(true, 30u128), (false, 250)] {
+        let premise = two_interval_premise(
+            &unsigned_left,
+            unsigned(10),
+            unsigned(100),
+            &unsigned_right,
+            unsigned(20),
+            unsigned(150),
+            lower,
         );
-    };
+        let goal = if lower {
+            prop_le(unsigned(expected), u_add.clone())
+        } else {
+            prop_le(u_add.clone(), unsigned(expected))
+        };
+        verify_direct_closure(
+            &unsigned_context,
+            u_add.clone(),
+            unsigned_left.clone(),
+            premise,
+            goal,
+            2,
+            "u8 wrap_add",
+        );
+    }
 
-    // 1. Unsigned wrapping add: 10 <= x <= 100 && 20 <= y <= 150 |- 30 <= wrap_add(x, y) <= 250.
-    let u_add = ScalarTerm::WrappingIntegerAdd {
-        scalar_type: u8_ty,
-        left: Box::new(ux.clone()),
-        right: Box::new(uy.clone()),
-    };
-    check_direct(
-        &uctx,
-        u_add.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ulit(10), ux.clone()),
-            Proposition::LessOrEqual(ux.clone(), ulit(100)),
-            Proposition::LessOrEqual(ulit(20), uy.clone()),
-            Proposition::LessOrEqual(uy.clone(), ulit(150)),
-        ]),
-        Proposition::LessOrEqual(ulit(30), u_add.clone()),
-    );
-    check_direct(
-        &uctx,
-        u_add.clone(),
-        ux.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), ulit(100)),
-            Proposition::LessOrEqual(ulit(10), ux.clone()),
-            Proposition::LessOrEqual(uy.clone(), ulit(150)),
-            Proposition::LessOrEqual(ulit(20), uy.clone()),
-        ]),
-        Proposition::LessOrEqual(u_add, ulit(250)),
-    );
+    // 2. Signed wrapping subtract: -50..=50 - -40..=60 in -110..=90.
+    let i_sub = wrapping_sub(i8_type, signed_left.clone(), signed_right.clone());
+    for (lower, expected) in [(true, -110i128), (false, 90)] {
+        let premise = two_interval_premise(
+            &signed_left,
+            signed(-50),
+            signed(50),
+            &signed_right,
+            signed(-40),
+            signed(60),
+            lower,
+        );
+        let goal = if lower {
+            prop_le(signed(expected), i_sub.clone())
+        } else {
+            prop_le(i_sub.clone(), signed(expected))
+        };
+        verify_direct_closure(
+            &signed_context,
+            i_sub.clone(),
+            signed_left.clone(),
+            premise,
+            goal,
+            2,
+            "i8 wrap_sub",
+        );
+    }
 
-    // 2. Signed wrapping subtract: -50 <= x <= 50 && -40 <= y <= 60 |- -110 <= wrap_sub(x, y) <= 90.
-    let i_sub = ScalarTerm::WrappingIntegerSubtract {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(iy.clone()),
-    };
-    check_direct(
-        &ictx,
-        i_sub.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ilit(-50), ix.clone()),
-            Proposition::LessOrEqual(ix.clone(), ilit(50)),
-            Proposition::LessOrEqual(ilit(-40), iy.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(60)),
-        ]),
-        Proposition::LessOrEqual(ilit(-110), i_sub.clone()),
-    );
-    check_direct(
-        &ictx,
-        i_sub.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), ilit(50)),
-            Proposition::LessOrEqual(ilit(-50), ix.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(60)),
-            Proposition::LessOrEqual(ilit(-40), iy.clone()),
-        ]),
-        Proposition::LessOrEqual(i_sub, ilit(90)),
-    );
-
-    // 3. Signed wrapping multiply: -10 <= x <= 10 && -12 <= y <= 12 |- -120 <= wrap_mul(x, y) <= 120.
-    let i_mul = ScalarTerm::WrappingIntegerMultiply {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(iy.clone()),
-    };
-    check_direct(
-        &ictx,
-        i_mul.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ilit(-10), ix.clone()),
-            Proposition::LessOrEqual(ix.clone(), ilit(10)),
-            Proposition::LessOrEqual(ilit(-12), iy.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(12)),
-        ]),
-        Proposition::LessOrEqual(ilit(-120), i_mul.clone()),
-    );
-    check_direct(
-        &ictx,
-        i_mul.clone(),
-        ix.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), ilit(10)),
-            Proposition::LessOrEqual(ilit(-10), ix.clone()),
-            Proposition::LessOrEqual(iy.clone(), ilit(12)),
-            Proposition::LessOrEqual(ilit(-12), iy.clone()),
-        ]),
-        Proposition::LessOrEqual(i_mul.clone(), ilit(120)),
-    );
+    // 3. Signed wrapping multiply: -10..=10 * -12..=12 in -120..=120.
+    let i_mul = wrapping_mul(i8_type, signed_left.clone(), signed_right.clone());
+    for (lower, expected) in [(true, -120i128), (false, 120)] {
+        let premise = two_interval_premise(
+            &signed_left,
+            signed(-10),
+            signed(10),
+            &signed_right,
+            signed(-12),
+            signed(12),
+            lower,
+        );
+        let goal = if lower {
+            prop_le(signed(expected), i_mul.clone())
+        } else {
+            prop_le(i_mul.clone(), signed(expected))
+        };
+        verify_direct_closure(
+            &signed_context,
+            i_mul.clone(),
+            signed_left.clone(),
+            premise,
+            goal,
+            2,
+            "i8 wrap_mul",
+        );
+    }
 
     // 4. Negative twin: interval that wraps (-20 * 10 = -200 < -128) is refused.
-    let bad_goal = Proposition::LessOrEqual(i_mul.clone(), ilit(120));
-    let bad_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(ix.clone(), ilit(10)),
-        Proposition::LessOrEqual(ilit(-20), ix.clone()),
-        Proposition::LessOrEqual(iy.clone(), ilit(10)),
-        Proposition::LessOrEqual(ilit(-10), iy),
-    ]);
+    let bad_premise = two_interval_premise(
+        &signed_left,
+        signed(-20),
+        signed(10),
+        &signed_right,
+        signed(-10),
+        signed(10),
+        false,
+    );
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&bad_premise),
             &[],
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                direct_witness(ix, i_mul)
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(signed_left, i_mul.clone()),
+            &prop_le(i_mul, signed(120)),
         )
         .is_err()
     );
@@ -1363,731 +969,499 @@ fn direct_wrapping_add_sub_and_multiply_derive_without_rule_axioms() {
 
 #[test]
 fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
-    let uy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
-    let uctx = value_context(ScalarType::Integer(u8_ty), 2);
-    let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
-    let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
-    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
-    let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
-    let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
+    let u8_type = unsigned_type(8);
+    let i8_type = signed_type(8);
+    let (ux, uy) = (int_var(1, u8_type), int_var(2, u8_type));
+    let (ix, iy) = (int_var(1, i8_type), int_var(2, i8_type));
+    let unsigned_context = int_context(2, u8_type);
+    let signed_context = int_context(2, i8_type);
+    let unsigned = |value: u128| unsigned_lit(u8_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
 
     let assert_chain_clean = |label: &str,
-                              ctx: &PropositionContext,
+                              context: &PropositionContext,
                               root: &ScalarTerm,
                               target: &ScalarTerm,
-                              def: Proposition,
-                              prem: Proposition,
+                              definition: Proposition,
+                              premise: Proposition,
                               goal: Proposition,
                               expected_carrier_bounds: usize| {
-        let assumptions = [prem.clone()];
-        let semantic_axioms = [def];
-        let proof = affine_bound(
-            &goal,
-            assumption_proof(prem, 0),
+        let checked = verify_affine_from_premise(
+            context,
+            Some(&premise),
+            std::slice::from_ref(&definition),
             affine_witness(root.clone(), target.clone(), vec![0], vec![None]),
-        );
-        let checked = verify_bounded_proof_evidence(
-            ctx,
             &goal,
-            &assumptions,
-            &semantic_axioms,
-            &proof,
-            &mut Budget::default(),
         )
-        .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
+        .unwrap_or_else(|error| panic!("{label} failed: {error:?}"));
         assert!(
             checked
                 .rules
                 .contains(&AcceptedProofRule::IntegerAffineBound),
             "{label}: expected IntegerAffineBound in rules"
         );
-        let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
         assert_eq!(
-            closure.len(),
+            closure_len(&checked),
             2 + expected_carrier_bounds,
-            "{label}: expected 2 variables + {expected_carrier_bounds} carrier bound(s) in assumption closure (zero rule/numeral axioms), got {closure:?}",
+            "{label}: expected 2 variables + {expected_carrier_bounds} carrier bound(s)"
         );
-        for &decl_idx in &closure {
-            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
-            assert!(
-                !matches!(
-                    checked.arena.get(declaration.ty),
-                    mathematical_kernel::Term::Pi { .. }
-                ),
-                "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
-            );
-        }
+        assert_closure_has_no_pi(label, &checked);
     };
 
-    // 1. Unsigned SaturatingIntegerAdd chain (clamped upper & unclamped lower).
-    let u_sat_add_def = Proposition::Equal(
+    // 1. Unsigned SaturatingIntegerAdd chain.
+    let u_sat_add_def = prop_eq(
         uy.clone(),
-        ScalarTerm::SaturatingIntegerAdd {
-            scalar_type: u8_ty,
-            left: Box::new(ux.clone()),
-            right: Box::new(u(50)),
-        },
+        saturating_add(u8_type, ux.clone(), unsigned(50)),
     );
     assert_chain_clean(
         "u8 sat_add clamped upper",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_sat_add_def.clone(),
-        Proposition::LessOrEqual(ux.clone(), u(220)),
-        Proposition::LessOrEqual(uy.clone(), u(255)),
+        prop_le(ux.clone(), unsigned(220)),
+        prop_le(uy.clone(), unsigned(255)),
         0,
     );
     assert_chain_clean(
         "u8 sat_add unclamped lower",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_sat_add_def,
-        Proposition::LessOrEqual(u(10), ux.clone()),
-        Proposition::LessOrEqual(u(60), uy.clone()),
+        prop_le(unsigned(10), ux.clone()),
+        prop_le(unsigned(60), uy.clone()),
         0,
     );
 
-    // 2. Unsigned SaturatingIntegerSubtract chain (clamped lower & unclamped upper).
-    let u_sat_sub_def = Proposition::Equal(
+    // 2. Unsigned SaturatingIntegerSubtract chain.
+    let u_sat_sub_def = prop_eq(
         uy.clone(),
-        ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type: u8_ty,
-            left: Box::new(ux.clone()),
-            right: Box::new(u(20)),
-        },
+        saturating_sub(u8_type, ux.clone(), unsigned(20)),
     );
     assert_chain_clean(
         "u8 sat_sub clamped lower",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_sat_sub_def.clone(),
-        Proposition::LessOrEqual(u(10), ux.clone()),
-        Proposition::LessOrEqual(u(0), uy.clone()),
+        prop_le(unsigned(10), ux.clone()),
+        prop_le(unsigned(0), uy.clone()),
         0,
     );
     assert_chain_clean(
         "u8 sat_sub unclamped upper",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_sat_sub_def,
-        Proposition::LessOrEqual(ux.clone(), u(100)),
-        Proposition::LessOrEqual(uy.clone(), u(80)),
+        prop_le(ux.clone(), unsigned(100)),
+        prop_le(uy.clone(), unsigned(80)),
         0,
     );
 
-    // 3. Signed SaturatingIntegerSubtract chain (clamped lower).
-    let i_sat_sub_def = Proposition::Equal(
-        iy.clone(),
-        ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type: i8_ty,
-            left: Box::new(ix.clone()),
-            right: Box::new(s(50)),
-        },
-    );
+    // 3. Signed SaturatingIntegerSubtract chain.
+    let i_sat_sub_def = prop_eq(iy.clone(), saturating_sub(i8_type, ix.clone(), signed(50)));
     assert_chain_clean(
         "i8 sat_sub clamped lower",
-        &ictx,
+        &signed_context,
         &ix,
         &iy,
         i_sat_sub_def,
-        Proposition::LessOrEqual(s(-100), ix.clone()),
-        Proposition::LessOrEqual(s(-128), iy.clone()),
+        prop_le(signed(-100), ix.clone()),
+        prop_le(signed(-128), iy.clone()),
         0,
     );
 
-    // 4. Forward WrappingIntegerAdd chain (safe upper, and lower with headroom).
-    let u_wrap_add_def = Proposition::Equal(
-        uy.clone(),
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type: u8_ty,
-            left: Box::new(ux.clone()),
-            right: Box::new(u(10)),
-        },
-    );
+    // 4. Forward WrappingIntegerAdd chain.
+    let u_wrap_add_def = prop_eq(uy.clone(), wrapping_add(u8_type, ux.clone(), unsigned(10)));
     assert_chain_clean(
         "u8 wrap_add safe upper",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_add_def.clone(),
-        Proposition::LessOrEqual(ux.clone(), u(200)),
-        Proposition::LessOrEqual(uy.clone(), u(210)),
+        prop_le(ux.clone(), unsigned(200)),
+        prop_le(uy.clone(), unsigned(210)),
         1,
     );
     assert_chain_clean(
         "u8 wrap_add lower with headroom",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_add_def.clone(),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(u(10), ux.clone()),
-            Proposition::LessOrEqual(ux.clone(), u(245)),
+        conjunction([
+            prop_le(unsigned(10), ux.clone()),
+            prop_le(ux.clone(), unsigned(245)),
         ]),
-        Proposition::LessOrEqual(u(20), uy.clone()),
+        prop_le(unsigned(20), uy.clone()),
         1,
     );
 
-    // 5. Forward WrappingIntegerSubtract chain (safe lower, and upper with headroom).
-    let u_wrap_sub_def = Proposition::Equal(
-        uy.clone(),
-        ScalarTerm::WrappingIntegerSubtract {
-            scalar_type: u8_ty,
-            left: Box::new(ux.clone()),
-            right: Box::new(u(10)),
-        },
-    );
+    // 5. Forward WrappingIntegerSubtract chain.
+    let u_wrap_sub_def = prop_eq(uy.clone(), wrapping_sub(u8_type, ux.clone(), unsigned(10)));
     assert_chain_clean(
         "u8 wrap_sub safe lower",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_sub_def.clone(),
-        Proposition::LessOrEqual(u(20), ux.clone()),
-        Proposition::LessOrEqual(u(10), uy.clone()),
+        prop_le(unsigned(20), ux.clone()),
+        prop_le(unsigned(10), uy.clone()),
         1,
     );
     assert_chain_clean(
         "u8 wrap_sub upper with headroom",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_sub_def,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), u(200)),
-            Proposition::LessOrEqual(u(10), ux.clone()),
+        conjunction([
+            prop_le(ux.clone(), unsigned(200)),
+            prop_le(unsigned(10), ux.clone()),
         ]),
-        Proposition::LessOrEqual(uy.clone(), u(190)),
+        prop_le(uy.clone(), unsigned(190)),
         1,
     );
 
     // 6. Backward WrappingAddBackward chain: `ux = uy.wrapping_add(10)`.
-    let u_wrap_back_def = Proposition::Equal(
-        ux.clone(),
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type: u8_ty,
-            left: Box::new(uy.clone()),
-            right: Box::new(u(10)),
-        },
-    );
+    let u_wrap_back_def = prop_eq(ux.clone(), wrapping_add(u8_type, uy.clone(), unsigned(10)));
     assert_chain_clean(
         "u8 wrap_add_backward safe lower via case split",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_back_def.clone(),
-        Proposition::LessOrEqual(u(30), ux.clone()),
-        Proposition::LessOrEqual(u(20), uy.clone()),
+        prop_le(unsigned(30), ux.clone()),
+        prop_le(unsigned(20), uy.clone()),
         1,
     );
     assert_chain_clean(
         "u8 wrap_add_backward upper with headroom",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_back_def,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), u(200)),
-            Proposition::LessOrEqual(uy.clone(), u(245)),
+        conjunction([
+            prop_le(ux.clone(), unsigned(200)),
+            prop_le(uy.clone(), unsigned(245)),
         ]),
-        Proposition::LessOrEqual(uy.clone(), u(190)),
+        prop_le(uy.clone(), unsigned(190)),
         1,
     );
 
     // 7. Relative translation (`Branch R`) with WrappingIntegerAdd + headroom.
     assert_chain_clean(
         "u8 wrap_add relative translation",
-        &uctx,
+        &unsigned_context,
         &ux,
         &uy,
         u_wrap_add_def,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ux.clone(), ux.clone()),
-            Proposition::LessOrEqual(ux.clone(), u(245)),
+        conjunction([
+            prop_le(ux.clone(), ux.clone()),
+            prop_le(ux.clone(), unsigned(245)),
         ]),
-        Proposition::LessThan(ux.clone(), uy.clone()),
+        prop_lt(ux.clone(), uy.clone()),
         1,
     );
 }
 
 #[test]
 fn shift_bounds_derive_without_rule_axioms() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    use bignum::BigInt;
-    use semantic_vocabulary::IntegerMathTerm;
-    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
-    let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
-    let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
-    let uc = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
-    let uy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty));
-    let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
-    let ic = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
-    let iy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty));
-    let uctx = value_context(ScalarType::Integer(u8_ty), 3);
-    let ictx = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
-        (ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty)),
-    ])
-    .unwrap();
-
-    let assert_no_pi = |label: &str,
-                        ctx: &PropositionContext,
-                        prem: Proposition,
-                        axioms: &[Proposition],
-                        witness: IntegerAffineWitness,
-                        goal: Proposition| {
-        let checked = verify_bounded_proof_evidence(
-            ctx,
-            &goal,
-            std::slice::from_ref(&prem),
-            axioms,
-            &affine_bound(&goal, assumption_proof(prem.clone(), 0), witness),
-            &mut Budget::default(),
-        )
-        .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
-        let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
-        for &decl_idx in &closure {
-            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
-            assert!(
-                !matches!(
-                    checked.arena.get(declaration.ty),
-                    mathematical_kernel::Term::Pi { .. }
-                ),
-                "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
-            );
-        }
-    };
+    let u8_type = unsigned_type(8);
+    let i8_type = signed_type(8);
+    let unsigned = |value: u128| unsigned_lit(u8_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
+    let (ux, uy) = (int_var(1, u8_type), int_var(3, u8_type));
+    let (ix, count, iy) = (
+        int_var(1, i8_type),
+        int_var(2, u8_type),
+        int_var(3, i8_type),
+    );
+    let unsigned_context = int_context(3, u8_type);
+    let signed_context = typed_context(&[
+        (1, ScalarType::Integer(i8_type)),
+        (2, ScalarType::Integer(u8_type)),
+        (3, ScalarType::Integer(i8_type)),
+    ]);
 
     // 1. Direct left shift (signed negative lower & positive upper with bounded count).
-    let ishl = ScalarTerm::ExactIntegerShiftLeft {
-        value_type: i8_ty,
-        count_type: u8_ty,
-        value: Box::new(ix.clone()),
-        count: Box::new(ic.clone()),
-    };
-    let math_ishl = IntegerMathTerm::ShiftLeft {
-        value: Box::new(IntegerMathTerm::MathValue {
-            source_type: i8_ty,
-            value: ValueId::new(1).unwrap(),
-        }),
-        count: Box::new(IntegerMathTerm::MathValue {
-            source_type: u8_ty,
-            value: ValueId::new(2).unwrap(),
-        }),
-    };
-    assert_no_pi(
+    let ishl = exact_shl(i8_type, u8_type, ix.clone(), count.clone());
+    let math_ishl = math_shl(math_var(1, i8_type), math_var(2, u8_type));
+    verify_no_pi(
         "i8 direct shl negative lower",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(s(-5), ix.clone()),
-            Proposition::LessOrEqual(u(1), ic.clone()),
-            Proposition::LessOrEqual(ic.clone(), u(3)),
-        ]),
+        &signed_context,
+        Some(&conjunction([
+            prop_le(signed(-5), ix.clone()),
+            prop_le(unsigned(1), count.clone()),
+            prop_le(count.clone(), unsigned(3)),
+        ])),
         &[],
-        direct_witness(ix.clone(), ishl.clone()),
-        Proposition::IntegerMathLessOrEqual(
+        direct_affine_witness(ix.clone(), ishl.clone()),
+        &math_le(
             IntegerMathTerm::big_literal(&BigInt::from_i64(-40)),
             math_ishl.clone(),
         ),
     );
-    assert_no_pi(
+    verify_no_pi(
         "i8 direct shl positive upper",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), s(7)),
-            Proposition::LessOrEqual(u(1), ic.clone()),
-            Proposition::LessOrEqual(ic.clone(), u(3)),
-        ]),
+        &signed_context,
+        Some(&conjunction([
+            prop_le(ix.clone(), signed(7)),
+            prop_le(unsigned(1), count.clone()),
+            prop_le(count.clone(), unsigned(3)),
+        ])),
         &[],
-        direct_witness(ix.clone(), ishl),
-        Proposition::IntegerMathLessOrEqual(
+        direct_affine_witness(ix.clone(), ishl),
+        &math_le(
             math_ishl,
             IntegerMathTerm::big_literal(&BigInt::from_i64(56)),
         ),
     );
 
     // 2. Direct right shift (signed negative floor division & unsigned bounded count).
-    let ishr = ScalarTerm::ExactIntegerShiftRight {
-        value_type: i8_ty,
-        count_type: u8_ty,
-        value: Box::new(ix.clone()),
-        count: Box::new(ic.clone()),
-    };
-    assert_no_pi(
+    let ishr = exact_shr(i8_type, u8_type, ix.clone(), count.clone());
+    verify_no_pi(
         "i8 direct shr negative lower (-3 >> 1 == -2)",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(s(-3), ix.clone()),
-            Proposition::LessOrEqual(u(1), ic.clone()),
-            Proposition::LessOrEqual(ic.clone(), u(3)),
-        ]),
+        &signed_context,
+        Some(&conjunction([
+            prop_le(signed(-3), ix.clone()),
+            prop_le(unsigned(1), count.clone()),
+            prop_le(count.clone(), unsigned(3)),
+        ])),
         &[],
-        direct_witness(ix.clone(), ishr.clone()),
-        Proposition::LessOrEqual(s(-2), ishr.clone()),
+        direct_affine_witness(ix.clone(), ishr.clone()),
+        &prop_le(signed(-2), ishr.clone()),
     );
-    assert_no_pi(
+    verify_no_pi(
         "i8 direct shr negative upper (-9 >> 2 == -3)",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(ix.clone(), s(-9)),
-            Proposition::LessOrEqual(u(1), ic.clone()),
-            Proposition::LessOrEqual(ic.clone(), u(2)),
-        ]),
+        &signed_context,
+        Some(&conjunction([
+            prop_le(ix.clone(), signed(-9)),
+            prop_le(unsigned(1), count.clone()),
+            prop_le(count, unsigned(2)),
+        ])),
         &[],
-        direct_witness(ix.clone(), ishr.clone()),
-        Proposition::LessOrEqual(ishr.clone(), s(-3)),
+        direct_affine_witness(ix.clone(), ishr.clone()),
+        &prop_le(ishr, signed(-3)),
     );
 
     // 3. Chain ShiftLeft and ShiftRight (unsigned & signed).
-    let u_shl_def = Proposition::Equal(
+    let u_shl_def = prop_eq(
         uy.clone(),
-        ScalarTerm::ExactIntegerShiftLeft {
-            value_type: u8_ty,
-            count_type: u8_ty,
-            value: Box::new(ux.clone()),
-            count: Box::new(u(2)),
-        },
+        exact_shl(u8_type, u8_type, ux.clone(), unsigned(2)),
     );
-    assert_no_pi(
+    verify_no_pi(
         "u8 chain shl upper",
-        &uctx,
-        Proposition::LessOrEqual(ux.clone(), u(30)),
+        &unsigned_context,
+        Some(&prop_le(ux.clone(), unsigned(30))),
         std::slice::from_ref(&u_shl_def),
-        affine_witness(ux.clone(), uy.clone(), vec![0], vec![None]),
-        Proposition::LessOrEqual(uy.clone(), u(120)),
+        affine_witness(ux, uy.clone(), vec![0], vec![None]),
+        &prop_le(uy, unsigned(120)),
     );
-    let i_shr_def = Proposition::Equal(
+    let i_shr_def = prop_eq(
         iy.clone(),
-        ScalarTerm::ExactIntegerShiftRight {
-            value_type: i8_ty,
-            count_type: u8_ty,
-            value: Box::new(ix.clone()),
-            count: Box::new(u(1)),
-        },
+        exact_shr(i8_type, u8_type, ix.clone(), unsigned(1)),
     );
-    assert_no_pi(
+    verify_no_pi(
         "i8 chain shr negative upper (-3 >> 1 == -2)",
-        &ictx,
-        Proposition::LessOrEqual(ix.clone(), s(-3)),
+        &signed_context,
+        Some(&prop_le(ix.clone(), signed(-3))),
         std::slice::from_ref(&i_shr_def),
         affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
-        Proposition::LessOrEqual(iy.clone(), s(-2)),
+        &prop_le(iy.clone(), signed(-2)),
     );
 
     // 4. Negative twin: tighter shift bound (-3 >> 1 <= -3) is refused.
-    let bad_goal = Proposition::LessOrEqual(iy.clone(), s(-3));
-    let bad_prem = Proposition::LessOrEqual(ix.clone(), s(-3));
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&prop_le(ix.clone(), signed(-3))),
             std::slice::from_ref(&i_shr_def),
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                affine_witness(ix, iy, vec![0], vec![None])
-            ),
-            &mut Budget::default(),
+            affine_witness(ix, iy.clone(), vec![0], vec![None]),
+            &prop_le(iy, signed(-3)),
         )
         .is_err()
     );
-    let _ = (uc, ishr);
 }
 
 #[test]
 fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
-    let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
-    let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
-    let ud = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
-    let uy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(u8_ty));
-    let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
-    let id = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
-    let iy = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(i8_ty));
-    let uctx = value_context(ScalarType::Integer(u8_ty), 3);
-    let ictx = value_context(ScalarType::Integer(i8_ty), 3);
-
-    let assert_no_pi = |label: &str,
-                        ctx: &PropositionContext,
-                        prem: Proposition,
-                        axioms: &[Proposition],
-                        witness: IntegerAffineWitness,
-                        goal: Proposition| {
-        let checked = verify_bounded_proof_evidence(
-            ctx,
-            &goal,
-            std::slice::from_ref(&prem),
-            axioms,
-            &affine_bound(&goal, assumption_proof(prem.clone(), 0), witness),
-            &mut Budget::default(),
-        )
-        .unwrap_or_else(|err| panic!("{label}: {err:?}"));
-        let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
-        for &decl_idx in &closure {
-            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
-            assert!(
-                !matches!(
-                    checked.arena.get(declaration.ty),
-                    mathematical_kernel::Term::Pi { .. }
-                ),
-                "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
-            );
-        }
-    };
+    let u8_type = unsigned_type(8);
+    let i8_type = signed_type(8);
+    let unsigned = |value: u128| unsigned_lit(u8_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
+    let (ux, ud) = (int_var(1, u8_type), int_var(2, u8_type));
+    let (ix, id, iy) = (
+        int_var(1, i8_type),
+        int_var(2, i8_type),
+        int_var(3, i8_type),
+    );
+    let unsigned_context = int_context(3, u8_type);
+    let signed_context = int_context(3, i8_type);
 
     // 1. Direct 4-corner unsigned WrappingIntegerDivide.
-    let u_wrap_div = ScalarTerm::WrappingIntegerDivide {
-        scalar_type: u8_ty,
-        left: Box::new(ux.clone()),
-        right: Box::new(ud.clone()),
-    };
-    assert_no_pi(
+    let u_wrap_div = wrapping_div(u8_type, ux.clone(), ud.clone());
+    verify_no_pi(
         "u8 direct wrapping div lower",
-        &uctx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(u(20), ux.clone()),
-            Proposition::LessOrEqual(ux.clone(), u(200)),
-            Proposition::LessOrEqual(u(2), ud.clone()),
-            Proposition::LessOrEqual(ud.clone(), u(5)),
-        ]),
+        &unsigned_context,
+        Some(&two_interval_premise(
+            &ux,
+            unsigned(20),
+            unsigned(200),
+            &ud,
+            unsigned(2),
+            unsigned(5),
+            true,
+        )),
         &[],
-        direct_witness(ux.clone(), u_wrap_div.clone()),
-        Proposition::LessOrEqual(u(4), u_wrap_div.clone()),
+        direct_affine_witness(ux, u_wrap_div.clone()),
+        &prop_le(unsigned(4), u_wrap_div),
     );
 
     // 2. Direct 4-corner signed WrappingIntegerDivide (positive and negative divisors).
-    let i_wrap_div = ScalarTerm::WrappingIntegerDivide {
-        scalar_type: i8_ty,
-        left: Box::new(ix.clone()),
-        right: Box::new(id.clone()),
-    };
-    assert_no_pi(
+    let i_wrap_div = wrapping_div(i8_type, ix.clone(), id.clone());
+    verify_no_pi(
         "i8 direct wrapping div positive divisor",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(s(10), ix.clone()),
-            Proposition::LessOrEqual(ix.clone(), s(127)),
-            Proposition::LessOrEqual(s(2), id.clone()),
-            Proposition::LessOrEqual(id.clone(), s(5)),
-        ]),
+        &signed_context,
+        Some(&two_interval_premise(
+            &ix,
+            signed(10),
+            signed(127),
+            &id,
+            signed(2),
+            signed(5),
+            true,
+        )),
         &[],
-        direct_witness(ix.clone(), i_wrap_div.clone()),
-        Proposition::LessOrEqual(s(2), i_wrap_div.clone()),
+        direct_affine_witness(ix.clone(), i_wrap_div.clone()),
+        &prop_le(signed(2), i_wrap_div.clone()),
     );
-    assert_no_pi(
+    verify_no_pi(
         "i8 direct wrapping div negative divisor (avoiding MIN / -1)",
-        &ictx,
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(s(-100), ix.clone()),
-            Proposition::LessOrEqual(ix.clone(), s(-20)),
-            Proposition::LessOrEqual(s(-5), id.clone()),
-            Proposition::LessOrEqual(id.clone(), s(-2)),
-        ]),
+        &signed_context,
+        Some(&two_interval_premise(
+            &ix,
+            signed(-100),
+            signed(-20),
+            &id,
+            signed(-5),
+            signed(-2),
+            true,
+        )),
         &[],
-        direct_witness(ix.clone(), i_wrap_div.clone()),
-        Proposition::LessOrEqual(s(4), i_wrap_div.clone()),
+        direct_affine_witness(ix.clone(), i_wrap_div.clone()),
+        &prop_le(signed(4), i_wrap_div.clone()),
     );
 
     // 3. Chained signed SaturatingIntegerDivide with negative divisor.
-    let i_sat_neg_def = Proposition::Equal(
-        iy.clone(),
-        ScalarTerm::SaturatingIntegerDivide {
-            scalar_type: i8_ty,
-            left: Box::new(ix.clone()),
-            right: Box::new(s(-2)),
-        },
-    );
-    assert_no_pi(
+    let i_sat_neg_def = prop_eq(iy.clone(), saturating_div(i8_type, ix.clone(), signed(-2)));
+    verify_no_pi(
         "i8 chain saturating div negative divisor",
-        &ictx,
-        Proposition::LessOrEqual(ix.clone(), s(-20)),
+        &signed_context,
+        Some(&prop_le(ix.clone(), signed(-20))),
         std::slice::from_ref(&i_sat_neg_def),
         affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
-        Proposition::LessOrEqual(s(10), iy.clone()),
+        &prop_le(signed(10), iy.clone()),
     );
 
     // 4. Chained signed WrappingIntegerDivide (positive + negative divisor).
-    let i_wrap_def = Proposition::Equal(
-        iy.clone(),
-        ScalarTerm::WrappingIntegerDivide {
-            scalar_type: i8_ty,
-            left: Box::new(ix.clone()),
-            right: Box::new(s(10)),
-        },
-    );
-    assert_no_pi(
+    let i_wrap_def = prop_eq(iy.clone(), wrapping_div(i8_type, ix.clone(), signed(10)));
+    verify_no_pi(
         "i8 chain wrapping div positive divisor",
-        &ictx,
-        Proposition::LessOrEqual(s(20), ix.clone()),
+        &signed_context,
+        Some(&prop_le(signed(20), ix.clone())),
         std::slice::from_ref(&i_wrap_def),
         affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
-        Proposition::LessOrEqual(s(2), iy.clone()),
+        &prop_le(signed(2), iy.clone()),
     );
-    let i_wrap_neg_def = Proposition::Equal(
-        iy.clone(),
-        ScalarTerm::WrappingIntegerDivide {
-            scalar_type: i8_ty,
-            left: Box::new(ix.clone()),
-            right: Box::new(s(-2)),
-        },
-    );
-    assert_no_pi(
+    let i_wrap_neg_def = prop_eq(iy.clone(), wrapping_div(i8_type, ix.clone(), signed(-2)));
+    verify_no_pi(
         "i8 chain wrapping div negative divisor",
-        &ictx,
-        Proposition::LessOrEqual(s(20), ix.clone()),
+        &signed_context,
+        Some(&prop_le(signed(20), ix.clone())),
         std::slice::from_ref(&i_wrap_neg_def),
         affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
-        Proposition::LessOrEqual(iy.clone(), s(-10)),
+        &prop_le(iy.clone(), signed(-10)),
     );
 
     // 5. Chained signed SaturatingIntegerDivide with Truth-rooted upper bound.
-    let i_sat_def = Proposition::Equal(
-        iy.clone(),
-        ScalarTerm::SaturatingIntegerDivide {
-            scalar_type: i8_ty,
-            left: Box::new(ix.clone()),
-            right: Box::new(s(10)),
-        },
-    );
-    let truth_goal = Proposition::LessOrEqual(iy.clone(), s(12));
-    let checked_truth = verify_bounded_proof_evidence(
-        &ictx,
-        &truth_goal,
-        &[],
+    let i_sat_def = prop_eq(iy.clone(), saturating_div(i8_type, ix.clone(), signed(10)));
+    verify_no_pi(
+        "i8 chain saturating div truth-rooted strict upper",
+        &signed_context,
+        None,
         std::slice::from_ref(&i_sat_def),
-        &affine_bound(
-            &truth_goal,
-            truth(),
-            affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
-        ),
-        &mut Budget::default(),
-    )
-    .expect("i8 chain saturating div truth-rooted strict upper");
-    for &decl_idx in
-        &proof_evidence_assumption_closure(&checked_truth.arena, &checked_truth.proof_evidence)
-    {
-        let declaration = &checked_truth.proof_evidence.signature[decl_idx as usize];
-        assert!(
-            !matches!(
-                checked_truth.arena.get(declaration.ty),
-                mathematical_kernel::Term::Pi { .. }
-            ),
-            "i8 chain saturating div truth-rooted strict upper: unexpected Pi assumption"
-        );
-    }
+        affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
+        &prop_le(iy.clone(), signed(12)),
+    );
 
     // 6. Negative twins: tighter bound and signed wrapping MIN / -1 overflow are refused.
-    let bad_goal = Proposition::LessOrEqual(s(3), iy.clone());
-    let bad_prem = Proposition::LessOrEqual(s(20), ix.clone());
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &bad_goal,
-            std::slice::from_ref(&bad_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&prop_le(signed(20), ix.clone())),
             std::slice::from_ref(&i_wrap_def),
-            &affine_bound(
-                &bad_goal,
-                assumption_proof(bad_prem.clone(), 0),
-                affine_witness(ix.clone(), iy.clone(), vec![0], vec![None])
-            ),
-            &mut Budget::default(),
+            affine_witness(ix.clone(), iy.clone(), vec![0], vec![None]),
+            &prop_le(signed(3), iy),
         )
         .is_err()
     );
-
-    let overflow_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(s(-128), ix.clone()),
-        Proposition::LessOrEqual(ix.clone(), s(-20)),
-        Proposition::LessOrEqual(s(-4), id.clone()),
-        Proposition::LessOrEqual(id.clone(), s(-1)),
-    ]);
-    let overflow_goal = Proposition::LessOrEqual(s(5), i_wrap_div.clone());
+    let overflow_premise = two_interval_premise(
+        &ix,
+        signed(-128),
+        signed(-20),
+        &id,
+        signed(-4),
+        signed(-1),
+        true,
+    );
     assert!(
-        verify_bounded_proof_evidence(
-            &ictx,
-            &overflow_goal,
-            std::slice::from_ref(&overflow_prem),
+        verify_affine_from_premise(
+            &signed_context,
+            Some(&overflow_premise),
             &[],
-            &affine_bound(
-                &overflow_goal,
-                assumption_proof(overflow_prem.clone(), 0),
-                direct_witness(ix, i_wrap_div)
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(ix, i_wrap_div.clone()),
+            &prop_le(signed(5), i_wrap_div),
         )
         .is_err()
     );
-    let _ = uy;
 }
 
 #[test]
 fn direct_wrapping_wide_carriers_stay_within_default_budget() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    for value_type in [
-        IntegerType::new(IntegerSign::Signed, 16).unwrap(),
-        IntegerType::new(IntegerSign::Signed, 32).unwrap(),
-        IntegerType::new(IntegerSign::Signed, 64).unwrap(),
-    ] {
-        let term_for_value_id =
-            |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(value_type));
-        let signed_literal =
-            |n: i128| ScalarTerm::integer(value_type, IntegerValue::Signed(n)).unwrap();
-        let context = value_context(ScalarType::Integer(value_type), 2);
-        let (left_operand, right_operand) = (term_for_value_id(1), term_for_value_id(2));
-        let add = ScalarTerm::WrappingIntegerAdd {
-            scalar_type: value_type,
-            left: Box::new(left_operand.clone()),
-            right: Box::new(right_operand.clone()),
-        };
-        let premise = Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(left_operand.clone(), signed_literal(10)),
-            Proposition::LessOrEqual(signed_literal(-10), left_operand.clone()),
-            Proposition::LessOrEqual(right_operand.clone(), signed_literal(1)),
-            Proposition::LessOrEqual(signed_literal(1), right_operand.clone()),
-        ]);
-        let goal = Proposition::LessOrEqual(add.clone(), signed_literal(11));
-        verify_bounded_proof_evidence(
+    for bits in [16, 32, 64] {
+        let integer_type = signed_type(bits);
+        let literal = |value: i128| signed_lit(integer_type, value);
+        let context = int_context(2, integer_type);
+        let (left_operand, right_operand) = (int_var(1, integer_type), int_var(2, integer_type));
+        let add = wrapping_add(integer_type, left_operand.clone(), right_operand.clone());
+        let premise = two_interval_premise(
+            &left_operand,
+            literal(-10),
+            literal(10),
+            &right_operand,
+            literal(1),
+            literal(1),
+            false,
+        );
+        verify_affine_from_premise(
             &context,
-            &goal,
-            std::slice::from_ref(&premise),
+            Some(&premise),
             &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(premise.clone(), 0),
-                direct_witness(left_operand.clone(), add.clone()),
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(left_operand.clone(), add.clone()),
+            &prop_le(add.clone(), literal(11)),
         )
         .expect("wide wrapping add bound verifies within default conversion budget");
 
-        let bad_goal = Proposition::LessOrEqual(add.clone(), signed_literal(10));
         assert!(
-            verify_bounded_proof_evidence(
+            verify_affine_from_premise(
                 &context,
-                &bad_goal,
-                std::slice::from_ref(&premise),
+                Some(&premise),
                 &[],
-                &affine_bound(
-                    &bad_goal,
-                    assumption_proof(premise.clone(), 0),
-                    direct_witness(left_operand, add)
-                ),
-                &mut Budget::default(),
+                direct_affine_witness(left_operand, add.clone()),
+                &prop_le(add, literal(10)),
             )
             .is_err()
         );
@@ -2096,52 +1470,43 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
 
 #[test]
 fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let var =
-        |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(integer_type));
-    let lit = |n: i128| ScalarTerm::integer(integer_type, IntegerValue::Signed(n)).unwrap();
-    let context = value_context(ScalarType::Integer(integer_type), 2);
-    let (x, y) = (var(1), var(2));
-    let check = |target: ScalarTerm, prem: Proposition, goal: Proposition| {
-        verify_bounded_proof_evidence(
+    let i64_type = signed_type(64);
+    let literal = |value: i128| signed_lit(i64_type, value);
+    let context = int_context(2, i64_type);
+    let (left, right) = (int_var(1, i64_type), int_var(2, i64_type));
+    let check = |target: ScalarTerm, premise: &Proposition, goal: Proposition| {
+        verify_affine_from_premise(
             &context,
-            &goal,
-            std::slice::from_ref(&prem),
+            Some(premise),
             &[],
-            &affine_bound(
-                &goal,
-                assumption_proof(prem.clone(), 0),
-                direct_witness(x.clone(), target),
-            ),
-            &mut Budget::default(),
+            direct_affine_witness(left.clone(), target),
+            &goal,
         )
     };
 
     // Saturating i64::MIN..=i64::MAX * i64::MIN..=i64::MAX exercises
     // `(2^63 - 1) * (2^63 - 1)` through the NAF trailing-ones collapse.
-    let sat_mul = ScalarTerm::SaturatingIntegerMultiply {
-        scalar_type: integer_type,
-        left: Box::new(x.clone()),
-        right: Box::new(y.clone()),
-    };
-    let full_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(x.clone(), lit(i64::MAX as i128)),
-        Proposition::LessOrEqual(lit(i64::MIN as i128), x.clone()),
-        Proposition::LessOrEqual(y.clone(), lit(i64::MAX as i128)),
-        Proposition::LessOrEqual(lit(i64::MIN as i128), y.clone()),
-    ]);
+    let sat_mul = saturating_mul(i64_type, left.clone(), right.clone());
+    let full_premise = two_interval_premise(
+        &left,
+        literal(i64::MIN as i128),
+        literal(i64::MAX as i128),
+        &right,
+        literal(i64::MIN as i128),
+        literal(i64::MAX as i128),
+        false,
+    );
     check(
         sat_mul.clone(),
-        full_prem.clone(),
-        Proposition::LessOrEqual(sat_mul.clone(), lit(i64::MAX as i128)),
+        &full_premise,
+        prop_le(sat_mul.clone(), literal(i64::MAX as i128)),
     )
     .expect("full-range saturating i64 multiply upper bound must verify");
     assert!(
         check(
             sat_mul.clone(),
-            full_prem.clone(),
-            Proposition::LessOrEqual(sat_mul, lit((i64::MAX - 1) as i128)),
+            &full_premise,
+            prop_le(sat_mul, literal((i64::MAX - 1) as i128)),
         )
         .is_err(),
         "tighter saturating upper bound must be refused"
@@ -2149,28 +1514,27 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
 
     // Wrapping multiply with a non-trivial run-of-ones bound fits in i64
     // when paired with a small constant factor; out-of-range wrapping is refused.
-    let wrap_mul = ScalarTerm::WrappingIntegerMultiply {
-        scalar_type: integer_type,
-        left: Box::new(x.clone()),
-        right: Box::new(y.clone()),
-    };
-    let mixed_prem = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(x.clone(), lit(0x7fff_0000_ffff)),
-        Proposition::LessOrEqual(lit(-7), x.clone()),
-        Proposition::LessOrEqual(y.clone(), lit(15)),
-        Proposition::LessOrEqual(lit(15), y.clone()),
-    ]);
+    let wrap_mul = wrapping_mul(i64_type, left.clone(), right.clone());
+    let mixed_premise = two_interval_premise(
+        &left,
+        literal(-7),
+        literal(0x7fff_0000_ffff),
+        &right,
+        literal(15),
+        literal(15),
+        false,
+    );
     check(
         wrap_mul.clone(),
-        mixed_prem.clone(),
-        Proposition::LessOrEqual(wrap_mul.clone(), lit(0x7fff_0000_ffff_i128 * 15)),
+        &mixed_premise,
+        prop_le(wrap_mul.clone(), literal(0x7fff_0000_ffff_i128 * 15)),
     )
     .expect("in-range wrapping multiply with repeated constant corners must verify");
     assert!(
         check(
             wrap_mul.clone(),
-            mixed_prem,
-            Proposition::LessOrEqual(wrap_mul.clone(), lit(0x7fff_0000_ffff_i128 * 15 - 1)),
+            &mixed_premise,
+            prop_le(wrap_mul.clone(), literal(0x7fff_0000_ffff_i128 * 15 - 1)),
         )
         .is_err(),
         "tighter wrapping multiply upper bound must be refused"
@@ -2178,8 +1542,8 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
     assert!(
         check(
             wrap_mul.clone(),
-            full_prem,
-            Proposition::LessOrEqual(wrap_mul, lit(i64::MAX as i128)),
+            &full_premise,
+            prop_le(wrap_mul, literal(i64::MAX as i128)),
         )
         .is_err(),
         "out-of-range wrapping multiply over full i64 carrier must be refused"

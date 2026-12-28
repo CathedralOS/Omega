@@ -13,18 +13,15 @@ const LEAF: u32 = 0;
 const LEAF_MK: u32 = 1;
 const LEAF_REC: u32 = 2;
 
-/// `Leaf : Π(i : Two). Type 0`, `mk : Π(i : Two). Leaf i`, `Leaf.rec`.
 fn leaf_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let two_type = two(arena);
     let type0 = type_sort(arena, 0);
-    let leaf_type = pi(arena, two_type, type0);
-    let mk_ty = {
-        let head = constant(arena, LEAF, Vec::new());
-        let i = variable(arena, 0);
-        let ret = apply(arena, head, i);
-        pi(arena, two_type, ret)
-    };
-    declare_inductive_family(arena, LEAF, 0, 0, leaf_type, &[mk_ty])
+    let leaf_ty = pi(arena, two_type, type0);
+    let head = constant(arena, LEAF, Vec::new());
+    let var0 = variable(arena, 0);
+    let ret = apply(arena, head, var0);
+    let mk_ty = pi(arena, two_type, ret);
+    declare_inductive_family(arena, LEAF, 0, 0, leaf_ty, &[mk_ty])
 }
 
 fn leaf_signature(arena: &mut TermArena) -> Signature {
@@ -43,19 +40,18 @@ fn leaf_mk(arena: &mut TermArena, index: TermHandle) -> TermHandle {
 }
 
 fn zero_position(arena: &mut TermArena) -> TermHandle {
-    let value_type = two(arena);
-    let z = two_zero(arena);
-    id(arena, value_type, z, z)
+    let ty = two(arena);
+    let zero = two_zero(arena);
+    id(arena, ty, zero, zero)
 }
 
 #[test]
 fn a_squashed_family_is_existence_without_witness_access() {
     let mut arena = TermArena::new();
-    let signature = leaf_signature(&mut arena);
-    let context = Context::empty().with_signature(signature);
+    let context = Context::empty().with_signature(leaf_signature(&mut arena));
 
-    let z = two_zero(&mut arena);
-    let leaf_zero = leaf_at(&mut arena, z);
+    let zero = two_zero(&mut arena);
+    let leaf_zero = leaf_at(&mut arena, zero);
     assert!(matches!(
         infer_sort(&mut arena, &context, leaf_zero, &mut budget()).unwrap(),
         Sort::Type(_)
@@ -69,25 +65,17 @@ fn a_squashed_family_is_existence_without_witness_access() {
         "Squash moves the relevant family into the strict layer"
     );
 
-    let derivation = leaf_mk(&mut arena, z);
+    let derivation = leaf_mk(&mut arena, zero);
     check_type(&mut arena, &context, derivation, leaf_zero, &mut budget()).unwrap();
-
     let witness = squash_intro(&mut arena, leaf_zero, derivation);
     let inferred = infer_type(&mut arena, &context, witness, &mut budget()).unwrap();
     assert!(arena.structurally_equal(inferred, squashed));
 
-    // `unsq` reaches a strict proposition: `P := Squash (Id Two zero zero)`,
-    // `f := λ(_ : Leaf zero). sq (refl Two zero)`, and computes on `sq d`.
-    let proposition = {
-        let target = zero_position(&mut arena);
-        squash(&mut arena, target)
-    };
-    let expected_normal = {
-        let ty = two(&mut arena);
-        let proof = refl(&mut arena, ty, z);
-        let target = zero_position(&mut arena);
-        squash_intro(&mut arena, target, proof)
-    };
+    let target = zero_position(&mut arena);
+    let proposition = squash(&mut arena, target);
+    let two_ty = two(&mut arena);
+    let refl_zero = refl(&mut arena, two_ty, zero);
+    let expected_normal = squash_intro(&mut arena, target, refl_zero);
     let function = lambda(&mut arena, leaf_zero, expected_normal);
     let elimination = squash_elim(&mut arena, proposition, function, witness);
     check_type(
@@ -105,8 +93,6 @@ fn a_squashed_family_is_existence_without_witness_access() {
         weak_head_normalize(&mut arena, context.signature(), elimination, &mut spent).unwrap();
     assert!(arena.structurally_equal(normal, expected_normal));
     assert!(before - spent.remaining() > 0);
-
-    // Zero budget refuses the same computation.
     assert!(matches!(
         weak_head_normalize(
             &mut arena,
@@ -117,29 +103,21 @@ fn a_squashed_family_is_existence_without_witness_access() {
         Err(CoreError::StepCeiling)
     ));
 
-    // Refusal cells:
-    // 1. `unsq` into relevant target `Two` -> `SquashTargetNotStrict`.
-    let relevant_prop = two(&mut arena);
-    let refused = squash_elim(&mut arena, relevant_prop, function, witness);
+    // Refusal cells: relevant target, un-squashed scrutinee, witness != derivation, double squash, non-strict box.
+    let relevant_elim = squash_elim(&mut arena, two_ty, function, witness);
     assert!(matches!(
-        infer_type(&mut arena, &context, refused, &mut budget()),
+        infer_type(&mut arena, &context, relevant_elim, &mut budget()),
         Err(CoreError::SquashTargetNotStrict { .. })
     ));
-
-    // 2. `unsq` on un-squashed derivation -> `NotASquash`.
-    let refused = squash_elim(&mut arena, proposition, function, derivation);
+    let unsquashed_elim = squash_elim(&mut arena, proposition, function, derivation);
     assert!(matches!(
-        infer_type(&mut arena, &context, refused, &mut budget()),
+        infer_type(&mut arena, &context, unsquashed_elim, &mut budget()),
         Err(CoreError::NotASquash { .. })
     ));
-
-    // 3. Squashed witness is not a derivation -> `TypeMismatch`.
     assert!(matches!(
         check_type(&mut arena, &context, witness, leaf_zero, &mut budget()),
         Err(CoreError::TypeMismatch { .. })
     ));
-
-    // 4. Double `Squash` and `Box` of relevant carrier are refused.
     let double_squash = squash(&mut arena, squashed);
     assert!(matches!(
         infer_sort(&mut arena, &context, double_squash, &mut budget()),
@@ -151,59 +129,44 @@ fn a_squashed_family_is_existence_without_witness_access() {
         Err(CoreError::NonStrictBoxDomain { .. })
     ));
 
-    // Proof evidence re-decides with an empty assumption closure (native inductive
-    // declarations are not assumptions).
     let proof_evidence = MathematicalProofEvidence::with_signature(
         leaf_declarations(&mut arena),
         Vec::new(),
         witness,
         squashed,
     );
-    let mut spent = measure_budget();
-    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut spent).unwrap();
-    let closure = proof_evidence_assumption_closure(&arena, &proof_evidence);
-    assert!(closure.is_empty());
+    verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut measure_budget()).unwrap();
+    assert!(proof_evidence_assumption_closure(&arena, &proof_evidence).is_empty());
 }
 
 #[test]
 fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let mut arena = TermArena::new();
-    let signature = leaf_signature(&mut arena);
+    let two_ty = two(&mut arena);
+    let context = Context::empty()
+        .with_signature(leaf_signature(&mut arena))
+        .extend(two_ty);
+    let subject = variable(&mut arena, 0);
+    let derivation = leaf_mk(&mut arena, subject);
+    let at_subject = leaf_at(&mut arena, subject);
+    check_type(&mut arena, &context, derivation, at_subject, &mut budget()).unwrap();
 
-    // Γ = a : Two (a = 0).
-    let two_type = two(&mut arena);
-    let context = Context::empty().with_signature(signature).extend(two_type);
-    let a = variable(&mut arena, 0);
-    let derivation = leaf_mk(&mut arena, a);
-    let at_a = leaf_at(&mut arena, a);
-    check_type(&mut arena, &context, derivation, at_a, &mut budget()).unwrap();
+    let var1 = variable(&mut arena, 1);
+    let eq1 = id(&mut arena, two_ty, var1, var1);
+    let sq1 = squash(&mut arena, eq1);
+    let bx1 = boxed(&mut arena, sq1);
+    let motive = lambda_chain(&mut arena, &[two_ty, at_subject], bx1);
 
-    // `Q := λ(i : Two). λ(_ : Leaf i). Box (Squash (Id Two i i))`
-    let motive = {
-        let i = variable(&mut arena, 0);
-        let t_dom = leaf_at(&mut arena, i);
-        let i1 = variable(&mut arena, 1);
-        let eq = id(&mut arena, two_type, i1, i1);
-        let sq = squash(&mut arena, eq);
-        let bx = boxed(&mut arena, sq);
-        let inner = lambda(&mut arena, t_dom, bx);
-        lambda(&mut arena, two_type, inner)
-    };
-
-    // `m_mk := λ(i : Two). box (sq (refl Two i))`
-    let m_mk = {
-        let i = variable(&mut arena, 0);
-        let eq = id(&mut arena, two_type, i, i);
-        let proof = refl(&mut arena, two_type, i);
-        let sq_proof = squash_intro(&mut arena, eq, proof);
-        let payload = squash(&mut arena, eq);
-        let body = box_intro(&mut arena, payload, sq_proof);
-        lambda(&mut arena, two_type, body)
-    };
+    let eq0 = id(&mut arena, two_ty, subject, subject);
+    let refl0 = refl(&mut arena, two_ty, subject);
+    let sq_refl = squash_intro(&mut arena, eq0, refl0);
+    let payload = squash(&mut arena, eq0);
+    let boxed_proof = box_intro(&mut arena, payload, sq_refl);
+    let minor_mk = lambda(&mut arena, two_ty, boxed_proof);
 
     let rec = constant(&mut arena, LEAF_REC, vec![Level::Constant(0)]);
-    let elimination = apps(&mut arena, rec, &[motive, m_mk, a, derivation]);
-    let expected_type = apps(&mut arena, motive, &[a, derivation]);
+    let elimination = apps(&mut arena, rec, &[motive, minor_mk, subject, derivation]);
+    let expected_type = apps(&mut arena, motive, &[subject, derivation]);
     check_type(
         &mut arena,
         &context,
@@ -217,46 +180,22 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let before = spent.remaining();
     let normal =
         weak_head_normalize(&mut arena, context.signature(), elimination, &mut spent).unwrap();
-    let eq_a = id(&mut arena, two_type, a, a);
-    let sq_refl_a = {
-        let proof = refl(&mut arena, two_type, a);
-        squash_intro(&mut arena, eq_a, proof)
-    };
-    let expected_normal = {
-        let payload = squash(&mut arena, eq_a);
-        box_intro(&mut arena, payload, sq_refl_a)
-    };
-    assert!(arena.structurally_equal(normal, expected_normal));
+    assert!(arena.structurally_equal(normal, boxed_proof));
     assert!(before - spent.remaining() > 0);
 
-    // `unbox` lands at the strict target `Squash (Id Two a a)`.
-    let landing = squash(&mut arena, eq_a);
-    let unbox_motive = {
-        let domain = boxed(&mut arena, landing);
-        let a1 = variable(&mut arena, 1);
-        let eq1 = id(&mut arena, two_type, a1, a1);
-        let body = squash(&mut arena, eq1);
-        lambda(&mut arena, domain, body)
-    };
-    let v0 = variable(&mut arena, 0);
-    let unbox_body = lambda(&mut arena, landing, v0);
+    let unbox_dom = boxed(&mut arena, payload);
+    let unbox_motive = lambda(&mut arena, unbox_dom, sq1);
+    let unbox_body = lambda(&mut arena, payload, subject);
     let unboxed = box_elim(&mut arena, unbox_motive, unbox_body, elimination);
-    check_type(&mut arena, &context, unboxed, landing, &mut budget()).unwrap();
+    check_type(&mut arena, &context, unboxed, payload, &mut budget()).unwrap();
     let normal_unboxed =
         weak_head_normalize(&mut arena, context.signature(), unboxed, &mut budget()).unwrap();
-    assert!(arena.structurally_equal(normal_unboxed, sq_refl_a));
+    assert!(arena.structurally_equal(normal_unboxed, sq_refl));
 
-    // A `Strict`-codomain motive is refused by `Leaf.rec`.
-    let strict_motive_type = {
-        let i = variable(&mut arena, 0);
-        let t_dom = leaf_at(&mut arena, i);
-        let strict0 = strict_sort(&mut arena, 0);
-        let inner = pi(&mut arena, t_dom, strict0);
-        pi(&mut arena, two_type, inner)
-    };
-    let strict_ctx = context.extend(strict_motive_type);
-    let q_s = variable(&mut arena, 0);
-    let refused = apply(&mut arena, rec, q_s);
+    let strict0 = strict_sort(&mut arena, 0);
+    let strict_motive_ty = pi_chain(&mut arena, &[two_ty, at_subject], strict0);
+    let strict_ctx = context.extend(strict_motive_ty);
+    let refused = apply(&mut arena, rec, subject);
     assert_type_mismatch(&mut arena, &strict_ctx, refused, &mut budget());
 }
 
@@ -266,23 +205,20 @@ fn a_family_description_cannot_be_non_positive() {
     let type0 = type_sort(&mut arena, 0);
     let two_type = two(&mut arena);
 
-    // Negative self-reference: `Bad : Type 0`, `mk : Π(_ : Π(_ : Bad). Two). Bad`
-    // is rejected by the kernel's strict-positivity check.
     let bad_head = constant(&mut arena, 0, Vec::new());
     let neg_dom = pi(&mut arena, bad_head, two_type);
     let bad_ctor = pi(&mut arena, neg_dom, bad_head);
     let bad_decls = declare_inductive_family(&mut arena, 0, 0, 0, type0, &[bad_ctor]);
-    let error = check_signature(&mut arena, &bad_decls, &mut budget()).unwrap_err();
-    assert!(matches!(error, CoreError::NonStrictlyPositiveOccurrence));
+    assert!(matches!(
+        check_signature(&mut arena, &bad_decls, &mut budget()),
+        Err(CoreError::NonStrictlyPositiveOccurrence)
+    ));
 
-    // Control: a *completed* inductive `Done : Type 0` embedded negatively
-    // inside a later inductive `Wrap : Type 0` (`mk : Π(_ : Π(_ : Done). Two). Wrap`)
-    // is accepted.
-    let mut control_decls = leaf_declarations(&mut arena); // 0..=2
+    let mut control_decls = leaf_declarations(&mut arena);
     let wrap_base = control_decls.len() as u32;
-    let z = two_zero(&mut arena);
-    let done_type = leaf_at(&mut arena, z);
-    let fn_dom = pi(&mut arena, done_type, two_type);
+    let zero = two_zero(&mut arena);
+    let done_ty = leaf_at(&mut arena, zero);
+    let fn_dom = pi(&mut arena, done_ty, two_type);
     let wrap_head = constant(&mut arena, wrap_base, Vec::new());
     let wrap_ctor = pi(&mut arena, fn_dom, wrap_head);
     control_decls.extend(declare_inductive_family(

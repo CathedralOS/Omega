@@ -24,80 +24,33 @@ pub fn unsigned_difference(premise: &Proposition) -> Option<UnsignedDifference<'
     if !integer.is_computational() || integer.sign() != IntegerSign::Unsigned {
         return None;
     }
-    let (minuend, subtrahend, saturated) = match definition {
-        ScalarTerm::ExactIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer
-            && left.scalar_type() == result.scalar_type()
-            && right.scalar_type() == result.scalar_type() =>
-        {
-            (
-                left.as_ref(),
-                right.as_ref().clone(),
-                matches!(definition, ScalarTerm::SaturatingIntegerSubtract { .. }),
-            )
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
-            if definition == result {
-                (
-                    result,
-                    ScalarTerm::integer(integer, integer.zero()).ok()?,
-                    false,
-                )
-            } else {
-                return None;
-            }
-        }
+    let (minuend, subtrahend, saturated) = if let ScalarTerm::ExactIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = definition
+        && *scalar_type == integer
+        && left.scalar_type() == result.scalar_type()
+        && right.scalar_type() == result.scalar_type()
+    {
+        (
+            left.as_ref(),
+            right.as_ref().clone(),
+            matches!(definition, ScalarTerm::SaturatingIntegerSubtract { .. }),
+        )
+    } else if definition == result {
+        (
+            result,
+            ScalarTerm::integer(integer, integer.zero()).ok()?,
+            false,
+        )
+    } else {
+        return None;
     };
     Some(UnsignedDifference {
         result,
@@ -127,44 +80,20 @@ pub(crate) fn check(
         let Proposition::Conjunction(parts) = order else {
             return Err(invalid);
         };
-        let ordered = |part: &Proposition, left: &ScalarTerm, right: &ScalarTerm| match part {
-            Proposition::LessThan(term_left, term_right)
-                if term_left == left && term_right == right =>
+        let ordered = |part: &Proposition, left: &ScalarTerm, right: &ScalarTerm| {
+            if let Proposition::LessThan(term_left, term_right) = part
+                && term_left == left
+                && term_right == right
             {
                 Some(true)
-            }
-            Proposition::LessOrEqual(term_left, term_right)
-                if term_left == left && term_right == right =>
+            } else if let Proposition::LessOrEqual(term_left, term_right) = part
+                && term_left == left
+                && term_right == right
             {
                 Some(false)
+            } else {
+                None
             }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => None,
         };
         let [minuends, subtrahends, strict_premises @ ..] = parts.as_slice() else {
             return Err(invalid);
@@ -213,42 +142,18 @@ pub(crate) fn check(
         &ScalarTerm,
         &ScalarTerm,
     )> {
-        match proposition {
-            Proposition::Equal(
-                result,
-                ScalarTerm::ExactIntegerSubtract {
-                    scalar_type,
-                    left,
-                    right,
-                },
-            ) => Some((result, *scalar_type, left.as_ref(), right.as_ref())),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => None,
+        if let Proposition::Equal(
+            result,
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            },
+        ) = proposition
+        {
+            Some((result, *scalar_type, left.as_ref(), right.as_ref()))
+        } else {
+            None
         }
     }
     let (
