@@ -595,6 +595,18 @@ fn wasi_preview1_reads_indexed_arguments() {
 }
 
 #[test]
+fn preview1_directory_enumeration_agrees_with_psi() {
+    let _wasmtime = require_wasmtime();
+    let build = include_str!("fixtures/filesystem/run/wasi_directory/build.omg");
+    let main_source = include_str!("fixtures/filesystem/run/wasi_directory/main.omg");
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let (_directory, output) =
+            omega_compare_tests("wasi-directory", build, main_source, target, &[]);
+        assert_compare_passed("wasi-directory", target, &output, &["enumerate_directory"]);
+    }
+}
+
+#[test]
 fn wasm32_wasi_console_args_and_private_filesystem_agree() {
     let _wasmtime = require_wasmtime();
     let build = r#"use main.omg as app;
