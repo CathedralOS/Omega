@@ -1236,6 +1236,12 @@ public machine selected_element(
                     minimum: -9223372036854775808i128,
                     maximum: 9223372036854775807i128
                 },
+            kind == |types|::TY_KIND_INT && signed && bits == 128u32 ->
+                |checks|::Interval {
+                    known: true,
+                    minimum: -170141183460469231731687303715884105727i128 -% 1i128,
+                    maximum: 170141183460469231731687303715884105727i128
+                },
             _ -> |checks|::Interval { .. }
         };
         outcome
@@ -1413,6 +1419,26 @@ public machine selected_element(
                     false -> (row.imm_u64 as i128) - 18446744073709551616i128
                 };
                 |checks|::Interval { known: true, minimum: sv, maximum: sv }
+            },
+            row.op == |lowered_program|::OP_CONST_INTEGER128 -> {
+                let high: u64 = (row.arg_a as u64) | ((row.arg_b as u64) <<% 32u64);
+                let low: u64 = row.imm_u64;
+                let row_signed: bool8 = |types|::type_data_a(@program.types.pool, row.type_id as u32) == 1u32;
+                match high <= 9223372036854775807u64 {
+                    true -> {
+                        let wide_value: i128 = ((high as i128) *% 18446744073709551616i128) +% (low as i128);
+                        |checks|::Interval { known: true, minimum: wide_value, maximum: wide_value }
+                    },
+                    false ->
+                        match row_signed {
+                            true -> {
+                                let high_neg: i128 = ((high - 9223372036854775808u64) as i128) -% 9223372036854775808i128;
+                                let wide_value: i128 = (high_neg *% 18446744073709551616i128) +% (low as i128);
+                                |checks|::Interval { known: true, minimum: wide_value, maximum: wide_value }
+                            },
+                            false -> |checks|::Interval { .. }
+                        }
+                }
             },
             _ -> |checks|::Interval { .. }
         };

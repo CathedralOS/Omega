@@ -215,9 +215,10 @@ machine byte_word_width(
         _ -> {
             let loan: u32 = |lowered_program|::insts_at(program, source - 1).type_id as u32;
             let view: u32 = |lowered_types|::reference_carrier(@facts.pool, loan);
-            let access: u32 = match read {
-                true -> |lowered_types|::REF_ACCESS_SHARED,
-                false -> |lowered_types|::REF_ACCESS_MUTABLE
+            let loan_access: u32 = |lowered_types|::type_data_b(@facts.pool, loan);
+            let access_valid: bool8 = match read {
+                true -> loan_access == |lowered_types|::REF_ACCESS_SHARED || loan_access == |lowered_types|::REF_ACCESS_MUTABLE,
+                false -> loan_access == |lowered_types|::REF_ACCESS_MUTABLE
             };
             let word: u32 = match {
                 read -> inst.type_id as u32,
@@ -225,8 +226,7 @@ machine byte_word_width(
                 _ -> |lowered_types|::TYPE_NONE
             };
             match {
-                |lowered_types|::type_kind(@facts.pool, loan) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, loan) != access ->
-                    0,
+                |lowered_types|::type_kind(@facts.pool, loan) != |lowered_types|::TY_KIND_REFERENCE || !access_valid -> 0,
                 |lowered_types|::type_kind(@facts.pool, view) != |lowered_types|::TY_KIND_SLICE || |lowered_types|::type_data_a(@facts.pool, view) != |lowered_types|::TYPE_U8 ->
                     0,
                 word == |lowered_types|::TYPE_U32 -> 4,
@@ -598,8 +598,11 @@ machine payload_type_compatible(
 ) -> bool8 {
     let expected_kind: u8 = |lowered_types|::type_kind(@facts.pool, expected);
     let actual_kind: u8 = |lowered_types|::type_kind(@facts.pool, actual);
+    let expected_access: u32 = |lowered_types|::type_data_b(@facts.pool, expected);
+    let actual_access: u32 = |lowered_types|::type_data_b(@facts.pool, actual);
+    let ref_access_compatible: bool8 = expected_access == actual_access || (expected_access == |lowered_types|::REF_ACCESS_SHARED && actual_access == |lowered_types|::REF_ACCESS_MUTABLE);
     |lowered_types|::runtime_types_compatible(facts, expected, actual) || (expected_kind == |lowered_types|::TY_KIND_REFERENCE && actual_kind == |lowered_types|::TY_KIND_REFERENCE
-        && |lowered_types|::type_data_b(@facts.pool, expected) == |lowered_types|::type_data_b(@facts.pool, actual) && |lowered_types|::runtime_types_compatible(
+        && ref_access_compatible && |lowered_types|::runtime_types_compatible(
         facts,
         |lowered_types|::type_data_a(@facts.pool, expected),
         |lowered_types|::type_data_a(@facts.pool, actual)

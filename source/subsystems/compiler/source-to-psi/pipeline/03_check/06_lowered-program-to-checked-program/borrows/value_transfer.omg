@@ -99,7 +99,7 @@ machine check_arg_list(
     // An array takes each element by value. Use the exact position in
     // the argument table, just as for an owned call operand.
     let consumes: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL
-        || inst.op == |lowered_program|::OP_ARRAY_INIT;
+        || inst.op == |lowered_program|::OP_ARRAY_INIT || inst.op == |lowered_program|::OP_STRUCT_INIT || inst.op == |lowered_program|::OP_CASE_INIT;
     transition first <= |lowered_program|::MAX_LOWERED_ARGS && count <= |lowered_program|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
         true -> check(program, facts, inst, first, 0u64, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
@@ -154,6 +154,35 @@ machine check_arg_list(
                         }
                     },
                     false -> |lowered_types|::TYPE_NONE
+                }
+            },
+            inst.op == |lowered_program|::OP_STRUCT_INIT || inst.op == |lowered_program|::OP_CASE_INIT -> {
+                let record_type: u32 = inst.type_id as u32;
+                let owner_symbol: u32 = |lowered_types|::type_data_a(@facts.pool, record_type);
+                let schema: |lowered_program|::SourceRecord = match inst.op == |lowered_program|::OP_CASE_INIT {
+                    true ->
+                        match inst.imm_u64 > 0u64 && inst.imm_u64 <= |lowered_types|::MAX_SYMBOLS {
+                            true -> |lowered_program|::payload_for(program, owner_symbol, inst.imm_u64 as u32),
+                            false -> |lowered_program|::SourceRecord::Absent
+                        },
+                    false -> |lowered_program|::record_for(program, owner_symbol)
+                };
+                match schema {
+                    |lowered_program|::SourceRecord::Fields { first, count } -> {
+                        let field_slot: u64 = (first as u64) +| offset;
+                        match offset < (count as u64) && field_slot < program.field_count && field_slot < program.fields.length {
+                            true -> {
+                                let field_row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, field_slot);
+                                let applied_type: u32 = |lowered_types|::applied_field_type(facts, record_type, field_row.symbol);
+                                match applied_type != |lowered_types|::TYPE_NONE {
+                                    true -> applied_type,
+                                    false -> field_row.type_id as u32
+                                }
+                            },
+                            false -> |lowered_types|::TYPE_NONE
+                        }
+                    },
+                    _ -> |lowered_types|::TYPE_NONE
                 }
             },
             _ -> |lowered_types|::TYPE_NONE
@@ -508,7 +537,7 @@ machine transfer_value(
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start +| (block.inst_count as u64);
                 let used: bool8 = start > end || end > program.insts.length || (block.terminator_kind != |lowered_program|::TERM_CRASH && (block.term_val_a == field.arg_a
-                    || block.term_val_b == field.arg_a)) || overlaps(program, facts, field, slot, offset == current, first, count, start, end);
+                    || block.term_val_b == field.arg_a)) || overlaps(program, facts, workspace, field, slot, current, offset, first, count, start, end);
                 match used && (offset == current || |ssa|::block_reaches(workspace, current, offset) || |ssa|::block_reaches(workspace, offset, current)) {
                     true -> false,
                     false -> disjoint_uses(program, facts, workspace, field, slot, current, first, offset + 1, count)
@@ -518,29 +547,124 @@ machine transfer_value(
         outcome
     }
 
-    machine prior_read_only_plain_in_block(
+    machine read_only_terminal_field_type(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        type_id: u32
+    ) -> bool8 {
+        let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+        let owner: u64 = |lowered_types|::type_data_a(@facts.pool, type_id) as u64;
+        let is_affine: bool8 = (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && (owner - 1u64) < |lowered_program|::MAX_RECORD_SYMBOLS
+            && |lowered_program|::is_affine_record(program, owner - 1u64);
+        |value_storage|::reference_free(program, facts, type_id) && !is_affine
+    }
+
+    machine scan_plain_in_block(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         read_val: u32,
         move_slot: u64,
         in_move_block: bool8,
+        strictly_before_move_block: bool8,
         cursor: u64,
-        end: u64
-    ) -> bool8
-        requires cursor <= end && end <= program.insts.length
+        end: u64,
+        pending: @mutable [u32; 32],
+        tail: u64
+    ) -> u64
+        requires cursor <= end && end <= program.insts.length && tail <= 33u64
+        ensures result <= 33u64
         terminates by end - cursor
     {
-        let outcome: bool8 = match cursor == end {
-            true -> true,
+        let outcome: u64 = match cursor == end || tail > 32u64 {
+            true -> tail,
             false -> {
                 let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
                 let uses: bool8 = |borrow_checks|::inst_uses_ssa_target(program, row, read_val);
-                let safe: bool8 = !uses || (in_move_block && cursor < move_slot && row.arg_a == read_val && ((row.op == |lowered_program|::OP_FIELD_READ
-                    && |value_storage|::reference_free(program, facts, row.type_id as u32)) || row.op == |lowered_program|::OP_COLLECTION_LENGTH
-                    || row.op == |lowered_program|::OP_STORAGE_ADDRESS || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT));
-                match safe {
-                    true -> prior_read_only_plain_in_block(program, facts, read_val, move_slot, in_move_block, cursor + 1u64, end),
-                    false -> false
+                let position_before_move: bool8 = (in_move_block && cursor < move_slot) || (!in_move_block && strictly_before_move_block);
+                let terminal_plain: bool8 = row.arg_a == read_val && ((row.op == |lowered_program|::OP_FIELD_READ && read_only_terminal_field_type(
+                    program,
+                    facts,
+                    row.type_id as u32
+                )) || row.op == |lowered_program|::OP_COLLECTION_LENGTH || row.op == |lowered_program|::OP_STORAGE_ADDRESS || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT
+                    || row.op == |lowered_program|::OP_CASE_TEST);
+                let chained_field: bool8 = row.arg_a == read_val && row.op == |lowered_program|::OP_FIELD_READ && cursor < 4294967295u64;
+                match {
+                    !uses ->
+                        scan_plain_in_block(program, facts, read_val, move_slot, in_move_block, strictly_before_move_block, cursor + 1u64, end, pending, tail),
+                    !position_before_move -> 33u64,
+                    terminal_plain ->
+                        scan_plain_in_block(program, facts, read_val, move_slot, in_move_block, strictly_before_move_block, cursor + 1u64, end, pending, tail),
+                    chained_field && tail < 32u64 -> {
+                        pending[tail] = (cursor + 1u64) as u32;
+                        scan_plain_in_block(
+                            program,
+                            facts,
+                            read_val,
+                            move_slot,
+                            in_move_block,
+                            strictly_before_move_block,
+                            cursor + 1u64,
+                            end,
+                            pending,
+                            tail + 1u64
+                        )
+                    },
+                    _ -> 33u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_plain_blocks(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        read_val: u32,
+        move_slot: u64,
+        current: u64,
+        first: u64,
+        offset: u64,
+        count: u64,
+        pending: @mutable [u32; 32],
+        tail: u64
+    ) -> u64
+        requires offset <= count && count <= |check_workspace|::MAX_MACHINE_BLOCKS && current < |check_workspace|::MAX_MACHINE_BLOCKS && tail <= 33u64
+        ensures result <= 33u64
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count || tail > 32u64 {
+            true -> tail,
+            false -> {
+                let blk_slot: u64 = first +| offset;
+                match blk_slot >= program.blocks.length {
+                    true -> 33u64,
+                    false -> {
+                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, blk_slot);
+                        let i_start: u64 = blk.inst_start as u64;
+                        let i_end: u64 = i_start +| (blk.inst_count as u64);
+                        let in_move_block: bool8 = offset == current;
+                        let strictly_before_move_block: bool8 = !in_move_block && !|ssa|::block_reaches(workspace, current, offset);
+                        let term_uses: bool8 = blk.terminator_kind != |lowered_program|::TERM_CRASH && (blk.term_val_a == read_val || blk.term_val_b == read_val);
+                        match term_uses || i_start > i_end || i_end > program.insts.length {
+                            true -> 33u64,
+                            false -> {
+                                let next_tail: u64 = scan_plain_in_block(
+                                    program,
+                                    facts,
+                                    read_val,
+                                    move_slot,
+                                    in_move_block,
+                                    strictly_before_move_block,
+                                    i_start,
+                                    i_end,
+                                    pending,
+                                    tail
+                                );
+                                scan_plain_blocks(program, facts, workspace, read_val, move_slot, current, first, offset + 1u64, count, pending, next_tail)
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -550,58 +674,68 @@ machine transfer_value(
     machine prior_read_only_plain_copies(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         read_val: u32,
         move_slot: u64,
+        current: u64,
         first: u64,
-        offset: u64,
         count: u64
     ) -> bool8
-        requires offset <= count && count <= |check_workspace|::MAX_MACHINE_BLOCKS
-        terminates by count - offset
+        requires count <= |check_workspace|::MAX_MACHINE_BLOCKS && current < |check_workspace|::MAX_MACHINE_BLOCKS
     {
-        let outcome: bool8 = match offset == count {
-            true -> true,
-            false -> {
-                let blk_slot: u64 = first +| offset;
-                match blk_slot >= program.blocks.length {
-                    true -> false,
-                    false -> {
-                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, blk_slot);
-                        let i_start: u64 = blk.inst_start as u64;
-                        let i_end: u64 = i_start +| (blk.inst_count as u64);
-                        let in_move_block: bool8 = move_slot >= i_start && move_slot < i_end;
-                        let term_uses: bool8 = blk.terminator_kind != |lowered_program|::TERM_CRASH && (blk.term_val_a == read_val || blk.term_val_b == read_val);
-                        match term_uses || i_start > i_end || i_end > program.insts.length || !prior_read_only_plain_in_block(
-                                program,
-                                facts,
-                                read_val,
-                                move_slot,
-                                in_move_block,
-                                i_start,
-                                i_end
-                            ) {
-                            true -> false,
-                            false -> prior_read_only_plain_copies(program, facts, read_val, move_slot, first, offset + 1u64, count)
-                        }
+        mutable pending: [u32; 32];
+        pending[0] = read_val;
+        drain_pending(program, facts, workspace, move_slot, current, first, count, @mutable pending, 0u64, 1u64, 32u64)
+
+        machine drain_pending(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            move_slot: u64,
+            current: u64,
+            first: u64,
+            count: u64,
+            pending: @mutable [u32; 32],
+            head: u64,
+            tail: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= |check_workspace|::MAX_MACHINE_BLOCKS && current < |check_workspace|::MAX_MACHINE_BLOCKS && head <= tail && tail <= 32u64
+            terminates by fuel
+        {
+            let outcome: bool8 = match {
+                head == tail -> true,
+                fuel == 0u64 -> false,
+                _ -> {
+                    let next_tail: u64 = scan_plain_blocks(program, facts, workspace, pending[head], move_slot, current, first, 0u64, count, pending, tail);
+                    match next_tail >= tail && next_tail <= 32u64 {
+                        true -> drain_pending(program, facts, workspace, move_slot, current, first, count, pending, head + 1u64, next_tail, fuel - 1u64),
+                        false -> false
                     }
                 }
-            }
-        };
-        outcome
+            };
+            outcome
+        }
     }
 
     machine overlaps(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         field: |lowered_program|::LoweredInst,
         slot: u64,
-        in_move_block: bool8,
+        current: u64,
+        block_offset: u64,
         first: u64,
         count: u64,
         index: u64,
         end: u64
     ) -> bool8
-        requires index <= end && end <= program.insts.length && count <= |check_workspace|::MAX_MACHINE_BLOCKS
+        requires index <= end
+            && end <= program.insts.length
+            && count <= |check_workspace|::MAX_MACHINE_BLOCKS
+            && current < |check_workspace|::MAX_MACHINE_BLOCKS
+            && block_offset < count
         terminates by end - index
     {
         let outcome: bool8 = match index == end {
@@ -609,14 +743,20 @@ machine transfer_value(
             false -> {
                 let use_site: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
                 let sibling: bool8 = use_site.op == |lowered_program|::OP_FIELD_READ && use_site.imm_u64 == field.imm_u64 && use_site.arg_b != field.arg_b;
-                let same_prior_copy: bool8 = in_move_block && index < slot && index < 4294967295u64 && use_site.op == |lowered_program|::OP_FIELD_READ
-                    && use_site.imm_u64 == field.imm_u64 && use_site.arg_b == field.arg_b && prior_read_only_plain_copies(
+                let before_move: bool8 = (block_offset == current && index < slot) || (block_offset != current && !|ssa|::block_reaches(
+                    workspace,
+                    current,
+                    block_offset
+                ));
+                let same_prior_copy: bool8 = before_move && index < 4294967295u64 && use_site.op == |lowered_program|::OP_FIELD_READ && use_site.imm_u64 == field.imm_u64
+                    && use_site.arg_b == field.arg_b && prior_read_only_plain_copies(
                     program,
                     facts,
+                    workspace,
                     (index + 1u64) as u32,
                     slot,
+                    current,
                     first,
-                    0u64,
                     count
                 );
                 match index != slot && use_site.op != |lowered_program|::OP_CASE_TEST && !sibling && !same_prior_copy && |borrow_checks|::inst_uses_ssa_target(
@@ -625,7 +765,7 @@ machine transfer_value(
                         field.arg_a
                     ) {
                     true -> true,
-                    false -> overlaps(program, facts, field, slot, in_move_block, first, count, index + 1, end)
+                    false -> overlaps(program, facts, workspace, field, slot, current, block_offset, first, count, index + 1, end)
                 }
             }
         };
@@ -913,16 +1053,71 @@ machine transfer_value(
                         program,
                         parameter - 1u64
                     ).type_id == row.type_id;
-                    let zero_arg_ctor: bool8 = (operation_code == |lowered_program|::OP_CASE_INIT || operation_code == |lowered_program|::OP_STRUCT_INIT)
-                        && row.arg_b == 0u32;
+                    let safe_ctor: bool8 = (operation_code == |lowered_program|::OP_CASE_INIT || operation_code == |lowered_program|::OP_STRUCT_INIT)
+                        && ctor_args_avoid_root(program, root, row.arg_a as u64, 0u64, row.arg_b as u64);
                     let allowed_step: bool8 = separate_parameter || operation_code == |lowered_program|::OP_LOAD_LOCAL || (operation_code == |lowered_program|::OP_STORE_LOCAL
                         && row.arg_a != root) || (operation_code == |lowered_program|::OP_FIELD_READ && !reads_root_directly) || operation_code == |lowered_program|::OP_CONST_INT
                         || operation_code == |lowered_program|::OP_CONST_UINT || operation_code == |lowered_program|::OP_CONST_FLOAT || operation_code == |lowered_program|::OP_CONST_BOOL
-                        || operation_code == |lowered_program|::OP_CONST_INTEGER128 || operation_code == |lowered_program|::OP_CAST || zero_arg_ctor;
+                        || operation_code == |lowered_program|::OP_CONST_INTEGER128 || operation_code == |lowered_program|::OP_CAST || safe_ctor;
                     match {
                         is_restore -> true,
                         allowed_step -> scan_restore(program, root, field_off, field_ty, cursor + 1u64, b_end),
                         _ -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine value_avoids_root(
+            program: @|lowered_program|::LoweredProgram,
+            root: u32,
+            value_id: u32,
+            depth: u64
+        ) -> bool8
+            terminates by depth
+        {
+            let value_slot: u64 = (value_id as u64) -| 1u64;
+            let outcome: bool8 = match depth == 0u64 || value_id == 0u32 || value_slot >= program.insts.length {
+                true -> false,
+                false -> {
+                    let item: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
+                    match {
+                        item.op == |lowered_program|::OP_PARAM || item.op == |lowered_program|::OP_LOAD_LOCAL -> item.arg_a != root,
+                        item.op == |lowered_program|::OP_FIELD_READ || item.op == |lowered_program|::OP_INDEX_READ || item.op == |lowered_program|::OP_BORROW || item.op == |lowered_program|::OP_DEREF || item.op == |lowered_program|::OP_CAST || item.op == |lowered_program|::OP_COLLECTION_WINDOW || item.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
+                            value_avoids_root(program, root, item.arg_a, depth - 1u64),
+                        item.op == |lowered_program|::OP_CONST_INT || item.op == |lowered_program|::OP_CONST_UINT || item.op == |lowered_program|::OP_CONST_FLOAT || item.op == |lowered_program|::OP_CONST_BOOL || item.op == |lowered_program|::OP_CONST_INTEGER128 || item.op == |lowered_program|::OP_CONST_BYTES || item.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || item.op == |lowered_program|::OP_CALL || item.op == |lowered_program|::OP_BOUNDARY_CALL ->
+                            true,
+                        item.op == |lowered_program|::OP_CASE_INIT || item.op == |lowered_program|::OP_STRUCT_INIT -> item.arg_b == 0u32,
+                        _ -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine ctor_args_avoid_root(
+            program: @|lowered_program|::LoweredProgram,
+            root: u32,
+            start: u64,
+            offset: u64,
+            count: u64
+        ) -> bool8
+            requires offset <= count
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset == count {
+                true -> true,
+                false -> {
+                    let arg_pos: u64 = start +| offset;
+                    match arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && value_avoids_root(
+                            program,
+                            root,
+                            |lowered_program|::args_at(program, arg_pos),
+                            6u64
+                        ) {
+                        true -> ctor_args_avoid_root(program, root, start, offset + 1u64, count),
+                        false -> false
                     }
                 }
             };
