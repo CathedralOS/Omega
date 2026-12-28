@@ -536,3 +536,319 @@ public machine proves_order(
     let edge_count: u64 = collect_edges(rows);
     proves_order_collected(rows, edge_count, left, right, strict)
 }
+
+// Mirrors `#29782` `proofs/prove/prove.rs` active `(upper, limit_literal)` guard
+// over an unbounded caller-owned slice (zero fixed capacity constants; caller supplies
+// a `DynamicBuffer<ActiveEqualTermLimit>` slice or small stack scratch).
+public data ActiveEqualTermLimit [copy] {
+    active: bool8;
+    upper: bool8;
+    limit_literal: i64;
+}
+
+public machine active_equal_term_limit_contains(
+    entries: @[ActiveEqualTermLimit],
+    active_count: u64,
+    upper: bool8,
+    limit_literal: i64
+) -> bool8
+    requires active_count <= entries.length
+{
+    scan_active(entries, active_count, upper, limit_literal, 0u64)
+
+    machine scan_active(
+        entries: @[ActiveEqualTermLimit],
+        active_count: u64,
+        upper: bool8,
+        limit_literal: i64,
+        index: u64
+    ) -> bool8
+        requires active_count <= entries.length
+        requires index <= active_count
+        terminates by active_count - index
+    {
+        let outcome: bool8 = match index >= active_count {
+            true -> false,
+            false -> {
+                let entry: ActiveEqualTermLimit = entries[index];
+                match entry.active && entry.upper == upper && entry.limit_literal == limit_literal {
+                    true -> true,
+                    false -> scan_active(entries, active_count, upper, limit_literal, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine active_equal_term_limit_push(
+    entries: @mutable [ActiveEqualTermLimit],
+    active_count: u64,
+    upper: bool8,
+    limit_literal: i64
+) -> u64
+    requires active_count <= entries.length
+    ensures result <= entries.length
+{
+    let outcome: u64 = match active_count >= entries.length || active_equal_term_limit_contains(@entries[..], active_count, upper, limit_literal) {
+        true -> active_count,
+        false -> {
+            entries[active_count] = ActiveEqualTermLimit { active: true, upper: upper, limit_literal: limit_literal };
+            active_count + 1u64
+        }
+    };
+    outcome
+}
+
+public machine active_equal_term_limit_pop(
+    entries: @mutable [ActiveEqualTermLimit],
+    active_count: u64
+) -> u64
+    requires active_count <= entries.length
+    ensures result <= entries.length
+{
+    let outcome: u64 = match active_count > 0u64 {
+        true -> {
+            let slot: u64 = active_count - 1u64;
+            entries[slot] = ActiveEqualTermLimit { .. };
+            slot
+        },
+        false -> 0u64
+    };
+    outcome
+}
+
+// One undirected `IntegerMathEqual(left_term, right_term)` edge for BFS clique discovery.
+public data MathEqualityEdge [copy] {
+    fact_index: u64;
+    left_term: u64;
+    right_term: u64;
+}
+
+// One BFS tree node recording `(term_id, parent_slot, fact_index)` so any
+// winning candidate reconstructs an exact `IntegerOrderSubstitution` witness chain.
+public data EqualityBfsNode [copy] {
+    term_id: u64;
+    has_parent: bool8;
+    parent_slot: u64;
+    fact_index: u64;
+}
+
+public data EqualityCliqueOrderResult [copy] {
+    proved: bool8;
+    visited_count: u64;
+    winning_slot: u64;
+    witness_steps: u64;
+}
+
+// Mirrors `#29782` `proofs/prove/search/translation.rs::equal_term_order`:
+// Linear `O(V + E)` iterative BFS over `math_equalities` with caller-owned
+// unbounded `bfs_nodes` and `active_limits` slices (zero hardcoded capacity constants).
+// Tests each reachable equal term at most once against `term_has_direct_bound[term_id]`,
+// replacing exponential DFS over dense equality cliques while preserving the
+// exact parent chain for `IntegerOrderSubstitution` reconstruction.
+public machine equal_term_order_bfs(
+    start_term: u64,
+    upper: bool8,
+    limit_literal: i64,
+    math_equalities: @[MathEqualityEdge],
+    equality_count: u64,
+    term_has_direct_bound: @[bool8],
+    active_limits: @mutable [ActiveEqualTermLimit],
+    active_limit_count: u64,
+    bfs_nodes: @mutable [EqualityBfsNode]
+) -> EqualityCliqueOrderResult
+    requires equality_count <= math_equalities.length
+    requires active_limit_count <= active_limits.length
+{
+    let can_enter: bool8 = equality_count > 0u64 && bfs_nodes.length > 0u64 && !active_equal_term_limit_contains(
+        @active_limits[..],
+        active_limit_count,
+        upper,
+        limit_literal
+    ) && active_limit_count < active_limits.length;
+    let outcome: EqualityCliqueOrderResult = match can_enter {
+        false -> EqualityCliqueOrderResult { .. },
+        true -> {
+            bfs_nodes[0u64] = EqualityBfsNode {
+                term_id: start_term,
+                has_parent: false,
+                parent_slot: 0u64,
+                fact_index: 0u64
+            };
+            let discovered: u64 = expand_bfs(math_equalities, equality_count, bfs_nodes, 0u64, 1u64);
+            match discovered <= 1u64 {
+                true -> EqualityCliqueOrderResult {
+                        proved: false,
+                        visited_count: discovered,
+                        winning_slot: 0u64,
+                        witness_steps: 0u64
+                    },
+                false -> {
+                    let pushed: u64 = active_equal_term_limit_push(active_limits, active_limit_count, upper, limit_literal);
+                    let winner: u64 = find_bounded_candidate(@bfs_nodes[..], discovered, term_has_direct_bound, 1u64);
+                    _ = active_equal_term_limit_pop(active_limits, pushed);
+                    match winner < discovered {
+                        false -> EqualityCliqueOrderResult {
+                                proved: false,
+                                visited_count: discovered,
+                                winning_slot: 0u64,
+                                witness_steps: 0u64
+                            },
+                        true -> {
+                            let steps: u64 = count_witness_chain(@bfs_nodes[..], discovered, winner, 0u64, discovered);
+                            EqualityCliqueOrderResult {
+                                proved: true,
+                                visited_count: discovered,
+                                winning_slot: winner,
+                                witness_steps: steps
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine seen_in_bfs(
+        bfs_nodes: @[EqualityBfsNode],
+        count: u64,
+        term_id: u64,
+        index: u64
+    ) -> bool8
+        requires count <= bfs_nodes.length
+        requires index <= count
+        terminates by count - index
+    {
+        let found: bool8 = match index < count {
+            false -> false,
+            true ->
+                match bfs_nodes[index].term_id == term_id {
+                    true -> true,
+                    false -> seen_in_bfs(bfs_nodes, count, term_id, index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine scan_edges_for_cursor(
+        math_equalities: @[MathEqualityEdge],
+        equality_count: u64,
+        bfs_nodes: @mutable [EqualityBfsNode],
+        cursor: u64,
+        current_term: u64,
+        discovered: u64,
+        edge_index: u64
+    ) -> u64
+        requires equality_count <= math_equalities.length
+        requires edge_index <= equality_count
+        requires discovered <= bfs_nodes.length
+        ensures result <= bfs_nodes.length
+        ensures discovered <= result
+        terminates by equality_count - edge_index
+    {
+        let next_count: u64 = match edge_index < equality_count {
+            false -> discovered,
+            true -> {
+                let edge: MathEqualityEdge = math_equalities[edge_index];
+                let has_neighbor: bool8 = edge.left_term == current_term || edge.right_term == current_term;
+                let neighbor: u64 = match edge.left_term == current_term {
+                    true -> edge.right_term,
+                    false -> edge.left_term
+                };
+                let updated: u64 = match has_neighbor && neighbor != current_term && discovered < bfs_nodes.length && !seen_in_bfs(
+                        @bfs_nodes[..],
+                        discovered,
+                        neighbor,
+                        0u64
+                    ) {
+                    false -> discovered,
+                    true -> {
+                        bfs_nodes[discovered] = EqualityBfsNode {
+                            term_id: neighbor,
+                            has_parent: true,
+                            parent_slot: cursor,
+                            fact_index: edge.fact_index
+                        };
+                        discovered + 1u64
+                    }
+                };
+                scan_edges_for_cursor(math_equalities, equality_count, bfs_nodes, cursor, current_term, updated, edge_index + 1u64)
+            }
+        };
+        next_count
+    }
+
+    machine expand_bfs(
+        math_equalities: @[MathEqualityEdge],
+        equality_count: u64,
+        bfs_nodes: @mutable [EqualityBfsNode],
+        cursor: u64,
+        discovered: u64
+    ) -> u64
+        requires equality_count <= math_equalities.length
+        requires cursor <= discovered
+        requires discovered <= bfs_nodes.length
+        ensures result <= bfs_nodes.length
+        terminates by bfs_nodes.length - cursor
+    {
+        let final_count: u64 = match cursor < discovered && cursor < bfs_nodes.length {
+            false -> discovered,
+            true -> {
+                let current_term: u64 = bfs_nodes[cursor].term_id;
+                let next_discovered: u64 = scan_edges_for_cursor(math_equalities, equality_count, bfs_nodes, cursor, current_term, discovered, 0u64);
+                expand_bfs(math_equalities, equality_count, bfs_nodes, cursor + 1u64, next_discovered)
+            }
+        };
+        final_count
+    }
+
+    machine find_bounded_candidate(
+        bfs_nodes: @[EqualityBfsNode],
+        discovered: u64,
+        term_has_direct_bound: @[bool8],
+        slot: u64
+    ) -> u64
+        requires discovered <= bfs_nodes.length
+        requires slot <= discovered
+        ensures result <= discovered
+        terminates by discovered - slot
+    {
+        let found: u64 = match slot < discovered {
+            false -> discovered,
+            true -> {
+                let candidate_term: u64 = bfs_nodes[slot].term_id;
+                match candidate_term < term_has_direct_bound.length && term_has_direct_bound[candidate_term] {
+                    true -> slot,
+                    false -> find_bounded_candidate(bfs_nodes, discovered, term_has_direct_bound, slot + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine count_witness_chain(
+        bfs_nodes: @[EqualityBfsNode],
+        discovered: u64,
+        slot: u64,
+        accumulated: u64,
+        remaining: u64
+    ) -> u64
+        requires discovered <= bfs_nodes.length
+        requires slot < discovered
+        terminates by remaining
+    {
+        let total: u64 = match remaining == 0u64 {
+            true -> accumulated,
+            false -> {
+                let node: EqualityBfsNode = bfs_nodes[slot];
+                match node.has_parent && node.parent_slot < discovered {
+                    false -> accumulated,
+                    true -> count_witness_chain(bfs_nodes, discovered, node.parent_slot, accumulated +| 1u64, remaining - 1u64)
+                }
+            }
+        };
+        total
+    }
+}

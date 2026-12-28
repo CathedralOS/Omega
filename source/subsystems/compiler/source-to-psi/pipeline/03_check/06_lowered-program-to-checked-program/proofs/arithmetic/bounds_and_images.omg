@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 06 arithmetic bounds, arithmetic images, mathematical-to-machine bound
 // narrowing, and signed/unsigned carrier range safety proofs.
 //
@@ -5013,47 +5014,55 @@ machine common_sum_order_holds(
             match both_adds {
                 false -> false,
                 true -> {
-                    let ll_eq_rl: bool8 = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.left_child) && direct_order_holds_precomputed(
-                        nodes,
-                        node_count,
-                        evaluated,
-                        facts,
-                        fact_count,
-                        left_node.right_child,
-                        right_node.right_child,
-                        require_strict
-                    );
-                    let ll_eq_rr: bool8 = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.right_child) && direct_order_holds_precomputed(
-                        nodes,
-                        node_count,
-                        evaluated,
-                        facts,
-                        fact_count,
-                        left_node.right_child,
-                        right_node.left_child,
-                        require_strict
-                    );
-                    let lr_eq_rl: bool8 = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.left_child) && direct_order_holds_precomputed(
-                        nodes,
-                        node_count,
-                        evaluated,
-                        facts,
-                        fact_count,
-                        left_node.left_child,
-                        right_node.right_child,
-                        require_strict
-                    );
-                    let lr_eq_rr: bool8 = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.right_child) && direct_order_holds_precomputed(
-                        nodes,
-                        node_count,
-                        evaluated,
-                        facts,
-                        fact_count,
-                        left_node.left_child,
-                        right_node.left_child,
-                        require_strict
-                    );
-                    ll_eq_rl || ll_eq_rr || lr_eq_rl || lr_eq_rr
+                    match terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.left_child) && direct_order_holds_precomputed(
+                            nodes,
+                            node_count,
+                            evaluated,
+                            facts,
+                            fact_count,
+                            left_node.right_child,
+                            right_node.right_child,
+                            require_strict
+                        ) {
+                        true -> true,
+                        false ->
+                            match terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.right_child) && direct_order_holds_precomputed(
+                                    nodes,
+                                    node_count,
+                                    evaluated,
+                                    facts,
+                                    fact_count,
+                                    left_node.right_child,
+                                    right_node.left_child,
+                                    require_strict
+                                ) {
+                                true -> true,
+                                false ->
+                                    match terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.left_child) && direct_order_holds_precomputed(
+                                            nodes,
+                                            node_count,
+                                            evaluated,
+                                            facts,
+                                            fact_count,
+                                            left_node.left_child,
+                                            right_node.right_child,
+                                            require_strict
+                                        ) {
+                                        true -> true,
+                                        false ->
+                                            terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.right_child) && direct_order_holds_precomputed(
+                                                nodes,
+                                                node_count,
+                                                evaluated,
+                                                facts,
+                                                fact_count,
+                                                left_node.left_child,
+                                                right_node.left_child,
+                                                require_strict
+                                            )
+                                    }
+                            }
+                    }
                 }
             }
         }
@@ -5142,23 +5151,29 @@ machine composed_image_scan_step(
                         true -> fact.right_term,
                         false -> fact.left_term
                     };
-                    let bridge_holds: bool8 = match direction == DIRECTION_UPPER {
-                        true -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, sum_term, actual_sum, false),
-                        false -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, actual_sum, sum_term, false)
+                    let actual_node_kind: u8 = nodes[actual_sum].kind;
+                    let actual_is_add: bool8 = actual_sum != sum_term && (actual_node_kind == TERM_MATH_ADD || actual_node_kind == TERM_EXACT_ADD);
+                    let bridge_holds: bool8 = match actual_is_add {
+                        false -> false,
+                        true ->
+                            match direction == DIRECTION_UPPER {
+                                true -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, sum_term, actual_sum, false),
+                                false -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, actual_sum, sum_term, false)
+                            }
                     };
-                    let strict_bridge: bool8 = direction == DIRECTION_UPPER && common_sum_order_holds(
-                        nodes,
-                        node_count,
-                        evaluated,
-                        facts,
-                        fact_count,
-                        sum_term,
-                        actual_sum,
-                        true
-                    );
                     match bridge_holds {
                         false -> composed_image_scan_step(nodes, node_count, evaluated, facts, fact_count, sum_term, limit_term, direction, fact_index + 1u64),
                         true -> {
+                            let strict_bridge: bool8 = direction == DIRECTION_UPPER && common_sum_order_holds(
+                                nodes,
+                                node_count,
+                                evaluated,
+                                facts,
+                                fact_count,
+                                sum_term,
+                                actual_sum,
+                                true
+                            );
                             let fact_limit_iv: ExactInterval = evaluated[fact_limit];
                             let target_limit_iv: ExactInterval = match limit_term < node_count {
                                 true -> evaluated[limit_term],
@@ -5379,4 +5394,512 @@ public machine prove_arithmetic_interval_slice(
             }
     };
     outcome
+}
+
+// ============================================================================
+// Section 11: `#29782` Cached Composed-Order & Equality-Difference Indexes
+// ============================================================================
+
+// Mirrors `#29782` `proofs/prove/arithmetic/mathematical_bounds.rs::math_composed_order_facts`:
+// Pre-indexes order facts whose left (upper) or right (lower) endpoint is an `Add`
+// term so `mathematical_composed_image` scans only candidate composed facts.
+public data MathComposedOrderIndexSummary [copy] {
+    upper_count: u64;
+    lower_count: u64;
+}
+
+public machine build_math_composed_order_index(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    upper_indices: @mutable [u64],
+    lower_indices: @mutable [u64]
+) -> MathComposedOrderIndexSummary
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+    ensures result.upper_count <= upper_indices.length
+    ensures result.lower_count <= lower_indices.length
+{
+    scan(nodes, node_count, facts, fact_count, upper_indices, lower_indices, 0u64, 0u64, 0u64)
+
+    machine scan(
+        nodes: @[ArithTermNode],
+        node_count: u64,
+        facts: @[BoundFact],
+        fact_count: u64,
+        upper_indices: @mutable [u64],
+        lower_indices: @mutable [u64],
+        fact_index: u64,
+        upper_count: u64,
+        lower_count: u64
+    ) -> MathComposedOrderIndexSummary
+        requires node_count <= nodes.length
+        requires fact_count <= facts.length
+        requires fact_index <= fact_count
+        requires upper_count <= upper_indices.length
+        requires lower_count <= lower_indices.length
+        ensures result.upper_count <= upper_indices.length
+        ensures result.lower_count <= lower_indices.length
+        terminates by fact_count - fact_index
+    {
+        let summary: MathComposedOrderIndexSummary = match fact_index < fact_count {
+            false -> MathComposedOrderIndexSummary { upper_count: upper_count, lower_count: lower_count },
+            true -> {
+                let fact: BoundFact = facts[fact_index];
+                let is_order: bool8 = !fact.is_arm_only && (fact.kind == FACT_MATH_LESS_OR_EQUAL || fact.kind == FACT_MATH_LESS_THAN || fact.kind == FACT_LESS_OR_EQUAL
+                    || fact.kind == FACT_LESS_THAN);
+                let next_upper: u64 = match is_order && fact.left_term < node_count && upper_count < upper_indices.length && (nodes[fact.left_term].kind == TERM_MATH_ADD
+                        || nodes[fact.left_term].kind == TERM_EXACT_ADD) {
+                    true -> {
+                        upper_indices[upper_count] = fact_index;
+                        upper_count + 1u64
+                    },
+                    false -> upper_count
+                };
+                let next_lower: u64 = match is_order && fact.right_term < node_count && lower_count < lower_indices.length && (nodes[fact.right_term].kind == TERM_MATH_ADD
+                        || nodes[fact.right_term].kind == TERM_EXACT_ADD) {
+                    true -> {
+                        lower_indices[lower_count] = fact_index;
+                        lower_count + 1u64
+                    },
+                    false -> lower_count
+                };
+                scan(nodes, node_count, facts, fact_count, upper_indices, lower_indices, fact_index + 1u64, next_upper, next_lower)
+            }
+        };
+        summary
+    }
+}
+
+public machine prove_mathematical_composed_image_indexed(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    evaluated: @[ExactInterval],
+    facts: @[BoundFact],
+    fact_count: u64,
+    indexed_facts: @[u64],
+    indexed_count: u64,
+    sum_term: u64,
+    limit_term: u64,
+    direction: u8
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires node_count <= evaluated.length
+    requires fact_count <= facts.length
+    requires indexed_count <= indexed_facts.length
+{
+    scan_indexed(nodes, node_count, evaluated, facts, fact_count, indexed_facts, indexed_count, sum_term, limit_term, direction, 0u64)
+
+    machine scan_indexed(
+        nodes: @[ArithTermNode],
+        node_count: u64,
+        evaluated: @[ExactInterval],
+        facts: @[BoundFact],
+        fact_count: u64,
+        indexed_facts: @[u64],
+        indexed_count: u64,
+        sum_term: u64,
+        limit_term: u64,
+        direction: u8,
+        slot: u64
+    ) -> ImageProofResult
+        requires node_count <= nodes.length
+        requires node_count <= evaluated.length
+        requires fact_count <= facts.length
+        requires indexed_count <= indexed_facts.length
+        requires slot <= indexed_count
+        terminates by indexed_count - slot
+    {
+        let outcome: ImageProofResult = match slot < indexed_count {
+            false -> proof_not_found(),
+            true -> {
+                let fact_index: u64 = indexed_facts[slot];
+                match fact_index < fact_count {
+                    false ->
+                        scan_indexed(
+                            nodes,
+                            node_count,
+                            evaluated,
+                            facts,
+                            fact_count,
+                            indexed_facts,
+                            indexed_count,
+                            sum_term,
+                            limit_term,
+                            direction,
+                            slot + 1u64
+                        ),
+                    true -> {
+                        let fact: BoundFact = facts[fact_index];
+                        let fact_is_strict: bool8 = fact.kind == FACT_MATH_LESS_THAN || fact.kind == FACT_LESS_THAN;
+                        let valid_endpoints: bool8 = !fact.is_arm_only && fact.left_term < node_count && fact.right_term < node_count;
+                        match valid_endpoints {
+                            false ->
+                                scan_indexed(
+                                    nodes,
+                                    node_count,
+                                    evaluated,
+                                    facts,
+                                    fact_count,
+                                    indexed_facts,
+                                    indexed_count,
+                                    sum_term,
+                                    limit_term,
+                                    direction,
+                                    slot + 1u64
+                                ),
+                            true -> {
+                                let actual_sum: u64 = match direction == DIRECTION_UPPER {
+                                    true -> fact.left_term,
+                                    false -> fact.right_term
+                                };
+                                let fact_limit: u64 = match direction == DIRECTION_UPPER {
+                                    true -> fact.right_term,
+                                    false -> fact.left_term
+                                };
+                                let bridge_holds: bool8 = match actual_sum == sum_term {
+                                    true -> false,
+                                    false ->
+                                        match direction == DIRECTION_UPPER {
+                                            true -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, sum_term, actual_sum, false),
+                                            false -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, actual_sum, sum_term, false)
+                                        }
+                                };
+                                match bridge_holds {
+                                    false ->
+                                        scan_indexed(
+                                            nodes,
+                                            node_count,
+                                            evaluated,
+                                            facts,
+                                            fact_count,
+                                            indexed_facts,
+                                            indexed_count,
+                                            sum_term,
+                                            limit_term,
+                                            direction,
+                                            slot + 1u64
+                                        ),
+                                    true -> {
+                                        let strict_bridge: bool8 = direction == DIRECTION_UPPER && common_sum_order_holds(
+                                            nodes,
+                                            node_count,
+                                            evaluated,
+                                            facts,
+                                            fact_count,
+                                            sum_term,
+                                            actual_sum,
+                                            true
+                                        );
+                                        let fact_limit_iv: ExactInterval = match fact_limit < node_count {
+                                            true -> evaluated[fact_limit],
+                                            false -> interval_empty()
+                                        };
+                                        let target_limit_iv: ExactInterval = match limit_term < node_count {
+                                            true -> evaluated[limit_term],
+                                            false -> interval_empty()
+                                        };
+                                        let direct_limit_match: bool8 = match direction == DIRECTION_UPPER {
+                                            true ->
+                                                direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, fact_limit, limit_term, false),
+                                            false ->
+                                                direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, limit_term, fact_limit, false)
+                                        };
+                                        let numeric_limit_ok: bool8 = composed_numeric_limit_holds(
+                                            fact_limit_iv,
+                                            target_limit_iv,
+                                            fact_is_strict,
+                                            strict_bridge,
+                                            direction
+                                        );
+                                        match direct_limit_match || numeric_limit_ok {
+                                            true -> {
+                                                let reported_endpoint: ExactInteger = match direction == DIRECTION_UPPER {
+                                                    true -> fact_limit_iv.upper,
+                                                    false -> fact_limit_iv.lower
+                                                };
+                                                ImageProofResult {
+                                                    proved: true,
+                                                    proof_kind: PROOF_KIND_MATH_COMPOSED,
+                                                    endpoint_valid: fact_limit_iv.valid,
+                                                    endpoint: reported_endpoint
+                                                }
+                                            },
+                                            false ->
+                                                scan_indexed(
+                                                    nodes,
+                                                    node_count,
+                                                    evaluated,
+                                                    facts,
+                                                    fact_count,
+                                                    indexed_facts,
+                                                    indexed_count,
+                                                    sum_term,
+                                                    limit_term,
+                                                    direction,
+                                                    slot + 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `#29782` `proofs/prove/arithmetic/mathematical_bounds.rs::EqualityDiffIndex`:
+// Pre-normalizes mathematical equality differences (`second - first` and `first - second`)
+// into canonical `LinearForm`s once per prover so `translated_equality_order` matches
+// both orientations via O(terms) form equality instead of re-normalizing per query.
+public data EqualityDiffEntry [copy] {
+    fact_index: u64;
+    reversed: bool8;
+    diff_form: |linear_prover|::LinearForm;
+}
+
+public data EqualityDiffIndexSummary [copy] {
+    entry_count: u64;
+    unnormalized_count: u64;
+    next_atom_count: u64;
+}
+
+public data TranslatedEqualityMatch [copy] {
+    found: bool8;
+    fact_index: u64;
+    reversed: bool8;
+    from_unnormalized: bool8;
+}
+
+public machine build_equality_diff_index_slice(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
+    expr_nodes: @[|linear_prover|::LinearExprNode],
+    expr_node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    atoms: @mutable [|linear_prover|::AtomDescriptor],
+    atom_count: u64,
+    frames: @mutable [|linear_prover|::ExprWorkFrame],
+    entries: @mutable [EqualityDiffEntry],
+    unnormalized: @mutable [u64],
+    step_budget: u64
+) -> EqualityDiffIndexSummary
+    requires expr_node_count <= expr_nodes.length
+    requires fact_count <= facts.length
+    requires atom_count <= atoms.length
+    ensures result.entry_count <= entries.length
+    ensures result.unnormalized_count <= unnormalized.length
+    ensures result.next_atom_count <= atoms.length
+{
+    scan_eqs(term_store, expr_nodes, expr_node_count, facts, fact_count, atoms, atom_count, frames, entries, unnormalized, step_budget, 0u64, 0u64, 0u64)
+
+    machine scan_eqs(
+        term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
+        expr_nodes: @[|linear_prover|::LinearExprNode],
+        expr_node_count: u64,
+        facts: @[BoundFact],
+        fact_count: u64,
+        atoms: @mutable [|linear_prover|::AtomDescriptor],
+        atom_count: u64,
+        frames: @mutable [|linear_prover|::ExprWorkFrame],
+        entries: @mutable [EqualityDiffEntry],
+        unnormalized: @mutable [u64],
+        step_budget: u64,
+        fact_index: u64,
+        entry_count: u64,
+        unnorm_count: u64
+    ) -> EqualityDiffIndexSummary
+        requires expr_node_count <= expr_nodes.length
+        requires fact_count <= facts.length
+        requires atom_count <= atoms.length
+        requires fact_index <= fact_count
+        requires entry_count <= entries.length
+        requires unnorm_count <= unnormalized.length
+        ensures result.entry_count <= entries.length
+        ensures result.unnormalized_count <= unnormalized.length
+        ensures result.next_atom_count <= atoms.length
+        terminates by fact_count - fact_index
+    {
+        let summary: EqualityDiffIndexSummary = match fact_index < fact_count {
+            false -> EqualityDiffIndexSummary {
+                    entry_count: entry_count,
+                    unnormalized_count: unnorm_count,
+                    next_atom_count: atom_count
+                },
+            true -> {
+                let fact: BoundFact = facts[fact_index];
+                let is_eq: bool8 = !fact.is_arm_only && (fact.kind == FACT_MATH_EQUAL || fact.kind == FACT_EQUAL);
+                match is_eq && fact.left_term < expr_node_count && fact.right_term < expr_node_count {
+                    false ->
+                        scan_eqs(
+                            term_store,
+                            expr_nodes,
+                            expr_node_count,
+                            facts,
+                            fact_count,
+                            atoms,
+                            atom_count,
+                            frames,
+                            entries,
+                            unnormalized,
+                            step_budget,
+                            fact_index + 1u64,
+                            entry_count,
+                            unnorm_count
+                        ),
+                    true -> {
+                        let first_norm: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+                            term_store,
+                            expr_nodes,
+                            expr_node_count,
+                            fact.left_term,
+                            atoms,
+                            atom_count,
+                            frames,
+                            step_budget
+                        );
+                        let second_norm: |linear_prover|::ExprNormalizeResult = match first_norm.succeeded {
+                            true ->
+                                |linear_prover|::linear_form_from_expr_slice(
+                                    term_store,
+                                    expr_nodes,
+                                    expr_node_count,
+                                    fact.right_term,
+                                    atoms,
+                                    first_norm.next_atom_count,
+                                    frames,
+                                    step_budget
+                                ),
+                            false -> first_norm
+                        };
+                        let fwd: |linear_prover|::LinearFormResult = match first_norm.succeeded && second_norm.succeeded {
+                            true -> |linear_prover|::linear_form_subtract(term_store, @second_norm.form, @first_norm.form),
+                            false -> |linear_prover|::LinearFormResult { succeeded: false, form: |linear_prover|::linear_form_zero() }
+                        };
+                        let rev: |linear_prover|::LinearFormResult = match fwd.succeeded {
+                            true -> |linear_prover|::linear_form_negate(term_store, @fwd.form),
+                            false -> |linear_prover|::LinearFormResult { succeeded: false, form: |linear_prover|::linear_form_zero() }
+                        };
+                        let next_atoms: u64 = match first_norm.succeeded && second_norm.succeeded {
+                            true -> second_norm.next_atom_count,
+                            false -> atom_count
+                        };
+                        match fwd.succeeded && rev.succeeded && entries.length >= 2u64 && entry_count <= entries.length - 2u64 {
+                            true -> {
+                                entries[entry_count] = EqualityDiffEntry { fact_index: fact_index, reversed: false, diff_form: fwd.form };
+                                entries[entry_count + 1u64] = EqualityDiffEntry { fact_index: fact_index, reversed: true, diff_form: rev.form };
+                                scan_eqs(
+                                    term_store,
+                                    expr_nodes,
+                                    expr_node_count,
+                                    facts,
+                                    fact_count,
+                                    atoms,
+                                    next_atoms,
+                                    frames,
+                                    entries,
+                                    unnormalized,
+                                    step_budget,
+                                    fact_index + 1u64,
+                                    entry_count + 2u64,
+                                    unnorm_count
+                                )
+                            },
+                            false -> {
+                                let next_unnorm: u64 = match unnorm_count < unnormalized.length {
+                                    true -> {
+                                        unnormalized[unnorm_count] = fact_index;
+                                        unnorm_count + 1u64
+                                    },
+                                    false -> unnorm_count
+                                };
+                                scan_eqs(
+                                    term_store,
+                                    expr_nodes,
+                                    expr_node_count,
+                                    facts,
+                                    fact_count,
+                                    atoms,
+                                    next_atoms,
+                                    frames,
+                                    entries,
+                                    unnormalized,
+                                    step_budget,
+                                    fact_index + 1u64,
+                                    entry_count,
+                                    next_unnorm
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        summary
+    }
+}
+
+public machine lookup_translated_equality_diff(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
+    entries: @[EqualityDiffEntry],
+    entry_count: u64,
+    goal_diff: @|linear_prover|::LinearForm
+) -> TranslatedEqualityMatch
+    requires entry_count <= entries.length
+{
+    scan_entries(term_store, entries, entry_count, goal_diff, 0u64)
+
+    machine scan_entries(
+        term_store: @mutable |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm>,
+        entries: @[EqualityDiffEntry],
+        entry_count: u64,
+        goal_diff: @|linear_prover|::LinearForm,
+        index: u64
+    ) -> TranslatedEqualityMatch
+        requires entry_count <= entries.length
+        requires index <= entry_count
+        terminates by entry_count - index
+    {
+        let found: TranslatedEqualityMatch = match index < entry_count {
+            false -> TranslatedEqualityMatch { .. },
+            true -> {
+                let entry: EqualityDiffEntry = entries[index];
+                match |linear_prover|::linear_form_equals(term_store, @entry.diff_form, goal_diff) {
+                    true -> TranslatedEqualityMatch {
+                            found: true,
+                            fact_index: entry.fact_index,
+                            reversed: entry.reversed,
+                            from_unnormalized: false
+                        },
+                    false -> scan_entries(term_store, entries, entry_count, goal_diff, index + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Mirrors `#29782` `mathematical_bounds.rs::common_sum_order` bare-leaf guard:
+// two distinct bare leaves (`TERM_LITERAL` / `TERM_VALUE` / `TERM_MATH_VALUE`) that fail
+// direct equality can never normalize to equal terms without facts, skipping expensive
+// `compare_integer_math_terms` normal-form comparison.
+public machine bare_leaves_cannot_match(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    first_term: u64,
+    second_term: u64
+) -> bool8
+    requires node_count <= nodes.length
+{
+    term_is_bare_scalar(nodes, node_count, first_term) && term_is_bare_scalar(nodes, node_count, second_term) && !terms_structurally_equal(
+        nodes,
+        node_count,
+        first_term,
+        second_term
+    )
 }

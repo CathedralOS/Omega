@@ -1602,3 +1602,103 @@ public machine test_unbounded_bounds_and_images_slices()
         }
     }
 }
+
+public machine test_math_composed_order_index_and_bare_leaves()
+    satisfies BoundsAndImagesTests::run
+    crashes? Trap
+{
+    let u64_c: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
+    let m_c: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_mathematical();
+    let arith_nodes: [|bounds_prover|::ArithTermNode; 6] = [
+        make_math_value_term(0u64, u64_c),
+        make_math_value_term(1u64, u64_c),
+        make_math_value_term(2u64, u64_c),
+        make_literal_term(|bounds_prover|::exact_from_u64(10u64), m_c),
+        make_binary_term(|bounds_prover|::TERM_MATH_ADD, m_c, 0u64, 1u64),
+        make_binary_term(|bounds_prover|::TERM_MATH_ADD, m_c, 0u64, 2u64)
+    ];
+    assert_condition(|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 1u64, 2u64));
+    assert_condition(!|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 1u64, 1u64));
+    assert_condition(!|bounds_prover|::bare_leaves_cannot_match(@arith_nodes[..], 6u64, 4u64, 5u64));
+
+    let comp_facts: [|bounds_prover|::BoundFact; 3] = [
+        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 1u64, 2u64),
+        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 5u64, 3u64),
+        make_relation_fact(|bounds_prover|::FACT_MATH_LESS_OR_EQUAL, false, 3u64, 5u64)
+    ];
+    mutable upper_idx: [u64; 4];
+    mutable lower_idx: [u64; 4];
+    let comp_sum: |bounds_prover|::MathComposedOrderIndexSummary = |bounds_prover|::build_math_composed_order_index(
+        @arith_nodes[..],
+        6u64,
+        @comp_facts[..],
+        3u64,
+        @mutable upper_idx[..],
+        @mutable lower_idx[..]
+    );
+    assert_condition(comp_sum.upper_count == 1u64 && upper_idx[0u64] == 1u64);
+    assert_condition(comp_sum.lower_count == 1u64 && lower_idx[0u64] == 2u64);
+
+    mutable evaluated: [|bounds_prover|::ExactInterval; 6];
+    let slots: [|bounds_prover|::ValueBoundSlot; 3] = [
+        |bounds_prover|::ValueBoundSlot {
+            state: |bounds_prover|::SLOT_UNKNOWN,
+            carrier: u64_c,
+            has_lower: false,
+            lower: |bounds_prover|::exact_zero(),
+            has_upper: false,
+            upper: |bounds_prover|::exact_zero()
+        },
+        |bounds_prover|::ValueBoundSlot {
+            state: |bounds_prover|::SLOT_UNKNOWN,
+            carrier: u64_c,
+            has_lower: false,
+            lower: |bounds_prover|::exact_zero(),
+            has_upper: false,
+            upper: |bounds_prover|::exact_zero()
+        },
+        |bounds_prover|::ValueBoundSlot {
+            state: |bounds_prover|::SLOT_UNKNOWN,
+            carrier: u64_c,
+            has_lower: false,
+            lower: |bounds_prover|::exact_zero(),
+            has_upper: false,
+            upper: |bounds_prover|::exact_zero()
+        }
+    ];
+    let _eval_r: |bounds_prover|::ExactInterval = |bounds_prover|::evaluate_term_interval_slice(
+        @arith_nodes[..],
+        6u64,
+        @slots[..],
+        3u64,
+        3u64,
+        @mutable evaluated[..],
+        8u64
+    );
+    let proved_comp: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_mathematical_composed_image_indexed(
+        @arith_nodes[..],
+        6u64,
+        @evaluated[..],
+        @comp_facts[..],
+        3u64,
+        @upper_idx[..],
+        comp_sum.upper_count,
+        4u64,
+        3u64,
+        |bounds_prover|::DIRECTION_UPPER
+    );
+    assert_condition(proved_comp.proved && proved_comp.proof_kind == |bounds_prover|::PROOF_KIND_MATH_COMPOSED);
+    let refused_comp: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_mathematical_composed_image_indexed(
+        @arith_nodes[..],
+        6u64,
+        @evaluated[..],
+        @comp_facts[..],
+        3u64,
+        @upper_idx[..],
+        0u64,
+        4u64,
+        3u64,
+        |bounds_prover|::DIRECTION_UPPER
+    );
+    assert_condition(!refused_comp.proved);
+}

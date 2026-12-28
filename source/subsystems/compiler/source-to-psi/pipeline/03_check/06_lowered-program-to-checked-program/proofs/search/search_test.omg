@@ -1990,3 +1990,143 @@ public machine test_implication_premise_index_and_flat_provers()
     assert_true(!|fact_tables|::prove_lifted_relation(0i128, 5i128, 6i128, 10i128, false, true, |fact_tables|::PROP_MATH_LESS_THAN));
     assert_true(!|fact_tables|::prove_lifted_relation(0i128, 6i128, 6i128, 10i128, true, true, |fact_tables|::PROP_MATH_LESS_THAN));
 }
+
+public machine test_equal_term_order_bfs_clique_and_reentry_guard()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Dense 8-node pairwise equality clique (28 undirected edges) over terms 0..7.
+    mutable edges: [|graph|::MathEqualityEdge; 28];
+    fill_clique(@mutable edges[..], 0u64, 1u64, 0u64, 40u64);
+    mutable active_limits: [|graph|::ActiveEqualTermLimit; 16];
+    mutable bfs_nodes: [|graph|::EqualityBfsNode; 16];
+
+    // Positive twin: term 7 has upper bound `<= 10`; BFS reaches it in 8 unique visits (linear) with 1-hop witness!
+    let bound_hit: [bool8; 8] = [false, false, false, false, false, false, false, true];
+    let pos: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        0u64,
+        true,
+        10i64,
+        @edges[..],
+        28u64,
+        @bound_hit[..],
+        @mutable active_limits[..],
+        0u64,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(pos.proved);
+    assert_true(pos.visited_count == 8u64);
+    assert_true(pos.witness_steps == 1u64);
+    assert_true(!|graph|::active_equal_term_limit_contains(@active_limits[..], 1u64, true, 10i64));
+
+    // Negative twin: tighter bound `<= 9` has no bounded term -> fails closed in exactly 8 visits (zero exponential blowup).
+    let bound_miss: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let neg: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        0u64,
+        true,
+        9i64,
+        @edges[..],
+        28u64,
+        @bound_miss[..],
+        @mutable active_limits[..],
+        0u64,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(!neg.proved);
+    assert_true(neg.visited_count == 8u64);
+
+    // Re-entry guard twin: active `(upper=true, limit=10)` rejects re-entry, while `(upper=false, limit=10)` still runs.
+    let pushed_one: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], 0u64, true, 10i64);
+    assert_true(pushed_one == 1u64);
+    let dup_push: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], pushed_one, true, 10i64);
+    assert_true(dup_push == 1u64);
+    let blocked: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        0u64,
+        true,
+        10i64,
+        @edges[..],
+        28u64,
+        @bound_hit[..],
+        @mutable active_limits[..],
+        pushed_one,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(!blocked.proved);
+    let opposite_dir: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        0u64,
+        false,
+        10i64,
+        @edges[..],
+        28u64,
+        @bound_hit[..],
+        @mutable active_limits[..],
+        pushed_one,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(opposite_dir.proved);
+    let popped: u64 = |graph|::active_equal_term_limit_pop(@mutable active_limits[..], pushed_one);
+    assert_true(popped == 0u64);
+
+    machine fill_clique(
+        edges: @mutable [|graph|::MathEqualityEdge],
+        left_idx: u64,
+        right_idx: u64,
+        slot: u64,
+        fuel: u64
+    )
+        requires edges.length == 28u64
+        requires left_idx <= 8u64
+        requires right_idx <= 8u64
+        requires slot <= 28u64
+        terminates by fuel
+    {
+        match fuel == 0u64 || left_idx >= 7u64 || slot >= 28u64 {
+            true -> {},
+            false ->
+                match right_idx < 8u64 {
+                    true -> {
+                        edges[slot] = |graph|::MathEqualityEdge { fact_index: slot, left_term: left_idx, right_term: right_idx };
+                        fill_clique(edges, left_idx, right_idx + 1u64, slot + 1u64, fuel - 1u64)
+                    },
+                    false -> {
+                        let next_left: u64 = left_idx + 1u64;
+                        fill_clique(edges, next_left, next_left + 1u64, slot, fuel - 1u64)
+                    }
+                }
+        };
+    }
+}
+
+public machine test_carrier_order_checked_and_counterexample_policy_twins()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Positive twin: lowered scalar `left <= right` proved -> `proved=true`, no fallback needed.
+    let ok: |fact_tables|::CarrierOrderCheckResult = |fact_tables|::carrier_order_checked(true, true, true, true);
+    assert_true(ok.proved && ok.tried_lowered_scalar);
+    assert_true(!|fact_tables|::should_try_lifted_scalar_math_relation(ok));
+
+    // Negative twin (`#29782` dedup): lowered scalar `right <= left` searched & failed -> `tried_lowered_scalar=true`,
+    // so `should_try_lifted_scalar_math_relation` returns `false` and skips repeating the identical subgoal!
+    let failed_searched: |fact_tables|::CarrierOrderCheckResult = |fact_tables|::carrier_order_checked(true, true, true, false);
+    assert_true(!failed_searched.proved && failed_searched.tried_lowered_scalar);
+    assert_true(!|fact_tables|::should_try_lifted_scalar_math_relation(failed_searched));
+
+    // Not-applicable twin (e.g. non-lowerable math term): `tried_lowered_scalar=false`, so lifted fallback stays enabled.
+    let not_lowered: |fact_tables|::CarrierOrderCheckResult = |fact_tables|::carrier_order_checked(true, false, true, false);
+    assert_true(!not_lowered.proved && !not_lowered.tried_lowered_scalar);
+    assert_true(|fact_tables|::should_try_lifted_scalar_math_relation(not_lowered));
+
+    // Counterexample pre-check policy twins (`#29782`):
+    // Fast pre-check when non-Falsehood, no disjunctions, no local assumptions, no active cuts.
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, false, false, false, 3u64) == |fact_tables|::COUNTEREXAMPLE_FAST);
+    // Suppressed when local assumptions or active cuts are in scope.
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, false, true, false, 3u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, false, false, true, 3u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
+    // Full pre-check when disjunctions are present or Falsehood with >= 6 facts and no cuts.
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, true, false, true, false, 2u64) == |fact_tables|::COUNTEREXAMPLE_FULL);
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, true, false, false, 6u64) == |fact_tables|::COUNTEREXAMPLE_FULL);
+    assert_true(|fact_tables|::select_counterexample_precheck(false, 64u64, false, true, false, false, 5u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
+    // Suppressed inside exhausted branch (`in_branch && remaining == 0`).
+    assert_true(|fact_tables|::select_counterexample_precheck(true, 0u64, true, false, false, false, 10u64) == |fact_tables|::COUNTEREXAMPLE_NONE);
+}

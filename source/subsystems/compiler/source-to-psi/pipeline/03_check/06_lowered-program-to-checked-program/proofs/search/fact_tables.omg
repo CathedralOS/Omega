@@ -2610,3 +2610,70 @@ public machine prove_lifted_relation(
     };
     outcome
 }
+
+// Mirrors `#29782` `proofs/prove/ordering/order.rs::carrier_order_checked` +
+// `proofs/prove/search/structural.rs`: reports `(proved, tried_lowered_scalar)`
+// so `IntegerMathLessOrEqual` skips repeating the identical lowered scalar
+// subgoal in `lifted_scalar_math_relation` when `carrier_order` already searched
+// and failed it.
+public data CarrierOrderCheckResult [copy] {
+    proved: bool8;
+    tried_lowered_scalar: bool8;
+}
+
+public machine carrier_order_checked(
+    goal_is_math_le: bool8,
+    lowered_scalar_available: bool8,
+    left_reflexive_valid: bool8,
+    direct_scalar_subgoal_proved: bool8
+) -> CarrierOrderCheckResult {
+    let applicable: bool8 = goal_is_math_le && lowered_scalar_available && left_reflexive_valid;
+    let outcome: CarrierOrderCheckResult = match applicable {
+        false -> CarrierOrderCheckResult { proved: false, tried_lowered_scalar: false },
+        true -> CarrierOrderCheckResult {
+                proved: direct_scalar_subgoal_proved,
+                tried_lowered_scalar: true
+            }
+    };
+    outcome
+}
+
+// Decides whether `lifted_scalar_math_relation` should still be invoked after
+// `carrier_order_checked` returned `checked`. Returns `false` when the identical
+// lowered scalar subgoal was already searched and failed (`#29782`).
+public machine should_try_lifted_scalar_math_relation(
+    checked: CarrierOrderCheckResult
+) -> bool8 {
+    !checked.proved && !checked.tried_lowered_scalar
+}
+
+// Mirrors `#29782` `proofs/prove/prove.rs` counterexample pre-check policy before
+// case splitting:
+// - `COUNTEREXAMPLE_NONE` (0): do not run model search.
+// - `COUNTEREXAMPLE_FULL` (1): disjunctions present or `Falsehood` with >= 6 facts and no active cuts.
+// - `COUNTEREXAMPLE_FAST` (2): non-`Falsehood` goal with no local branch assumptions, no active cuts,
+//   and no disjunctions â€” run the fast concrete-model pre-check before splitting.
+public const COUNTEREXAMPLE_NONE: u8 = 0u8;
+public const COUNTEREXAMPLE_FULL: u8 = 1u8;
+public const COUNTEREXAMPLE_FAST: u8 = 2u8;
+
+public machine select_counterexample_precheck(
+    in_branch: bool8,
+    remaining_case_combinations: u64,
+    has_disjunctions: bool8,
+    goal_is_falsehood: bool8,
+    has_local_assumptions: bool8,
+    has_active_cuts: bool8,
+    fact_count: u64
+) -> u8 {
+    let outcome: u8 = match in_branch && remaining_case_combinations == 0u64 {
+        true -> COUNTEREXAMPLE_NONE,
+        false ->
+            match {
+                has_disjunctions || (goal_is_falsehood && !has_active_cuts && fact_count >= 6u64) -> COUNTEREXAMPLE_FULL,
+                !goal_is_falsehood && !has_local_assumptions && !has_active_cuts -> COUNTEREXAMPLE_FAST,
+                _ -> COUNTEREXAMPLE_NONE
+            }
+    };
+    outcome
+}
