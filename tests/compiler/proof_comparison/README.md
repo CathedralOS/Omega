@@ -13,7 +13,7 @@ target/release/omega build --build-dir target/proof-comparison tests/compiler/pr
 target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The eleven controls should exit 0 with three acceptances and eight matching refusals. Check the individual rows too.
+The thirteen controls should exit 0 with four acceptances and nine matching refusals. Check the individual rows too.
 
 | File | Expected from both |
 | --- | --- |
@@ -24,6 +24,8 @@ The eleven controls should exit 0 with three acceptances and eight matching refu
 | `returned_sum.omg` | Accept the sum of two lengths preserved by return contracts |
 | `duplicated_sum.omg` | Precondition when the first length is counted twice |
 | `weaker_sum.omg` | Precondition when the caller admits a sum of 2⁶⁴ |
+| `result_variant.omg` | Accept a single result case through a generic call |
+| `wrong_variant.omg` | Postcondition when the forwarding machine promises the other case |
 | `missing_adjacency.omg` | Precondition |
 | `bounds.omg` | Bounds |
 | `overflow.omg` | Arithmetic overflow |

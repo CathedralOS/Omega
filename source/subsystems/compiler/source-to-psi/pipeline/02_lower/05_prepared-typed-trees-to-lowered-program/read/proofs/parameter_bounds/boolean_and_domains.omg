@@ -1025,7 +1025,9 @@ machine retain_parameter_truth(
     outcome
 }
 
-public machine retain_machine_domain(
+// Both a standalone membership fact and a membership expression name
+// the typed target. A result variant is a one-case postcondition.
+public machine retain_machine_membership(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -1045,8 +1047,30 @@ public machine retain_machine_domain(
     let outcome: bool8 = match {
         value_handle.generation != tables.text.sources[0].generation || entry_index == 0u64 || entry_index > tables.expressions.count || entry_index > tables.expressions.nodes.length ->
             false,
-        drow == 0u64 || drow > |lowered_program|::MAX_RECORD_SYMBOLS || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length ->
-            false,
+        drow == 0u64 || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length -> false,
+        |typed_syntax_side_table|::is_variant(typed, domain_sym) -> {
+            let owner: u32 = |lowered_program|::machines_at(program, machine_index).sym_id;
+            match postcondition && owner != 0u32 && entry_index <= resolved.result_owner.length && |resolved_syntax_side_table|::result_owner_get(
+                    resolved,
+                    entry_index - 1u64
+                ) == owner {
+                false -> false,
+                true -> {
+                    mutable cases: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction {
+                        owner: machine_index,
+                        variant_count: 1u8,
+                        ..
+                    };
+                    cases.variants[0] = domain_sym;
+                    |lowered_program|::append_result_case_disjunction(program, cases, owner) && |lowered_program|::set_guarantee(
+                        program,
+                        machine_index,
+                        |lowered_program|::ScalarGuarantee::Other
+                    )
+                }
+            }
+        },
+        drow > |lowered_program|::MAX_RECORD_SYMBOLS -> false,
         postcondition && byte_mask != 0u8 ->
             retain_byte_domain_ensures(tables, resolved, typed, prepared, entry_index - 1u64, domain_sym, byte_mask, machine_index, program),
         _ -> {
