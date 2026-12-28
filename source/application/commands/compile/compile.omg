@@ -1659,7 +1659,7 @@ machine prepare_source_entry(
                     batch.project.stdlib_disabled = request.verify || request.floor_only;
                     let outcome: |request_outcome|::CompilerRequestOutcome = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
-                            blocks? allocate_emission_for_selected(
+                            blocks? allocate_buffers_and_compile(
                                 artifact,
                                 identity_slots,
                                 rows,
@@ -1690,7 +1690,7 @@ machine prepare_source_entry(
     selected_outcome
 }
 
-machine allocate_emission_for_selected(
+machine allocate_buffers_and_compile(
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
@@ -1708,64 +1708,13 @@ machine allocate_emission_for_selected(
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
-        |page_slabs|::EmissionAllocation::Failed -> {
-            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |request_outcome|::outcome_internal_failure()
-        },
-        |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission);
-            let outcome: |request_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
-                true ->
-                    blocks? allocate_buffers_and_compile(
-                        artifact,
-                        identity_slots,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        @mutable emissions[0]
-                    ),
-                false -> |request_outcome|::outcome_internal_failure()
-            };
-            |page_slabs|::release_emission(move emission);
-            outcome
-        }
-    };
-    selected_outcome
-}
-
-machine allocate_buffers_and_compile(
-    artifact: @[u8],
-    identity_slots: @mutable [|prefix|::IdentitySlot],
-    rows: @mutable [|output|::Directory],
-    batch: bool8,
-    result: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    project: @mutable |build|::Project,
-    emission: @mutable |executable|::Workspace
-) -> |request_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
     let outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> {
             |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |request_outcome|::outcome_internal_failure()
         },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-            blocks? compile_batch(artifact, identity_slots, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
+            blocks? compile_batch(artifact, identity_slots, rows, batch, result, entry, path, request, inputs, project, move owned_slabs)
         }
     };
     outcome
@@ -1790,62 +1739,29 @@ machine prepare_saved_snapshot(
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
+    let saved_ok: bool8 = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
             |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            |request_outcome|::outcome_internal_failure()
+            false
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let outcome: |request_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot_with_emission(
-                artifact,
-                identity_slots,
-                entry,
-                directory,
-                targets,
-                request,
-                inputs,
-                batch,
-                |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission),
-                validator_header,
-                validator_rows
-            );
+            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission);
+            let ok: bool8 = match emissions.length > 0 {
+                true -> |saved|::check(artifact, identity_slots, request.input, @mutable emissions[0]),
+                false -> false
+            };
             |page_slabs|::release_emission(move emission);
-            outcome
+            ok
         }
     };
-    selected_outcome
-}
-
-machine prepare_saved_snapshot_with_emission(
-    artifact: @[u8],
-    identity_slots: @mutable [|prefix|::IdentitySlot],
-    entry: @[u8],
-    directory: @[u8],
-    targets: |compile|::RequestedTargets,
-    request: |compile|::ProjectBuildRequest,
-    inputs: @|capture|::Inventory,
-    batch: @mutable BatchWorkspace,
-    emissions: @mutable [|executable|::Workspace],
-    validator_header: |validators|::ValidatorReportHeader,
-    validator_rows: @[|sv|::StageValidationRow]
-) -> |request_outcome|::CompilerRequestOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    requires validator_header.row_count <= validator_rows.length
-    crashes? Trap
-    crashes? Abort
-{
-    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
-        false -> |request_outcome|::outcome_internal_failure(),
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match saved_ok {
+        false -> |request_outcome|::outcome_reject(),
         true -> {
-            let emission: @mutable |executable|::Workspace = @mutable emissions[0];
             let host_id: u8 = |hosted|::HostTarget::profile();
             let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
             let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
             match {
-                !|saved|::check(artifact, identity_slots, request.input, emission) -> |request_outcome|::outcome_reject(),
                 parts.parent_end <= entry.length -> {
                     blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
                     match batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
@@ -1876,8 +1792,7 @@ machine prepare_saved_snapshot_with_emission(
                                         @batch.path[..],
                                         request,
                                         inputs,
-                                        @mutable batch.project,
-                                        emission
+                                        @mutable batch.project
                                     ),
                                 |inventory|::Admission::Refused -> |request_outcome|::outcome_reject()
                             };
@@ -1915,7 +1830,6 @@ machine compile_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
-    emission: @mutable |executable|::Workspace,
     owned_root: |page_slabs|::PageStorage
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
@@ -2000,7 +1914,6 @@ machine compile_batch(
                                                 @mutable storage,
                                                 windows,
                                                 @mutable stage06,
-                                                emission,
                                                 move root
                                             );
                                             |dynamic_buffer|::release::<u8>(move storage);
@@ -2129,7 +2042,6 @@ machine compile_batch_in_storage(
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
     root: |page_slabs|::PageStorage
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
@@ -2163,7 +2075,6 @@ machine compile_batch_in_storage(
                 storage,
                 windows,
                 workspace,
-                emission,
                 @mutable slabs
             );
             |build|::release_batch(move slabs);
@@ -2189,7 +2100,6 @@ machine compile_loaded_batch(
     storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
     slabs: @mutable |build|::BatchStorage
 ) -> |request_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
@@ -2228,7 +2138,6 @@ machine compile_loaded_batch(
                         bytes,
                         windows,
                         workspace,
-                        emission,
                         slabs,
                         @mutable failed[..]
                     );
@@ -2334,7 +2243,6 @@ machine run_plan_targets(
     bytes: @mutable [u8],
     windows: BatchWindows,
     workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
     slabs: @mutable |build|::BatchStorage,
     failed: @mutable [bool8]
 ) -> u64
@@ -2364,7 +2272,6 @@ machine run_plan_targets(
                 subject_bytes,
                 library_bytes,
                 workspace,
-                emission,
                 @mutable bytes[..end],
                 @mutable bytes[end..],
                 slabs,
@@ -2389,7 +2296,6 @@ machine plan_targets(
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
-    emission: @mutable |executable|::Workspace,
     artifact_buffer: @mutable [u8],
     retained_bytes: @mutable [u8],
     slabs: @mutable |build|::BatchStorage,
@@ -2423,8 +2329,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved ->
-                    blocks? |build|::compile_saved(project, workspace, emission, @rows[index], batch, artifact, identity_slots, request.input.identity),
+                request.input.saved -> blocks? |build|::compile_saved(project, workspace, @rows[index], batch, artifact, identity_slots, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
@@ -2435,10 +2340,10 @@ machine plan_targets(
                                         subject_bytes,
                                         library_bytes,
                                         workspace,
-                                        emission,
                                         artifact_buffer,
                                         retained_bytes,
                                         slabs,
+                                        batch,
                                         entry,
                                         @path[..root_end],
                                         @path[..end],
@@ -2497,7 +2402,6 @@ machine plan_targets(
                         subject_bytes,
                         library_bytes,
                         workspace,
-                        emission,
                         artifact_buffer,
                         retained_bytes,
                         slabs,
@@ -2520,7 +2424,6 @@ machine plan_targets(
                         subject_bytes,
                         library_bytes,
                         workspace,
-                        emission,
                         artifact_buffer,
                         retained_bytes,
                         slabs,

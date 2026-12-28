@@ -11,7 +11,6 @@ use publication/sections/tables/publication_lists.omg;
 machine write_services(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
@@ -20,9 +19,9 @@ machine write_services(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let service_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.service_count);
+            let service_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, @mutable scratch.encode_arena[..], input.service_count);
             let walk_services_output_status: u8 = match service_count_write_status == |decl_err|::CODEC_OK {
-                true -> walk_services_out(input, scratch, semantic_out, @mutable writer, 0u64),
+                true -> walk_services_out(input, scratch, @mutable writer, 0u64),
                 false -> service_count_write_status
             };
             match walk_services_output_status == |decl_err|::CODEC_OK {
@@ -35,8 +34,7 @@ machine write_services(
 
     machine walk_services_out(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @|canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
+        scratch: @mutable |canon|::CanonicalPublishScratch,
         writer: @mutable |decl_wire|::WireWriter,
         svc_index: u64
     ) -> u8
@@ -52,13 +50,13 @@ machine write_services(
                     _ -> {
                         let state: u8 = |sreach|::encode_service(
                             writer,
-                            semantic_out,
+                            @mutable scratch.encode_arena[..],
                             spec.id,
                             scratch.service_id_idx[svc_index],
                             @input.service_parents[spec.first_parent..spec.first_parent + spec.parent_count]
                         );
                         match state == |decl_err|::CODEC_OK {
-                            true -> walk_services_out(input, scratch, semantic_out, writer, svc_index + 1u64),
+                            true -> walk_services_out(input, scratch, writer, svc_index + 1u64),
                             false -> state
                         }
                     }
@@ -72,7 +70,6 @@ machine write_services(
 machine write_root_service_reach(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH && input.root_reach_dep_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEPS
@@ -83,12 +80,12 @@ machine write_root_service_reach(
             writer.offset = offset;
             let root_reach_dependency_count_write_status: u8 = |sreach|::encode_root_service_reach_with_deps(
                 @mutable writer,
-                semantic_out,
+                @mutable scratch.encode_arena[..],
                 @input.root_service_reach_concrete[0u64..input.root_service_reach_concrete_count],
                 input.root_reach_dep_count
             );
             let walk_reach_dependencies_output_status: u8 = match root_reach_dependency_count_write_status == |decl_err|::CODEC_OK {
-                true -> walk_reach_deps_out(input, scratch, semantic_out, @mutable writer, 0u64),
+                true -> walk_reach_deps_out(input, scratch, @mutable writer, 0u64),
                 false -> root_reach_dependency_count_write_status
             };
             match walk_reach_dependencies_output_status == |decl_err|::CODEC_OK {
@@ -101,8 +98,7 @@ machine write_root_service_reach(
 
     machine walk_reach_deps_out(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @|canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
+        scratch: @mutable |canon|::CanonicalPublishScratch,
         writer: @mutable |decl_wire|::WireWriter,
         dep_index: u64
     ) -> u8
@@ -118,12 +114,12 @@ machine write_root_service_reach(
                     _ -> {
                         let root_reach_dependency_bounds_write_status: u8 = |sreach|::encode_reach_dependency(
                             writer,
-                            semantic_out,
+                            @mutable scratch.encode_arena[..],
                             scratch.root_reach_dep_id_idx[dep_index],
                             @input.root_reach_dep_bounds[dep.first_bound..dep.first_bound + dep.bound_count]
                         );
                         match root_reach_dependency_bounds_write_status == |decl_err|::CODEC_OK {
-                            true -> walk_reach_deps_out(input, scratch, semantic_out, writer, dep_index + 1u64),
+                            true -> walk_reach_deps_out(input, scratch, writer, dep_index + 1u64),
                             false -> root_reach_dependency_bounds_write_status
                         }
                     }
@@ -459,7 +455,6 @@ machine write_candidates(
 machine write_boundary_machines(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
@@ -472,9 +467,13 @@ machine write_boundary_machines(
                 _ -> {
                     mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
                     writer.offset = offset;
-                    let boundary_machine_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.boundary_machine_count);
+                    let boundary_machine_count_write_status: u8 = |decl_wire|::write_len(
+                        @mutable writer,
+                        @mutable scratch.encode_arena[..],
+                        input.boundary_machine_count
+                    );
                     let walk_boundary_machines_output_status: u8 = match boundary_machine_count_write_status == |decl_err|::CODEC_OK {
-                        true -> walk_boundary_machines_out(input, scratch, semantic_out, @mutable writer, 0u64),
+                        true -> walk_boundary_machines_out(input, scratch, @mutable writer, 0u64),
                         false -> boundary_machine_count_write_status
                     };
                     match walk_boundary_machines_output_status == |decl_err|::CODEC_OK {
@@ -490,7 +489,6 @@ machine write_boundary_machines(
     machine walk_boundary_machines_out(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         bm_index: u64
     ) -> u8
@@ -552,7 +550,6 @@ machine write_boundary_machines(
                                         let dispatch_boundary_structs_status: u8 = dispatch_boundary_structs(
                                             input,
                                             scratch,
-                                            semantic_out,
                                             writer,
                                             bm_index,
                                             @hdr,
@@ -574,7 +571,7 @@ machine write_boundary_machines(
                                             syc
                                         );
                                         match dispatch_boundary_structs_status == |decl_err|::CODEC_OK {
-                                            true -> walk_boundary_machines_out(input, scratch, semantic_out, writer, bm_index + 1u64),
+                                            true -> walk_boundary_machines_out(input, scratch, writer, bm_index + 1u64),
                                             false -> dispatch_boundary_structs_status
                                         }
                                     }
@@ -591,7 +588,6 @@ machine write_boundary_machines(
     machine encode_boundary_with_buffers(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         bm_index: u64,
         hdr: @|acall|::BoundaryMachineMinimalWire,
@@ -630,7 +626,7 @@ machine write_boundary_machines(
                 let empty_requires_bytes: [u8; 0] = [];
                 |acall|::encode_boundary_machine_with_scalar_requires(
                     writer,
-                    semantic_out,
+                    @mutable scratch.encode_arena[..],
                     hdr,
                     @scratch.boundary_sources[bm_index],
                     @scratch.boundary_parameter_types[fpo..fpo + poc],
@@ -656,7 +652,7 @@ machine write_boundary_machines(
                     true ->
                         |acall|::encode_boundary_machine_with_scalar_requires(
                             writer,
-                            semantic_out,
+                            @mutable scratch.encode_arena[..],
                             hdr,
                             @scratch.boundary_sources[bm_index],
                             @scratch.boundary_parameter_types[fpo..fpo + poc],
@@ -678,7 +674,6 @@ machine write_boundary_machines(
     machine dispatch_boundary_reqs(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         bm_index: u64,
         hdr: @|acall|::BoundaryMachineMinimalWire,
@@ -715,7 +710,6 @@ machine write_boundary_machines(
                 encode_boundary_with_buffers(
                     input,
                     scratch,
-                    semantic_out,
                     writer,
                     bm_index,
                     hdr,
@@ -746,7 +740,6 @@ machine write_boundary_machines(
                         encode_boundary_with_buffers(
                             input,
                             scratch,
-                            semantic_out,
                             writer,
                             bm_index,
                             hdr,
@@ -775,7 +768,6 @@ machine write_boundary_machines(
                         encode_boundary_with_buffers(
                             input,
                             scratch,
-                            semantic_out,
                             writer,
                             bm_index,
                             hdr,
@@ -808,7 +800,6 @@ machine write_boundary_machines(
     machine dispatch_boundary_structs(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        semantic_out: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         bm_index: u64,
         hdr: @|acall|::BoundaryMachineMinimalWire,
@@ -843,7 +834,6 @@ machine write_boundary_machines(
                 dispatch_boundary_reqs(
                     input,
                     scratch,
-                    semantic_out,
                     writer,
                     bm_index,
                     hdr,
@@ -873,7 +863,6 @@ machine write_boundary_machines(
                         dispatch_boundary_reqs(
                             input,
                             scratch,
-                            semantic_out,
                             writer,
                             bm_index,
                             hdr,
@@ -901,7 +890,6 @@ machine write_boundary_machines(
                         dispatch_boundary_reqs(
                             input,
                             scratch,
-                            semantic_out,
                             writer,
                             bm_index,
                             hdr,

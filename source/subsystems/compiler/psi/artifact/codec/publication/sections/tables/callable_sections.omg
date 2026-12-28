@@ -22,7 +22,7 @@ data ProofCallable [copy] {
 
 machine proof_callable(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @|canon|::CanonicalPublishScratch,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     ordinal: u64
 ) -> ProofCallable {
     let at: u64 = ordinal -| input.machine_count;
@@ -64,7 +64,6 @@ machine proof_callable(
 machine write_boundary_decls(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     index: u64,
     remaining: u64
@@ -83,20 +82,20 @@ machine write_boundary_decls(
                     let spec: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
                     let first: u64 = spec.first_param_order;
                     let count: u64 = spec.param_order_count;
-                    let tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, offset, 2);
+                    let tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], offset, 2);
                     match {
                         !tag.ok || first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first ->
                             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         _ -> {
                             let body: |machine_decl|::EncodeResult = |machine_decl|::encode_machine_declaration(
-                                semantic_out,
+                                @mutable scratch.encode_arena[..],
                                 tag.next_pos,
                                 @scratch.boundary_sources[slot].source,
                                 @scratch.boundary_parameter_types[first..first + count]
                             );
                             match body.status == |machine_decl|::CALLABLE_OK {
                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                                true -> write_boundary_decls(input, scratch, semantic_out, body.next_offset, index +| 1, remaining - 1)
+                                true -> write_boundary_decls(input, scratch, body.next_offset, index +| 1, remaining - 1)
                             }
                         }
                     }
@@ -110,7 +109,6 @@ machine write_boundary_decls(
 machine write_checked_decls(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     machine_index: u64
 ) -> |codec_bytes|::WriteResult
@@ -120,11 +118,11 @@ machine write_checked_decls(
     let outcome: |codec_bytes|::WriteResult = match machine_index == input.machine_count {
         true -> {
             let remaining: u64 = scratch.checked_boundary_count;
-            write_boundary_decls(input, scratch, semantic_out, offset, 0, remaining)
+            write_boundary_decls(input, scratch, offset, 0, remaining)
         },
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-            let w_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, offset, 2u8);
+            let w_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], offset, 2u8);
             match !w_tag.ok || spec.name_start > |canon|::CANONICAL_MAX_NAMES || spec.name_len > |canon|::CANONICAL_MAX_NAMES - spec.name_start
                     || spec.first_param > |canon|::CANONICAL_MAX_PARAMS || spec.param_count > |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -150,7 +148,7 @@ machine write_checked_decls(
                     let declaration_encoding: |machine_decl|::EncodeResult = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
                         true ->
                             |machine_decl|::encode_machine_declaration(
-                                semantic_out,
+                                @mutable scratch.encode_arena[..],
                                 w_tag.next_pos,
                                 @body_decl,
                                 @scratch.param_type_idx[spec.first_param..spec.first_param + spec.param_count]
@@ -179,14 +177,19 @@ machine write_checked_decls(
                                     },
                                 true -> {
                                     body_decl.parameter_count = ocnt;
-                                    |machine_decl|::encode_machine_declaration(semantic_out, w_tag.next_pos, @body_decl, @mixed_types[0u64..ocnt])
+                                    |machine_decl|::encode_machine_declaration(
+                                        @mutable scratch.encode_arena[..],
+                                        w_tag.next_pos,
+                                        @body_decl,
+                                        @mixed_types[0u64..ocnt]
+                                    )
                                 }
                             }
                         }
                     };
                     scratch.decl_end[machine_index] = declaration_encoding.next_offset;
                     match declaration_encoding.status == |machine_decl|::CALLABLE_OK {
-                        true -> write_checked_decls(input, scratch, semantic_out, declaration_encoding.next_offset, machine_index + 1u64),
+                        true -> write_checked_decls(input, scratch, declaration_encoding.next_offset, machine_index + 1u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 }
@@ -197,7 +200,7 @@ machine write_checked_decls(
 
     machine fill_decl_mixed_param_types(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @|canon|::CanonicalPublishScratch,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
         spec: |canon|::PublishedMachineSpec,
         order_first: u64,
         order_count: u64,
@@ -262,7 +265,6 @@ machine write_checked_decls(
 
 machine write_service_string_items(
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     ids: @[u32],
     index: u64,
@@ -279,17 +281,21 @@ machine write_service_string_items(
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let text: @[u8] = @scratch.identity_text[slot.start..slot.end];
-                    let text_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, text.length as u32);
+                    let text_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
+                        @mutable scratch.encode_arena[..],
+                        offset,
+                        text.length as u32
+                    );
                     match text_length_write_result.ok {
                         false -> text_length_write_result,
                         true -> {
                             let text_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
-                                semantic_out,
+                                @mutable scratch.encode_arena[..],
                                 text_length_write_result.next_pos,
                                 text
                             );
                             match text_write_result.ok {
-                                true -> write_service_string_items(scratch, semantic_out, text_write_result.next_pos, ids, index + 1u64, remaining - 1u64),
+                                true -> write_service_string_items(scratch, text_write_result.next_pos, ids, index + 1u64, remaining - 1u64),
                                 false -> text_write_result
                             }
                         }
@@ -304,12 +310,11 @@ machine write_service_string_items(
 machine write_machine_service_strings(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match spec.service_reach_count == 0u64 {
-        true -> |codec_bytes|::write_u32(semantic_out, offset, 0u32),
+        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], offset, 0u32),
         false -> {
             mutable sorted_svcs: [u32; |canon|::CANONICAL_MAX_SERVICES];
             let svc_count: u64 = spec.service_reach_count;
@@ -322,9 +327,13 @@ machine write_machine_service_strings(
                 ) {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
-                    let service_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, svc_count as u32);
+                    let service_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
+                        @mutable scratch.encode_arena[..],
+                        offset,
+                        svc_count as u32
+                    );
                     match service_count_write_result.ok {
-                        true -> write_service_string_items(scratch, semantic_out, service_count_write_result.next_pos, @sorted_svcs[..], 0u64, svc_count),
+                        true -> write_service_string_items(scratch, service_count_write_result.next_pos, @sorted_svcs[..], 0u64, svc_count),
                         false -> service_count_write_result
                     }
                 }
@@ -337,7 +346,6 @@ machine write_machine_service_strings(
 machine write_callable_headers(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    semantic_out: @mutable [u8],
     offset: u64,
     total: u64,
     ordinal: u64
@@ -354,13 +362,13 @@ machine write_callable_headers(
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let name: @[u8] = @scratch.identity_text[slot.start..slot.end];
-                    let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, (ordinal + 1u64) as u32);
+                    let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], offset, (ordinal + 1u64) as u32);
                     let byte_1_write_result: |codec_bytes|::WriteResult = match write_result.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, write_result.next_pos, 1u8),
+                        true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], write_result.next_pos, 1u8),
                         _ -> write_result
                     };
                     let identity_write_result: |codec_bytes|::WriteResult = match byte_1_write_result.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, byte_1_write_result.next_pos, row.identity),
+                        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], byte_1_write_result.next_pos, row.identity),
                         _ -> byte_1_write_result
                     };
                     let count: u64 = input.interfaces.entry_count;
@@ -370,11 +378,11 @@ machine write_callable_headers(
                         false -> 1
                     };
                     let package_write_result: |codec_bytes|::WriteResult = match identity_write_result.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, identity_write_result.next_pos, package),
+                        true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], identity_write_result.next_pos, package),
                         _ -> identity_write_result
                     };
                     let package_key_write_result: |codec_bytes|::WriteResult = match package_write_result.ok && !installed {
-                        true -> |codec_bytes|::write_bytes(semantic_out, package_write_result.next_pos, @row.package_key[..]),
+                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], package_write_result.next_pos, @row.package_key[..]),
                         _ -> package_write_result
                     };
                     let header_flags: [u8; 7] = [
@@ -390,32 +398,32 @@ machine write_callable_headers(
                         1u8
                     ];
                     let header_flags_write_result: |codec_bytes|::WriteResult = match package_key_write_result.ok {
-                        true -> |codec_bytes|::write_bytes(semantic_out, package_key_write_result.next_pos, @header_flags[..]),
+                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], package_key_write_result.next_pos, @header_flags[..]),
                         _ -> package_key_write_result
                     };
                     let name_length_write_result: |codec_bytes|::WriteResult = match header_flags_write_result.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, header_flags_write_result.next_pos, name.length as u32),
+                        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], header_flags_write_result.next_pos, name.length as u32),
                         _ -> header_flags_write_result
                     };
                     let name_write_result: |codec_bytes|::WriteResult = match name_length_write_result.ok {
-                        true -> |codec_bytes|::write_bytes(semantic_out, name_length_write_result.next_pos, name),
+                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], name_length_write_result.next_pos, name),
                         _ -> name_length_write_result
                     };
                     let custody_prefix: [u8; 2] = [1u8, 1u8];
                     let byte_5_write_result: |codec_bytes|::WriteResult = match {
-                        name_write_result.ok && installed -> |codec_bytes|::write_byte(semantic_out, name_write_result.next_pos, 5u8),
-                        name_write_result.ok -> |codec_bytes|::write_bytes(semantic_out, name_write_result.next_pos, @custody_prefix[..]),
+                        name_write_result.ok && installed -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], name_write_result.next_pos, 5u8),
+                        name_write_result.ok -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], name_write_result.next_pos, @custody_prefix[..]),
                         _ -> name_write_result
                     };
                     let package_key_write_result_2: |codec_bytes|::WriteResult = match byte_5_write_result.ok && !installed {
-                        true -> |codec_bytes|::write_bytes(semantic_out, byte_5_write_result.next_pos, @row.package_key[..]),
+                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], byte_5_write_result.next_pos, @row.package_key[..]),
                         _ -> byte_5_write_result
                     };
                     let w9b: |codec_bytes|::WriteResult = match {
                         !package_key_write_result_2.ok -> package_key_write_result_2,
-                        !row.supplies_body -> |codec_bytes|::write_u32(semantic_out, package_key_write_result_2.next_pos, 0),
+                        !row.supplies_body -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], package_key_write_result_2.next_pos, 0),
                         ordinal < |canon|::CANONICAL_MAX_MACHINES ->
-                            write_machine_service_strings(input, scratch, semantic_out, package_key_write_result_2.next_pos, input.machines[ordinal]),
+                            write_machine_service_strings(input, scratch, package_key_write_result_2.next_pos, input.machines[ordinal]),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
                     let local_terminates: u8 = match row.local_terminates {
@@ -450,11 +458,11 @@ machine write_callable_headers(
                         0u8
                     ];
                     let evaluation_tail_write_result: |codec_bytes|::WriteResult = match w9b.ok {
-                        true -> |codec_bytes|::write_bytes(semantic_out, w9b.next_pos, @eval_tail[..]),
+                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], w9b.next_pos, @eval_tail[..]),
                         _ -> w9b
                     };
                     match evaluation_tail_write_result.ok {
-                        true -> write_callable_headers(input, scratch, semantic_out, evaluation_tail_write_result.next_pos, total, ordinal + 1u64),
+                        true -> write_callable_headers(input, scratch, evaluation_tail_write_result.next_pos, total, ordinal + 1u64),
                         _ -> evaluation_tail_write_result
                     }
                 }
