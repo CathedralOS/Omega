@@ -15,6 +15,23 @@ public data Interval [copy] {
     failed: bool8;
 }
 
+data EncodeStep [copy] {
+    low: u32;
+    high: u32;
+    cursor: u64;
+    node: u64;
+    failed: bool8;
+}
+
+data DecodeStep [copy] {
+    low: u32;
+    high: u32;
+    code: u32;
+    cursor: u64;
+    node: u64;
+    failed: bool8;
+}
+
 // Reset each root. Descendants become reachable only through a first visit
 // to their parent, which clears both children before updating its probability.
 public machine reset(
@@ -84,7 +101,7 @@ public machine verify_exact_finish(
     !state.failed && state.cursor == stream_length && state.code == state.low
 }
 
-machine transfer(
+machine transfer_write(
     state: @mutable Interval,
     bytes: @mutable [u8]
 ) {
@@ -94,73 +111,10 @@ machine transfer(
             state.failed = true;
         },
         false -> {
-            match state.decoding {
-                true -> {
-                    state.code = (state.code <<% 8u32) | (bytes[index] as u32);
-                },
-                false -> {
-                    bytes[index] = (state.low >> 24u32) as u8;
-                }
-            };
+            bytes[index] = (state.low >> 24u32) as u8;
             state.cursor = index + 1;
             state.low = state.low <<% 8u32;
             state.high = (state.high <<% 8u32) | 255u32;
-        }
-    };
-}
-
-machine transfer_read(
-    state: @mutable Interval,
-    bytes: @[u8]
-) {
-    let index: u64 = state.cursor;
-    match index >= bytes.length {
-        true -> {
-            state.failed = true;
-        },
-        false -> {
-            state.code = (state.code <<% 8u32) | (bytes[index] as u32);
-            state.cursor = index + 1;
-            state.low = state.low <<% 8u32;
-            state.high = (state.high <<% 8u32) | 255u32;
-        }
-    };
-}
-
-machine normalize(
-    state: @mutable Interval,
-    bytes: @mutable [u8],
-    remaining: u64
-)
-    terminates by remaining
-{
-    match {
-        state.failed || (state.low ^ state.high) >= 16777216u32 -> {},
-        remaining == 0 -> {
-            state.failed = true;
-        },
-        _ -> {
-            transfer(state, bytes);
-            normalize(state, bytes, remaining - 1)
-        }
-    };
-}
-
-machine normalize_read(
-    state: @mutable Interval,
-    bytes: @[u8],
-    remaining: u64
-)
-    terminates by remaining
-{
-    match {
-        state.failed || (state.low ^ state.high) >= 16777216u32 -> {},
-        remaining == 0 -> {
-            state.failed = true;
-        },
-        _ -> {
-            transfer_read(state, bytes);
-            normalize_read(state, bytes, remaining - 1)
         }
     };
 }
@@ -169,58 +123,570 @@ public machine finish(
     state: @mutable Interval,
     bytes: @mutable [u8]
 ) {
-    transfer(state, bytes);
-    transfer(state, bytes);
-    transfer(state, bytes);
-    transfer(state, bytes)
+    transfer_write(state, bytes);
+    transfer_write(state, bytes);
+    transfer_write(state, bytes);
+    transfer_write(state, bytes)
 }
 
-machine step_bit_model(
+machine normalize_encode_loop(
+    bytes: @mutable [u8],
+    low: u32,
+    high: u32,
+    cursor: u64,
+    node: u64,
+    remaining: u64
+) -> EncodeStep
+    ensures result.node == node
+    terminates by remaining
+{
+    let outcome: EncodeStep = match {
+        (low ^ high) >= 16777216u32 -> EncodeStep {
+                low: low,
+                high: high,
+                cursor: cursor,
+                node: node,
+                failed: false
+            },
+        remaining == 0u64 || cursor >= bytes.length -> EncodeStep {
+                low: low,
+                high: high,
+                cursor: cursor,
+                node: node,
+                failed: true
+            },
+        _ -> {
+            bytes[cursor] = (low >> 24u32) as u8;
+            normalize_encode_loop(bytes, low <<% 8u32, (high <<% 8u32) | 255u32, cursor + 1u64, node, remaining - 1u64)
+        }
+    };
+    outcome
+}
+
+machine normalize_decode_loop(
+    bytes: @[u8],
+    low: u32,
+    high: u32,
+    code: u32,
+    cursor: u64,
+    node: u64,
+    remaining: u64
+) -> DecodeStep
+    ensures result.node == node
+    terminates by remaining
+{
+    let outcome: DecodeStep = match {
+        (low ^ high) >= 16777216u32 -> DecodeStep {
+                low: low,
+                high: high,
+                code: code,
+                cursor: cursor,
+                node: node,
+                failed: false
+            },
+        remaining == 0u64 || cursor >= bytes.length -> DecodeStep {
+                low: low,
+                high: high,
+                code: code,
+                cursor: cursor,
+                node: node,
+                failed: true
+            },
+        _ -> {
+            let next_code: u32 = (code <<% 8u32) | (bytes[cursor] as u32);
+            normalize_decode_loop(bytes, low <<% 8u32, (high <<% 8u32) | 255u32, next_code, cursor + 1u64, node, remaining - 1u64)
+        }
+    };
+    outcome
+}
+
+machine encode_context_inner_bit(
+    context_model: @mutable [u32],
+    bytes: @mutable [u8],
+    step: EncodeStep,
+    bit_is_one: bool8
+) -> EncodeStep
+    requires context_model.length == 256u64 && step.node >= 1u64 && step.node <= 127u64
+    ensures result.node >= step.node * 2u64 && result.node <= step.node * 2u64 + 1u64
+{
+    let node: u64 = step.node;
+    let outcome: EncodeStep = match step.failed || step.low > step.high {
+        true -> EncodeStep {
+                low: step.low,
+                high: step.high,
+                cursor: step.cursor,
+                node: node * 2u64,
+                failed: true
+            },
+        false -> {
+            let current: u32 = context_model[node];
+            let previous: u32 = match current == 0u32 {
+                true -> {
+                    let left: u64 = node * 2u64;
+                    context_model[left] = 0u32;
+                    context_model[left + 1u64] = 0u32;
+                    2048u32
+                },
+                false -> current
+            };
+            let width: u32 = step.high -% step.low;
+            let part: u32 = ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32;
+            let middle: u32 = step.low +% part;
+            let next_low: u32 = match bit_is_one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match bit_is_one {
+                true -> step.high,
+                false -> middle
+            };
+            let next_node: u64 = match bit_is_one {
+                true -> {
+                    context_model[node] = previous -% (previous >> 5u32);
+                    node * 2u64 + 1u64
+                },
+                false -> {
+                    context_model[node] = previous +% ((4096u32 -% previous) >> 5u32);
+                    node * 2u64
+                }
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> EncodeStep {
+                        low: next_low,
+                        high: next_high,
+                        cursor: step.cursor,
+                        node: next_node,
+                        failed: false
+                    },
+                false -> normalize_encode_loop(bytes, next_low, next_high, step.cursor, next_node, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_context_leaf_bit(
+    context_model: @mutable [u32],
+    bytes: @mutable [u8],
+    step: EncodeStep,
+    bit_is_one: bool8
+) -> EncodeStep
+    requires context_model.length == 256u64 && step.node >= 1u64 && step.node <= 255u64
+{
+    let node: u64 = step.node;
+    let outcome: EncodeStep = match step.failed || step.low > step.high {
+        true -> EncodeStep {
+                low: step.low,
+                high: step.high,
+                cursor: step.cursor,
+                node: node,
+                failed: true
+            },
+        false -> {
+            let current: u32 = context_model[node];
+            let previous: u32 = match current == 0u32 {
+                true -> 2048u32,
+                false -> current
+            };
+            let width: u32 = step.high -% step.low;
+            let part: u32 = ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32;
+            let middle: u32 = step.low +% part;
+            let next_low: u32 = match bit_is_one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match bit_is_one {
+                true -> step.high,
+                false -> middle
+            };
+            match bit_is_one {
+                true -> {
+                    context_model[node] = previous -% (previous >> 5u32);
+                },
+                false -> {
+                    context_model[node] = previous +% ((4096u32 -% previous) >> 5u32);
+                }
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> EncodeStep {
+                        low: next_low,
+                        high: next_high,
+                        cursor: step.cursor,
+                        node: node,
+                        failed: false
+                    },
+                false -> normalize_encode_loop(bytes, next_low, next_high, step.cursor, node, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_uniform_bit(
+    bytes: @mutable [u8],
+    step: EncodeStep,
+    bit_is_one: bool8
+) -> EncodeStep {
+    let outcome: EncodeStep = match step.failed || step.low > step.high {
+        true -> EncodeStep {
+                low: step.low,
+                high: step.high,
+                cursor: step.cursor,
+                node: 0u64,
+                failed: true
+            },
+        false -> {
+            let width: u32 = step.high -% step.low;
+            let middle: u32 = step.low +% (width >> 1u32);
+            let next_low: u32 = match bit_is_one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match bit_is_one {
+                true -> step.high,
+                false -> middle
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> EncodeStep {
+                        low: next_low,
+                        high: next_high,
+                        cursor: step.cursor,
+                        node: 0u64,
+                        failed: false
+                    },
+                false -> normalize_encode_loop(bytes, next_low, next_high, step.cursor, 0u64, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_context_inner_bit(
+    context_model: @mutable [u32],
+    bytes: @[u8],
+    step: DecodeStep
+) -> DecodeStep
+    requires context_model.length == 256u64 && step.node >= 1u64 && step.node <= 127u64
+    ensures result.node >= step.node * 2u64 && result.node <= step.node * 2u64 + 1u64
+{
+    let node: u64 = step.node;
+    let outcome: DecodeStep = match step.failed || step.low > step.high {
+        true -> DecodeStep {
+                low: step.low,
+                high: step.high,
+                code: step.code,
+                cursor: step.cursor,
+                node: node * 2u64,
+                failed: true
+            },
+        false -> {
+            let current: u32 = context_model[node];
+            let previous: u32 = match current == 0u32 {
+                true -> {
+                    let left: u64 = node * 2u64;
+                    context_model[left] = 0u32;
+                    context_model[left + 1u64] = 0u32;
+                    2048u32
+                },
+                false -> current
+            };
+            let width: u32 = step.high -% step.low;
+            let part: u32 = ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32;
+            let middle: u32 = step.low +% part;
+            let one: bool8 = step.code > middle;
+            let next_low: u32 = match one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match one {
+                true -> step.high,
+                false -> middle
+            };
+            let next_node: u64 = match one {
+                true -> {
+                    context_model[node] = previous -% (previous >> 5u32);
+                    node * 2u64 + 1u64
+                },
+                false -> {
+                    context_model[node] = previous +% ((4096u32 -% previous) >> 5u32);
+                    node * 2u64
+                }
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> DecodeStep {
+                        low: next_low,
+                        high: next_high,
+                        code: step.code,
+                        cursor: step.cursor,
+                        node: next_node,
+                        failed: false
+                    },
+                false -> normalize_decode_loop(bytes, next_low, next_high, step.code, step.cursor, next_node, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_context_leaf_bit(
+    context_model: @mutable [u32],
+    bytes: @[u8],
+    step: DecodeStep
+) -> DecodeStep
+    requires context_model.length == 256u64 && step.node >= 1u64 && step.node <= 255u64
+{
+    let node: u64 = step.node;
+    let outcome: DecodeStep = match step.failed || step.low > step.high {
+        true -> DecodeStep {
+                low: step.low,
+                high: step.high,
+                code: step.code,
+                cursor: step.cursor,
+                node: 0u64,
+                failed: true
+            },
+        false -> {
+            let current: u32 = context_model[node];
+            let previous: u32 = match current == 0u32 {
+                true -> 2048u32,
+                false -> current
+            };
+            let width: u32 = step.high -% step.low;
+            let part: u32 = ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32;
+            let middle: u32 = step.low +% part;
+            let one: bool8 = step.code > middle;
+            let next_low: u32 = match one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match one {
+                true -> step.high,
+                false -> middle
+            };
+            let next_node: u64 = match one {
+                true -> {
+                    context_model[node] = previous -% (previous >> 5u32);
+                    node *% 2u64 +% 1u64
+                },
+                false -> {
+                    context_model[node] = previous +% ((4096u32 -% previous) >> 5u32);
+                    node *% 2u64
+                }
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> DecodeStep {
+                        low: next_low,
+                        high: next_high,
+                        code: step.code,
+                        cursor: step.cursor,
+                        node: next_node,
+                        failed: false
+                    },
+                false -> normalize_decode_loop(bytes, next_low, next_high, step.code, step.cursor, next_node, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_uniform_bit(
+    bytes: @[u8],
+    step: DecodeStep
+) -> DecodeStep {
+    let outcome: DecodeStep = match step.failed || step.low > step.high {
+        true -> DecodeStep {
+                low: step.low,
+                high: step.high,
+                code: step.code,
+                cursor: step.cursor,
+                node: 0u64,
+                failed: true
+            },
+        false -> {
+            let width: u32 = step.high -% step.low;
+            let middle: u32 = step.low +% (width >> 1u32);
+            let one: bool8 = step.code > middle;
+            let next_low: u32 = match one {
+                true -> middle +% 1u32,
+                false -> step.low
+            };
+            let next_high: u32 = match one {
+                true -> step.high,
+                false -> middle
+            };
+            let next_node: u64 = match one {
+                true -> step.node *% 2u64 +% 1u64,
+                false -> step.node *% 2u64
+            };
+            match (next_low ^ next_high) >= 16777216u32 {
+                true -> DecodeStep {
+                        low: next_low,
+                        high: next_high,
+                        code: step.code,
+                        cursor: step.cursor,
+                        node: next_node,
+                        failed: false
+                    },
+                false -> normalize_decode_loop(bytes, next_low, next_high, step.code, step.cursor, next_node, 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Encodes one byte using an adaptive binary context tree (`context < UNIFORM`).
+public machine encode_context(
     state: @mutable Interval,
     model: @mutable [u32],
+    bytes: @mutable [u8],
     context: u64,
-    value: u8,
-    node: u64,
-    index: u64,
-    remaining: u64
-) -> u64
-    requires index < model.length
-{
-    let previous: u32 = match model[index] == 0u32 {
+    value: u8
+) {
+    match state.failed || state.decoding || context >= UNIFORM || model.length < MODEL_CELLS || state.low > state.high {
         true -> {
-            let left: u64 = index +% node;
-            let right: u64 = left +% 1u64;
-            match remaining > 1 && left < model.length && right < model.length {
-                true -> {
-                    model[left] = 0;
-                    model[right] = 0;
-                },
-                false -> {}
-            };
-            2048u32
-        },
-        false -> model[index]
-    };
-    let width: u32 = state.high -% state.low;
-    let part: u32 = match context == UNIFORM {
-        true -> width >> 1u32,
-        false -> ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32
-    };
-    let middle: u32 = state.low +% part;
-    let one: bool8 = match state.decoding {
-        true -> state.code > middle,
-        false -> (value & 128u8) != 0u8
-    };
-    let outcome: u64 = match one {
-        true -> {
-            state.low = middle +% 1u32;
-            model[index] = previous -% (previous >> 5u32);
-            node *% 2u64 +% 1u64
+            state.failed = true;
         },
         false -> {
-            state.high = middle;
-            model[index] = previous +% ((4096u32 -% previous) >> 5u32);
-            node *% 2u64
+            let base_offset: u64 = context * 256u64;
+            let context_model: @mutable [u32] = @mutable model[base_offset..base_offset + 256u64];
+            let step0: EncodeStep = EncodeStep {
+                low: state.low,
+                high: state.high,
+                cursor: state.cursor,
+                node: 1u64,
+                failed: false
+            };
+            let step1: EncodeStep = encode_context_inner_bit(context_model, bytes, step0, (value & 128u8) != 0u8);
+            let step2: EncodeStep = encode_context_inner_bit(context_model, bytes, step1, (value & 64u8) != 0u8);
+            let step3: EncodeStep = encode_context_inner_bit(context_model, bytes, step2, (value & 32u8) != 0u8);
+            let step4: EncodeStep = encode_context_inner_bit(context_model, bytes, step3, (value & 16u8) != 0u8);
+            let step5: EncodeStep = encode_context_inner_bit(context_model, bytes, step4, (value & 8u8) != 0u8);
+            let step6: EncodeStep = encode_context_inner_bit(context_model, bytes, step5, (value & 4u8) != 0u8);
+            let step7: EncodeStep = encode_context_inner_bit(context_model, bytes, step6, (value & 2u8) != 0u8);
+            let step8: EncodeStep = encode_context_leaf_bit(context_model, bytes, step7, (value & 1u8) != 0u8);
+            state.low = step8.low;
+            state.high = step8.high;
+            state.cursor = step8.cursor;
+            state.failed = step8.failed;
+        }
+    };
+}
+
+// Encodes one byte with the uniform 50/50 split (`context == UNIFORM`), touching zero model cells.
+public machine encode_uniform(
+    state: @mutable Interval,
+    bytes: @mutable [u8],
+    value: u8
+) {
+    match state.failed || state.decoding || state.low > state.high {
+        true -> {
+            state.failed = true;
+        },
+        false -> {
+            let step0: EncodeStep = EncodeStep {
+                low: state.low,
+                high: state.high,
+                cursor: state.cursor,
+                node: 0u64,
+                failed: false
+            };
+            let step1: EncodeStep = encode_uniform_bit(bytes, step0, (value & 128u8) != 0u8);
+            let step2: EncodeStep = encode_uniform_bit(bytes, step1, (value & 64u8) != 0u8);
+            let step3: EncodeStep = encode_uniform_bit(bytes, step2, (value & 32u8) != 0u8);
+            let step4: EncodeStep = encode_uniform_bit(bytes, step3, (value & 16u8) != 0u8);
+            let step5: EncodeStep = encode_uniform_bit(bytes, step4, (value & 8u8) != 0u8);
+            let step6: EncodeStep = encode_uniform_bit(bytes, step5, (value & 4u8) != 0u8);
+            let step7: EncodeStep = encode_uniform_bit(bytes, step6, (value & 2u8) != 0u8);
+            let step8: EncodeStep = encode_uniform_bit(bytes, step7, (value & 1u8) != 0u8);
+            state.low = step8.low;
+            state.high = step8.high;
+            state.cursor = step8.cursor;
+            state.failed = step8.failed;
+        }
+    };
+}
+
+// Decodes one byte using an adaptive binary context tree (`context < UNIFORM`).
+public machine decode_context(
+    state: @mutable Interval,
+    model: @mutable [u32],
+    bytes: @[u8],
+    context: u64
+) -> u8 {
+    let outcome: u8 = match state.failed || !state.decoding || context >= UNIFORM || model.length < MODEL_CELLS || state.low > state.high {
+        true -> {
+            state.failed = true;
+            0u8
+        },
+        false -> {
+            let base_offset: u64 = context * 256u64;
+            let context_model: @mutable [u32] = @mutable model[base_offset..base_offset + 256u64];
+            let step0: DecodeStep = DecodeStep {
+                low: state.low,
+                high: state.high,
+                code: state.code,
+                cursor: state.cursor,
+                node: 1u64,
+                failed: false
+            };
+            let step1: DecodeStep = decode_context_inner_bit(context_model, bytes, step0);
+            let step2: DecodeStep = decode_context_inner_bit(context_model, bytes, step1);
+            let step3: DecodeStep = decode_context_inner_bit(context_model, bytes, step2);
+            let step4: DecodeStep = decode_context_inner_bit(context_model, bytes, step3);
+            let step5: DecodeStep = decode_context_inner_bit(context_model, bytes, step4);
+            let step6: DecodeStep = decode_context_inner_bit(context_model, bytes, step5);
+            let step7: DecodeStep = decode_context_inner_bit(context_model, bytes, step6);
+            let step8: DecodeStep = decode_context_leaf_bit(context_model, bytes, step7);
+            state.low = step8.low;
+            state.high = step8.high;
+            state.code = step8.code;
+            state.cursor = step8.cursor;
+            state.failed = step8.failed;
+            match step8.failed {
+                true -> 0u8,
+                false -> (step8.node & 255u64) as u8
+            }
+        }
+    };
+    outcome
+}
+
+// Decodes one byte with the uniform 50/50 split (`context == UNIFORM`), touching zero model cells.
+public machine decode_uniform(
+    state: @mutable Interval,
+    bytes: @[u8]
+) -> u8 {
+    let outcome: u8 = match state.failed || !state.decoding || state.low > state.high {
+        true -> {
+            state.failed = true;
+            0u8
+        },
+        false -> {
+            let step0: DecodeStep = DecodeStep {
+                low: state.low,
+                high: state.high,
+                code: state.code,
+                cursor: state.cursor,
+                node: 0u64,
+                failed: false
+            };
+            let step1: DecodeStep = decode_uniform_bit(bytes, step0);
+            let step2: DecodeStep = decode_uniform_bit(bytes, step1);
+            let step3: DecodeStep = decode_uniform_bit(bytes, step2);
+            let step4: DecodeStep = decode_uniform_bit(bytes, step3);
+            let step5: DecodeStep = decode_uniform_bit(bytes, step4);
+            let step6: DecodeStep = decode_uniform_bit(bytes, step5);
+            let step7: DecodeStep = decode_uniform_bit(bytes, step6);
+            let step8: DecodeStep = decode_uniform_bit(bytes, step7);
+            state.low = step8.low;
+            state.high = step8.high;
+            state.code = step8.code;
+            state.cursor = step8.cursor;
+            state.failed = step8.failed;
+            match step8.failed {
+                true -> 0u8,
+                false -> (step8.node & 255u64) as u8
+            }
         }
     };
     outcome
@@ -233,7 +699,34 @@ public machine symbol(
     context: u64,
     value: u8
 ) -> u8 {
-    bits(state, model, bytes, context, value, 1, 8)
+    let outcome: u8 = match state.decoding {
+        true -> symbol_read(state, model, @bytes[..], context),
+        false -> {
+            match {
+                context == UNIFORM -> {
+                    match model.length < MODEL_CELLS {
+                        true -> {
+                            state.failed = true;
+                        },
+                        false -> {
+                            encode_uniform(state, bytes, value);
+                        }
+                    };
+                },
+                context < UNIFORM -> {
+                    encode_context(state, model, bytes, context, value);
+                },
+                _ -> {
+                    state.failed = true;
+                }
+            };
+            match state.failed {
+                true -> 0u8,
+                false -> value
+            }
+        }
+    };
+    outcome
 }
 
 public machine symbol_read(
@@ -242,57 +735,19 @@ public machine symbol_read(
     bytes: @[u8],
     context: u64
 ) -> u8 {
-    bits_read(state, model, bytes, context, 1, 8)
-}
-
-machine bits(
-    state: @mutable Interval,
-    model: @mutable [u32],
-    bytes: @mutable [u8],
-    context: u64,
-    value: u8,
-    node: u64,
-    remaining: u64
-) -> u8
-    terminates by remaining
-{
-    let index: u64 = context *% 256u64 +% node;
     let outcome: u8 = match {
-        remaining == 0 -> (node & 255u64) as u8,
-        state.failed || context > UNIFORM || index >= model.length || state.low > state.high -> {
+        context == UNIFORM ->
+            match model.length < MODEL_CELLS {
+                true -> {
+                    state.failed = true;
+                    0u8
+                },
+                false -> decode_uniform(state, bytes)
+            },
+        context < UNIFORM -> decode_context(state, model, bytes, context),
+        _ -> {
             state.failed = true;
             0u8
-        },
-        _ -> {
-            let child: u64 = step_bit_model(state, model, context, value, node, index, remaining);
-            normalize(state, bytes, 4);
-            bits(state, model, bytes, context, value <<% 1u8, child, remaining - 1)
-        }
-    };
-    outcome
-}
-
-machine bits_read(
-    state: @mutable Interval,
-    model: @mutable [u32],
-    bytes: @[u8],
-    context: u64,
-    node: u64,
-    remaining: u64
-) -> u8
-    terminates by remaining
-{
-    let index: u64 = context *% 256u64 +% node;
-    let outcome: u8 = match {
-        remaining == 0 -> (node & 255u64) as u8,
-        state.failed || !state.decoding || context > UNIFORM || index >= model.length || state.low > state.high -> {
-            state.failed = true;
-            0u8
-        },
-        _ -> {
-            let child: u64 = step_bit_model(state, model, context, 0u8, node, index, remaining);
-            normalize_read(state, bytes, 4);
-            bits_read(state, model, bytes, context, child, remaining - 1)
         }
     };
     outcome
@@ -306,26 +761,31 @@ public machine number(
     context: u64,
     value: u64
 ) -> u64 {
-    let first: u8 = group(state, model, bytes, context, value);
-    let outcome: u64 = match first < 128u8 {
-        true -> first as u64,
+    let outcome: u64 = match state.decoding {
+        true -> number_read(state, model, @bytes[..], context),
         false -> {
-            let second: u8 = group(state, model, bytes, context +% 1u64, value >> 7u64);
-            let prefix: u64 = ((first & 127u8) as u64) | (((second & 127u8) as u64) <<% 7u64);
-            match {
-                second == 0u8 -> {
-                    state.failed = true;
-                    0u64
-                },
-                second < 128u8 -> prefix,
-                _ -> {
-                    let third: u8 = group(state, model, bytes, context +% 2u64, value >> 14u64);
-                    match third == 0u8 || third >= 128u8 {
-                        true -> {
+            let first: u8 = encode_group(state, model, bytes, context, value);
+            match first < 128u8 {
+                true -> first as u64,
+                false -> {
+                    let second: u8 = encode_group(state, model, bytes, context +% 1u64, value >> 7u64);
+                    let prefix: u64 = ((first & 127u8) as u64) | (((second & 127u8) as u64) <<% 7u64);
+                    match {
+                        second == 0u8 -> {
                             state.failed = true;
                             0u64
                         },
-                        false -> prefix | ((third as u64) <<% 14u64)
+                        second < 128u8 -> prefix,
+                        _ -> {
+                            let third: u8 = encode_group(state, model, bytes, context +% 2u64, value >> 14u64);
+                            match third == 0u8 || third >= 128u8 {
+                                true -> {
+                                    state.failed = true;
+                                    0u64
+                                },
+                                false -> prefix | ((third as u64) <<% 14u64)
+                            }
+                        }
                     }
                 }
             }
@@ -340,11 +800,11 @@ public machine number_read(
     bytes: @[u8],
     context: u64
 ) -> u64 {
-    let first: u8 = symbol_read(state, model, bytes, context);
+    let first: u8 = decode_context(state, model, bytes, context);
     let outcome: u64 = match first < 128u8 {
         true -> first as u64,
         false -> {
-            let second: u8 = symbol_read(state, model, bytes, context +% 1u64);
+            let second: u8 = decode_context(state, model, bytes, context +% 1u64);
             let prefix: u64 = ((first & 127u8) as u64) | (((second & 127u8) as u64) <<% 7u64);
             match {
                 second == 0u8 -> {
@@ -353,7 +813,7 @@ public machine number_read(
                 },
                 second < 128u8 -> prefix,
                 _ -> {
-                    let third: u8 = symbol_read(state, model, bytes, context +% 2u64);
+                    let third: u8 = decode_context(state, model, bytes, context +% 2u64);
                     match third == 0u8 || third >= 128u8 {
                         true -> {
                             state.failed = true;
@@ -368,7 +828,7 @@ public machine number_read(
     outcome
 }
 
-machine group(
+machine encode_group(
     state: @mutable Interval,
     model: @mutable [u32],
     bytes: @mutable [u8],
@@ -379,5 +839,9 @@ machine group(
         true -> ((value & 255u64) as u8) | 128u8,
         false -> (value & 255u64) as u8
     };
-    symbol(state, model, bytes, context, digit)
+    encode_context(state, model, bytes, context, digit);
+    transition state.failed {
+        true -> 0u8,
+        false -> digit
+    }
 }

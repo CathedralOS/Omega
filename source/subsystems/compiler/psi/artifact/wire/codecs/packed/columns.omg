@@ -30,12 +30,13 @@ machine next_table(
     cursor: u64,
     dictionary: @mutable [u32],
     model: @mutable [u32],
-    stream: @mutable [u8]
+    stream: @mutable [u8],
+    epoch: @mutable |packed|::DictEpoch
 ) -> u64 {
     let outcome: u64 = match cursor == 0 || cursor >= output.length {
         true -> 0u64,
         false -> {
-            let length: u64 = |packed|::write(input, @mutable output[cursor..], dictionary, model, stream);
+            let length: u64 = |packed|::write_with_epoch(input, @mutable output[cursor..], dictionary, model, stream, epoch);
             match length == 0 || length > output.length - cursor {
                 true -> 0u64,
                 false -> cursor + length
@@ -69,9 +70,10 @@ public machine write_prefix(
             output[9] = (MARKER >> 8u16) as u8;
             output[10] = VOCABULARY as u8;
             output[11] = (VOCABULARY >> 8u16) as u8;
-            let names: u64 = next_table(identities, output, HEADER, dictionary, model, stream);
-            let declared: u64 = next_table(declarations, output, names, dictionary, model, stream);
-            next_table(proofs, output, declared, dictionary, model, stream)
+            mutable epoch: |packed|::DictEpoch;
+            let names: u64 = next_table(identities, output, HEADER, dictionary, model, stream, @mutable epoch);
+            let declared: u64 = next_table(declarations, output, names, dictionary, model, stream, @mutable epoch);
+            next_table(proofs, output, declared, dictionary, model, stream, @mutable epoch)
         }
     };
     outcome
@@ -89,10 +91,31 @@ public machine write(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    let proved: u64 = write_prefix(identities, declarations, proofs, output, dictionary, model, stream);
-    let bodies: u64 = next_table(machines, output, proved, dictionary, model, stream);
-    let control: u64 = next_table(blocks, output, bodies, dictionary, model, stream);
-    next_table(operations, output, control, dictionary, model, stream)
+    let outcome: u64 = match output.length < HEADER {
+        true -> 0u64,
+        false -> {
+            output[0] = 80;
+            output[1] = 83;
+            output[2] = 73;
+            output[3] = 84;
+            output[4] = 69;
+            output[5] = 82;
+            output[6] = 77;
+            output[7] = 0;
+            output[8] = (MARKER & 255u16) as u8;
+            output[9] = (MARKER >> 8u16) as u8;
+            output[10] = VOCABULARY as u8;
+            output[11] = (VOCABULARY >> 8u16) as u8;
+            mutable epoch: |packed|::DictEpoch;
+            let names: u64 = next_table(identities, output, HEADER, dictionary, model, stream, @mutable epoch);
+            let declared: u64 = next_table(declarations, output, names, dictionary, model, stream, @mutable epoch);
+            let proved: u64 = next_table(proofs, output, declared, dictionary, model, stream, @mutable epoch);
+            let bodies: u64 = next_table(machines, output, proved, dictionary, model, stream, @mutable epoch);
+            let control: u64 = next_table(blocks, output, bodies, dictionary, model, stream, @mutable epoch);
+            next_table(operations, output, control, dictionary, model, stream, @mutable epoch)
+        }
+    };
+    outcome
 }
 
 data Cursor [copy] {
@@ -106,14 +129,15 @@ machine take(
     cursor: Cursor,
     dictionary: @mutable [u32],
     model: @mutable [u32],
-    stream: @mutable [u8]
+    stream: @mutable [u8],
+    epoch: @mutable |packed|::DictEpoch
 ) -> Cursor {
     let start: u64 = cursor.position;
     let offset: u64 = cursor.expanded;
     let outcome: Cursor = match start == 0 || start >= bytes.length || offset > arena.length {
         true -> Cursor { .. },
         false -> {
-            let table: |packed|::Read = |packed|::read(@bytes[start..], @mutable arena[offset..], dictionary, model, stream);
+            let table: |packed|::Read = |packed|::read_with_epoch(@bytes[start..], @mutable arena[offset..], dictionary, model, stream, epoch);
             match !table.ok || table.next > bytes.length - start || table.length > arena.length - offset {
                 true -> Cursor { .. },
                 false -> Cursor {
@@ -136,12 +160,13 @@ public machine read(
     let outcome: Columns = match header(bytes) {
         false -> Columns { .. },
         true -> {
-            let names: Cursor = take(bytes, arena, Cursor { position: HEADER, expanded: 0 }, dictionary, model, stream);
-            let declared: Cursor = take(bytes, arena, names, dictionary, model, stream);
-            let proved: Cursor = take(bytes, arena, declared, dictionary, model, stream);
-            let bodies: Cursor = take(bytes, arena, proved, dictionary, model, stream);
-            let control: Cursor = take(bytes, arena, bodies, dictionary, model, stream);
-            let rows: Cursor = take(bytes, arena, control, dictionary, model, stream);
+            mutable epoch: |packed|::DictEpoch;
+            let names: Cursor = take(bytes, arena, Cursor { position: HEADER, expanded: 0 }, dictionary, model, stream, @mutable epoch);
+            let declared: Cursor = take(bytes, arena, names, dictionary, model, stream, @mutable epoch);
+            let proved: Cursor = take(bytes, arena, declared, dictionary, model, stream, @mutable epoch);
+            let bodies: Cursor = take(bytes, arena, proved, dictionary, model, stream, @mutable epoch);
+            let control: Cursor = take(bytes, arena, bodies, dictionary, model, stream, @mutable epoch);
+            let rows: Cursor = take(bytes, arena, control, dictionary, model, stream, @mutable epoch);
             match rows.position != bytes.length {
                 true -> Columns { .. },
                 false ->
