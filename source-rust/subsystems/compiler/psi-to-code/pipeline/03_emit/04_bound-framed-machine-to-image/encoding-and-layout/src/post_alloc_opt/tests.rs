@@ -4260,3 +4260,78 @@ fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
         );
     }
 }
+
+#[test]
+fn post_alloc_opt_resolves_and_replays_selected_microarch_profile() {
+    use selected_instruction_analyses::simd_cost::MicroarchModel;
+    use selected_instructions::SelectedProgramContracts;
+    use target::{Architecture, MicroarchProfile};
+
+    let skylake_contracts =
+        SelectedProgramContracts::default().with_microarch_profile(MicroarchProfile::X86_64Skylake);
+    let alder_lake_contracts = SelectedProgramContracts::default()
+        .with_microarch_profile(MicroarchProfile::X86_64AlderLakeP);
+    let neoverse_n2_contracts = SelectedProgramContracts::default()
+        .with_microarch_profile(MicroarchProfile::Arm64NeoverseN2);
+
+    assert_eq!(
+        super::resolve_microarch_model(Architecture::X86_64, Some(&skylake_contracts)),
+        &MicroarchModel::X86_64_SKYLAKE
+    );
+    assert_eq!(
+        super::resolve_microarch_model(Architecture::X86_64, Some(&alder_lake_contracts)),
+        &MicroarchModel::X86_64_ALDER_LAKE_P
+    );
+    assert_eq!(
+        super::resolve_microarch_model(Architecture::Aarch64, Some(&neoverse_n2_contracts)),
+        &MicroarchModel::ARM64_NEOVERSE_N2
+    );
+    // Incompatible profile falls back safely to the architecture default.
+    assert_eq!(
+        super::resolve_microarch_model(Architecture::X86_64, Some(&neoverse_n2_contracts)),
+        &MicroarchModel::X86_64_ZEN4
+    );
+
+    // Scheduling and replay with explicit Skylake profile are deterministic and match identically.
+    // Two independent `lea`s (P1|P5 on Skylake) and two independent `shl`s (P0|P6 on Skylake):
+    let lea_r8_r9 = [0x4d, 0x8d, 0x04, 0x49]; // lea (%r9, %r9, 2), %r8
+    let lea_r10_r11 = [0x4d, 0x8d, 0x14, 0x5b]; // lea (%r11, %r11, 2), %r10
+    let shl_rcx_1 = [0x48, 0xd1, 0xe1]; // shl $1, %rcx
+    let shl_rdx_1 = [0x48, 0xd1, 0xe2]; // shl $1, %rdx
+    let original =
+        make_x86_single_block_fragment(&[&lea_r8_r9, &lea_r10_r11, &shl_rcx_1, &shl_rdx_1]);
+    let mut optimized = original.clone();
+    let controls = machine_code::EncodedControlIndex::new(&[]).unwrap();
+    let mut resolved = crate::pgo_layout::ResolvedControls::unchanged(&controls);
+    optimize_function_fragment(
+        &mut optimized,
+        &mut [],
+        Architecture::X86_64,
+        Some(super::PlacementContext {
+            controls: &mut resolved,
+            contracts: Some(&skylake_contracts),
+            value_ranges: None,
+            next_machine: None,
+            preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
+        }),
+        None,
+    )
+    .unwrap();
+    let mut replay_resolved = crate::pgo_layout::ResolvedControls::unchanged(&controls);
+    let replayed = replay_optimized_source(
+        &original,
+        Architecture::X86_64,
+        Some(super::PlacementContext {
+            controls: &mut replay_resolved,
+            contracts: Some(&skylake_contracts),
+            value_ranges: None,
+            next_machine: None,
+            preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(optimized.bytes, replayed.bytes);
+}

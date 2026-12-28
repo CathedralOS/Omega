@@ -2034,8 +2034,7 @@ pub(super) fn promote_function(
                 machine.refresh_without_probes(function);
             }
         }
-        let mut model =
-            crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+        let mut model = crate::aegraph::dp_extract::TargetCostModel::for_machine(machine);
         if let Some(policy) = search_policy {
             model.search = policy.resolved();
         }

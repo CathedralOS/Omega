@@ -68,8 +68,8 @@ impl IsaCostTable {
     // add/shift/select took one cycle, mul/madd/msub three. Independent
     // mul, madd and select took 0.40, 0.54 and 0.53 cycles respectively.
     // See aegraph/bytes/cost_calibrator.rs for the chains.
-    pub(crate) const fn for_target(target: NativeTarget) -> Self {
-        let simd = *SimdProfile::for_target(target);
+    pub(crate) const fn for_microarch(profile: target::MicroarchProfile) -> Self {
+        let simd = *SimdProfile::for_microarch(profile);
         Self {
             simd,
             alu: simd.entry(InstructionSchedulingClass::ScalarAlu).op_cost(),
@@ -172,7 +172,14 @@ impl TargetCostModel {
     }
 
     pub(crate) const fn for_target(target: NativeTarget) -> Self {
-        let table = IsaCostTable::for_target(target);
+        Self::for_target_and_profile(target, target::MicroarchProfile::default_for_target(target))
+    }
+
+    pub(crate) const fn for_target_and_profile(
+        target: NativeTarget,
+        profile: target::MicroarchProfile,
+    ) -> Self {
+        let table = IsaCostTable::for_microarch(profile);
         let registers = table.simd.registers;
         Self {
             arch: target.architecture,
@@ -184,6 +191,10 @@ impl TargetCostModel {
             vec_spill_penalty_per_reg: registers.vector_spill_cycles,
             table,
         }
+    }
+
+    pub(crate) fn for_machine(machine: &FunctionMachineContext) -> Self {
+        Self::for_target_and_profile(machine.target(), machine.microarch_profile())
     }
 
     pub(crate) fn at_block(

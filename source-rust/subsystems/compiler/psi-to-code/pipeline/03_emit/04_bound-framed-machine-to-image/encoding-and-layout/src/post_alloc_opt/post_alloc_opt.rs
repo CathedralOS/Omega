@@ -34,10 +34,43 @@ use machine_code::{
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
 };
 use scheduler::{MAX_SCHED_REGION, ScheduleRegionOptions, schedule_region_into};
+use selected_instruction_analyses::simd_cost::MicroarchModel;
 use selected_instructions::SelectedBlockId;
-use target::Architecture;
-use x86::decode::decode_x86_64;
+use target::{Architecture, MicroarchProfile};
+use x86::decode::decode_x86_64_for_model;
 use x86::peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write};
+
+/// Resolve the active `MicroarchModel` for `architecture` and optional program
+/// `contracts`, honoring any explicit `MicroarchProfile` selected for this build.
+fn resolve_microarch_model(
+    architecture: Architecture,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> &'static MicroarchModel {
+    if let Some(program) = contracts {
+        if let Some(explicit) = program.microarch_profile()
+            && explicit.is_compatible_with(architecture)
+        {
+            return MicroarchModel::for_microarch(explicit);
+        }
+        if let Some(target_profile) = program.profile() {
+            let native_target = target_profile.native_target();
+            if native_target.architecture == architecture {
+                return MicroarchModel::for_microarch(
+                    program.effective_microarch_profile(native_target),
+                );
+            }
+        }
+    }
+    let fallback = match architecture {
+        Architecture::X86_64 => MicroarchProfile::X86_64Zen4,
+        Architecture::Aarch64 => MicroarchProfile::AppleM4,
+        Architecture::Riscv64 => MicroarchProfile::Riscv64Rvv,
+        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            MicroarchProfile::Generic
+        }
+    };
+    MicroarchModel::for_microarch(fallback)
+}
 
 /// Join the selected spill ledger to bytes by machine and instruction ID.
 /// Offsets are relative to the function and are final only after layout.
@@ -1767,6 +1800,7 @@ fn optimize_block(
     if rows.is_empty() {
         return false;
     }
+    let microarch_model = resolve_microarch_model(architecture, contracts);
     if !foreign_sites_populated {
         foreign_sites.populate_from_rows(rows);
     }
@@ -1867,6 +1901,7 @@ fn optimize_block(
         changed |= optimize_region(
             &mut before[start..],
             architecture,
+            microarch_model,
             flags_dead_at_end,
             final_branch,
             live_gpr_at_end,
@@ -1887,6 +1922,7 @@ fn optimize_block(
 fn optimize_region(
     region: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
+    microarch_model: &MicroarchModel,
     flags_dead_at_end: bool,
     final_branch: Option<&[u8]>,
     live_gpr_at_end: u32,
@@ -1998,12 +2034,12 @@ fn optimize_region(
                     cursor += 1;
                     continue;
                 }
-                let d = decode_x86_64(&region[cursor].bytes);
-                if d.is_barrier {
+                let decoded_insn = decode_x86_64_for_model(&region[cursor].bytes, microarch_model);
+                if decoded_insn.is_barrier {
                     break;
                 }
                 active_indices[active_len] = cursor;
-                decoded[active_len] = d;
+                decoded[active_len] = decoded_insn;
                 active_len += 1;
                 cursor += 1;
             }
@@ -2016,8 +2052,8 @@ fn optimize_region(
                     &decoded[..active_len],
                     &mut order,
                     ScheduleRegionOptions {
+                        model: microarch_model,
                         scratch: Some(sched_scratch),
-                        ..ScheduleRegionOptions::default()
                     },
                 )
             {

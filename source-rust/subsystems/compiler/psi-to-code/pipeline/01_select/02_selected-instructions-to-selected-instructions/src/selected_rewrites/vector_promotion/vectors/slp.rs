@@ -366,7 +366,7 @@ pub(super) fn pack(
         multiple: collect_multi_def_vregs(function),
         origins: OriginInstructionIndex::from_function(function),
         definitions: StampMap::new(),
-        costs: SimdProfile::for_target(machine.target()),
+        costs: machine.microarch_model(),
     };
     let (_, settled) = cleanup::collect_settled_blocks(function);
     let mut remap = StampMap::new();

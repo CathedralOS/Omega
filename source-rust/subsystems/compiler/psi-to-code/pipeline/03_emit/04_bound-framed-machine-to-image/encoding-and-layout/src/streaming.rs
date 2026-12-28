@@ -721,9 +721,17 @@ impl PreparedEmissionSession {
         if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
             && state.measuring(fragment.machine.get())
         {
+            let microarch_model =
+                selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+                    self.contracts.effective_microarch_profile(self.target),
+                );
             state.record(
                 fragment.machine.get(),
-                crate::post_alloc_opt::cost::estimate(&fragment, &self.pgo_profile),
+                crate::post_alloc_opt::cost::estimate_with_model(
+                    &fragment,
+                    &self.pgo_profile,
+                    microarch_model,
+                ),
             );
         }
 

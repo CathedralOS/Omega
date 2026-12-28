@@ -14,18 +14,19 @@ use crate::feature_availability::{
     refresh_feature_availability_into,
 };
 use crate::loop_optimization::legality::LoopVectorBank;
-use crate::simd_cost::{RegisterBudget, SimdProfile};
+use crate::simd_cost::{MicroarchModel, RegisterBudget, SimdProfile};
 use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
 use target::{
-    CpuFeatureSet, NativeTarget, TargetCpuFeaturePolicies, TargetProfile, X86FeatureSet,
-    X86TargetFeature, target_cpu_feature_policies,
+    CpuFeatureSet, MicroarchProfile, NativeTarget, TargetCpuFeaturePolicies, TargetProfile,
+    X86FeatureSet, X86TargetFeature, target_cpu_feature_policies,
 };
 
 #[derive(Debug)]
 pub struct FunctionMachineContext {
     target: NativeTarget,
+    microarch_profile: MicroarchProfile,
     calling_policy: CallingPolicy,
     deployment_x86_features: X86FeatureSet,
     feature_availability: FeatureAvailability,
@@ -65,14 +66,16 @@ impl FunctionMachineContext {
         environment: &ValidatedTargetRegisterEnvironment,
         entry: X86FeatureSet,
     ) -> Option<Self> {
-        Self::derive(
+        let mut context = Self::derive(
             function,
             contracts.function_abi(function.machine)?.call_plan.policy,
             contracts.profile()?,
             contracts.x86_deployment_features(),
             entry,
             environment,
-        )
+        )?;
+        context.microarch_profile = contracts.effective_microarch_profile(environment.target());
+        Some(context)
     }
 
     fn derive(
@@ -146,6 +149,7 @@ impl FunctionMachineContext {
         let (gpr_capacity, baseline_vector_capacity) = capacities(LoopVectorBank::Baseline);
         Self {
             target,
+            microarch_profile: MicroarchProfile::default_for_target(target),
             calling_policy,
             deployment_x86_features,
             feature_availability,
@@ -209,6 +213,19 @@ impl FunctionMachineContext {
 
     pub fn target(&self) -> NativeTarget {
         self.target
+    }
+
+    pub const fn microarch_profile(&self) -> MicroarchProfile {
+        self.microarch_profile
+    }
+
+    pub const fn microarch_model(&self) -> &'static MicroarchModel {
+        MicroarchModel::for_microarch(self.microarch_profile)
+    }
+
+    pub const fn with_microarch_profile(mut self, profile: MicroarchProfile) -> Self {
+        self.microarch_profile = profile;
+        self
     }
 
     pub fn calling_policy(&self) -> CallingPolicy {

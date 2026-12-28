@@ -122,8 +122,10 @@ impl StructuralRewrite {
                     Some(contracts),
                     &[target::X86TargetFeature::Avx512vl],
                 );
-                let mut model =
-                    crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+                let mut model = crate::aegraph::dp_extract::TargetCostModel::for_target_and_profile(
+                    environment.target(),
+                    contracts.effective_microarch_profile(environment.target()),
+                );
                 model.search = policy.resolved();
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.

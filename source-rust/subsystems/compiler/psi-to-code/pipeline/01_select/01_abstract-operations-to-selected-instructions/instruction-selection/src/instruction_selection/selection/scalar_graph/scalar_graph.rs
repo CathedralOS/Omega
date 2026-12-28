@@ -1770,8 +1770,11 @@ pub(crate) fn vectorize_selected_loops(
         return Ok(());
     }
     use selected_instruction_analyses::auto_vectorize::{
-        LoopPass, VectorizationError, vectorize_scalar_loops,
+        LoopPass, VectorizationError, vectorize_scalar_loops_for_profile,
     };
+    let microarch = input
+        .microarch_profile
+        .unwrap_or_else(|| target::MicroarchProfile::default_for_target(environment.target()));
     let pass = LoopPass::Selection {
         allow_vector128_copy: input.allow_vector128_copy,
         isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
@@ -1780,11 +1783,12 @@ pub(crate) fn vectorize_selected_loops(
         ),
     };
     let result = if let Some(structural) = deferred_structural {
-        vectorize_scalar_loops(
+        vectorize_scalar_loops_for_profile(
             selected,
             Some(structural),
             pass,
             environment.target(),
+            microarch,
             constraints,
             environment.constraints(),
         )
@@ -1792,11 +1796,12 @@ pub(crate) fn vectorize_selected_loops(
         let structural = std::sync::Arc::make_mut(&mut selected.contracts)
             .structural
             .take();
-        let outcome = vectorize_scalar_loops(
+        let outcome = vectorize_scalar_loops_for_profile(
             selected,
             structural.as_ref(),
             pass,
             environment.target(),
+            microarch,
             constraints,
             environment.constraints(),
         );
@@ -1804,11 +1809,12 @@ pub(crate) fn vectorize_selected_loops(
         outcome
     } else {
         let structural = selected.structural.clone();
-        vectorize_scalar_loops(
+        vectorize_scalar_loops_for_profile(
             selected,
             structural.as_ref(),
             pass,
             environment.target(),
+            microarch,
             constraints,
             environment.constraints(),
         )

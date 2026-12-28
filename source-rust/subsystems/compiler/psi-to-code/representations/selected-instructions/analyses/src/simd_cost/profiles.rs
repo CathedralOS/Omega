@@ -12,7 +12,7 @@ use super::{
     ExecutionPortMask, FrontendBudget, OpCost, PortPressure, RegisterBudget, ScheduleEntry,
 };
 use selected_instructions::{InstructionSchedulingClass, SelectedInstructionKind};
-use target::{Architecture, NativeTarget, ObjectFormat};
+use target::{MicroarchProfile, NativeTarget};
 
 /// Unified microarchitectural cost and execution-port model.
 pub type MicroarchModel = SimdProfile;
@@ -966,16 +966,23 @@ impl SimdProfile {
         ..Self::APPLE_M4
     };
 
-    pub const fn for_target(target: NativeTarget) -> &'static Self {
-        match (target.architecture, target.object_format) {
-            (Architecture::Aarch64, ObjectFormat::MachO) => &Self::APPLE_M4,
-            (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => {
-                &Self::ARM64_NEOVERSE_V2
-            }
-            (Architecture::X86_64, _) => &Self::X86_64_ZEN4,
-            (Architecture::Riscv64, _) => &Self::RISCV64_RVV,
-            _ => &Self::GENERIC,
+    /// Look up the static microarchitecture cost model for a validated
+    /// `MicroarchProfile`.
+    pub const fn for_microarch(profile: MicroarchProfile) -> &'static Self {
+        match profile {
+            MicroarchProfile::AppleM4 => &Self::APPLE_M4,
+            MicroarchProfile::Arm64NeoverseV2 => &Self::ARM64_NEOVERSE_V2,
+            MicroarchProfile::Arm64NeoverseN2 => &Self::ARM64_NEOVERSE_N2,
+            MicroarchProfile::X86_64Zen4 => &Self::X86_64_ZEN4,
+            MicroarchProfile::X86_64Skylake => &Self::X86_64_SKYLAKE,
+            MicroarchProfile::X86_64AlderLakeP => &Self::X86_64_ALDER_LAKE_P,
+            MicroarchProfile::Riscv64Rvv => &Self::RISCV64_RVV,
+            MicroarchProfile::Generic => &Self::GENERIC,
         }
+    }
+
+    pub const fn for_target(target: NativeTarget) -> &'static Self {
+        Self::for_microarch(MicroarchProfile::default_for_target(target))
     }
 
     /// Look up the single-source-of-truth timing and execution-port entry for `class`.
@@ -1078,6 +1085,27 @@ mod tests {
             (NativeTarget::linux_riscv64(), SimdProfile::RISCV64_RVV),
         ] {
             assert_eq!(*SimdProfile::for_target(target), expected);
+        }
+        for (profile, expected) in [
+            (MicroarchProfile::AppleM4, SimdProfile::APPLE_M4),
+            (
+                MicroarchProfile::Arm64NeoverseV2,
+                SimdProfile::ARM64_NEOVERSE_V2,
+            ),
+            (
+                MicroarchProfile::Arm64NeoverseN2,
+                SimdProfile::ARM64_NEOVERSE_N2,
+            ),
+            (MicroarchProfile::X86_64Zen4, SimdProfile::X86_64_ZEN4),
+            (MicroarchProfile::X86_64Skylake, SimdProfile::X86_64_SKYLAKE),
+            (
+                MicroarchProfile::X86_64AlderLakeP,
+                SimdProfile::X86_64_ALDER_LAKE_P,
+            ),
+            (MicroarchProfile::Riscv64Rvv, SimdProfile::RISCV64_RVV),
+            (MicroarchProfile::Generic, SimdProfile::GENERIC),
+        ] {
+            assert_eq!(*SimdProfile::for_microarch(profile), expected);
         }
     }
 
