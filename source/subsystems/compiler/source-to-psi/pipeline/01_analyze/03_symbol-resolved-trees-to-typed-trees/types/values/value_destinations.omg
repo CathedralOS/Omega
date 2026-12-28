@@ -769,11 +769,18 @@ machine indexed_type(
 
 machine unify_array_elements(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     elements: |relocation|::PageHandleSpan,
+    expected_type: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
+    let expected_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, expected_type);
+    let expected_element: u32 = match expected_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || expected_kind == |typed_syntax_side_table|::TY_KIND_SLICE {
+        true -> |typed_syntax_side_table|::type_data_a(@typed.pool, expected_type),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
     let outcome: u32 = match {
         // An empty literal needs the receiving element type.
         count == 0 -> |typed_syntax_side_table|::TYPE_NONE,
@@ -783,8 +790,7 @@ machine unify_array_elements(
         },
         _ -> {
             let base: u64 = first - 1;
-            let first_type: u32 = |queries|::get_expr_type(typed, |exprs|::expr_expression_handles_get(@tables.expressions, base));
-            let element_type: u32 = unify_remaining(tables, base, 1, count, first_type, typed);
+            let element_type: u32 = unify_remaining(tables, resolved, base, 0u64, count, |typed_syntax_side_table|::TYPE_NONE, false, expected_element, typed);
             match |typed_syntax_side_table|::is_ok(typed) {
                 true ->
                     |typed_syntax_side_table|::intern_array(
@@ -798,12 +804,43 @@ machine unify_array_elements(
     };
     outcome
 
+    // Earlier fresh-truth elements stay TYPE_BOOL until a concrete boolean carrier arrives.
+    machine promote_deferred_truth_elements(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        element_base: u64,
+        element_cursor: u64,
+        element_limit: u64,
+        target_type: u32,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires element_cursor <= element_limit && element_base <= tables.expressions.expression_handles.length
+        terminates by element_limit - element_cursor
+    {
+        match element_cursor < element_limit && element_cursor < tables.expressions.expression_handles.length - element_base && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                _ = case_destination_type(
+                    tables,
+                    resolved,
+                    |exprs|::expr_expression_handles_get(@tables.expressions, element_base + element_cursor),
+                    target_type,
+                    typed
+                );
+                promote_deferred_truth_elements(tables, resolved, element_base, element_cursor + 1u64, element_limit, target_type, typed)
+            },
+            false -> {}
+        };
+    }
+
     machine unify_remaining(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         base: u64,
         offset: u64,
         count: u64,
         element_type: u32,
+        deferred_truth: bool8,
+        expected_element: u32,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     ) -> u32
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
@@ -811,15 +848,57 @@ machine unify_array_elements(
     {
         let outcome: u32 = match offset < count && |typed_syntax_side_table|::is_ok(typed) {
             true -> {
-                let handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset);
-                let actual: u32 = |queries|::get_expr_type(typed, handle);
-                let unified: u32 = |typed_syntax_side_table|::unify_types(@typed.pool, element_type, actual);
-                match unified == |typed_syntax_side_table|::TYPE_NONE {
+                let element_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset);
+                let actual_type: u32 = match expected_element != |typed_syntax_side_table|::TYPE_NONE {
+                    true -> case_destination_type(tables, resolved, element_handle, expected_element, typed),
+                    false -> |queries|::get_expr_type(typed, element_handle)
+                };
+                let element_is_fresh_truth: bool8 = actual_type == |typed_syntax_side_table|::TYPE_BOOL && |queries|::fresh_truth(
+                    tables,
+                    resolved,
+                    element_handle,
+                    typed
+                );
+                let actual_is_concrete_boolean: bool8 = actual_type != |typed_syntax_side_table|::TYPE_BOOL && |queries|::boolean_carrier(
+                    resolved,
+                    @typed.pool,
+                    actual_type
+                );
+                let joined_is_concrete_boolean: bool8 = element_type != |typed_syntax_side_table|::TYPE_BOOL && |queries|::boolean_carrier(
+                    resolved,
+                    @typed.pool,
+                    element_type
+                );
+                let unified_type: u32 = match {
+                    offset == 0u64 -> actual_type,
+                    |typed_syntax_side_table|::is_never_type(typed, element_type) && actual_type != |typed_syntax_side_table|::TYPE_NONE -> actual_type,
+                    |typed_syntax_side_table|::is_never_type(typed, actual_type) && element_type != |typed_syntax_side_table|::TYPE_NONE -> element_type,
+                    deferred_truth && element_type == |typed_syntax_side_table|::TYPE_BOOL && actual_is_concrete_boolean -> {
+                        promote_deferred_truth_elements(tables, resolved, base, 0u64, offset, actual_type, typed);
+                        actual_type
+                    },
+                    element_is_fresh_truth && joined_is_concrete_boolean -> case_destination_type(tables, resolved, element_handle, element_type, typed),
+                    _ -> |typed_syntax_side_table|::unify_types(@typed.pool, element_type, actual_type)
+                };
+                let next_deferred_truth: bool8 = match {
+                    |typed_syntax_side_table|::is_never_type(typed, actual_type) -> deferred_truth,
+                    offset == 0u64 || |typed_syntax_side_table|::is_never_type(typed, element_type) -> element_is_fresh_truth,
+                    deferred_truth && element_type == |typed_syntax_side_table|::TYPE_BOOL && element_is_fresh_truth -> true,
+                    _ -> false
+                };
+                match offset > 0u64 && unified_type == |typed_syntax_side_table|::TYPE_NONE {
                     true -> {
-                        reject_destination(@tables.expressions, handle, |typed_syntax_side_table|::TypeEvidence::ArrayElement, element_type, actual, typed);
+                        reject_destination(
+                            @tables.expressions,
+                            element_handle,
+                            |typed_syntax_side_table|::TypeEvidence::ArrayElement,
+                            element_type,
+                            actual_type,
+                            typed
+                        );
                         |typed_syntax_side_table|::TYPE_NONE
                     },
-                    false -> unify_remaining(tables, base, offset + 1u64, count, unified, typed)
+                    false -> unify_remaining(tables, resolved, base, offset + 1u64, count, unified_type, next_deferred_truth, expected_element, typed)
                 }
             },
             false -> element_type

@@ -1263,7 +1263,8 @@ machine finish_expression_type(
                                 }
                             },
                         |exprs|::ExpressionNode::Indexed { expression } -> |destinations|::indexed_type(tables, expression, span_start, span_end, typed),
-                        |exprs|::ExpressionNode::ArrayLiteral { elements } -> |destinations|::unify_array_elements(tables, elements, typed),
+                        |exprs|::ExpressionNode::ArrayLiteral { elements } ->
+                            |destinations|::unify_array_elements(tables, resolved, elements, expected_type, typed),
                         |exprs|::ExpressionNode::Block { value } ->
                             match {
                                 // The tail produces the block value. Apply the receiving type
