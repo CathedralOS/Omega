@@ -6,15 +6,15 @@ use crate::selected_rewrites::rewrites::operand_probes::effect_declaration;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{
-    PreparedMachineEffectCatalog, SelectedInstruction, SelectedInstructionId,
+    PreparedMachineEffectCatalog, SelectI64Condition, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionProvenance, SelectedSuccessor, SelectedTerminator,
     terminator_instruction,
 };
 
-use super::ConstantBranchError;
 use super::pair::{
     TERMINATOR_PAIR_RULES, declared_consumer, declared_producers, terminator_pair_for,
 };
+use super::{Comparison, ConstantBranchError};
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::analyses::machine_effects::machine_semantic_kind;
 use crate::selected_rewrites::rewrites::block_edges::function_at;
@@ -22,6 +22,7 @@ use crate::selected_rewrites::rewrites::condition_state::{
     BlockAdjacency, ConditionStateError, ConditionWork, adjacency_and_cone, entry_index,
     instruction_at, reaching_event, resolved_operands, same_block_reaching_event,
 };
+use crate::selected_rewrites::successors::terminator_successors;
 
 impl From<ConditionStateError> for ConstantBranchError {
     fn from(error: ConditionStateError) -> Self {
@@ -183,14 +184,39 @@ pub(crate) fn admit<'source>(
     if !rule.admits_unit_flow(&flag_uses, &plain_uses, branch_instruction, jump_row) {
         return Err(ConstantBranchError::UnsupportedUse);
     }
-    let (left, right) = resolved_operands(
-        function,
-        compare_instruction,
-        rule.operand_resolution(),
-        work,
-    )?;
-    let successor = rule
-        .decided_successor(&block.terminator, left, right)
+    let condition = SelectI64Condition::from_conditional_branch(branch_instruction.kind)
+        .ok_or(ConstantBranchError::UnsupportedInstruction)?;
+    // A reaching comparison may be in a predecessor. Only its own block's
+    // facts describe the operands at the point where the flags were set.
+    let decision = plan
+        .contracts
+        .selected_value_ranges(function.machine)
+        .and_then(|ranges| {
+            Comparison::at_block(
+                function,
+                function.blocks[compare_site.0].id,
+                compare_instruction,
+                ranges,
+            )
+        })
+        .and_then(|comparison| comparison.decides(condition));
+    let taken = if let Some(taken) = decision {
+        taken
+    } else {
+        let (left, right) = resolved_operands(
+            function,
+            compare_instruction,
+            rule.operand_resolution(),
+            work,
+        )?;
+        Comparison::literal(left, right)
+            .decides(condition)
+            .ok_or(ConstantBranchError::UnsupportedInstruction)?
+    };
+    // Selected conditional successors are ordered [predicate true, predicate false].
+    let successor = terminator_successors(&block.terminator)
+        .get(usize::from(!taken))
+        .copied()
         .ok_or(ConstantBranchError::UnsupportedInstruction)?
         .clone();
     let consumer_declaration =

@@ -5,9 +5,10 @@ use super::super::licm::owns_only_obligation;
 use super::super::literal_speculation::LiteralSpeculationSite;
 use super::diamond_rewrite::{collect_resolved_subst_targets, resolve_subst_vreg};
 use super::*;
-use operation_evidence::value_ranges::ValueRange;
+use operation_evidence::value_ranges::{ValueOrder, ValueRange};
 use selected_instructions::{
-    ObligationSafety, SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
+    ObligationSafety, SelectI64Condition, SelectedCasePayloadTransport,
+    SelectedStructuralTransport, SelectedValueRanges,
 };
 
 pub(super) fn local_frame_store_target(
@@ -231,7 +232,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn is_unconditionally_total_i
 pub(super) struct ArmSpeculationContext<'a, 'b> {
     pub(super) literal: Option<&'a LiteralSpeculationSite<'b, 'b>>,
     pub(super) ordered_difference_pair: Option<(VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) header_range: &'a dyn Fn(VirtualRegisterId) -> Option<ValueRange>,
+    pub(super) header: SelectedBlockId,
+    pub(super) header_facts: &'a dyn Fn(VirtualRegisterId) -> Option<&'a SelectedValueRanges>,
     pub(super) has_feature_probe: bool,
 }
 
@@ -309,6 +311,7 @@ struct IntegerInputs {
     width: u16,
     left: Option<ValueRange>,
     right: ValueRange,
+    order: ValueOrder,
 }
 
 fn integer_inputs(
@@ -398,6 +401,8 @@ fn integer_inputs(
     if !owns_only_obligation(instruction, obligation) {
         return None;
     }
+    let left_facts = (speculation.header_facts)(left.virtual_register);
+    let mut order = None;
     let right = match (rest, immediate) {
         ([], Some(value)) => ValueRange::new(value, value)?,
         ([right], None) => {
@@ -411,7 +416,19 @@ fn integer_inputs(
             {
                 return None;
             }
-            let range = (speculation.header_range)(right.virtual_register)?;
+            let facts = (speculation.header_facts)(right.virtual_register)?;
+            // A relation requires two live-ins. It can stand alone without
+            // interval rows, in which case each operand spans its full type.
+            if left_facts.is_some() && matches!(instruction.kind, Kind::ExactSubtractI64 { .. }) {
+                order = facts.order_at_block(
+                    left.virtual_register,
+                    right.virtual_register,
+                    speculation.header,
+                );
+            }
+            let range = facts
+                .range_at_block(right.virtual_register, speculation.header)
+                .or(order.map(|_| carrier))?;
             if range.intersect(ValueRange::from_scalar_type(right_type)?) != Some(range) {
                 return None;
             }
@@ -422,7 +439,9 @@ fn integer_inputs(
     if immediate.is_some() && right.intersect(carrier) != Some(right) {
         return None;
     }
-    let left = (speculation.header_range)(left.virtual_register);
+    let left = left_facts
+        .and_then(|facts| facts.range_at_block(left.virtual_register, speculation.header))
+        .or(order.map(|_| carrier));
     if left.is_some_and(|range| range.intersect(carrier) != Some(range)) {
         return None;
     }
@@ -431,6 +450,7 @@ fn integer_inputs(
         width: integer.bits()?,
         left,
         right,
+        order: order.unwrap_or(ValueOrder::ANY),
     })
 }
 
@@ -444,6 +464,7 @@ fn exact_arithmetic_fits(
         carrier,
         left,
         right,
+        order,
         ..
     } = inputs;
     // I64 add/subtract/multiply can transport unsigned and narrow values.
@@ -458,7 +479,19 @@ fn exact_arithmetic_fits(
             left.is_some_and(|value| fits(value.min + right.min) && fits(value.max + right.max))
         }
         Kind::ExactSubtractI64 { .. } | Kind::ExactSubtractI64Immediate { .. } => {
-            left.is_some_and(|value| fits(value.min - right.max) && fits(value.max - right.min))
+            left.is_some_and(|value| {
+                // Order only bounds the sign of the difference. On signed
+                // carriers the other endpoint can still overflow.
+                let mut minimum = value.min - right.max;
+                let mut maximum = value.max - right.min;
+                if order.decides(ValueOrder::LESS) == Some(false) {
+                    minimum = minimum.max(0);
+                }
+                if order.decides(ValueOrder::LESS_OR_EQUAL) == Some(true) {
+                    maximum = maximum.min(0);
+                }
+                minimum <= maximum && fits(minimum) && fits(maximum)
+            })
         }
         Kind::ExactMultiplyI64 { .. } | Kind::ExactMultiplyI64Immediate { .. } => {
             left.is_some_and(|value| {

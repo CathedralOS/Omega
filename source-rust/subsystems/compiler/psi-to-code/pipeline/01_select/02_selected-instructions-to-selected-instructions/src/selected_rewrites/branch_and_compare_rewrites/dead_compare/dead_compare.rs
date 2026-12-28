@@ -2,9 +2,9 @@
 // (`CompareI64`, `CompareI64Immediate`, `CompareI64Zero`).
 // `remove_dead_compare` deletes a canonical compare after `admission::admit`
 // proves via forward CFG reachability (`audit_dead_unit`) that every flag unit
-// it defines or clobbers is killed before any implicit use, shifts any
-// following `boundary_settlements` indices in the block, invalidates selected
-// value ranges for that machine, and seals a `ValidatedDeadCompare` receipt.
+// it defines or clobbers is killed before any surviving implicit use. A proved
+// SelectI64 becomes a copy of the chosen arm. Neither rewrite changes a value
+// or block identity, so only boundary settlement indices need shifting.
 // The `redundant` and `equivalent` submodules share `admission::admit_shadowed_compare`
 // and `admission::remove_compare` to delete compares whose flags are already
 // established by reaching earlier compares along unmodified register paths.
@@ -18,6 +18,7 @@ pub(crate) mod admission;
 pub(crate) mod equivalent;
 #[path = "redundant/redundant.rs"]
 pub(crate) mod redundant;
+mod selects;
 pub(crate) fn remove_dead_compare(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,

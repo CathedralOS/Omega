@@ -619,16 +619,24 @@ fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
 #[test]
 fn scans_use_block_features_before_nonzero_proofs_and_keep_the_guard_at_joins() {
     use operation_evidence::value_ranges::ValueRange;
-    use selected_instructions::SelectedValueRanges;
+    use selected_instructions::{MachineAlternativeFamily as Family, SelectedValueRanges};
     let target = NativeTarget::linux_x64();
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
-    for (feature, independent, guarded, hardware, nonzero) in [
+    for (feature, independent, guarded, hardware, nonzero, baseline_families, scan) in [
         (
             Feature::Lzcnt,
             Feature::Bmi1,
             [Kind::LeadingZerosU32, Kind::LeadingZerosU64],
             [Kind::LzcntU32, Kind::LzcntU64],
             [Kind::LeadingZerosNonZeroU32, Kind::LeadingZerosNonZeroU64],
+            [
+                [Family::LeadingZerosU32, Family::LeadingZerosU64],
+                [
+                    Family::LeadingZerosNonZeroU32,
+                    Family::LeadingZerosNonZeroU64,
+                ],
+            ],
+            iced_x86::Mnemonic::Bsr,
         ),
         (
             Feature::Bmi1,
@@ -636,6 +644,14 @@ fn scans_use_block_features_before_nonzero_proofs_and_keep_the_guard_at_joins() 
             [Kind::TrailingZerosU32, Kind::TrailingZerosU64],
             [Kind::Bmi1TrailingZerosU32, Kind::Bmi1TrailingZerosU64],
             [Kind::TrailingZerosNonZeroU32, Kind::TrailingZerosNonZeroU64],
+            [
+                [Family::TrailingZerosU32, Family::TrailingZerosU64],
+                [
+                    Family::TrailingZerosNonZeroU32,
+                    Family::TrailingZerosNonZeroU64,
+                ],
+            ],
+            iced_x86::Mnemonic::Bsf,
         ),
     ] {
         let source = VirtualRegisterId(0);
@@ -655,7 +671,40 @@ fn scans_use_block_features_before_nonzero_proofs_and_keep_the_guard_at_joins() 
             }))
         };
         let baseline = Feature::Sse2;
+        let bitwise_or = |low, high, mask| {
+            let carrier = ValueRange::new(low, high).unwrap();
+            let result = carrier.bitwise_or(ValueRange::new(mask, mask).unwrap(), carrier);
+            ranges(result.min, result.max, false)
+        };
         for (probe, deployment, facts, expected_true, expected_join) in [
+            (
+                independent,
+                baseline,
+                bitwise_or(0, u32::MAX.into(), 1),
+                nonzero,
+                nonzero,
+            ),
+            (
+                independent,
+                baseline,
+                bitwise_or(0, u64::MAX.into(), 1),
+                [guarded[0], nonzero[1]],
+                [guarded[0], nonzero[1]],
+            ),
+            (
+                independent,
+                baseline,
+                bitwise_or(0, u64::MAX.into(), 0),
+                guarded,
+                guarded,
+            ),
+            (
+                independent,
+                baseline,
+                bitwise_or(i64::MIN.into(), i64::MAX.into(), 1),
+                guarded,
+                guarded,
+            ),
             (feature, baseline, None, hardware, guarded),
             (
                 independent,
@@ -703,10 +752,43 @@ fn scans_use_block_features_before_nonzero_proofs_and_keep_the_guard_at_joins() 
                     instructions.iter().map(|row| row.kind).collect::<Vec<_>>(),
                     expected
                 );
+                for (width_index, row) in instructions.iter().enumerate() {
+                    if row.kind != hardware[width_index] {
+                        let needs_guard = row.kind == guarded[width_index];
+                        let family = baseline_families[usize::from(!needs_guard)][width_index];
+                        check_scan_guard(row.kind, family, scan, needs_guard);
+                    }
+                }
             }
             assert!(!select_x86_forms(&mut plan, &environment).unwrap());
         }
     }
+}
+
+fn check_scan_guard(
+    kind: Kind,
+    family: selected_instructions::MachineAlternativeFamily,
+    scan: iced_x86::Mnemonic,
+    guarded: bool,
+) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    use selected_instructions::MachineAlternativeKey;
+    let model = isa_x86_64::validated_x86_64_physical_register_model();
+    let operands = ["rsi", "rax"].map(|name| model.model().view_named(name).unwrap().id);
+    let encoding = isa_x86_64::encode_x86_64_selected_form(
+        model,
+        kind,
+        MachineAlternativeKey { family, variant: 0 },
+        &operands,
+    )
+    .unwrap();
+    let mut decoder = Decoder::new(64, encoding.bytes(), DecoderOptions::NONE);
+    assert_eq!(decoder.decode().mnemonic(), scan);
+    let guards = decoder
+        .iter()
+        .filter(|row| row.mnemonic() == Mnemonic::Jne)
+        .count();
+    assert_eq!(guards, usize::from(guarded), "{kind:?}");
 }
 
 #[test]

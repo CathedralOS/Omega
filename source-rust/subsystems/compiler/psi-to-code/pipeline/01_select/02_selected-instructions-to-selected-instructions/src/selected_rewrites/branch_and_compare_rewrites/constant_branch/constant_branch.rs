@@ -1,7 +1,7 @@
 // Constant-branch folding for flag-driven conditional terminators. When a
 // `ConditionalBranch*` terminator reads condition flags whose unique reaching
 // producer on every path is a `CompareI64`, `CompareI64Immediate`, or
-// `CompareI64Zero` with statically resolvable operands, `admission::admit`
+// `CompareI64Zero` with a proved order or constant operands, `admission::admit`
 // checks the `Jump` constraint surface and `PreparedMachineEffectCatalog`
 // declarations, then selects the taken `SelectedSuccessor`.
 // `fold_selected_constant_branch` replaces the terminator with an unconditional
@@ -11,7 +11,11 @@
 // the now-unused compare or unreachable blocks is left to downstream passes.
 
 pub(crate) mod admission;
+mod comparison;
+pub(super) use comparison::Comparison;
 pub(crate) mod pair;
+#[cfg(test)]
+mod tests;
 pub(crate) fn fold_selected_constant_branch(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,

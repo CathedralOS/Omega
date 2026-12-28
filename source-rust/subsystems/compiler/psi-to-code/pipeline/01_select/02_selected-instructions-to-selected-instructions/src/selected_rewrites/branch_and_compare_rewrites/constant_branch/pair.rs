@@ -1,6 +1,6 @@
 // Support module for `constant_branch`: declares the allowed
-// `(compare producer, ConditionalBranch* terminator)` pairs, chooses the
-// statically taken successor, and checks branch/jump effect declarations.
+// `(compare producer, ConditionalBranch* terminator)` pairs and checks
+// branch/jump effect declarations.
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::{
     MachineAlternative, MachineBarrier, MachineCallEffect, MachineCleanupEffect,
@@ -128,67 +128,20 @@ impl TerminatorPairRule {
             ) | (
                 MachineSemanticKind::ConditionalBranchI64LessThan,
                 SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            ) | (
+                MachineSemanticKind::ConditionalBranchU64GreaterOrEqual,
+                SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            ) | (
+                MachineSemanticKind::ConditionalBranchI64GreaterOrEqual,
+                SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            ) | (
+                MachineSemanticKind::ConditionalBranchU64LessOrEqual,
+                SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            ) | (
+                MachineSemanticKind::ConditionalBranchU64GreaterThan,
+                SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             )
         )
-    }
-
-    pub(crate) fn decided_successor<'terminator>(
-        &self,
-        terminator: &'terminator SelectedTerminator,
-        left: u64,
-        right: u64,
-    ) -> Option<&'terminator selected_instructions::SelectedSuccessor> {
-        match (self.consumer, terminator) {
-            (
-                MachineSemanticKind::ConditionalBranchNonZero,
-                SelectedTerminator::ConditionalBranch {
-                    when_nonzero,
-                    when_zero,
-                    ..
-                },
-            ) => Some(if left != right {
-                when_nonzero
-            } else {
-                when_zero
-            }),
-            (
-                MachineSemanticKind::ConditionalBranchZero,
-                SelectedTerminator::ConditionalBranchZero {
-                    when_zero,
-                    when_nonzero,
-                    ..
-                },
-            ) => Some(if left == right {
-                when_zero
-            } else {
-                when_nonzero
-            }),
-            (
-                MachineSemanticKind::ConditionalBranchU64LessThan,
-                SelectedTerminator::ConditionalBranchU64LessThan {
-                    when_less,
-                    when_not_less,
-                    ..
-                },
-            ) => Some(if left < right {
-                when_less
-            } else {
-                when_not_less
-            }),
-            (
-                MachineSemanticKind::ConditionalBranchI64LessThan,
-                SelectedTerminator::ConditionalBranchI64LessThan {
-                    when_less,
-                    when_not_less,
-                    ..
-                },
-            ) => Some(if (left as i64) < (right as i64) {
-                when_less
-            } else {
-                when_not_less
-            }),
-            _ => None,
-        }
     }
 
     pub(crate) fn admits_unit_flow(
@@ -232,6 +185,22 @@ pub(crate) const TERMINATOR_PAIR_RULES: &[TerminatorPairRule] = &[
     TerminatorPairRule::COMPARE_BRANCH_ZERO,
     TerminatorPairRule::COMPARE_BRANCH_U64_LESS_THAN,
     TerminatorPairRule::COMPARE_BRANCH_I64_LESS_THAN,
+    TerminatorPairRule {
+        consumer: MachineSemanticKind::ConditionalBranchU64GreaterOrEqual,
+        ..TerminatorPairRule::DECIDED_BRANCH
+    },
+    TerminatorPairRule {
+        consumer: MachineSemanticKind::ConditionalBranchI64GreaterOrEqual,
+        ..TerminatorPairRule::DECIDED_BRANCH
+    },
+    TerminatorPairRule {
+        consumer: MachineSemanticKind::ConditionalBranchU64LessOrEqual,
+        ..TerminatorPairRule::DECIDED_BRANCH
+    },
+    TerminatorPairRule {
+        consumer: MachineSemanticKind::ConditionalBranchU64GreaterThan,
+        ..TerminatorPairRule::DECIDED_BRANCH
+    },
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_NONZERO,
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_ZERO,
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_U64_LESS_THAN,

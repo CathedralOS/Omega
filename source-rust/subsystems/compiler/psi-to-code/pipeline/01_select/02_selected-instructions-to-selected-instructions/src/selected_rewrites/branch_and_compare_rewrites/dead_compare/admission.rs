@@ -12,6 +12,7 @@ use selected_instructions::{
 };
 
 use super::DeadCompareError;
+use super::selects::{SelectCopy, proved_selects};
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, member_position};
 use crate::selected_rewrites::rewrites::condition_state::{
@@ -25,6 +26,7 @@ pub(crate) struct Admission<'source> {
     pub block_index: usize,                  // Block containing the compare instruction.
     pub block: SelectedBlockId, // Block ID verified against `function.blocks[block_index]` during `apply`.
     pub compare_index: usize,   // Instruction index removed from `block.instructions`.
+    copies: Vec<SelectCopy<'source>>,
 }
 
 pub(crate) fn compare_operand_arity(kind: SelectedInstructionKind) -> Option<usize> {
@@ -401,6 +403,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
         block_index,
         block: block.id,
         compare_index,
+        copies: Vec::new(),
     })
 }
 
@@ -409,6 +412,7 @@ fn audit_dead_unit(
     block_index: usize,
     compare_index: usize,
     unit: RegisterUnitId,
+    copies: &[SelectCopy<'_>],
 ) -> Result<(), DeadCompareError> {
     let Some(initial_block) = function.blocks.get(block_index) else {
         return Err(DeadCompareError::SourceMismatch);
@@ -416,7 +420,14 @@ fn audit_dead_unit(
     if compare_index >= initial_block.instructions.len() {
         return Err(DeadCompareError::SourceMismatch);
     }
-    for instruction in block_instructions(initial_block).skip(compare_index + 1) {
+    let mut pending = copies.iter().peekable();
+    for (index, instruction) in block_instructions(initial_block)
+        .enumerate()
+        .skip(compare_index + 1)
+    {
+        if pending.next_if(|copy| copy.index == index).is_some() {
+            continue;
+        }
         if instruction.implicit_uses.contains(&unit) {
             return Err(DeadCompareError::UnsupportedUse);
         }
@@ -505,8 +516,13 @@ pub(crate) fn admit<'source>(
         || DeadCompareError::UnsupportedInstruction,
     )?;
     let units = compare_units(compare_instruction);
+    let copies = plan
+        .contracts
+        .selected_value_ranges(function.machine)
+        .and_then(|ranges| proved_selects(function, block, compare_index, ranges, environment))
+        .unwrap_or_default();
     for &unit in units.as_slice() {
-        audit_dead_unit(function, block_index, compare_index, unit)?;
+        audit_dead_unit(function, block_index, compare_index, unit, &copies)?;
     }
     let function_scan = crate::selected_rewrites::rewrites::function_scan(function)
         .ok_or(DeadCompareError::IdentityOverflow)?;
@@ -545,6 +561,7 @@ pub(crate) fn admit<'source>(
         block_index,
         block: block.id,
         compare_index,
+        copies,
     })
 }
 
@@ -569,6 +586,9 @@ pub(crate) fn apply<E>(
         || DeadCompareError::IdentityOverflow,
     )
     .map_err(map_error)?;
+    for copy in &admitted.copies {
+        copy.apply(block, &mut contracts.virtual_registers);
+    }
     block.instructions.remove(admitted.compare_index);
     Ok(())
 }
