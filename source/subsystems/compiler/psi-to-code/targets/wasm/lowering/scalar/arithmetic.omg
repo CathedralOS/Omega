@@ -10,11 +10,9 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 public const MAX_ARITH_SUMMARY_OPS: u64 = 4u64;
 
-const NODE_NONE: u8 = 255u8;
+const NODE_NONE: u32 = 4294967295u32;
 const NODE_LEAF: u8 = 1u8;
 const NODE_BINARY: u8 = 2u8;
-// Node identifiers are stored as u8 with 255 reserved for NODE_NONE (0..254).
-const ARITH_NODE_INDEX_LIMIT: u64 = 254u64;
 
 public data ArithmeticSummaryOutcome [copy] {
     ok: bool8;
@@ -30,19 +28,19 @@ public data ArithmeticRewriteOutcome [copy] {
 data ExprNode [copy] {
     kind: u8;
     op: |atomics_and_memory64|::WasmOp;
-    left_node: u8;
-    right_node: u8;
+    left_node: u32;
+    right_node: u32;
     op_count: u8;
 }
 
 data SimResult [copy] {
     ok: bool8;
-    root_node: u8;
+    root_node: u32;
     node_count: u64;
 }
 
 data FlattenFrame [copy] {
-    node_id: u8;
+    node_id: u32;
     emit_op_only: bool8;
 }
 
@@ -82,7 +80,7 @@ machine sat_add_u8(
 }
 
 machine init_locals_none(
-    locals: @mutable [u8],
+    locals: @mutable [u32],
     index: u64,
     count: u64
 )
@@ -103,7 +101,7 @@ machine is_safe_shift_guard(
     index: u64,
     body_length: u64,
     local_total: u64,
-    locals: @[u8],
+    locals: @[u32],
     nodes: @[ExprNode],
     node_count: u64
 ) -> bool8
@@ -132,7 +130,7 @@ machine is_safe_shift_guard(
                             match location_index < local_total {
                                 false -> false,
                                 true -> {
-                                    let node_id: u8 = locals[location_index];
+                                    let node_id: u32 = locals[location_index];
                                     let nid_u64: u64 = node_id as u64;
                                     match nid_u64 < node_count {
                                         false -> false,
@@ -202,15 +200,15 @@ machine sim_body_loop(
     imported: u32,
     pool: @[|atomics_and_memory64|::WasmOp],
     pool_length: u64,
-    locals: @mutable [u8],
-    stack: @mutable [u8],
+    locals: @mutable [u32],
+    stack: @mutable [u32],
     sp: u64,
     nodes: @mutable [ExprNode],
     node_count: u64
 ) -> SimResult
     requires body_length <= operations.length && index <= body_length
     requires local_total <= locals.length && sp <= stack.length
-    requires node_count <= nodes.length && nodes.length <= ARITH_NODE_INDEX_LIMIT
+    requires node_count <= nodes.length && nodes.length <= 4294967294u64
     requires pool_length <= pool.length
     ensures result.node_count <= nodes.length
     terminates by body_length - index
@@ -259,7 +257,7 @@ machine sim_body_loop(
                             match location_index < local_total {
                                 false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                                 true -> {
-                                    let value_node: u8 = locals[location_index];
+                                    let value_node: u32 = locals[location_index];
                                     match value_node == NODE_NONE || sp >= stack.length {
                                         true -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                                         false -> {
@@ -331,7 +329,7 @@ machine sim_body_loop(
                                                         right_node: NODE_NONE,
                                                         op_count: 1u8
                                                     };
-                                                    stack[sp] = node_count as u8;
+                                                    stack[sp] = node_count as u32;
                                                     sim_body_loop(
                                                         operations,
                                                         index + 1u64,
@@ -369,8 +367,8 @@ machine sim_body_loop(
                                                             match node_count < nodes.length {
                                                                 false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                                                                 true -> {
-                                                                    let right_id: u8 = stack[sp - 1u64];
-                                                                    let left_id: u8 = stack[sp - 2u64];
+                                                                    let right_id: u32 = stack[sp - 1u64];
+                                                                    let left_id: u32 = stack[sp - 2u64];
                                                                     let r_u64: u64 = right_id as u64;
                                                                     let l_u64: u64 = left_id as u64;
                                                                     match r_u64 < node_count && l_u64 < node_count {
@@ -387,7 +385,7 @@ machine sim_body_loop(
                                                                                 right_node: right_id,
                                                                                 op_count: combined_length
                                                                             };
-                                                                            stack[sp - 2u64] = node_count as u8;
+                                                                            stack[sp - 2u64] = node_count as u32;
                                                                             sim_body_loop(
                                                                                 operations,
                                                                                 index + 1u64,
@@ -428,7 +426,7 @@ machine sim_body_loop(
 machine flatten_expr(
     nodes: @[ExprNode],
     node_count: u64,
-    root_node: u8,
+    root_node: u32,
     flat_output: @mutable [|atomics_and_memory64|::WasmOp]
 ) -> FlattenResult
     requires node_count <= nodes.length && flat_output.length >= 6u64
@@ -589,7 +587,7 @@ public machine summarize_arithmetic_helper(
     let selected_outcome: ArithmeticSummaryOutcome = match param_count == 1u64 || param_count == 2u64 {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
         true -> {
-            match sig_ok && op_count >= 1u64 && op_count <= 250u64 && declared_locals <= 0x0FFFFFFFu64 {
+            match sig_ok && op_count >= 1u64 && op_count <= 4294967290u64 && declared_locals <= 4294967290u64 {
                 false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                 true -> {
                     let body_length: u64 = op_count - 1u64;
@@ -598,27 +596,27 @@ public machine summarize_arithmetic_helper(
                         true -> {
                             let local_total: u64 = param_count + declared_locals;
                             let node_capacity: u64 = op_count + 4u64;
-                            match |dynamic_buffer|::allocate_zeroed::<u8>(local_total) {
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(local_total) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_init } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u8>(node_capacity) {
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(node_capacity) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u8>(move locals_init);
+                                            |dynamic_buffer|::release::<u32>(move locals_init);
                                             ArithmeticSummaryOutcome { ok: false, len: 0u64 }
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } ->
                                             match |dynamic_buffer|::allocate_zeroed::<ExprNode>(node_capacity) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u8>(move locals_init);
-                                                    |dynamic_buffer|::release::<u8>(move stack_init);
+                                                    |dynamic_buffer|::release::<u32>(move locals_init);
+                                                    |dynamic_buffer|::release::<u32>(move stack_init);
                                                     ArithmeticSummaryOutcome { ok: false, len: 0u64 }
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes_init } -> {
-                                                    mutable locals_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move locals_init;
-                                                    mutable stack_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move stack_init;
+                                                    mutable locals_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move locals_init;
+                                                    mutable stack_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move stack_init;
                                                     mutable nodes_buffer: |dynamic_buffer|::DynamicBuffer<ExprNode> = move nodes_init;
-                                                    let locals: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buffer);
-                                                    let stack: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stack_buffer);
+                                                    let locals: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable locals_buffer);
+                                                    let stack: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stack_buffer);
                                                     let nodes: @mutable [ExprNode] = |dynamic_buffer|::as_mut_slice::<ExprNode>(@mutable nodes_buffer);
                                                     let outcome: ArithmeticSummaryOutcome = summarize_arithmetic_in(
                                                         ops,
@@ -636,8 +634,8 @@ public machine summarize_arithmetic_helper(
                                                         out_expr
                                                     );
                                                     |dynamic_buffer|::release::<ExprNode>(move nodes_buffer);
-                                                    |dynamic_buffer|::release::<u8>(move stack_buffer);
-                                                    |dynamic_buffer|::release::<u8>(move locals_buffer);
+                                                    |dynamic_buffer|::release::<u32>(move stack_buffer);
+                                                    |dynamic_buffer|::release::<u32>(move locals_buffer);
                                                     outcome
                                                 }
                                             }
@@ -662,14 +660,14 @@ machine summarize_arithmetic_in(
     imported: u32,
     pool: @[|atomics_and_memory64|::WasmOp],
     pool_length: u64,
-    locals: @mutable [u8],
-    stack: @mutable [u8],
+    locals: @mutable [u32],
+    stack: @mutable [u32],
     nodes: @mutable [ExprNode],
     output_expression: @mutable [|atomics_and_memory64|::WasmOp]
 ) -> ArithmeticSummaryOutcome
     requires body_length <= operations.length && pool_length <= pool.length
     requires (parameter_count == 1u64 || parameter_count == 2u64) && local_total >= parameter_count && local_total <= locals.length
-    requires nodes.length >= 2u64 && nodes.length <= ARITH_NODE_INDEX_LIMIT && stack.length >= 2u64
+    requires nodes.length >= 2u64 && nodes.length <= 4294967294u64 && stack.length >= 2u64
     ensures result.len <= output_expression.length
 {
     init_locals_none(locals, 0u64, local_total);
@@ -680,7 +678,7 @@ machine summarize_arithmetic_in(
         right_node: NODE_NONE,
         op_count: 1u8
     };
-    locals[0u64] = 0u8;
+    locals[0u64] = 0u32;
     let init_nodes: u64 = match parameter_count == 2u64 {
         true -> {
             nodes[1u64] = ExprNode {
@@ -690,7 +688,7 @@ machine summarize_arithmetic_in(
                 right_node: NODE_NONE,
                 op_count: 1u8
             };
-            locals[1u64] = 1u8;
+            locals[1u64] = 1u32;
             2u64
         },
         false -> 1u64
@@ -733,9 +731,9 @@ machine push_op(
     requires state.count <= output_operations.length
     ensures result.count <= output_operations.length
 {
-    let outcome: |atomics_and_memory64|::EmitStreamResult = match !
-    state.ok {
-        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count }, false -> {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !state.ok {
+        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count },
+        false -> {
             match state.count < output_operations.length {
                 false -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count },
                 true -> {
@@ -744,8 +742,7 @@ machine push_op(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -760,10 +757,9 @@ machine copy_slice(
     ensures result.count <= output_operations.length
     terminates by end - start
 {
-    let outcome: |atomics_and_memory64|::EmitStreamResult = match !
-    state.ok {
-        true ->
-        state, false -> {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !state.ok {
+        true -> state,
+        false -> {
             match start < end {
                 false -> state,
                 true -> {
@@ -772,8 +768,7 @@ machine copy_slice(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 

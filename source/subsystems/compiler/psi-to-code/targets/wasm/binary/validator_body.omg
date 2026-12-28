@@ -51,7 +51,8 @@ public const FRAME_TYPES_EMPTY: u8 = 0u8;
 public const FRAME_TYPES_SINGLE: u8 = 1u8;
 public const FRAME_TYPES_SLICE: u8 = 2u8;
 
-const MAX_LOCALS: u64 = 1000000u64;
+// WebAssembly core specification caps total locals per function at u32::MAX (2^32 - 1).
+const WASM_SPEC_U32_LIMIT: u64 = 4294967295u64;
 
 public data BodyFrameTypes [copy] {
     start: u64;
@@ -247,25 +248,25 @@ machine body_push_val(
     state: BodyStackState,
     vt: u8
 ) -> BodyStackState {
-    let outcome: BodyStackState = match
-    state.status != BODY_OK {
-        true ->
-        state, false -> match state.val_depth < value_stack.length {
-            true -> {
-                value_stack[state.val_depth] = vt;
-                BodyStackState {
-                    val_depth: state.val_depth + 1u64,
-                    ctrl_depth: state.ctrl_depth,
-                    status: BODY_OK
-                }
-            }, false -> BodyStackState {
-                val_depth: state.val_depth,
-                ctrl_depth: state.ctrl_depth,
-                status: BODY_ERR_STACK_OVERFLOW
+    let outcome: BodyStackState = match state.status != BODY_OK {
+        true -> state,
+        false ->
+            match state.val_depth < value_stack.length {
+                true -> {
+                    value_stack[state.val_depth] = vt;
+                    BodyStackState {
+                        val_depth: state.val_depth + 1u64,
+                        ctrl_depth: state.ctrl_depth,
+                        status: BODY_OK
+                    }
+                },
+                false -> BodyStackState {
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth,
+                        status: BODY_ERR_STACK_OVERFLOW
+                    }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -275,15 +276,13 @@ machine body_push_frame_types(
     state: BodyStackState,
     ft: BodyFrameTypes
 ) -> BodyStackState {
-    let outcome: BodyStackState = match
-    state.status != BODY_OK {
-        true ->
-        state, false -> {
+    let outcome: BodyStackState = match state.status != BODY_OK {
+        true -> state,
+        false -> {
             let length: u64 = frame_types_len(ft);
             push_loop(value_stack, value_type_pool, state, ft, 0u64, length)
         }
-    }
-    ;
+    };
     outcome
 
     machine push_loop(
@@ -314,67 +313,68 @@ machine body_pop_val(
     ctrl_stack: @[BodyControlFrame],
     state: BodyStackState
 ) -> BodyPopVal {
-    let outcome: BodyPopVal = match
-    state.status != BODY_OK {
+    let outcome: BodyPopVal = match state.status != BODY_OK {
         true -> BodyPopVal {
-            val_type: |validator_binary|::STACK_VAL_UNKNOWN,
-            next_state: state
-        }, false -> match
-        state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
-            true -> BodyPopVal {
                 val_type: |validator_binary|::STACK_VAL_UNKNOWN,
-                next_state: BodyStackState {
-                    val_depth: state.val_depth,
-                    ctrl_depth: state.ctrl_depth,
-                    status: BODY_ERR_EMPTY_CTRL
-                }
-            }, false -> {
-                let top: BodyControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
-                match state.val_depth <= top.height {
-                    true ->
-                        match top.is_unreachable {
-                            true -> BodyPopVal {
-                                    val_type: |validator_binary|::STACK_VAL_UNKNOWN,
-                                    next_state: state
-                                },
-                            false ->
-                                BodyPopVal {
-                                    val_type: |validator_binary|::STACK_VAL_UNKNOWN,
-                                    next_state: BodyStackState {
-                                        val_depth: state.val_depth,
-                                        ctrl_depth: state.ctrl_depth,
-                                        status: BODY_ERR_STACK_UNDERFLOW
-                                    }
-                                }
-                        },
-                    false ->
-                        match state.val_depth > 0u64 && state.val_depth <= value_stack.length {
-                            true -> {
-                                let index: u64 = state.val_depth - 1u64;
-                                BodyPopVal {
-                                    val_type: value_stack[index],
-                                    next_state: BodyStackState {
-                                        val_depth: index,
-                                        ctrl_depth: state.ctrl_depth,
-                                        status: BODY_OK
-                                    }
-                                }
-                            },
-                            false ->
-                                BodyPopVal {
-                                    val_type: |validator_binary|::STACK_VAL_UNKNOWN,
-                                    next_state: BodyStackState {
-                                        val_depth: state.val_depth,
-                                        ctrl_depth: state.ctrl_depth,
-                                        status: BODY_ERR_STACK_UNDERFLOW
-                                    }
-                                }
+                next_state: state
+            },
+        false ->
+            match state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
+                true ->
+                    BodyPopVal {
+                        val_type: |validator_binary|::STACK_VAL_UNKNOWN,
+                        next_state: BodyStackState {
+                            val_depth: state.val_depth,
+                            ctrl_depth: state.ctrl_depth,
+                            status: BODY_ERR_EMPTY_CTRL
                         }
+                    },
+                false -> {
+                    let top: BodyControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
+                    match state.val_depth <= top.height {
+                        true ->
+                            match top.is_unreachable {
+                                true -> BodyPopVal {
+                                        val_type: |validator_binary|::STACK_VAL_UNKNOWN,
+                                        next_state: state
+                                    },
+                                false ->
+                                    BodyPopVal {
+                                        val_type: |validator_binary|::STACK_VAL_UNKNOWN,
+                                        next_state: BodyStackState {
+                                            val_depth: state.val_depth,
+                                            ctrl_depth: state.ctrl_depth,
+                                            status: BODY_ERR_STACK_UNDERFLOW
+                                        }
+                                    }
+                            },
+                        false ->
+                            match state.val_depth > 0u64 && state.val_depth <= value_stack.length {
+                                true -> {
+                                    let index: u64 = state.val_depth - 1u64;
+                                    BodyPopVal {
+                                        val_type: value_stack[index],
+                                        next_state: BodyStackState {
+                                            val_depth: index,
+                                            ctrl_depth: state.ctrl_depth,
+                                            status: BODY_OK
+                                        }
+                                    }
+                                },
+                                false ->
+                                    BodyPopVal {
+                                        val_type: |validator_binary|::STACK_VAL_UNKNOWN,
+                                        next_state: BodyStackState {
+                                            val_depth: state.val_depth,
+                                            ctrl_depth: state.ctrl_depth,
+                                            status: BODY_ERR_STACK_UNDERFLOW
+                                        }
+                                    }
+                            }
+                    }
                 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -407,15 +407,13 @@ machine body_pop_expect_frame_types(
     state: BodyStackState,
     expected: BodyFrameTypes
 ) -> BodyStackState {
-    let outcome: BodyStackState = match
-    state.status != BODY_OK {
-        true ->
-        state, false -> {
+    let outcome: BodyStackState = match state.status != BODY_OK {
+        true -> state,
+        false -> {
             let length: u64 = frame_types_len(expected);
             pop_rev_loop(value_stack, ctrl_stack, value_type_pool, state, expected, length)
         }
-    }
-    ;
+    };
     outcome
 
     machine pop_rev_loop(
@@ -450,32 +448,32 @@ machine body_push_frame(
     start_types: BodyFrameTypes,
     end_types: BodyFrameTypes
 ) -> BodyStackState {
-    let outcome: BodyStackState = match
-    state.status != BODY_OK {
-        true ->
-        state, false -> match state.ctrl_depth < ctrl_stack.length {
-            false -> BodyStackState {
-                val_depth: state.val_depth,
-                ctrl_depth: state.ctrl_depth,
-                status: BODY_ERR_STACK_OVERFLOW
-            }, true -> {
-                ctrl_stack[state.ctrl_depth] = BodyControlFrame {
-                    start_types: start_types,
-                    end_types: end_types,
-                    height: state.val_depth,
-                    kind: kind,
-                    is_unreachable: false
-                };
-                let pushed: BodyStackState = BodyStackState {
-                    val_depth: state.val_depth,
-                    ctrl_depth: state.ctrl_depth + 1u64,
-                    status: BODY_OK
-                };
-                body_push_frame_types(value_stack, value_type_pool, pushed, start_types)
+    let outcome: BodyStackState = match state.status != BODY_OK {
+        true -> state,
+        false ->
+            match state.ctrl_depth < ctrl_stack.length {
+                false -> BodyStackState {
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth,
+                        status: BODY_ERR_STACK_OVERFLOW
+                    },
+                true -> {
+                    ctrl_stack[state.ctrl_depth] = BodyControlFrame {
+                        start_types: start_types,
+                        end_types: end_types,
+                        height: state.val_depth,
+                        kind: kind,
+                        is_unreachable: false
+                    };
+                    let pushed: BodyStackState = BodyStackState {
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth + 1u64,
+                        status: BODY_OK
+                    };
+                    body_push_frame_types(value_stack, value_type_pool, pushed, start_types)
+                }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -492,48 +490,49 @@ machine body_pop_frame(
         kind: |validator_binary|::CTRL_KIND_FUNCTION,
         is_unreachable: false
     };
-    let outcome: BodyPopFrame = match
-    state.status != BODY_OK {
-        true -> BodyPopFrame { frame: empty_f, next_state: state }, false -> match
-        state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
-            true -> BodyPopFrame {
-                frame: empty_f,
-                next_state: BodyStackState {
-                    val_depth: state.val_depth,
-                    ctrl_depth: state.ctrl_depth,
-                    status: BODY_ERR_EMPTY_CTRL
-                }
-            }, false -> {
-                let top: BodyControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
-                let after_end: BodyStackState = body_pop_expect_frame_types(value_stack, ctrl_stack, value_type_pool, state, top.end_types);
-                match after_end.status != BODY_OK {
-                    true -> BodyPopFrame { frame: top, next_state: after_end },
-                    false ->
-                        match after_end.val_depth != top.height {
-                            true ->
-                                BodyPopFrame {
-                                    frame: top,
-                                    next_state: BodyStackState {
-                                        val_depth: after_end.val_depth,
-                                        ctrl_depth: after_end.ctrl_depth,
-                                        status: BODY_ERR_HEIGHT_MISMATCH
-                                    }
-                                },
-                            false ->
-                                BodyPopFrame {
-                                    frame: top,
-                                    next_state: BodyStackState {
-                                        val_depth: after_end.val_depth,
-                                        ctrl_depth: state.ctrl_depth - 1u64,
-                                        status: BODY_OK
-                                    }
-                                }
+    let outcome: BodyPopFrame = match state.status != BODY_OK {
+        true -> BodyPopFrame { frame: empty_f, next_state: state },
+        false ->
+            match state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
+                true ->
+                    BodyPopFrame {
+                        frame: empty_f,
+                        next_state: BodyStackState {
+                            val_depth: state.val_depth,
+                            ctrl_depth: state.ctrl_depth,
+                            status: BODY_ERR_EMPTY_CTRL
                         }
+                    },
+                false -> {
+                    let top: BodyControlFrame = ctrl_stack[state.ctrl_depth - 1u64];
+                    let after_end: BodyStackState = body_pop_expect_frame_types(value_stack, ctrl_stack, value_type_pool, state, top.end_types);
+                    match after_end.status != BODY_OK {
+                        true -> BodyPopFrame { frame: top, next_state: after_end },
+                        false ->
+                            match after_end.val_depth != top.height {
+                                true ->
+                                    BodyPopFrame {
+                                        frame: top,
+                                        next_state: BodyStackState {
+                                            val_depth: after_end.val_depth,
+                                            ctrl_depth: after_end.ctrl_depth,
+                                            status: BODY_ERR_HEIGHT_MISMATCH
+                                        }
+                                    },
+                                false ->
+                                    BodyPopFrame {
+                                        frame: top,
+                                        next_state: BodyStackState {
+                                            val_depth: after_end.val_depth,
+                                            ctrl_depth: state.ctrl_depth - 1u64,
+                                            status: BODY_OK
+                                        }
+                                    }
+                            }
+                    }
                 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -541,33 +540,33 @@ machine body_mark_unreachable(
     ctrl_stack: @mutable [BodyControlFrame],
     state: BodyStackState
 ) -> BodyStackState {
-    let outcome: BodyStackState = match
-    state.status != BODY_OK {
-        true ->
-        state, false -> match state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
-            true -> BodyStackState {
-                val_depth: state.val_depth,
-                ctrl_depth: state.ctrl_depth,
-                status: BODY_ERR_EMPTY_CTRL
-            }, false -> {
-                let top_index: u64 = state.ctrl_depth - 1u64;
-                let top: BodyControlFrame = ctrl_stack[top_index];
-                ctrl_stack[top_index] = BodyControlFrame {
-                    start_types: top.start_types,
-                    end_types: top.end_types,
-                    height: top.height,
-                    kind: top.kind,
-                    is_unreachable: true
-                };
-                BodyStackState {
-                    val_depth: top.height,
-                    ctrl_depth: state.ctrl_depth,
-                    status: BODY_OK
+    let outcome: BodyStackState = match state.status != BODY_OK {
+        true -> state,
+        false ->
+            match state.ctrl_depth == 0u64 || state.ctrl_depth > ctrl_stack.length {
+                true -> BodyStackState {
+                        val_depth: state.val_depth,
+                        ctrl_depth: state.ctrl_depth,
+                        status: BODY_ERR_EMPTY_CTRL
+                    },
+                false -> {
+                    let top_index: u64 = state.ctrl_depth - 1u64;
+                    let top: BodyControlFrame = ctrl_stack[top_index];
+                    ctrl_stack[top_index] = BodyControlFrame {
+                        start_types: top.start_types,
+                        end_types: top.end_types,
+                        height: top.height,
+                        kind: top.kind,
+                        is_unreachable: true
+                    };
+                    BodyStackState {
+                        val_depth: top.height,
+                        ctrl_depth: state.ctrl_depth,
+                        status: BODY_OK
+                    }
                 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -578,20 +577,20 @@ machine lookup_func_type_index(
     function_index: u32
 ) -> u64 {
     let index: u64 = function_index as u64;
-    let outcome: u64 = match index <
-    state.imported_func_count && index < imported_function_types.length {
-        true -> imported_function_types[index] as u64, false -> match index >=
-        state.imported_func_count {
-            true -> {
-                let definition_index: u64 = index - state.imported_func_count;
-                match definition_index < state.defined_func_count && definition_index < defined_function_types.length {
-                    true -> defined_function_types[definition_index] as u64,
-                    false -> 0xFFFFFFFFFFFFFFFFu64
-                }
-            }, false -> 0xFFFFFFFFFFFFFFFFu64
-        }
-    }
-    ;
+    let outcome: u64 = match index < state.imported_func_count && index < imported_function_types.length {
+        true -> imported_function_types[index] as u64,
+        false ->
+            match index >= state.imported_func_count {
+                true -> {
+                    let definition_index: u64 = index - state.imported_func_count;
+                    match definition_index < state.defined_func_count && definition_index < defined_function_types.length {
+                        true -> defined_function_types[definition_index] as u64,
+                        false -> 0xFFFFFFFFFFFFFFFFu64
+                    }
+                },
+                false -> 0xFFFFFFFFFFFFFFFFu64
+            }
+    };
     outcome
 }
 
@@ -876,7 +875,7 @@ machine decode_func_locals(
                                 },
                             false -> {
                                 let count: u64 = n_dec.value as u64;
-                                match count > MAX_LOCALS || local_length > MAX_LOCALS - count {
+                                match count > WASM_SPEC_U32_LIMIT || local_length > WASM_SPEC_U32_LIMIT - count {
                                     true -> LocalsDecoded {
                                             next_cursor: after_vt,
                                             local_count: local_length,
@@ -3901,57 +3900,378 @@ machine peek_core_module_contract(
     }
 }
 
-// Validate a core WebAssembly module (header, section framing/decoding, and
-// function-body bytecode type/stack checking) with zero heap allocation and
-// proved totality. Recovers declared memory64 mode and imported function count
-// from sections 1, 2, and 5 when no external contract is supplied.
-public machine validate_core_wasm_sections_and_bodies(
+public data CoreWasmTableNeeds [copy] {
+    types_cap: u64;
+    val_types_cap: u64;
+    imported_funcs_cap: u64;
+    defined_funcs_cap: u64;
+    tables_cap: u64;
+    globals_cap: u64;
+    exports_cap: u64;
+    locals_cap: u64;
+    val_stack_cap: u64;
+    ctrl_stack_cap: u64;
+    br_table_cap: u64;
+}
+
+// Single-pass pure (`reaches none`) binary pre-scan computing exact table
+// capacities for `validate_core_wasm_sections_and_bodies_into` so callers backed
+// by `DynamicBuffer<T>` never hit fixed validator table ceilings.
+public machine measure_core_wasm_table_needs(
     wasm_bytes: @[u8],
     byte_length: u64
+) -> CoreWasmTableNeeds {
+    let base: CoreWasmTableNeeds = CoreWasmTableNeeds {
+        types_cap: 1u64,
+        val_types_cap: 64u64,
+        imported_funcs_cap: 1u64,
+        defined_funcs_cap: 1u64,
+        tables_cap: 1u64,
+        globals_cap: 4u64,
+        exports_cap: 4u64,
+        locals_cap: 64u64,
+        val_stack_cap: 256u64,
+        ctrl_stack_cap: 64u64,
+        br_table_cap: 64u64
+    };
+    let outcome: CoreWasmTableNeeds = match byte_length < 8u64 || byte_length > wasm_bytes.length {
+        true -> base,
+        false -> scan_sections(wasm_bytes, 8u64, byte_length, byte_length - 8u64, base)
+    };
+    outcome
+
+    machine need_max(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        transition left >= right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine clamp_need(
+        value: u64
+    ) -> u64 {
+        transition value > WASM_SPEC_U32_LIMIT {
+            true -> WASM_SPEC_U32_LIMIT,
+            false -> value
+        }
+    }
+
+    machine sum_body_locals(
+        bytes: @[u8],
+        cursor: u64,
+        limit: u64,
+        groups_left: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= bytes.length && cursor <= limit
+        terminates by groups_left
+    {
+        let out: u64 = match groups_left == 0u64 || cursor >= limit {
+            true -> acc,
+            false -> {
+                let n_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(@bytes[..limit], cursor);
+                match n_dec.status != |leb128|::CODEC_OK || n_dec.next_cursor >= limit {
+                    true -> acc,
+                    false -> {
+                        let add: u64 = n_dec.value as u64;
+                        let next_acc: u64 = clamp_need(acc +| add);
+                        let next_cursor: u64 = n_dec.next_cursor +| 1u64;
+                        match next_cursor <= limit {
+                            true -> sum_body_locals(bytes, next_cursor, limit, groups_left - 1u64, next_acc),
+                            false -> next_acc
+                        }
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine scan_code_bodies(
+        bytes: @[u8],
+        cursor: u64,
+        sec_end: u64,
+        bodies_left: u64,
+        max_locals: u64,
+        max_body_bytes: u64
+    ) -> CoreWasmTableNeeds
+        requires sec_end <= bytes.length && cursor <= sec_end
+        terminates by bodies_left
+    {
+        let out: CoreWasmTableNeeds = match bodies_left == 0u64 || cursor >= sec_end {
+            true ->
+                CoreWasmTableNeeds {
+                    locals_cap: max_locals,
+                    val_stack_cap: max_body_bytes,
+                    ctrl_stack_cap: max_body_bytes,
+                    br_table_cap: max_body_bytes,
+                    ..
+                },
+            false -> {
+                let sz_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(@bytes[..sec_end], cursor);
+                let body_start: u64 = sz_dec.next_cursor;
+                let body_len: u64 = sz_dec.value as u64;
+                match sz_dec.status != |leb128|::CODEC_OK || body_start > sec_end || body_len > sec_end - body_start {
+                    true ->
+                        CoreWasmTableNeeds {
+                            locals_cap: max_locals,
+                            val_stack_cap: max_body_bytes,
+                            ctrl_stack_cap: max_body_bytes,
+                            br_table_cap: max_body_bytes,
+                            ..
+                        },
+                    false -> {
+                        let body_end: u64 = body_start +| body_len;
+                        match body_end <= sec_end && body_start <= body_end {
+                            false ->
+                                CoreWasmTableNeeds {
+                                    locals_cap: max_locals,
+                                    val_stack_cap: max_body_bytes,
+                                    ctrl_stack_cap: max_body_bytes,
+                                    br_table_cap: max_body_bytes,
+                                    ..
+                                },
+                            true -> {
+                                let grp_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(@bytes[..body_end], body_start);
+                                let body_locals: u64 = match grp_dec.status == |leb128|::CODEC_OK && grp_dec.next_cursor <= body_end {
+                                    true -> sum_body_locals(bytes, grp_dec.next_cursor, body_end, grp_dec.value as u64, 0u64),
+                                    false -> 0u64
+                                };
+                                let next_locals: u64 = need_max(max_locals, body_locals);
+                                let next_body: u64 = need_max(max_body_bytes, body_len);
+                                scan_code_bodies(bytes, body_end, sec_end, bodies_left - 1u64, next_locals, next_body)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine scan_sections(
+        bytes: @[u8],
+        current: u64,
+        end: u64,
+        budget: u64,
+        acc: CoreWasmTableNeeds
+    ) -> CoreWasmTableNeeds
+        requires end <= bytes.length && current <= end
+        terminates by budget
+    {
+        let out: CoreWasmTableNeeds = match current >= end || budget == 0u64 {
+            true -> acc,
+            false -> {
+                let sec_id: u8 = bytes[current];
+                let len_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(@bytes[..end], current + 1u64);
+                let p_start: u64 = len_dec.next_cursor;
+                let p_len: u64 = len_dec.value as u64;
+                let p_end: u64 = p_start +| p_len;
+                match len_dec.status != |leb128|::CODEC_OK || p_start > end || p_len > end - p_start || p_end > end || p_start > p_end {
+                    true -> acc,
+                    false -> {
+                        let cnt_dec: |leb128|::DecodeU32Result = |leb128|::decode_u32(@bytes[..p_end], p_start);
+                        let cnt: u64 = match cnt_dec.status == |leb128|::CODEC_OK {
+                            true -> cnt_dec.value as u64,
+                            false -> 0u64
+                        };
+                        let next_acc: CoreWasmTableNeeds = match sec_id {
+                            1u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: need_max(acc.types_cap, cnt),
+                                    val_types_cap: need_max(acc.val_types_cap, p_len),
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: acc.tables_cap,
+                                    globals_cap: acc.globals_cap,
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: need_max(acc.locals_cap, p_len),
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            2u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: need_max(acc.imported_funcs_cap, cnt),
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: clamp_need(acc.tables_cap +| cnt),
+                                    globals_cap: clamp_need(acc.globals_cap +| cnt),
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: acc.locals_cap,
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            3u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: need_max(acc.defined_funcs_cap, cnt),
+                                    tables_cap: acc.tables_cap,
+                                    globals_cap: acc.globals_cap,
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: acc.locals_cap,
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            4u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: clamp_need(acc.tables_cap +| cnt),
+                                    globals_cap: acc.globals_cap,
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: acc.locals_cap,
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            6u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: acc.tables_cap,
+                                    globals_cap: clamp_need(acc.globals_cap +| cnt),
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: acc.locals_cap,
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            7u8 ->
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: acc.tables_cap,
+                                    globals_cap: acc.globals_cap,
+                                    exports_cap: need_max(acc.exports_cap, cnt),
+                                    locals_cap: acc.locals_cap,
+                                    val_stack_cap: acc.val_stack_cap,
+                                    ctrl_stack_cap: acc.ctrl_stack_cap,
+                                    br_table_cap: acc.br_table_cap
+                                },
+                            10u8 -> {
+                                let code_needs: CoreWasmTableNeeds = match cnt_dec.status == |leb128|::CODEC_OK && cnt_dec.next_cursor <= p_end {
+                                    true -> scan_code_bodies(bytes, cnt_dec.next_cursor, p_end, cnt, 0u64, 0u64),
+                                    false -> CoreWasmTableNeeds { .. }
+                                };
+                                let total_locals_need: u64 = clamp_need(acc.val_types_cap +| code_needs.locals_cap);
+                                CoreWasmTableNeeds {
+                                    types_cap: acc.types_cap,
+                                    val_types_cap: acc.val_types_cap,
+                                    imported_funcs_cap: acc.imported_funcs_cap,
+                                    defined_funcs_cap: acc.defined_funcs_cap,
+                                    tables_cap: acc.tables_cap,
+                                    globals_cap: acc.globals_cap,
+                                    exports_cap: acc.exports_cap,
+                                    locals_cap: need_max(acc.locals_cap, total_locals_need),
+                                    val_stack_cap: need_max(acc.val_stack_cap, clamp_need(code_needs.val_stack_cap +| 64u64)),
+                                    ctrl_stack_cap: need_max(acc.ctrl_stack_cap, clamp_need(code_needs.ctrl_stack_cap +| 16u64)),
+                                    br_table_cap: need_max(acc.br_table_cap, clamp_need(code_needs.br_table_cap +| 16u64))
+                                }
+                            },
+                            _ -> acc
+                        };
+                        scan_sections(bytes, p_end, end, budget - 1u64, next_acc)
+                    }
+                }
+            }
+        };
+        out
+    }
+}
+
+// Validate a core WebAssembly module (header, section framing/decoding, and
+// function-body bytecode type/stack checking) into caller-provided unbounded
+// slices with zero fixed capacity ceilings.
+public machine validate_core_wasm_sections_and_bodies_into(
+    wasm_bytes: @[u8],
+    byte_length: u64,
+    types: @mutable [|validator_sections|::FuncTypeSpan],
+    val_type_pool: @mutable [u8],
+    imported_func_types: @mutable [u32],
+    defined_func_types: @mutable [u32],
+    table_elem_types: @mutable [u8],
+    globals: @mutable [|validator_sections|::DecodedGlobal],
+    export_spans: @mutable [|validator_sections|::ExportNameSpan],
+    locals_scratch: @mutable [u8],
+    val_stack: @mutable [u8],
+    ctrl_stack: @mutable [BodyControlFrame],
+    br_table_scratch: @mutable [u32]
 ) -> |validator_binary|::SectionScanResult {
     let scan: |validator_binary|::SectionScanResult = |validator_binary|::scan_wasm_sections(wasm_bytes, byte_length);
     let outcome: |validator_binary|::SectionScanResult = match scan.status != |validator_binary|::VALIDATE_OK || byte_length > wasm_bytes.length
             || byte_length < 8u64 {
         true -> scan,
         false -> {
-            mutable types: [|validator_sections|::FuncTypeSpan; 64];
-            mutable val_type_pool: [u8; 512];
-            mutable imported_func_types: [u32; 32];
-            mutable defined_func_types: [u32; 64];
-            mutable table_elem_types: [u8; 16];
-            mutable globals: [|validator_sections|::DecodedGlobal; 32];
-            mutable export_spans: [|validator_sections|::ExportNameSpan; 64];
-            mutable locals_scratch: [u8; 512];
-            mutable val_stack: [u8; 256];
-            mutable ctrl_stack: [BodyControlFrame; 64];
-            mutable br_table_scratch: [u32; 64];
-            let contract: CoreModuleContractPeek = peek_core_module_contract(
-                wasm_bytes,
-                byte_length,
-                @mutable types[..],
-                @mutable val_type_pool[..],
-                @mutable imported_func_types[..],
-                @mutable globals[..]
-            );
+            let contract: CoreModuleContractPeek = peek_core_module_contract(wasm_bytes, byte_length, types, val_type_pool, imported_func_types, globals);
             let full: ModuleValidateResult = validate_wasm_binary(
                 wasm_bytes,
                 byte_length,
                 contract.expect_memory64,
                 contract.imported_func_count,
-                @mutable types[..],
-                @mutable val_type_pool[..],
-                @mutable imported_func_types[..],
-                @mutable defined_func_types[..],
-                @mutable table_elem_types[..],
-                @mutable globals[..],
-                @mutable export_spans[..],
-                @mutable locals_scratch[..],
-                @mutable val_stack[..],
-                @mutable ctrl_stack[..],
-                @mutable br_table_scratch[..]
+                types,
+                val_type_pool,
+                imported_func_types,
+                defined_func_types,
+                table_elem_types,
+                globals,
+                export_spans,
+                locals_scratch,
+                val_stack,
+                ctrl_stack,
+                br_table_scratch
             );
             scan_result_from_body_result(scan, full)
         }
     };
     outcome
+}
+
+// Pure (`reaches none`) small-module entry point delegating to
+// `validate_core_wasm_sections_and_bodies_into`. Callers with `OsPageMemory`
+// should call `emit::validate_core_wasm_binary_dynamic` for unbounded modules.
+public machine validate_core_wasm_sections_and_bodies(
+    wasm_bytes: @[u8],
+    byte_length: u64
+) -> |validator_binary|::SectionScanResult {
+    mutable types: [|validator_sections|::FuncTypeSpan; 64];
+    mutable val_type_pool: [u8; 512];
+    mutable imported_func_types: [u32; 32];
+    mutable defined_func_types: [u32; 64];
+    mutable table_elem_types: [u8; 16];
+    mutable globals: [|validator_sections|::DecodedGlobal; 32];
+    mutable export_spans: [|validator_sections|::ExportNameSpan; 64];
+    mutable locals_scratch: [u8; 512];
+    mutable val_stack: [u8; 256];
+    mutable ctrl_stack: [BodyControlFrame; 64];
+    mutable br_table_scratch: [u32; 64];
+    validate_core_wasm_sections_and_bodies_into(
+        wasm_bytes,
+        byte_length,
+        @mutable types[..],
+        @mutable val_type_pool[..],
+        @mutable imported_func_types[..],
+        @mutable defined_func_types[..],
+        @mutable table_elem_types[..],
+        @mutable globals[..],
+        @mutable export_spans[..],
+        @mutable locals_scratch[..],
+        @mutable val_stack[..],
+        @mutable ctrl_stack[..],
+        @mutable br_table_scratch[..]
+    )
 }

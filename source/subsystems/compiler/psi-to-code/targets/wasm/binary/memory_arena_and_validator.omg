@@ -64,7 +64,7 @@ public machine align_up_u64(
     align: u64
 ) -> u64
     requires align >= 1u64 && align <= 65536u64
-    requires value <= 1073741824u64
+    requires value <= 18446744073709486079u64
     ensures result >= value && result <= value + align
 {
     let remaining: u64 = value % align;

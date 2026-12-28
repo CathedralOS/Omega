@@ -31,7 +31,7 @@ machine encode(
     scratch: @mutable [u8],
     output_bytes: @mutable [u8]
 ) -> |leb128|::EncodeResult
-    requires scratch.length == 4096u64
+    requires scratch.length >= 4096u64
 {
     let command: bool8 = declaration.command;
     let function: |component_model|::ComponentSort = |component_model|::ComponentSort {
@@ -195,7 +195,7 @@ machine encode_function(
     sig_parameters: @[|iface|::Parameter],
     scratch: @mutable [u8]
 ) -> |leb128|::EncodeResult
-    requires scratch.length == 4096u64
+    requires scratch.length >= 4096u64
 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
