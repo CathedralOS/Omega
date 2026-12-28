@@ -1,3 +1,5 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {checked_program_to_psi}/production/root_bindings.omg;
 use driver/source_batch/stages/type_source_batch.omg as typing;
@@ -6,8 +8,8 @@ use {checked_program_to_psi}/returned_reference_test.omg as reference;
 use source_to_psi_envelope.omg as frontend;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
-use {prepared_source}/prepared_syntax_side_table.omg as prep;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/entry/build_receiver.omg as receiver;
@@ -21,20 +23,6 @@ use {checked_program_to_psi}/production/build_requests.omg as requests;
 public trait BuildReceiverTests {
     machine run()
         crashes? Trap;
-}
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
 }
 
 public machine test_build_receiver_needs_the_installed_declaration()
@@ -108,13 +96,13 @@ machine verify_binding(
 )
     crashes? Trap
 {
-    check(sites.count == 0 && sites.roots.count == 1);
-    check(sites.roots.rows[0].prepare.machine_id == id as u64 && sites.roots.rows[0].bind.machine_id == id as u64);
-    check(sites.roots.rows[0].prepare.operation_id > 0 && sites.roots.rows[0].prepare.operation_id < sites.roots.rows[0].bind.operation_id);
-    check(sites.roots.rows[0].prepare.boundary_id != 0 && sites.roots.rows[0].bind.boundary_id != 0);
-    check(sites.roots.rows[0].prepare.boundary_id != sites.roots.rows[0].bind.boundary_id);
-    check(|root_bindings|::matches_text(@names.roots, sites.roots.rows[0].request.slot, "linux_x86_64::ProgramEntry"));
-    check(|root_bindings|::matches_text(@names.roots, sites.roots.rows[0].request.implementation, "main"));
+    |test_helpers|::require_true(sites.count == 0 && sites.roots.count == 1);
+    |test_helpers|::require_true(sites.roots.rows[0].prepare.machine_id == id as u64 && sites.roots.rows[0].bind.machine_id == id as u64);
+    |test_helpers|::require_true(sites.roots.rows[0].prepare.operation_id > 0 && sites.roots.rows[0].prepare.operation_id < sites.roots.rows[0].bind.operation_id);
+    |test_helpers|::require_true(sites.roots.rows[0].prepare.boundary_id != 0 && sites.roots.rows[0].bind.boundary_id != 0);
+    |test_helpers|::require_true(sites.roots.rows[0].prepare.boundary_id != sites.roots.rows[0].bind.boundary_id);
+    |test_helpers|::require_true(|root_bindings|::matches_text(@names.roots, sites.roots.rows[0].request.slot, "linux_x86_64::ProgramEntry"));
+    |test_helpers|::require_true(|root_bindings|::matches_text(@names.roots, sites.roots.rows[0].request.implementation, "main"));
 }
 
 machine verify_site(
@@ -124,14 +112,14 @@ machine verify_site(
 )
     crashes? Trap
 {
-    check(site.request in |requests|::Request::RegisterPath);
-    check(site.machine_id == id as u64 && site.boundary_id == 1);
+    |test_helpers|::require_true(site.request in |requests|::Request::RegisterPath);
+    |test_helpers|::require_true(site.machine_id == id as u64 && site.boundary_id == 1);
     let offset: u64 = site.operation_id -| 1;
-    check(offset < published.publication.input.op_count && offset < published.publication.input.ops.length);
-    check(published.publication.input.ops[offset].id == site.operation_id);
+    |test_helpers|::require_true(offset < published.publication.input.op_count && offset < published.publication.input.ops.length);
+    |test_helpers|::require_true(published.publication.input.ops[offset].id == site.operation_id);
     let index: u64 = published.publication.input.ops[offset].constant;
-    check(index < published.publication.input.struct_op_count && index < published.publication.input.struct_ops.length);
-    check(published.publication.input.struct_ops[index].id_a == site.boundary_id)
+    |test_helpers|::require_true(index < published.publication.input.struct_op_count && index < published.publication.input.struct_ops.length);
+    |test_helpers|::require_true(published.publication.input.struct_ops[index].id_a == site.boundary_id)
 }
 
 machine verify(
@@ -169,104 +157,66 @@ machine exercise(
         _ ->
             "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; } public data DependencyOptions [copy] {} public data DependencyRegistration [copy] {} public data ChildFilesystem<'view> {} public boundary trait BuildRequestOperations { machine register_path_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none; }"
     };
-    match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
-            mutable work: |frontend|::Stage06Workspace = move work_init;
-            match |packed|::block_create() {
-                |packed|::BlockCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-                    mutable pages: |packed|::Block = move pages_init;
-                    match |syntax|::parsed_text_create() {
-                        |syntax|::ParsedTextCreateOutcome::Failed -> {
-                            |packed|::block_release(move pages);
-                            crash Trap;
-                        },
-                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                            mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                            let entry: |custody|::SourceFile = |custody|::SourceFile {
-                                source_id: |source_text|::source_id_new(0),
-                                source: |custody|::TextSpan { start: 0, len: source.length },
-                                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
-                                ..
-                            };
-                            let source_file: |custody|::SourceFile = |custody|::SourceFile {
-                                source_id: |source_text|::source_id_new(1),
-                                source: |custody|::TextSpan { start: 15, len: bytes.length - 15 },
-                                path: |custody|::TextSpan { start: 0, len: 15 },
-                                origin: match installed {
-                                    true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
-                                    false -> |custody|::SOURCE_ORIGIN_USER
-                                },
-                                resolution_stratum: |custody|::STRATUM_BASE,
-                                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
-                                ..
-                            };
-                            check(|syntax|::parse_text(source, @mutable work.parsed) in |syntax|::ParseResult::Complete);
-                            check(|syntax|::parse_page(@bytes[15..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
-                            check(|packed|::append(@mutable pages, 0, source_file, @pages_entry));
-                            let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
-                            let imports: [|sources|::SourceImportBinding; 0] = [];
-                            mutable first: |resolve|::ResolvedPage;
-                            mutable bindings: [|resolve|::ResolvedPage; 1];
-                            check(|resolve|::resolve_imported_with_entry(
-                                source,
-                                entry,
-                                @work.parsed.roots,
-                                bytes,
-                                |packed|::view(@pages),
-                                selection,
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable work.resolved
-                            ) in |resolve|::ModuleResult::Complete);
-                            mutable output: |typing|::TypedBatch = match |typing|::create_batch() {
-                                |typing|::BatchAllocation::Failed -> {
-                                    crash Trap;
-                                },
-                                |typing|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                            };
-                            check(|typing|::type_with_entry(
-                                source,
-                                @work.parsed.roots,
-                                @first,
-                                bytes,
-                                |packed|::view(@pages),
-                                @bindings[..],
-                                @mutable work.resolved,
-                                @mutable work.typed,
-                                @mutable output
-                            ) in |typing|::ModuleResult::Complete);
-                            let selected: u32 = |resolve|::symbol_at(@work.resolved, first.root_syms, 0);
-                            let result: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
-                            check_receiver_result(
-                                result,
-                                expected,
-                                scenario,
-                                selected,
-                                source,
-                                bytes,
-                                |packed|::view(@pages),
-                                @mutable first,
-                                @bindings[..],
-                                @output,
-                                @mutable work
-                            );
-                            |frontend|::stage06_workspace_release(move work);
-                            |typing|::release_batch(move output);
-                            |syntax|::parsed_text_release(move pages_entry);
-                        }
-                    };
-                    |packed|::block_release(move pages);
-                }
-            };
-        }
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    let entry: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0),
+        source: |custody|::TextSpan { start: 0, len: source.length },
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        ..
     };
+    let sf0: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(1),
+        source: |custody|::TextSpan { start: 15, len: bytes.length - 15 },
+        path: |custody|::TextSpan { start: 0, len: 15 },
+        origin: match installed {
+            true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            false -> |custody|::SOURCE_ORIGIN_USER
+        },
+        resolution_stratum: |custody|::STRATUM_BASE,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        ..
+    };
+    |test_helpers|::require_true(|syntax|::parse_text(source, @mutable work.parsed) in |syntax|::ParseResult::Complete);
+    |test_helpers|::require_true(|syntax|::parse_page(@bytes[15..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+    |test_helpers|::require_true(|packed|::append(@mutable pages, 0, sf0, @pages_entry));
+    let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable first: |resolve|::ResolvedPage;
+    mutable bindings: [|resolve|::ResolvedPage; 1];
+    |test_helpers|::require_true(|resolve|::resolve_imported_with_entry(
+        source,
+        entry,
+        @work.parsed.roots,
+        bytes,
+        |packed|::view(@pages),
+        selection,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable work.resolved
+    ) in |resolve|::ModuleResult::Complete);
+    mutable output: |typing|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::require_true(|typing|::type_with_entry(
+        source,
+        @work.parsed.roots,
+        @first,
+        bytes,
+        |packed|::view(@pages),
+        @bindings[..],
+        @mutable work.resolved,
+        @mutable work.typed,
+        @mutable output
+    ) in |typing|::ModuleResult::Complete);
+    let selected: u32 = |resolve|::symbol_at(@work.resolved, first.root_syms, 0);
+    let result: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
+    check_receiver_result(result, expected, scenario, selected, source, bytes, |packed|::view(@pages), @mutable first, @bindings[..], @output, @mutable work);
+    |frontend|::stage06_workspace_release(move work);
+    |typing|::release_batch(move output);
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 
     machine check_receiver_result(
         result: |receiver|::Admission,
@@ -285,29 +235,25 @@ machine exercise(
         requires bindings.length >= 1
     {
         match result {
-            |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected),
+            |receiver|::Admission::Refused { status } -> |test_helpers|::require_true(expected != |admission|::RECEIVER_OK && status == expected),
             |receiver|::Admission::Admitted { build_symbol } -> {
-                check(expected == |admission|::RECEIVER_OK);
-                check(build_symbol != 0 && build_symbol == (|resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0) as u64));
+                |test_helpers|::require_true(expected == |admission|::RECEIVER_OK);
+                |test_helpers|::require_true(build_symbol != 0 && build_symbol == (|resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0) as u64));
                 match !(scenario in Scenario::Signature) {
                     false -> {
                         |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                         let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
                         match changed {
-                            |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                            |receiver|::Admission::Refused { status } ->
+                                |test_helpers|::require_true(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
                             _ -> {
                                 crash Trap;
                             }
                         }
                     },
                     true -> {
-                        mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
-                            |prepare|::BatchAllocation::Failed -> {
-                                crash Trap;
-                            },
-                            |prepare|::BatchAllocation::Ready { storage } -> move storage
-                        };
-                        check(|prepare|::prepare_with_entry(
+                        mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                        |test_helpers|::require_true(|prepare|::prepare_with_entry(
                             @work.parsed.roots,
                             first,
                             view,
@@ -318,7 +264,7 @@ machine exercise(
                             @mutable work.prepared,
                             @mutable facts
                         ) in |prepare|::ModuleResult::Complete);
-                        check(|lower|::lower_with_entry(
+                        |test_helpers|::require_true(|lower|::lower_with_entry(
                             source,
                             @work.parsed,
                             first,
@@ -333,8 +279,8 @@ machine exercise(
                             @mutable work.lowered
                         ) in |lower|::ModuleResult::Complete);
                         |prepare|::release_batch(move facts);
-                        let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
-                        let id: u32 = |lowered_program|::find_machine_by_spec(@work.lowered, spec);
+                        let spec: u32 = |prepared_table|::find_monomorphic_spec(@work.prepared.specs, selected);
+                        let entry_id_value: u32 = |lowered_ir|::find_machine_by_spec(@work.lowered, spec);
                         let plan: u32 = |resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0);
                         mutable publication: |frontend|::ApplicationPublicationWorkspace;
                         mutable buffer: [u8; 16384];
@@ -353,7 +299,16 @@ machine exercise(
                                     @mutable companion_names,
                                     @mutable buffer[..]
                                 );
-                                check_published_outcome(outcome, scenario, id, selected, plan, @mutable publication, @companion_names, @mutable buffer[..]);
+                                check_published_outcome(
+                                    outcome,
+                                    scenario,
+                                    entry_id_value,
+                                    selected,
+                                    plan,
+                                    @mutable publication,
+                                    @companion_names,
+                                    @mutable buffer[..]
+                                );
                                 maybe_check_binding_invalidation(
                                     scenario,
                                     selected,
@@ -378,15 +333,24 @@ machine exercise(
                                     },
                                     _ -> {}
                                 };
-                                check(|frontend|::build_request_sites(@publication).entry_id == 0);
-                                check(|frontend|::publish_selected_build(0, first, 1, work, @mutable publication, @mutable companion_names, @mutable buffer[..]) in |frontend|::BuildPublication::MissingBody);
+                                |test_helpers|::require_true(|frontend|::build_request_sites(@publication).entry_id == 0);
+                                |test_helpers|::require_true(|frontend|::publish_selected_build(
+                                    0,
+                                    first,
+                                    1,
+                                    work,
+                                    @mutable publication,
+                                    @mutable companion_names,
+                                    @mutable buffer[..]
+                                ) in |frontend|::BuildPublication::MissingBody);
                                 |requests|::companion_name_pools_release(move companion_names);
                                 let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
-                                check(cleared.entry_id == 0);
+                                |test_helpers|::require_true(cleared.entry_id == 0);
                                 |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                                 let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
                                 match changed {
-                                    |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                                    |receiver|::Admission::Refused { status } ->
+                                        |test_helpers|::require_true(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
                                     _ -> {
                                         crash Trap;
                                     }
@@ -402,7 +366,7 @@ machine exercise(
     machine check_published_outcome(
         outcome: |frontend|::BuildPublication,
         scenario: Scenario,
-        id: u32,
+        entry_id_value: u32,
         selected: u32,
         plan: u32,
         publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -413,14 +377,14 @@ machine exercise(
     {
         match outcome {
             |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
-                check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
-                check(written > 0 && written <= buffer.length);
+                |test_helpers|::require_true(machine_id == entry_id_value && machine_symbol == selected && build_plan_symbol == plan);
+                |test_helpers|::require_true(written > 0 && written <= buffer.length);
                 match scenario in Scenario::Identifier {
                     true -> {
-                        check(publication.publication.input.struct_op_count == 2);
-                        check(publication.publication.input.struct_ops[1].op_tag == 100u8);
-                        check(publication.publication.input.struct_ops[1].count_a == 0);
-                        check(publication.publication.input.structural_param_count == 1);
+                        |test_helpers|::require_true(publication.publication.input.struct_op_count == 2);
+                        |test_helpers|::require_true(publication.publication.input.struct_ops[1].op_tag == 100u8);
+                        |test_helpers|::require_true(publication.publication.input.struct_ops[1].count_a == 0);
+                        |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
                         let receiver: u64 = publication.publication.input.structural_params[0].structural_type;
                         let owner: u64 = receiver -| 1;
                         match receiver != 0 && owner < publication.publication.input.structural_types.length {
@@ -434,37 +398,38 @@ machine exercise(
                                     false -> {
                                         crash Trap;
                                     },
-                                    true -> check(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_fields[field].id)
+                                    true ->
+                                        |test_helpers|::require_true(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_fields[field].id)
                                 };
                             }
                         };
                         let target: u64 = publication.publication.input.struct_ops[1].id_a;
                         let literal: u64 = publication.publication.input.struct_ops[0].id_a;
-                        check(target != 0 && literal != 0 && target != literal);
-                        check(target == publication.publication.input.structural_params[0].place_id);
-                        check(publication.publication.input.struct_ops[1].id_c == literal);
+                        |test_helpers|::require_true(target != 0 && literal != 0 && target != literal);
+                        |test_helpers|::require_true(target == publication.publication.input.structural_params[0].place_id);
+                        |test_helpers|::require_true(publication.publication.input.struct_ops[1].id_c == literal);
                     },
                     false -> {}
                 };
                 match scenario {
-                    Scenario::Binding -> check(publication.publication.input.boundary_machine_count == 2),
+                    Scenario::Binding -> |test_helpers|::require_true(publication.publication.input.boundary_machine_count == 2),
                     _ -> {
-                        check(publication.publication.input.structural_case_count == 3);
-                        check(publication.publication.input.structural_field_count == 8);
+                        |test_helpers|::require_true(publication.publication.input.structural_case_count == 3);
+                        |test_helpers|::require_true(publication.publication.input.structural_field_count == 8);
                     }
                 };
                 let sites: @|requests|::Companions = |frontend|::build_request_sites(publication);
-                check(sites.entry_id == id as u64 && !sites.refused);
-                check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
+                |test_helpers|::require_true(sites.entry_id == entry_id_value as u64 && !sites.refused);
+                |test_helpers|::require_true(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
                 match scenario {
-                    Scenario::Binding -> verify_binding(sites, companion_names, id),
+                    Scenario::Binding -> verify_binding(sites, companion_names, entry_id_value),
                     Scenario::Requests -> {
-                        check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
-                        check(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
-                        verify_site(sites.calls[0], publication, id);
-                        verify_site(sites.calls[1], publication, id);
+                        |test_helpers|::require_true(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
+                        |test_helpers|::require_true(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
+                        verify_site(sites.calls[0], publication, entry_id_value);
+                        verify_site(sites.calls[1], publication, entry_id_value);
                     },
-                    _ -> check(sites.count == 0)
+                    _ -> |test_helpers|::require_true(sites.count == 0)
                 }
             },
             _ -> {
@@ -490,18 +455,18 @@ machine exercise(
                 // just the installed helper from the frozen publication
                 // facts must invalidate the pair.
                 let original: u32 = work.lowered.types.publication.selection_receiver;
-                check(original != 0 && original == work.resolved.selection_receiver);
+                |test_helpers|::require_true(original != 0 && original == work.resolved.selection_receiver);
                 work.lowered.types.publication.selection_receiver = 0;
                 match |frontend|::publish_selected_build(selected as u64, first, 1, work, publication, companion_names, buffer) {
-                    |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
+                    |frontend|::BuildPublication::Refused { status } -> |test_helpers|::require_true(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
                     _ -> {
                         crash Trap;
                     }
                 };
-                check(publication.publication.input.struct_op_result_count > 0);
-                check(publication.publication.input.boundary_machine_count == 0);
+                |test_helpers|::require_true(publication.publication.input.struct_op_result_count > 0);
+                |test_helpers|::require_true(publication.publication.input.boundary_machine_count == 0);
                 let rejected: @|requests|::Companions = |frontend|::build_request_sites(publication);
-                check(rejected.entry_id == 0);
+                |test_helpers|::require_true(rejected.entry_id == 0);
                 work.lowered.types.publication.selection_receiver = original;
             },
             _ -> {}
@@ -516,24 +481,17 @@ public machine test_returned_mutable_receiver_is_borrowed_then_released()
     crashes? Trap
 {
     let source: @[u8] = "data Plan { marker: u64; } machine forward<'a>(b: @'a mutable Plan) -> @'a mutable Plan { b } machine read(b: @Plan) -> u64 { b.marker } machine main(b: @mutable Plan) -> u64 { read(forward(b)) }";
-    match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
-            mutable workspace: |frontend|::Stage06Workspace = move workspace_init;
-            mutable publication: |frontend|::CanonicalPsiartWorkspace;
-            mutable bytes: [u8; 16384];
-            let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
-                source,
-                @mutable workspace,
-                @mutable publication,
-                @mutable bytes[..]
-            );
-            check(result.ok && result.written > 0 && result.written <= bytes.length);
-            check(result.machine_count == 3 && result.entry_machine_id == 3);
-            |reference|::check_returned_receiver(@mutable publication, @mutable bytes[..]);
-            |frontend|::stage06_workspace_release(move workspace);
-        }
-    };
+    mutable workspace: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    mutable publication: |frontend|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    |test_helpers|::require_true(result.ok && result.written > 0 && result.written <= bytes.length);
+    |test_helpers|::require_true(result.machine_count == 3 && result.entry_machine_id == 3);
+    |reference|::check_returned_receiver(@mutable publication, @mutable bytes[..]);
+    |frontend|::stage06_workspace_release(move workspace);
 }

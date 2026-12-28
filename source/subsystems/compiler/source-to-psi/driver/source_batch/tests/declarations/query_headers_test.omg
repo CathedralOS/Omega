@@ -1,44 +1,17 @@
+use driver/source_batch/tests/test_helpers.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
-use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {wire}/codec_bytes.omg as wire;
-use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
-}
 
 public trait QueryHeaderTests {
     machine run()
@@ -65,104 +38,74 @@ machine compare(
 {
     mutable storage: [u8; 512];
     let limit: u64 = entry.length +| helper.length;
-    check(|wire|::write_bytes(@mutable storage[..], 0, entry).ok);
-    check(|wire|::write_bytes(@mutable storage[..], entry.length, helper).ok);
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, entry.length), file(1, entry.length, helper.length)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    |test_helpers|::require_true(|codec_bytes|::write_bytes(@mutable storage[..], 0, entry).ok);
+    |test_helpers|::require_true(|codec_bytes|::write_bytes(@mutable storage[..], entry.length, helper).ok);
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, entry.length),
+        |test_helpers|::source_file_span(1, entry.length, helper.length)
+    ];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            match |types|::typed_syntax_side_table_create() {
-                                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                    crash Trap;
-                                },
-                                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                        |type_batch|::BatchAllocation::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                    };
-                                    check(limit <= storage.length);
-                                    let bytes: @[u8] = @storage[..limit];
-                                    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    // Only the named record and its referenced declarations are needed.
-                                    // Index the other records so their names still resolve nominally.
-                                    maybe_check_unrelated_member(
-                                        expected,
-                                        entry,
-                                        files[0],
-                                        @pages_entry,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        @imports[..],
-                                        @mutable first,
-                                        @mutable bindings[..],
-                                        @mutable symbols,
-                                        @mutable typed,
-                                        @mutable output
-                                    );
-                                    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_headers(
-                                        entry,
-                                        files[0],
-                                        @pages_entry.roots,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        |sources|::SourceRoots { .. },
-                                        @imports[..],
-                                        @mutable first,
-                                        @mutable bindings[..],
-                                        @mutable symbols
-                                    );
-                                    check_header_result(
-                                        result,
-                                        expected,
-                                        entry,
-                                        @pages_entry,
-                                        @mutable first,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        @mutable bindings[..],
-                                        @imports[..],
-                                        files[0],
-                                        @mutable symbols,
-                                        @mutable typed,
-                                        @mutable output
-                                    );
-                                    |type_batch|::release_batch(move output);
-                                    |types|::typed_syntax_side_table_release(move typed);
-                                }
-                            };
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
-                }
-            };
-            |packed|::block_release(move pages);
-        }
-    };
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    |test_helpers|::require_true(limit <= storage.length);
+    let bytes: @[u8] = @storage[..limit];
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
+    // Only the named record and its referenced declarations are needed.
+    // Index the other records so their names still resolve nominally.
+    maybe_check_unrelated_member(
+        expected,
+        entry,
+        files[0],
+        @pages_entry,
+        bytes,
+        |packed|::tail(|packed|::view(@pages)),
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_headers(
+        entry,
+        files[0],
+        @pages_entry.roots,
+        bytes,
+        |packed|::tail(|packed|::view(@pages)),
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    check_header_result(
+        result,
+        expected,
+        entry,
+        @pages_entry,
+        @mutable first,
+        bytes,
+        |packed|::tail(|packed|::view(@pages)),
+        @mutable bindings[..],
+        @imports[..],
+        files[0],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 
     machine maybe_check_unrelated_member(
         expected: Outcome,
@@ -174,7 +117,7 @@ machine compare(
         imports: @[|sources|::SourceImportBinding],
         first: @mutable |resolve_batch|::ResolvedPage,
         bindings: @mutable [|resolve_batch|::ResolvedPage],
-        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
         output: @mutable |type_batch|::TypedBatch
     )
@@ -185,7 +128,7 @@ machine compare(
         match expected in Outcome::UnrelatedMember {
             false -> {},
             true -> {
-                check(|resolve_batch|::resolve_imported_member_headers(
+                |test_helpers|::require_true(|resolve_batch|::resolve_imported_member_headers(
                     "Request",
                     entry,
                     first_file,
@@ -198,70 +141,58 @@ machine compare(
                     bindings,
                     symbols
                 ) in |resolve_batch|::ModuleResult::Complete);
-                check(first.member_owner == |resolve_batch|::symbol_at(symbols, first.root_syms, 1) && first.member_owner > |side|::ROOT_SYMBOL);
-                check(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::Complete);
-                check(|type_batch|::identity(output, 0).headers_only && |type_batch|::identity(output, 0).member_owner == first.member_owner);
+                |test_helpers|::require_true(first.member_owner == |resolve_batch|::symbol_at(symbols, first.root_syms, 1) && first.member_owner > |resolved_table|::ROOT_SYMBOL);
+                |test_helpers|::require_true(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::Complete);
+                |test_helpers|::require_true(|type_batch|::identity(output, 0).headers_only && |type_batch|::identity(output, 0).member_owner == first.member_owner);
                 // Clearing the mode bits cannot turn an owner-specific
                 // projection back into a complete executable page.
                 first.headers_only = false;
                 let rows: @mutable [|type_batch|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|type_batch|::TypedRange>(@mutable output.ranges);
-                check(rows.length == 2);
+                |test_helpers|::require_true(rows.length == 2);
                 rows[0].headers_only = false;
                 bindings[0].headers_only = false;
                 rows[1].headers_only = false;
-                match |prep|::prepared_syntax_side_table_create() {
-                    |prep|::PreparedCreateOutcome::Failed -> {
-                        crash Trap;
-                    },
-                    |prep|::PreparedCreateOutcome::Ok { prepared as rejected_init } -> {
-                        mutable rejected: |prep|::PreparedSyntaxSideTable = move rejected_init;
-                        mutable invalid: |prepare|::PreparedBatch = match |prepare|::create_batch() {
-                            |prepare|::BatchAllocation::Failed -> {
-                                crash Trap;
-                            },
-                            |prepare|::BatchAllocation::Ready { storage } -> move storage
-                        };
-                        check(|prepare|::prepare_with_entry(
-                            @entry_page.roots,
-                            first,
-                            tail,
-                            bindings,
-                            output,
-                            symbols,
-                            typed,
-                            @mutable rejected,
-                            @mutable invalid
-                        ) in |prepare|::ModuleResult::InvalidPage);
-                        |prepare|::release_batch(move invalid);
-                        check(|resolve_batch|::resolve_imported_member_headers(
-                            "Header",
-                            entry,
-                            first_file,
-                            @entry_page.roots,
-                            bytes,
-                            tail,
-                            |sources|::SourceRoots { .. },
-                            imports,
-                            first,
-                            bindings,
-                            symbols
-                        ) in |resolve_batch|::ModuleResult::InvalidPage);
-                        check(|resolve_batch|::resolve_imported_member_headers(
-                            "Other",
-                            entry,
-                            first_file,
-                            @entry_page.roots,
-                            bytes,
-                            tail,
-                            |sources|::SourceRoots { .. },
-                            imports,
-                            first,
-                            bindings,
-                            symbols
-                        ) in |resolve_batch|::ModuleResult::Refused);
-                        |prep|::prepared_syntax_side_table_release(move rejected);
-                    }
-                }
+                mutable rejected: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                mutable invalid: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                |test_helpers|::require_true(|prepare|::prepare_with_entry(
+                    @entry_page.roots,
+                    first,
+                    tail,
+                    bindings,
+                    output,
+                    symbols,
+                    typed,
+                    @mutable rejected,
+                    @mutable invalid
+                ) in |prepare|::ModuleResult::InvalidPage);
+                |prepare|::release_batch(move invalid);
+                |test_helpers|::require_true(|resolve_batch|::resolve_imported_member_headers(
+                    "Header",
+                    entry,
+                    first_file,
+                    @entry_page.roots,
+                    bytes,
+                    tail,
+                    |sources|::SourceRoots { .. },
+                    imports,
+                    first,
+                    bindings,
+                    symbols
+                ) in |resolve_batch|::ModuleResult::InvalidPage);
+                |test_helpers|::require_true(|resolve_batch|::resolve_imported_member_headers(
+                    "Other",
+                    entry,
+                    first_file,
+                    @entry_page.roots,
+                    bytes,
+                    tail,
+                    |sources|::SourceRoots { .. },
+                    imports,
+                    first,
+                    bindings,
+                    symbols
+                ) in |resolve_batch|::ModuleResult::Refused);
+                |prepared_table|::prepared_syntax_side_table_release(move rejected);
             }
         };
     }
@@ -277,7 +208,7 @@ machine compare(
         bindings: @mutable [|resolve_batch|::ResolvedPage],
         imports: @[|sources|::SourceImportBinding],
         first_file: |custody|::SourceFile,
-        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
         output: @mutable |type_batch|::TypedBatch
     )
@@ -286,79 +217,61 @@ machine compare(
         requires bindings.length >= 1
     {
         match expected {
-            Outcome::InvalidHeader -> check(result in |resolve_batch|::ModuleResult::Refused),
+            Outcome::InvalidHeader -> |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Refused),
             Outcome::UnrelatedMember -> {
-                check(first.member_owner == |side|::SYMBOL_NONE);
-                check(result in |resolve_batch|::ModuleResult::Refused);
+                |test_helpers|::require_true(first.member_owner == |resolved_table|::SYMBOL_NONE);
+                |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Refused);
             },
             _ -> {
-                check(result in |resolve_batch|::ModuleResult::Complete);
-                check(first.headers_only && bindings[0].headers_only && first.generation == 7 && bindings[0].generation == 8);
-                check(|type_batch|::type_with_entry(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::InvalidPage);
-                check(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::Complete);
-                check(|type_batch|::identity(output, 0).headers_only && |type_batch|::identity(output, 1).headers_only && |type_batch|::identity(output, 0).source_id == 0
-                    && |type_batch|::identity(output, 1).source_id == 1);
-                check(|type_batch|::identity(output, 0).generation == 7 && |type_batch|::identity(output, 1).generation == 8 && |type_batch|::identity(
-                    output,
-                    0
-                ).module_scope != |type_batch|::identity(output, 1).module_scope);
+                |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Complete);
+                |test_helpers|::require_true(first.headers_only && bindings[0].headers_only && first.generation == 7 && bindings[0].generation == 8);
+                |test_helpers|::require_true(|type_batch|::type_with_entry(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::InvalidPage);
+                |test_helpers|::require_true(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::Complete);
+                |test_helpers|::require_true(|type_batch|::identity(output, 0).headers_only && |type_batch|::identity(output, 1).headers_only
+                    && |type_batch|::identity(output, 0).source_id == 0 && |type_batch|::identity(output, 1).source_id == 1);
+                |test_helpers|::require_true(|type_batch|::identity(output, 0).generation == 7 && |type_batch|::identity(output, 1).generation == 8
+                    && |type_batch|::identity(output, 0).module_scope != |type_batch|::identity(output, 1).module_scope);
                 match expected in Outcome::ReferencedTerm {
                     true -> {
                         let used: u64 = |resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 1) as u64;
                         let deferred: u64 = |resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 2) as u64;
-                        check(used > 0 && used <= typed.sym_types.length && |types|::sym_types_get(typed, used - 1) == |types|::TYPE_U64);
-                        check(deferred > 0 && deferred <= typed.sym_types.length && |types|::sym_types_get(typed, deferred - 1) == |types|::TYPE_NONE);
+                        |test_helpers|::require_true(used > 0 && used <= typed.sym_types.length && |types|::sym_types_get(typed, used - 1) == |types|::TYPE_U64);
+                        |test_helpers|::require_true(deferred > 0 && deferred <= typed.sym_types.length && |types|::sym_types_get(typed, deferred - 1) == |types|::TYPE_NONE);
                     },
                     false -> {}
                 };
                 // The first root is the use. The data declaration follows it.
-                check(|resolve_batch|::symbol_at(symbols, first.root_syms, 0) == |side|::SYMBOL_NONE);
+                |test_helpers|::require_true(|resolve_batch|::symbol_at(symbols, first.root_syms, 0) == |resolved_table|::SYMBOL_NONE);
                 let owner: u64 = |resolve_batch|::symbol_at(symbols, first.root_syms, 1) as u64;
-                check(owner > 0 && owner <= typed.sym_types.length && |types|::sym_types_get(typed, owner - 1) != |types|::TYPE_NONE);
-                match |prep|::prepared_syntax_side_table_create() {
-                    |prep|::PreparedCreateOutcome::Failed -> {
-                        crash Trap;
-                    },
-                    |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
-                        mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                        mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
-                            |prepare|::BatchAllocation::Failed -> {
-                                crash Trap;
-                            },
-                            |prepare|::BatchAllocation::Ready { storage } -> move storage
-                        };
-                        check(|prepare|::prepare_with_entry(@entry_page.roots, first, tail, bindings, output, symbols, typed, @mutable prepared, @mutable facts) in |prepare|::ModuleResult::InvalidPage);
-                        let full: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                            entry,
-                            first_file,
-                            @entry_page.roots,
-                            bytes,
-                            tail,
-                            |sources|::SourceRoots { .. },
-                            imports,
-                            first,
-                            bindings,
-                            symbols
-                        );
-                        check_full_result(
-                            full,
-                            expected,
-                            entry,
-                            entry_page,
-                            first,
-                            bytes,
-                            tail,
-                            bindings,
-                            symbols,
-                            typed,
-                            @mutable prepared,
-                            output,
-                            @mutable facts
-                        );
-                        |prepare|::release_batch(move facts);
-                        |prep|::prepared_syntax_side_table_release(move prepared);
-                    }
-                }
+                |test_helpers|::require_true(owner > 0 && owner <= typed.sym_types.length && |types|::sym_types_get(typed, owner - 1) != |types|::TYPE_NONE);
+                mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                |test_helpers|::require_true(|prepare|::prepare_with_entry(
+                    @entry_page.roots,
+                    first,
+                    tail,
+                    bindings,
+                    output,
+                    symbols,
+                    typed,
+                    @mutable prepared,
+                    @mutable facts
+                ) in |prepare|::ModuleResult::InvalidPage);
+                let full: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                    entry,
+                    first_file,
+                    @entry_page.roots,
+                    bytes,
+                    tail,
+                    |sources|::SourceRoots { .. },
+                    imports,
+                    first,
+                    bindings,
+                    symbols
+                );
+                check_full_result(full, expected, entry, entry_page, first, bytes, tail, bindings, symbols, typed, @mutable prepared, output, @mutable facts);
+                |prepare|::release_batch(move facts);
+                |prepared_table|::prepared_syntax_side_table_release(move prepared);
             }
         };
     }
@@ -372,9 +285,9 @@ machine compare(
         bytes: @[u8],
         tail: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
-        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
-        prepared: @mutable |prep|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
         output: @mutable |type_batch|::TypedBatch,
         facts: @mutable |prepare|::PreparedBatch
     )
@@ -382,11 +295,11 @@ machine compare(
         requires bindings.length >= 1
     {
         match expected {
-            Outcome::InvalidBodyName -> check(full in |resolve_batch|::ModuleResult::Refused),
+            Outcome::InvalidBodyName -> |test_helpers|::require_true(full in |resolve_batch|::ModuleResult::Refused),
             _ -> {
-                check(full in |resolve_batch|::ModuleResult::Complete);
-                check(!first.headers_only && !bindings[0].headers_only);
-                check(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::InvalidPage);
+                |test_helpers|::require_true(full in |resolve_batch|::ModuleResult::Complete);
+                |test_helpers|::require_true(!first.headers_only && !bindings[0].headers_only);
+                |test_helpers|::require_true(|type_batch|::type_imported_headers(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) in |type_batch|::ModuleResult::InvalidPage);
                 let verdict: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
                     entry,
                     @entry_page.roots,
@@ -400,11 +313,21 @@ machine compare(
                 );
                 match expected {
                     Outcome::Complete -> {
-                        check(verdict in |type_batch|::ModuleResult::Complete);
-                        check(!|type_batch|::identity(output, 0).headers_only && !|type_batch|::identity(output, 1).headers_only);
-                        check(|prepare|::prepare_with_entry(@entry_page.roots, first, tail, bindings, output, symbols, typed, prepared, facts) in |prepare|::ModuleResult::Complete);
+                        |test_helpers|::require_true(verdict in |type_batch|::ModuleResult::Complete);
+                        |test_helpers|::require_true(!|type_batch|::identity(output, 0).headers_only && !|type_batch|::identity(output, 1).headers_only);
+                        |test_helpers|::require_true(|prepare|::prepare_with_entry(
+                            @entry_page.roots,
+                            first,
+                            tail,
+                            bindings,
+                            output,
+                            symbols,
+                            typed,
+                            prepared,
+                            facts
+                        ) in |prepare|::ModuleResult::Complete);
                     },
-                    _ -> check(verdict in |type_batch|::ModuleResult::Refused)
+                    _ -> |test_helpers|::require_true(verdict in |type_batch|::ModuleResult::Refused)
                 }
             }
         };

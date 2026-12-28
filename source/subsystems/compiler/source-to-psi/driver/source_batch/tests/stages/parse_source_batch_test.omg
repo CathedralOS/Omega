@@ -1,10 +1,10 @@
+use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/multi_file_compile.omg as multi;
 use {omega}/language/core/collections/slice.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
-use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -16,20 +16,6 @@ use driver/source_batch/support/packed_syntax.omg as packed;
 public trait ParseSourceBatchTests {
     machine run()
         crashes? Trap;
-}
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
 }
 
 // Keep the borrowed view local to each operation so the caller can reuse
@@ -55,87 +41,65 @@ machine source_index(
     |packed|::source_file(|packed|::view(block), index).source_id.index
 }
 
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
-}
-
 public machine test_selected_pages_keep_source_coordinates()
     satisfies ParseSourceBatchTests::run
     crashes? Trap
 {
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
-    let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
+    let files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0, 0, 2),
+        |test_helpers|::source_file_span(1, 2, 45),
+        |test_helpers|::source_file_span(2, 47, 21)
+    ];
     mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
     selected.flags[1] = true;
     selected.flags[2] = true;
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    match |batch|::parse_selected(@files[..], bytes, @selected, 9u32, @mutable pages) {
+        |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 2),
+        _ -> {
             crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-                    mutable page: |syntax|::ParsedText = move page_init;
-                    match |batch|::parse_selected(@files[..], bytes, @selected, 9u32, @mutable pages) {
-                        |batch|::BatchResult::Complete { count } -> check(count == 2),
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    check(source_index(@pages, 0) == 1 && source_index(@pages, 1) == 2);
-                    check(read_page(@pages, 0, @mutable page));
-                    check(page.roots.count == 1);
-                    match |parser|::root_items_get(@page.roots, 0) {
-                        |parser|::Root::Machine { declaration } -> {
-                            check(declaration.path.count == 1 && declaration.path.start.arena_index == 1);
-                            let entry: |identifiers|::Identifier = |parser|::root_members_get(@page.roots, 0);
-                            check(entry.source_span.source_id == 1 && entry.source_span.span.start == 8 && entry.source_span.span.end == 13);
-                            check(declaration.path.start.generation == 9);
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    check(read_page(@pages, 1, @mutable page));
-                    check(page.roots.count == 1);
-                    match |parser|::root_items_get(@page.roots, 0) {
-                        |parser|::Root::Data { item } -> {
-                            match item {
-                                |records|::DataItem::Alias { definition } -> {
-                                    check(definition.name.source_span.source_id == 2 && definition.name.source_span.span.start == 5);
-                                    check(definition.name.source_gen == 10);
-                                },
-                                _ -> {
-                                    crash Trap;
-                                }
-                            }
-                        },
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    check(|batch|::parse_selected(@files[..], bytes, @selected, 4294967295u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
-                    selected.flag_len = 2;
-                    check(|batch|::parse_selected(@files[..], bytes, @selected, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
-                    |syntax|::parsed_text_release(move page);
-                }
-            };
-            |packed|::block_release(move pages);
         }
     };
+    |test_helpers|::require_true(source_index(@pages, 0) == 1 && source_index(@pages, 1) == 2);
+    |test_helpers|::require_true(read_page(@pages, 0, @mutable page));
+    |test_helpers|::require_true(page.roots.count == 1);
+    match |parser|::root_items_get(@page.roots, 0) {
+        |parser|::Root::Machine { declaration } -> {
+            |test_helpers|::require_true(declaration.path.count == 1 && declaration.path.start.arena_index == 1);
+            let entry: |identifiers|::Identifier = |parser|::root_members_get(@page.roots, 0);
+            |test_helpers|::require_true(entry.source_span.source_id == 1 && entry.source_span.span.start == 8 && entry.source_span.span.end == 13);
+            |test_helpers|::require_true(declaration.path.start.generation == 9);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |test_helpers|::require_true(read_page(@pages, 1, @mutable page));
+    |test_helpers|::require_true(page.roots.count == 1);
+    match |parser|::root_items_get(@page.roots, 0) {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Alias { definition } -> {
+                    |test_helpers|::require_true(definition.name.source_span.source_id == 2 && definition.name.source_span.span.start == 5);
+                    |test_helpers|::require_true(definition.name.source_gen == 10);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 4294967295u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
+    selected.flag_len = 2;
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    |syntax|::parsed_text_release(move page);
+
+    |packed|::block_release(move pages);
 }
 
 public machine test_batch_error_precedence_and_storage()
@@ -143,35 +107,31 @@ public machine test_batch_error_precedence_and_storage()
     crashes? Trap
 {
     let bytes: @[u8] = "module old/*";
-    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 10), file(1, 10, 2)];
+    mutable files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 10),
+        |test_helpers|::source_file_span(1, 10, 2)
+    ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 1 && error in |syntax|::ParseResult::Lex),
+        _ -> {
             crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
-                |batch|::BatchResult::Refused { source_id, error } -> check(source_id == 1 && error in |syntax|::ParseResult::Lex),
-                _ -> {
-                    crash Trap;
-                }
-            };
-            files[1] = file(1, 0, 10);
-            match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
-                |batch|::BatchResult::Refused { source_id, error } -> check(source_id == 0 && error in |syntax|::ParseResult::Parse),
-                _ -> {
-                    crash Trap;
-                }
-            };
-            files[1] = file(1, 11, 2);
-            check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
-            files[1] = file(4294967296, 0, 1);
-            check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
-            check(|batch|::parse_selected(@files[0..0], bytes, @all, 0u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
-            |packed|::block_release(move pages);
         }
     };
+    files[1] = |test_helpers|::source_file_span(1, 0, 10);
+    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 0 && error in |syntax|::ParseResult::Parse),
+        _ -> {
+            crash Trap;
+        }
+    };
+    files[1] = |test_helpers|::source_file_span(1, 11, 2);
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    files[1] = |test_helpers|::source_file_span(4294967296, 0, 1);
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    |test_helpers|::require_true(|batch|::parse_selected(@files[0..0], bytes, @all, 0u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
+    |packed|::block_release(move pages);
 }
 
 public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero()
@@ -180,24 +140,17 @@ public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero
 {
     let bytes: @[u8] = "public proposition port_written(port: u16, byte: u8);";
     let selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable files: [|custody|::SourceFile; 1] = [file(0, 0, bytes.length)];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
-            check(|batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) in |batch|::BatchResult::Refused);
-            files[0].origin = |custody|::SOURCE_ORIGIN_USER;
-            match |batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) {
-                |batch|::BatchResult::Refused { source_id, error } -> check(source_id == 0 && error in |syntax|::ParseResult::Parse),
-                _ -> check(false)
-            };
-            check(page_count(@pages) == 0);
-            |packed|::block_release(move pages);
-        }
+    mutable files: [|custody|::SourceFile; 1] = [|test_helpers|::source_file_span(0, 0, bytes.length)];
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) in |batch|::BatchResult::Refused);
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    match |batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 0 && error in |syntax|::ParseResult::Parse),
+        _ -> |test_helpers|::require_true(false)
     };
+    |test_helpers|::require_true(page_count(@pages) == 0);
+    |packed|::block_release(move pages);
 }
 
 public machine test_packed_imports_preserve_page_local_handles()
@@ -205,42 +158,32 @@ public machine test_packed_imports_preserve_page_local_handles()
     crashes? Trap
 {
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
-    let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as blocks_init } -> {
-            mutable blocks: |packed|::Block = move blocks_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move blocks);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-                    mutable page: |syntax|::ParsedText = move page_init;
-                    check(|batch|::parse_range(@files[..2], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-                    check(|batch|::parse_range(@files[..], bytes, 2, @mutable blocks) in |batch|::BatchResult::Complete);
-                    check(page_count(@blocks) == 2);
-                    check(read_page(@blocks, 1, @mutable page));
-                    let alias: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 5, 14);
-                    check(page.roots.tables.spellings.length == 21 && alias.length == 9 && alias[0] == 66 && alias[8] == 110);
-                    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
-                    check(read_page(@blocks, 0, @mutable page));
-                    let name: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 8, 13);
-                    check(page.roots.tables.spellings.length == 45 && name.length == 5 && name[0] == 98 && name[4] == 100);
-                    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Machine);
-                    check(page.roots.parameters.used > 0);
-                    check(read_page(@blocks, 1, @mutable page));
-                    check(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == 21);
-                    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
-                    check(!read_page(@blocks, 2, @mutable page));
-                    |syntax|::parsed_text_release(move page);
-                }
-            };
-            |packed|::block_release(move blocks);
-        }
-    };
+    let files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0, 0, 2),
+        |test_helpers|::source_file_span(1, 2, 45),
+        |test_helpers|::source_file_span(2, 47, 21)
+    ];
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|batch|::parse_range(@files[..2], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_range(@files[..], bytes, 2, @mutable blocks) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(page_count(@blocks) == 2);
+    |test_helpers|::require_true(read_page(@blocks, 1, @mutable page));
+    let alias: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 5, 14);
+    |test_helpers|::require_true(page.roots.tables.spellings.length == 21 && alias.length == 9 && alias[0] == 66 && alias[8] == 110);
+    |test_helpers|::require_true(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
+    |test_helpers|::require_true(read_page(@blocks, 0, @mutable page));
+    let name: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 8, 13);
+    |test_helpers|::require_true(page.roots.tables.spellings.length == 45 && name.length == 5 && name[0] == 98 && name[4] == 100);
+    |test_helpers|::require_true(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Machine);
+    |test_helpers|::require_true(page.roots.parameters.used > 0);
+    |test_helpers|::require_true(read_page(@blocks, 1, @mutable page));
+    |test_helpers|::require_true(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == 21);
+    |test_helpers|::require_true(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && |parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
+    |test_helpers|::require_true(!read_page(@blocks, 2, @mutable page));
+    |syntax|::parsed_text_release(move page);
+
+    |packed|::block_release(move blocks);
 }
 
 public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
@@ -249,64 +192,36 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
 {
     let large: @[u8] = "use other.omg; data Large = u64; machine first() -> u64 { 1u64 + 2u64 * 3u64 } machine second() -> u64 { first() + 4u64 }";
     let small: @[u8] = "data Small = u64;";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 0), file(1, 0, small.length)];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as blocks_init } -> {
-            mutable blocks: |packed|::Block = move blocks_init;
-            match |packed|::block_create() {
-                |packed|::BlockCreateOutcome::Failed -> {
-                    |packed|::block_release(move blocks);
-                    crash Trap;
-                },
-                |packed|::BlockCreateOutcome::Ok { block as reused_init } -> {
-                    mutable reused: |packed|::Block = move reused_init;
-                    match |syntax|::parsed_text_create() {
-                        |syntax|::ParsedTextCreateOutcome::Failed -> {
-                            |packed|::block_release(move reused);
-                            |packed|::block_release(move blocks);
-                            crash Trap;
-                        },
-                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as clean_init } -> {
-                            mutable clean: |syntax|::ParsedText = move clean_init;
-                            match |syntax|::parsed_text_create() {
-                                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                                    |syntax|::parsed_text_release(move clean);
-                                    |packed|::block_release(move reused);
-                                    |packed|::block_release(move blocks);
-                                    crash Trap;
-                                },
-                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-                                    mutable page: |syntax|::ParsedText = move page_init;
-                                    check(|batch|::parse_range(@files[..], small, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-                                    check(read_page(@blocks, 0, @mutable clean));
-                                    fill(large, @mutable page);
-                                    check(read_page(@blocks, 0, @mutable page));
-                                    check_small(@page, @clean);
-                                    fill(large, @mutable page);
-                                    check(|batch|::parse_range_with_scratch(@files[..], small, 1, @mutable reused, @mutable page) in |batch|::BatchResult::Complete);
-                                    fill(large, @mutable page);
-                                    check(read_page(@reused, 0, @mutable page));
-                                    check_small(@page, @clean);
-                                    fill(large, @mutable page);
-                                    check_bulk_rows(@mutable reused, @mutable page);
-                                    check(!read_page(@blocks, 1, @mutable page));
-                                    check(page.tokens.token_len == 0 && page.roots.count == 0 && page.roots.import_count == 0);
-                                    check(page.roots.tables.text.count == 0 && page.roots.tables.expressions.count == 0);
-                                    |syntax|::parsed_text_release(move page);
-                                }
-                            };
-                            |syntax|::parsed_text_release(move clean);
-                        }
-                    };
-                    |packed|::block_release(move reused);
-                }
-            };
-            |packed|::block_release(move blocks);
-        }
-    };
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 0),
+        |test_helpers|::source_file_span(1, 0, small.length)
+    ];
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable reused: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable clean: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|batch|::parse_range(@files[..], small, 1, @mutable blocks) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(read_page(@blocks, 0, @mutable clean));
+    fill(large, @mutable page);
+    |test_helpers|::require_true(read_page(@blocks, 0, @mutable page));
+    check_small(@page, @clean);
+    fill(large, @mutable page);
+    |test_helpers|::require_true(|batch|::parse_range_with_scratch(@files[..], small, 1, @mutable reused, @mutable page) in |batch|::BatchResult::Complete);
+    fill(large, @mutable page);
+    |test_helpers|::require_true(read_page(@reused, 0, @mutable page));
+    check_small(@page, @clean);
+    fill(large, @mutable page);
+    check_bulk_rows(@mutable reused, @mutable page);
+    |test_helpers|::require_true(!read_page(@blocks, 1, @mutable page));
+    |test_helpers|::require_true(page.tokens.token_len == 0 && page.roots.count == 0 && page.roots.import_count == 0);
+    |test_helpers|::require_true(page.roots.tables.text.count == 0 && page.roots.tables.expressions.count == 0);
+    |syntax|::parsed_text_release(move page);
+
+    |syntax|::parsed_text_release(move clean);
+
+    |packed|::block_release(move reused);
+
+    |packed|::block_release(move blocks);
 
     // A nonzero directory offset and a 15-row tail exercise every transfer
     // width. Overwrite the scratch values before reading either page back.
@@ -319,17 +234,17 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
         |packed|::block_clear(block);
         page.roots.tables.expressions.static_count = 1u32;
         |values|::expr_static_argument_ends_set(@mutable page.roots.tables.expressions, 0, 77u32);
-        check(|packed|::append(block, 0, file(0, 0, 0), page));
+        |test_helpers|::require_true(|packed|::append(block, 0, |test_helpers|::source_file_span(0, 0, 0), page));
         page.roots.tables.expressions.static_count = 15u32;
         write_ends(@mutable page.roots.tables.expressions, 15, 10u32);
-        check(|packed|::append(block, 1, file(1, 0, 0), page));
+        |test_helpers|::require_true(|packed|::append(block, 1, |test_helpers|::source_file_span(1, 0, 0), page));
         write_ends(@mutable page.roots.tables.expressions, 15, 100u32);
-        check(read_page(block, 1, page));
-        check(page.roots.tables.expressions.static_count == 15u32);
+        |test_helpers|::require_true(read_page(block, 1, page));
+        |test_helpers|::require_true(page.roots.tables.expressions.static_count == 15u32);
         verify_ends(@page.roots.tables.expressions, 15);
-        check(read_page(block, 0, page));
-        check(page.roots.tables.expressions.static_count == 1u32);
-        check(|values|::expr_static_argument_ends_get(@page.roots.tables.expressions, 0) == 77u32);
+        |test_helpers|::require_true(read_page(block, 0, page));
+        |test_helpers|::require_true(page.roots.tables.expressions.static_count == 1u32);
+        |test_helpers|::require_true(|values|::expr_static_argument_ends_get(@page.roots.tables.expressions, 0) == 77u32);
     }
 
     machine write_ends(
@@ -360,7 +275,7 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
         match remaining == 0 {
             true -> {},
             false -> {
-                check(|values|::expr_static_argument_ends_get(table, remaining - 1) == 10u32 + (remaining as u32));
+                |test_helpers|::require_true(|values|::expr_static_argument_ends_get(table, remaining - 1) == 10u32 + (remaining as u32));
                 verify_ends(table, remaining - 1)
             }
         };
@@ -372,9 +287,9 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
     )
         crashes? Trap
     {
-        check(|syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete);
-        check(page.tokens.token_len > 0 && page.roots.count == 4 && page.roots.import_count == 1);
-        check(page.roots.tables.expressions.count > 1);
+        |test_helpers|::require_true(|syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete);
+        |test_helpers|::require_true(page.tokens.token_len > 0 && page.roots.count == 4 && page.roots.import_count == 1);
+        |test_helpers|::require_true(page.roots.tables.expressions.count > 1);
     }
 
     machine check_small(
@@ -383,12 +298,12 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
     )
         crashes? Trap
     {
-        check(page.tokens.token_len == 0 && page.roots.count == 1 && page.roots.import_count == 0);
-        check(|parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
-        check(page.roots.tables.text.count == clean.roots.tables.text.count);
-        check(page.roots.tables.expressions.count == 0 && clean.roots.tables.expressions.count == 0);
-        check(page.roots.tables.expressions.path_count == clean.roots.tables.expressions.path_count);
-        check(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == clean.roots.tables.spellings.length);
+        |test_helpers|::require_true(page.tokens.token_len == 0 && page.roots.count == 1 && page.roots.import_count == 0);
+        |test_helpers|::require_true(|parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
+        |test_helpers|::require_true(page.roots.tables.text.count == clean.roots.tables.text.count);
+        |test_helpers|::require_true(page.roots.tables.expressions.count == 0 && clean.roots.tables.expressions.count == 0);
+        |test_helpers|::require_true(page.roots.tables.expressions.path_count == clean.roots.tables.expressions.path_count);
+        |test_helpers|::require_true(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == clean.roots.tables.spellings.length);
     }
 }
 
@@ -397,31 +312,21 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
     crashes? Trap
 {
     let bytes: @[u8] = "machine first() { encode(; proof) }machine second() { verify(; witness) }";
-    let files: [|custody|::SourceFile; 3] = [file(0, 0, 0), file(1, 0, 35), file(2, 35, 38)];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as blocks_init } -> {
-            mutable blocks: |packed|::Block = move blocks_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move blocks);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-                    mutable page: |syntax|::ParsedText = move page_init;
-                    check(|batch|::parse_range(@files[..], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-                    check(read_page(@blocks, 1, @mutable page));
-                    verify(@page, 3, 28);
-                    check(read_page(@blocks, 0, @mutable page));
-                    verify(@page, 2, 27);
-                    |syntax|::parsed_text_release(move page);
-                }
-            };
-            |packed|::block_release(move blocks);
-        }
-    };
+    let files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0, 0, 0),
+        |test_helpers|::source_file_span(1, 0, 35),
+        |test_helpers|::source_file_span(2, 35, 38)
+    ];
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|batch|::parse_range(@files[..], bytes, 1, @mutable blocks) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(read_page(@blocks, 1, @mutable page));
+    verify(@page, 3, 28);
+    |test_helpers|::require_true(read_page(@blocks, 0, @mutable page));
+    verify(@page, 2, 27);
+    |syntax|::parsed_text_release(move page);
+
+    |packed|::block_release(move blocks);
 
     machine verify(
         page: @|syntax|::ParsedText,
@@ -430,15 +335,15 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
     )
         crashes? Trap
     {
-        check(page.roots.tables.expressions.path_count == 2);
+        |test_helpers|::require_true(page.roots.tables.expressions.path_count == 2);
         match |values|::expr_nodes_get(@page.roots.tables.expressions, 1) {
             |values|::ExpressionNode::Call { slot as call_slot } -> {
                 let value: |values|::TableCallExpression = |values|::call_at(@page.roots.tables.expressions, call_slot);
                 let evidence: |relocation|::PageHandleSpan = value.evidence_arguments;
-                check(evidence.start.arena_index == 2 && evidence.start.generation == generation && evidence.count == 1);
-                check(|values|::expr_path_members_get(@page.roots.tables.expressions, 1).source_span.span.start == start);
+                |test_helpers|::require_true(evidence.start.arena_index == 2 && evidence.start.generation == generation && evidence.count == 1);
+                |test_helpers|::require_true(|values|::expr_path_members_get(@page.roots.tables.expressions, 1).source_span.span.start == start);
             },
-            _ -> check(false)
+            _ -> |test_helpers|::require_true(false)
         };
     }
 }
@@ -452,36 +357,22 @@ public machine test_packed_grows_past_forty_files_dynamically()
     mutable files: [|custody|::SourceFile; 43];
     fill(@mutable files[..], 0);
     let suffix: u64 = files.length - 1;
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    |test_helpers|::require_true(|batch|::parse_range(@files[..suffix], source, 1, @mutable blocks) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(page_count(@blocks) == 41);
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(read_page(@blocks, 40, @mutable parsed));
+    |test_helpers|::require_true(parsed.roots.tables.text.sources[0].generation as u64 == suffix);
+    files[suffix] = |test_helpers|::source_file_span(suffix, 16, source.length - 16);
+    match |batch|::parse_range(@files[..], source, 1, @mutable blocks) {
+        |batch|::BatchResult::Refused { source_id,.. } -> |test_helpers|::require_true(source_id == suffix),
+        _ -> {
             crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as blocks_init } -> {
-            mutable blocks: |packed|::Block = move blocks_init;
-            check(|batch|::parse_range(@files[..suffix], source, 1, @mutable blocks) in |batch|::BatchResult::Complete);
-            check(page_count(@blocks) == 41);
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move blocks);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
-                    mutable parsed: |syntax|::ParsedText = move parsed_init;
-                    check(read_page(@blocks, 40, @mutable parsed));
-                    check(parsed.roots.tables.text.sources[0].generation as u64 == suffix);
-                    files[suffix] = file(suffix, 16, source.length - 16);
-                    match |batch|::parse_range(@files[..], source, 1, @mutable blocks) {
-                        |batch|::BatchResult::Refused { source_id,.. } -> check(source_id == suffix),
-                        _ -> {
-                            crash Trap;
-                        }
-                    };
-                    |syntax|::parsed_text_release(move parsed);
-                }
-            };
-            |packed|::block_release(move blocks);
         }
     };
+    |syntax|::parsed_text_release(move parsed);
+
+    |packed|::block_release(move blocks);
 
     machine fill(
         rows: @mutable [|custody|::SourceFile],
@@ -493,7 +384,7 @@ public machine test_packed_grows_past_forty_files_dynamically()
         match {
             index == rows.length -> {},
             _ -> {
-                rows[index] = file(index, 0, 16);
+                rows[index] = |test_helpers|::source_file_span(index, 0, 16);
                 fill(rows, index + 1)
             }
         };
@@ -530,7 +421,7 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
                 @mutable workspace,
                 @mutable output[..]
             );
-            check(large.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 180);
+            |test_helpers|::require_true(large.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 180);
             files[0].source_len = 20;
             let small: |multi|::MultiFileCompileResult = |multi|::compile_multi_file(
                 @bytes[..],
@@ -541,7 +432,7 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
                 @mutable workspace,
                 @mutable output[..]
             );
-            check(small.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 1);
+            |test_helpers|::require_true(small.status == |multi|::MULTI_FILE_ERR_PARSE && workspace.queue.catalog.length == 2 && workspace.queue.bindings.length == 1);
             |multi|::multi_file_compile_workspace_release(move workspace);
         }
     };
@@ -559,7 +450,7 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
             false -> {
                 let ordinal: u64 = remaining - 1;
                 let start: u64 = ordinal * 20;
-                check(|slice|::copy_bytes_range("use leaf.omg as aaa;", bytes, 0, start, 20));
+                |test_helpers|::require_true(|slice|::copy_bytes_range("use leaf.omg as aaa;", bytes, 0, start, 20));
                 bytes[start + 17] = (97u64 + (ordinal / 26) % 26) as u8;
                 bytes[start + 18] = (97u64 + ordinal % 26) as u8;
                 fill_imports(bytes, remaining - 1)

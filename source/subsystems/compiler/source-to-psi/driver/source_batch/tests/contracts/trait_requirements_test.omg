@@ -1,9 +1,11 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public trait TraitRequirementTests {
@@ -11,61 +13,36 @@ public trait TraitRequirementTests {
         crashes? Trap;
 }
 
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok {
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_requirement_signatures_keep_their_declaring_scope()
     satisfies TraitRequirementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool8 reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool8) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-    check(|side|::is_ok(@resolved));
-    |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
-    check(|types|::is_ok(@typed));
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable resolved, @mutable typed);
     requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::find_boolean(@typed.pool, 8), true);
     requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
     requirement(@resolved, @typed, "Other", 2, |types|::find_boolean(@typed.pool, 8), |types|::TYPE_U64, false);
     requirement(@resolved, @typed, "Checked", 3, |types|::TYPE_U64, |types|::TYPE_U64, true);
-    check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "x"), |side|::NS_VALUE) == 0);
-    invalid("trait Broken { machine read(x: Missing); }", |side|::REFUSAL_UNDECLARED_TYPE);
-    invalid("trait Broken { machine read(x: u32) -> Missing; }", |side|::REFUSAL_UNDECLARED_TYPE);
-    invalid("trait Broken { machine read(x: u32, x: u64); }", |side|::REFUSAL_DUPLICATE_PARAMETER);
-            |syntax|::parsed_text_release(move page);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
-        }
-    };
+    |test_helpers|::require_true(|resolved_table|::lookup_lexical(
+        @resolved,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@resolved.names, "x"),
+        |resolved_table|::NS_VALUE
+    ) == 0);
+    invalid("trait Broken { machine read(x: Missing); }", |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    invalid("trait Broken { machine read(x: u32) -> Missing; }", |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    invalid("trait Broken { machine read(x: u32, x: u64); }", |resolved_table|::REFUSAL_DUPLICATE_PARAMETER);
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
 machine requirement(
-    resolved: @|side|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     name: @[u8],
     ordinal: u32,
@@ -73,49 +50,47 @@ machine requirement(
     output: u32,
     boundary: bool8
 )
-    crashes? Trap {
-    let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
-    let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
-    check(owner != 0);
-    check(member > 0);
-    check((member as u64) <= typed.sym_types.length);
+    crashes? Trap
+{
+    let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+        resolved,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@resolved.names, name),
+        |resolved_table|::KIND_TRAIT
+    );
+    let member: u32 = |resolved_table|::find_child_by_decl_and_kind(resolved, owner, ordinal, |resolved_table|::KIND_STATE);
+    |test_helpers|::require_true(owner != 0);
+    |test_helpers|::require_true(member > 0);
+    |test_helpers|::require_true((member as u64) <= typed.sym_types.length);
     let signature: u32 = |types|::sym_types_get(typed, (member - 1) as u64);
-    check((|types|::boundary_signature(typed, member) == signature) == boundary);
-    check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
-    check(|types|::type_data_b(@typed.pool, signature) == 1);
-    check(|types|::type_data_c(@typed.pool, signature) == output);
+    |test_helpers|::require_true((|types|::boundary_signature(typed, member) == signature) == boundary);
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
+    |test_helpers|::require_true(|types|::type_data_b(@typed.pool, signature) == 1);
+    |test_helpers|::require_true(|types|::type_data_c(@typed.pool, signature) == output);
     let start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
-    check(start < typed.pool.args.length);
-    check(|types|::pool_args_get(@typed.pool, start) == parameter);
+    |test_helpers|::require_true(start < typed.pool.args.length);
+    |test_helpers|::require_true(|types|::pool_args_get(@typed.pool, start) == parameter);
 }
 
 machine invalid(
     source: @[u8],
     kind: u8
 )
-    crashes? Trap {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-    check(resolved.refusal.kind == kind);
-            |syntax|::parsed_text_release(move page);
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
-        }
-    };
+    |test_helpers|::require_true(resolved.refusal.kind == kind);
+    |syntax|::parsed_text_release(move page);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_static_requirement_calls_use_the_declared_trait()
     satisfies TraitRequirementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     typed_call(
         "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool8) -> bool8 reaches none; } machine read(x: bool8) -> bool8 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
         |types|::TYPE_REFUSAL_NONE,
@@ -128,7 +103,7 @@ public machine test_static_requirement_calls_use_the_declared_trait()
     );
     invalid(
         "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine missing(x: u64) -> u64 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::missing(x) }",
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
     );
     typed_call(
         "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(true) }",
@@ -152,82 +127,55 @@ machine typed_call(
     refusal: u8,
     ordinal: u32
 )
-    crashes? Trap {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-    check(|side|::is_ok(@resolved));
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_and_resolve_single(source, @mutable page, @mutable resolved);
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
-    check(typed.refusal.kind == refusal);
+    |test_helpers|::require_true(typed.refusal.kind == refusal);
     match refusal == |types|::TYPE_REFUSAL_NONE {
         false -> {},
         true -> {
-            let owner: u32 = |side|::find_child_by_name_and_kind(
+            let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
                 @resolved,
-                |side|::ROOT_SYMBOL,
-                |side|::lookup_name_id(@resolved.names, "Reader"),
-                |side|::KIND_TRAIT
+                |resolved_table|::ROOT_SYMBOL,
+                |resolved_table|::lookup_name_id(@resolved.names, "Reader"),
+                |resolved_table|::KIND_TRAIT
             );
-            let member: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, ordinal, |side|::KIND_STATE);
+            let member: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, owner, ordinal, |resolved_table|::KIND_STATE);
             let count: u64 = page.roots.tables.expressions.count;
-            check(owner != 0);
-            check(member != 0);
-            check(count > 0);
-            check(count <= resolved.expr_syms.length);
-            check(count <= typed.call_targets.length);
-            check(count <= typed.expr_types.length);
+            |test_helpers|::require_true(owner != 0);
+            |test_helpers|::require_true(member != 0);
+            |test_helpers|::require_true(count > 0);
+            |test_helpers|::require_true(count <= resolved.expr_syms.length);
+            |test_helpers|::require_true(count <= typed.call_targets.length);
+            |test_helpers|::require_true(count <= typed.expr_types.length);
             let slot: u64 = count - 1;
             let selected: u32 = match |types|::call_targets_get(@typed, slot) == 0 {
-                true -> |side|::expr_syms_get(@resolved, slot),
+                true -> |resolved_table|::expr_syms_get(@resolved, slot),
                 false -> |types|::call_targets_get(@typed, slot)
             };
-            check(selected == member);
-            check(|types|::expr_types_get(@typed, slot) == |types|::TYPE_U64);
+            |test_helpers|::require_true(selected == member);
+            |test_helpers|::require_true(|types|::expr_types_get(@typed, slot) == |types|::TYPE_U64);
         }
     };
-            |syntax|::parsed_text_release(move page);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
-        }
-    };
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_boundary_requirements_admit_ensures_and_plain_generics_while_refusing_caller_obligations()
     satisfies TraitRequirementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; } boundary trait GuardedTrap { machine check(x: u64) -> u64 reaches none crashes? Trap x == 0; } boundary trait GuardedGuaranteed { machine halt(x: u64) -> u64 reaches none crashes Trap x == 0; }";
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-    check(|side|::is_ok(@resolved));
-    |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
-    check(|types|::is_ok(@typed));
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable resolved, @mutable typed);
 
     // Positives: provider-only `ensures`, plain un-bounded type parameters,
     // `requires` (enforced by Stage 06 `OP_BOUNDARY_CALL`), unconditional
@@ -244,43 +192,42 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
     check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false, 0u8);
     check_boundary_owner(@resolved, @typed, "GuardedGuaranteed", 7, false, 0u8);
 
-            |syntax|::parsed_text_release(move page);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
-        }
-    };
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
     machine check_boundary_owner(
-        resolved: @|side|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         name: @[u8],
         ordinal: u32,
         expected: bool8,
         expected_crash: u8
     )
-        crashes? Trap {
-        let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
-        let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
-        check(owner != 0);
-        check(member > 0);
-        check((member as u64) <= typed.sym_types.length);
-        check((member as u64) <= typed.boundary_crashes.length);
-        check((|types|::boundary_signature(typed, member) != |types|::TYPE_NONE) == expected);
-        check(|types|::boundary_crashes_get(typed, (member - 1) as u64) == expected_crash);
+        crashes? Trap
+    {
+        let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+            resolved,
+            |resolved_table|::ROOT_SYMBOL,
+            |resolved_table|::lookup_name_id(@resolved.names, name),
+            |resolved_table|::KIND_TRAIT
+        );
+        let member: u32 = |resolved_table|::find_child_by_decl_and_kind(resolved, owner, ordinal, |resolved_table|::KIND_STATE);
+        |test_helpers|::require_true(owner != 0);
+        |test_helpers|::require_true(member > 0);
+        |test_helpers|::require_true((member as u64) <= typed.sym_types.length);
+        |test_helpers|::require_true((member as u64) <= typed.boundary_crashes.length);
+        |test_helpers|::require_true((|types|::boundary_signature(typed, member) != |types|::TYPE_NONE) == expected);
+        |test_helpers|::require_true(|types|::boundary_crashes_get(typed, (member - 1) as u64) == expected_crash);
     }
 }
 
 public machine test_boundary_requirement_preconditions_discharge_and_fail_closed()
     satisfies TraitRequirementTests::run
-    crashes? Trap {
-    match |pipeline|::stage06_workspace_create() {
-        |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
-        |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
-            mutable workspace: |pipeline|::Stage06Workspace = move workspace_init;
-
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     // Like core backing-acquisition boundary contracts, this declaration
     // has a domain guarantee without a scalar expression to prepare.
     expect_check(
@@ -315,7 +262,7 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
-    check(workspace.lowered.boundary_requires_count == 2);
+    |test_helpers|::require_true(workspace.lowered.boundary_requires_count == 2);
     expect_check(
         "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0 requires x < 8; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(8) }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
@@ -341,21 +288,21 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
         @mutable workspace
     );
 
-            |pipeline|::stage06_workspace_release(move workspace);
-        }
-    };
+    |pipeline|::stage06_workspace_release(move workspace);
+
     machine expect_check(
         source: @[u8],
         refusal: u8,
         workspace: @mutable |pipeline|::Stage06Workspace
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
         let matches: bool8 = match result {
             |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
             |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
             _ -> false
         };
-        check(matches);
+        |test_helpers|::require_true(matches);
     }
 }

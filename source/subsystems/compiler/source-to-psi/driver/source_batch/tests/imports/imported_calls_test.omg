@@ -1,9 +1,11 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
-use {omega_source_text}/source_text.omg as src;
-use {checked_program}/checked_program_verdict.omg as checked;
+use {omega_source_text}/source_text.omg;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -11,44 +13,91 @@ use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use driver/source_batch/stages/lower_source_batch.omg as lowering;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-use {lowered_program_names}/publication_facts.omg as pub_facts;
+use {lowered_program_names}/publication_facts.omg;
 
 public trait ImportedCallsTests {
     machine run()
         crashes? Trap;
 }
 
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
+machine result_tag(
+    value: Result
+) -> u8 {
+    transition value {
+        Result::InvalidApplication -> 0u8,
+        Result::MissingType -> 1u8,
+        Result::Arity -> 2u8,
+        Result::Mismatch -> 3u8,
+        Result::Typed -> 4u8,
+        Result::Unresolved -> 5u8,
+        Result::ImportedResolutionError -> 6u8,
+        Result::ImportedTypeError -> 7u8,
+        Result::NoMatch -> 8u8
     }
 }
 
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
+machine expect_call(
+    source: @[u8],
+    split: u64,
+    exported: bool8,
+    expected: Result
+)
+    requires split <= source.length
+    crashes? Trap
+{
+    |test_helpers|::require_true(result_tag(call(source, split, exported)) == result_tag(expected));
+}
+
+machine expect_calls(
+    sources: @[@[u8]],
+    splits: @[u64],
+    exported: bool8,
+    expected: Result
+)
+    requires sources.length == splits.length
+    crashes? Trap
+{
+    walk(sources, splits, exported, expected, 0u64);
+
+    machine walk(
+        sources: @[@[u8]],
+        splits: @[u64],
+        exported: bool8,
+        expected: Result,
+        case_index: u64
+    )
+        requires sources.length == splits.length && case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(sources, splits, exported, expected, case_index)
+        }
+
+        machine step(
+            sources: @[@[u8]],
+            splits: @[u64],
+            exported: bool8,
+            expected: Result,
+            case_index: u64
+        )
+            requires sources.length == splits.length && case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            let current_source: @[u8] = sources[case_index];
+            let current_split: u64 = splits[case_index];
+            |test_helpers|::require_true(current_split <= current_source.length);
+            expect_call(current_source, current_split, exported, expected);
+            walk(sources, splits, exported, expected, case_index + 1u64);
+        }
     }
 }
 
@@ -56,197 +105,126 @@ public machine test_imported_calls_select_the_named_file()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool8 { false }public machine g() -> u32 { 7u32 }", 86, true) in Result::Typed);
-    check(call("use other.omg as src; machine f() -> u32 { | src | :: g() }machine g() -> u32 { 7u32 }", 59, false) in Result::Typed);
-    check(call("use other.omg as src; machine f() -> u32 { |src|::g() }machine g() -> u32 { 7u32 }", 55, true) in Result::Unresolved);
-    check(call("use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> u32 { 2u32 }public machine h() -> u32 { 7u32 }", 83, true) in Result::Unresolved);
-    check(call("use other.omg as src; machine f() -> u8 { | src | :: g(2u8) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::Typed);
-    check(call("use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, true) in Result::NoMatch);
-    check(call("use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }", 61, false) in Result::Typed);
+    let case_sources_0: [@[u8]; 2] = [
+        "use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> bool8 { false }public machine g() -> u32 { 7u32 }",
+        "use other.omg as src; machine f() -> u8 { | src | :: g(2u8) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }"
+    ];
+    let case_splits_0: [u64; 2] = [86, 61];
+    expect_calls(@case_sources_0[..], @case_splits_0[..], true, Result::Typed);
+    let case_sources_1: [@[u8]; 2] = [
+        "use other.omg as src; machine f() -> u32 { | src | :: g() }machine g() -> u32 { 7u32 }",
+        "use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }"
+    ];
+    let case_splits_1: [u64; 2] = [59, 61];
+    expect_calls(@case_sources_1[..], @case_splits_1[..], false, Result::Typed);
+    let case_sources_2: [@[u8]; 2] = [
+        "use other.omg as src; machine f() -> u32 { |src|::g() }machine g() -> u32 { 7u32 }",
+        "use other.omg as src; machine f() -> u32 { |src|::g() } machine g() -> u32 { 2u32 }public machine h() -> u32 { 7u32 }"
+    ];
+    let case_splits_2: [u64; 2] = [55, 83];
+    expect_calls(@case_sources_2[..], @case_splits_2[..], true, Result::Unresolved);
+    let case_source_3: @[u8] = "use other.omg as src; machine f() -> bool8 { |src|::g(true) }machine g(x: bool8) -> bool8 { x } public machine g(x: u8) -> u8 { x }";
+    expect_call(case_source_3, 61, true, Result::NoMatch);
 }
 
 public machine test_explicit_call_types_use_the_selected_machine_and_caller_scope()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call(
+    let case_sources_0: [@[u8]; 4] = [
         "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        89,
-        true
-    ) in Result::Typed);
-    check(call(
         "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) } machine other() -> u64 { |src|::take::<u64, bool8>(4u64, true) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        154,
-        true
-    ) in Result::Typed);
-    check(call(
         "use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U, bool8>(v, false) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        87,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; data Box<T> { item: T; } machine hold<'a, T, Role>(v: @'a T) -> Box<@'a T> { Box::<@'a T> { item: v } } machine forward<'a, V, R>(v: @'a V) -> Box<@'a V> { hold::<V, R>(v) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        195,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) }machine take<T, U>(v: T, extra: U) -> T { v }",
-        89,
-        false
-    ) in Result::Typed);
-    check(call(
+        "use other.omg as src; data Box<T> { item: T; } machine hold<'a, T, Role>(v: @'a T) -> Box<@'a T> { Box::<@'a T> { item: v } } machine forward<'a, V, R>(v: @'a V) -> Box<@'a V> { hold::<V, R>(v) }public machine take<T, U>(v: T, extra: U) -> T { v }"
+    ];
+    let case_splits_0: [u64; 4] = [89, 154, 87, 195];
+    expect_calls(@case_sources_0[..], @case_splits_0[..], true, Result::Typed);
+    let case_source_1: @[u8] = "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(true, 4u64) }machine take<T, U>(v: T, extra: U) -> T { v }";
+    expect_call(case_source_1, 89, false, Result::Typed);
+    let case_sources_2: [@[u8]; 2] = [
         "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64>(1u64, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        89,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        87,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64, bool8>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        96,
-        true
-    ) in Result::Arity);
-    check(call(
-        "use other.omg as src; machine direct() -> bool8 { |src|::take::<Unbound, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
-        91,
-        true
-    ) in Result::MissingType);
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }"
+    ];
+    let case_splits_2: [u64; 2] = [89, 87];
+    expect_calls(@case_sources_2[..], @case_splits_2[..], true, Result::Mismatch);
+    let case_source_3: @[u8] = "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8, u64, bool8>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }";
+    expect_call(case_source_3, 96, true, Result::Arity);
+    let case_source_4: @[u8] = "use other.omg as src; machine direct() -> bool8 { |src|::take::<Unbound, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }";
+    expect_call(case_source_4, 91, true, Result::MissingType);
 }
 
 public machine test_imported_machine_type_arguments_obey_declared_multiplicity()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [copy]>(v: T) -> T { v }", 78, true) in Result::Typed);
-    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(4u64) }public machine take<T [copy]>(v: T) -> T { v }", 78, true) in Result::Mismatch);
-    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [linear]>(v: T) -> T { v }", 78, true) in Result::Mismatch);
-    check(call(
+    let case_sources_0: [@[u8]; 5] = [
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [copy]>(v: T) -> T { v }",
         "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        123,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        116,
-        true
-    ) in Result::Mismatch);
-    check(call(
         "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        125,
-        true
-    ) in Result::Typed);
-    check(call(
+        "use other.omg as src; machine relay<U [copy]>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }",
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T>(v: T) -> T { v }"
+    ];
+    let case_splits_0: [u64; 5] = [78, 123, 125, 80, 116];
+    expect_calls(@case_sources_0[..], @case_splits_0[..], true, Result::Typed);
+    let case_sources_1: [@[u8]; 8] = [
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(4u64) }public machine take<T [copy]>(v: T) -> T { v }",
+        "use other.omg as src; machine direct() -> bool8 { |src|::take::<bool8>(true) }public machine take<T [linear]>(v: T) -> T { v }",
+        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
         "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        116,
-        true
-    ) in Result::Mismatch);
-    check(call(
         "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        125,
-        true
-    ) in Result::Mismatch);
-    check(call(
         "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        123,
-        true
-    ) in Result::Mismatch);
-    check(call("use other.omg as src; machine relay<U [copy]>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 80, true) in Result::Typed);
-    check(call("use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }", 73, true) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; data Box { item: bool8; } machine direct() -> bool8 { |src|::first::<bool8, Box>(true) }public machine first<U, T [copy]>(v: U) -> U { v }",
-        110,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take::<Box>(Box { value: true }) }public machine take<T>(v: T) -> T { v }",
-        116,
-        true
-    ) in Result::Typed);
+        "use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U>(v) }public machine take<T [copy]>(v: T) -> T { v }",
+        "use other.omg as src; data Box { item: bool8; } machine direct() -> bool8 { |src|::first::<bool8, Box>(true) }public machine first<U, T [copy]>(v: U) -> U { v }"
+    ];
+    let case_splits_1: [u64; 8] = [78, 78, 116, 116, 125, 123, 73, 110];
+    expect_calls(@case_sources_1[..], @case_splits_1[..], true, Result::Mismatch);
 }
 
 public machine test_imported_constant_uses_the_selected_file()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call(
-        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;",
-        99,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
-        99,
-        true
-    ) in Result::Unresolved);
-    check(call(
-        "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
-        99,
-        false
-    ) in Result::Typed);
+    let case_source_0: @[u8] = "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;";
+    expect_call(case_source_0, 99, true, Result::Typed);
+    let case_source_1: @[u8] = "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;";
+    expect_call(case_source_1, 99, true, Result::Unresolved);
+    let case_source_2: @[u8] = "use other.omg as src; data A {} const A::N: bool8 = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;";
+    expect_call(case_source_2, 99, false, Result::Typed);
 }
 
 public machine test_imported_boundary_calls_apply_the_receiver_to_the_signature()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call(
+    let case_sources_0: [@[u8]; 2] = [
         "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        91,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<u64>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
-        90,
-        true
-    ) in Result::Typed);
-    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<u64>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }"
+    ];
+    let case_splits_0: [u64; 2] = [91, 90];
+    expect_calls(@case_sources_0[..], @case_splits_0[..], true, Result::Typed);
+    let case_sources_1: [@[u8]; 2] = [
         "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<bool8>::read(x) }public boundary trait Reader<Role> { machine read(x: Role) -> Role reaches none; }",
-        92,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> bool8 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        93,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read() }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        90,
-        true
-    ) in Result::Arity);
-    check(call(
+        "use other.omg as src; machine check<Role>(x: u64) -> bool8 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }"
+    ];
+    let case_splits_1: [u64; 2] = [92, 93];
+    expect_calls(@case_sources_1[..], @case_splits_1[..], true, Result::Mismatch);
+    let case_source_2: @[u8] = "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read() }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }";
+    expect_call(case_source_2, 90, true, Result::Arity);
+    let case_sources_3: [@[u8]; 3] = [
         "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::missing(x) } machine missing(x: u64) -> u64 { x }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        131,
-        true
-    ) in Result::Unresolved);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role, bool8>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        98,
-        true
-    ) in Result::InvalidApplication);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Missing>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
-        94,
-        true
-    ) in Result::MissingType);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader { machine read(x: u64) -> u64 reaches none; }",
-        91,
-        true
-    ) in Result::InvalidApplication);
-    check(call(
         "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public data Reader<Role> {} public machine read(x: u64) -> u64 { x }",
-        91,
-        true
-    ) in Result::Unresolved);
-    check(call(
-        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; }",
-        91,
-        true
-    ) in Result::Unresolved);
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader<Role> { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; }"
+    ];
+    let case_splits_3: [u64; 3] = [131, 91, 91];
+    expect_calls(@case_sources_3[..], @case_splits_3[..], true, Result::Unresolved);
+    let case_sources_4: [@[u8]; 2] = [
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role, bool8>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }",
+        "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Role>::read(x) }public boundary trait Reader { machine read(x: u64) -> u64 reaches none; }"
+    ];
+    let case_splits_4: [u64; 2] = [98, 91];
+    expect_calls(@case_sources_4[..], @case_splits_4[..], true, Result::InvalidApplication);
+    let case_source_5: @[u8] = "use other.omg as src; machine check<Role>(x: u64) -> u64 { |src|::Reader::<Missing>::read(x) }public boundary trait Reader<Role> { machine read(x: u64) -> u64 reaches none; }";
+    expect_call(case_source_5, 94, true, Result::MissingType);
 }
 
 data Result [copy] {
@@ -265,31 +243,31 @@ public machine test_build_demand_keeps_only_applicable_overload_arities()
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }public machine g(x: u32) -> u32 { missing() } public machine g() -> u32 { 7u32 }",
         55,
         true,
         true
     ) in Result::Typed);
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
         55,
         true,
         true
     ) in Result::Typed);
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
         59,
         true,
         true
     ) in Result::ImportedResolutionError);
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }public machine g(x: bool8) -> u32 { 0u32 } public machine g(x: u32) -> u32 { x }",
         59,
         true,
         true
     ) in Result::Typed);
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() +% |src|::g(3u32) }public machine g() -> u32 { 7u32 } public machine g(x: u32) -> u32 { missing() }",
         73,
         true,
@@ -304,28 +282,33 @@ public machine test_build_demand_follows_resolved_machine_bodies()
     // g calls early, which precedes it in the imported page. Only
     // a later round can complete the earlier declaration.
     let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } public machine g() -> u32 { early() } machine unused() -> u32 { missing() }";
-    check(inspect(unused, 55, true, true) in Result::Typed);
-    check(inspect(
+    |test_helpers|::require_true(inspect(unused, 55, true, true) in Result::Typed);
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }public machine unused(x: Missing) -> u32 { 0u32 } public machine g() -> u32 { 2u32 }",
         55,
         true,
         true
     ) in Result::Typed);
-    check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> Missing { missing() }", 55, true, true) in Result::ImportedResolutionError);
-    check(inspect(unused, 55, true, false) in Result::ImportedResolutionError);
-    check(inspect(
+    |test_helpers|::require_true(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> Missing { missing() }", 55, true, true) in Result::ImportedResolutionError);
+    |test_helpers|::require_true(inspect(unused, 55, true, false) in Result::ImportedResolutionError);
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { missing() } public machine g() -> u32 { early() }",
         55,
         true,
         true
     ) in Result::ImportedResolutionError);
-    check(inspect(
+    |test_helpers|::require_true(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { false } public machine g() -> u32 { early() }",
         55,
         true,
         true
     ) in Result::ImportedTypeError);
-    check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }machine unused() -> u32 { false } public machine g() -> u32 { 2u32 }", 55, true, true) in Result::Typed);
+    |test_helpers|::require_true(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }machine unused() -> u32 { false } public machine g() -> u32 { 2u32 }",
+        55,
+        true,
+        true
+    ) in Result::Typed);
 }
 
 public machine test_product_demand_checks_authored_bodies_and_follows_installed_calls()
@@ -334,10 +317,10 @@ public machine test_product_demand_checks_authored_bodies_and_follows_installed_
 {
     let policy: |sources|::DeferredBodies = |sources|::DeferredBodies::Installed;
     let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } machine unused() -> u32 { false } public machine g() -> u32 { early() }";
-    check(run_import(unused, 55, true, policy, 3, 0) in Result::Typed);
-    check(run_import(unused, 55, false, policy, 0, 0) in Result::ImportedTypeError);
+    |test_helpers|::require_true(run_import(unused, 55, true, policy, 3, 0) in Result::Typed);
+    |test_helpers|::require_true(run_import(unused, 55, false, policy, 0, 0) in Result::ImportedTypeError);
     let called: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { false } public machine g() -> u32 { early() }";
-    check(run_import(called, 55, true, policy, 0, 0) in Result::ImportedTypeError);
+    |test_helpers|::require_true(run_import(called, 55, true, policy, 0, 0) in Result::ImportedTypeError);
 }
 
 public machine test_prepare_selected_imports_and_earlier_helpers()
@@ -347,12 +330,12 @@ public machine test_prepare_selected_imports_and_earlier_helpers()
     // Both overloads type check. The helper of each selected body lives
     // before its caller, so the first walk has already passed it.
     let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(integer, 59, true, |sources|::DeferredBodies::Imported, 3, 1) in Result::Typed);
+    |test_helpers|::require_true(run_import(integer, 59, true, |sources|::DeferredBodies::Imported, 3, 1) in Result::Typed);
     let boolean: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(boolean, 59, true, |sources|::DeferredBodies::Imported, 3, 0) in Result::Typed);
+    |test_helpers|::require_true(run_import(boolean, 59, true, |sources|::DeferredBodies::Imported, 3, 0) in Result::Typed);
     let both: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) +% |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool8) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(both, 77, true, |sources|::DeferredBodies::Imported, 5, 0) in Result::Typed);
-    check(run_import(integer, 59, true, |sources|::DeferredBodies::None, 5, 0) in Result::Typed);
+    |test_helpers|::require_true(run_import(both, 77, true, |sources|::DeferredBodies::Imported, 5, 0) in Result::Typed);
+    |test_helpers|::require_true(run_import(integer, 59, true, |sources|::DeferredBodies::None, 5, 0) in Result::Typed);
 }
 
 machine call(
@@ -393,14 +376,16 @@ machine run_import(
     requires split <= bytes.length
     crashes? Trap
 {
-    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    mutable files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, split),
+        |test_helpers|::source_file_span(1, split, bytes.length - split)
+    ];
     match external {
         true -> {
             files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
         },
         false -> {}
     };
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     let outcome: Result = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -408,81 +393,53 @@ machine run_import(
         },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            match |types|::typed_syntax_side_table_create() {
-                                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                    crash Trap;
-                                },
-                                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                        |type_batch|::BatchAllocation::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                    };
-                                    let entry: @[u8] = @bytes[..split];
-                                    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    let module_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                                        entry,
-                                        files[0],
-                                        @pages_entry.roots,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        |sources|::SourceRoots { deferred_bodies: policy, .. },
-                                        @imports[..],
-                                        @mutable first,
-                                        @mutable bindings[..],
-                                        @mutable symbols
-                                    );
-                                    let _wrap_res_typed: Result = check_import_res(
-                                        module_result,
-                                        policy,
-                                        expected,
-                                        helper,
-                                        entry,
-                                        bytes,
-                                        @pages_entry,
-                                        @first,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        @bindings[..],
-                                        @mutable symbols,
-                                        @mutable typed,
-                                        @mutable output
-                                    );
-                                    |types|::typed_syntax_side_table_release(move typed);
-                                    |side|::resolved_syntax_side_table_release(move symbols);
-                                    |syntax|::parsed_text_release(move pages_entry);
-                                    |packed|::block_release(move pages);
-                                    |type_batch|::release_batch(move output);
-                                    _wrap_res_typed
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+            mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+            mutable first: |resolve_batch|::ResolvedPage;
+            mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+            mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+            mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+            let entry: @[u8] = @bytes[..split];
+            |test_helpers|::parse_selected_entry(@files[..], bytes, 1, @mutable pages, @mutable pages_entry);
+            let resolution_result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                entry,
+                files[0],
+                @pages_entry.roots,
+                bytes,
+                |packed|::tail(|packed|::view(@pages)),
+                |sources|::SourceRoots { deferred_bodies: policy, .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            );
+            let _wrap_res_typed: Result = check_import_res(
+                resolution_result,
+                policy,
+                expected,
+                helper,
+                entry,
+                bytes,
+                @pages_entry,
+                @first,
+                |packed|::tail(|packed|::view(@pages)),
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output
+            );
+            |types|::typed_syntax_side_table_release(move typed);
+            |resolved_table|::resolved_syntax_side_table_release(move symbols);
+            |syntax|::parsed_text_release(move pages_entry);
+            |packed|::block_release(move pages);
+            |type_batch|::release_batch(move output);
+            _wrap_res_typed
         }
     };
     outcome
 
     machine check_import_res(
-        res: |resolve_batch|::ModuleResult,
+        resolution_result: |resolve_batch|::ModuleResult,
         policy: |sources|::DeferredBodies,
         expected: u32,
         helper: u64,
@@ -492,7 +449,7 @@ machine run_import(
         first: @|resolve_batch|::ResolvedPage,
         tail: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
-        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable,
         output: @mutable |type_batch|::TypedBatch
     ) -> Result
@@ -500,13 +457,13 @@ machine run_import(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        let outcome: Result = match res {
+        let outcome: Result = match resolution_result {
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
                 match {
                     source_id == 1 -> Result::ImportedResolutionError,
-                    refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER -> Result::Unresolved,
-                    refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE -> Result::MissingType,
-                    refusal.kind == |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> Result::InvalidApplication,
+                    refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER -> Result::Unresolved,
+                    refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE -> Result::MissingType,
+                    refusal.kind == |resolved_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> Result::InvalidApplication,
                     _ -> {
                         crash Trap;
                     }
@@ -518,71 +475,59 @@ machine run_import(
                         match expected > 0 {
                             false -> {},
                             true -> {
-                                match |prepared|::prepared_syntax_side_table_create() {
-                                    |prepared|::PreparedCreateOutcome::Failed -> {
-                                        crash Trap;
-                                    },
-                                    |prepared|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
-                                        mutable facts: |prepared|::PreparedSyntaxSideTable = move facts_init;
-                                        mutable saved: |preparation|::PreparedBatch = match |preparation|::create_batch() {
-                                            |preparation|::BatchAllocation::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |preparation|::BatchAllocation::Ready { storage } -> move storage
-                                        };
-                                        mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
-                                            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
-                                        };
-                                        check(|preparation|::prepare_with_entry(
-                                            @entry_page.roots,
-                                            first,
-                                            tail,
-                                            bindings,
-                                            output,
-                                            symbols,
-                                            typed,
-                                            @mutable facts,
-                                            @mutable saved
-                                        ) in |preparation|::ModuleResult::Complete);
-                                        check(facts.pending_bodies == 0);
-                                        check(
-                                            match policy {
-                                                |sources|::DeferredBodies::None -> facts.prepared_bodies == 0,
-                                                _ -> facts.prepared_bodies == (expected as u64) - 1
-                                            }
-                                        );
-                                        check(|lowering|::lower_with_entry(
-                                            entry,
-                                            entry_page,
-                                            first,
-                                            bytes,
-                                            tail,
-                                            bindings,
-                                            output,
-                                            @saved,
-                                            symbols,
-                                            typed,
-                                            @mutable facts,
-                                            @mutable program
-                                        ) in |lowering|::ModuleResult::Complete);
-                                        check(program.machine_count == expected);
-                                        check(helper < 2);
-                                        // The entry file starts with the use declaration.
-                                        check(|lowered_program|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(symbols, first.root_syms, 1));
-                                        let roots0: @[u32] = |resolve_batch|::symbols(symbols, bindings[0].root_syms);
-                                        check(|lowered_program|::machines_at(@program, 1).sym_id == |page_rows|::at::<u32>(roots0, helper));
-                                        match expected == 3 {
-                                            false -> {},
-                                            true -> check(|lowered_program|::machines_at(@program, 2).sym_id == |page_rows|::at::<u32>(roots0, helper + 2))
-                                        };
-                                        |preparation|::release_batch(move saved);
-                                        |prepared|::prepared_syntax_side_table_release(move facts);
-                                        |lowered_program|::lowered_program_release(move program);
+                                mutable facts: |prepared|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                                mutable saved: |preparation|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                                mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+                                |test_helpers|::require_true(|preparation|::prepare_with_entry(
+                                    @entry_page.roots,
+                                    first,
+                                    tail,
+                                    bindings,
+                                    output,
+                                    symbols,
+                                    typed,
+                                    @mutable facts,
+                                    @mutable saved
+                                ) in |preparation|::ModuleResult::Complete);
+                                |test_helpers|::require_true(facts.pending_bodies == 0);
+                                |test_helpers|::require_true(
+                                    match policy {
+                                        |sources|::DeferredBodies::None -> facts.prepared_bodies == 0,
+                                        _ -> facts.prepared_bodies == (expected as u64) - 1
                                     }
+                                );
+                                |test_helpers|::require_true(|lowering|::lower_with_entry(
+                                    entry,
+                                    entry_page,
+                                    first,
+                                    bytes,
+                                    tail,
+                                    bindings,
+                                    output,
+                                    @saved,
+                                    symbols,
+                                    typed,
+                                    @mutable facts,
+                                    @mutable program
+                                ) in |lowering|::ModuleResult::Complete);
+                                |test_helpers|::require_true(program.machine_count == expected);
+                                |test_helpers|::require_true(helper < 2);
+                                // The entry file starts with the use declaration.
+                                |test_helpers|::require_true(|lowered_ir|::machines_at(@program, 0).sym_id == |resolve_batch|::symbol_at(
+                                    symbols,
+                                    first.root_syms,
+                                    1
+                                ));
+                                let roots0: @[u32] = |resolve_batch|::symbols(symbols, bindings[0].root_syms);
+                                |test_helpers|::require_true(|lowered_ir|::machines_at(@program, 1).sym_id == |page_rows|::at::<u32>(roots0, helper));
+                                match expected == 3 {
+                                    false -> {},
+                                    true ->
+                                        |test_helpers|::require_true(|lowered_ir|::machines_at(@program, 2).sym_id == |page_rows|::at::<u32>(roots0, helper + 2))
                                 };
+                                |preparation|::release_batch(move saved);
+                                |prepared|::prepared_syntax_side_table_release(move facts);
+                                |lowered_ir|::lowered_program_release(move program);
                             }
                         };
                         Result::Typed
@@ -615,48 +560,24 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
     satisfies ImportedCallsTests::run
     crashes? Trap
 {
-    check(call(
+    let case_sources_0: [@[u8]; 6] = [
         "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        109,
-        true
-    ) in Result::Mismatch);
-    check(call(
         "use other.omg as src; data Box { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        109,
-        true
-    ) in Result::Mismatch);
-    check(call("use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [copy]>(v: T) -> T { v }", 80, true) in Result::Typed);
-    check(call(
         "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        116,
-        true
-    ) in Result::Mismatch);
-    check(call(
-        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
-        118,
-        true
-    ) in Result::Typed);
-    check(call("use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [linear]>(v: T) -> T { v }", 80, true) in Result::Mismatch);
-    check(call(
+        "use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [linear]>(v: T) -> T { v }",
         "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        118,
-        true
-    ) in Result::Mismatch);
-    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [linear]>(value: T, extra: U) -> U { extra }"
+    ];
+    let case_splits_0: [u64; 6] = [109, 109, 116, 80, 118, 82];
+    expect_calls(@case_sources_0[..], @case_splits_0[..], true, Result::Mismatch);
+    let case_sources_1: [@[u8]; 4] = [
+        "use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [copy]>(v: T) -> T { v }",
+        "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
         "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
-        116,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [copy]>(value: T, extra: U) -> U { extra }",
-        82,
-        true
-    ) in Result::Typed);
-    check(call(
-        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [linear]>(value: T, extra: U) -> U { extra }",
-        82,
-        true
-    ) in Result::Mismatch);
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool8>(true, 4u64) }public machine take<T [copy], U [copy]>(value: T, extra: U) -> U { extra }"
+    ];
+    let case_splits_1: [u64; 4] = [80, 118, 116, 82];
+    expect_calls(@case_sources_1[..], @case_splits_1[..], true, Result::Typed);
 }
 
 public machine test_publication_uses_declaring_file_across_alias_changes()
@@ -690,7 +611,6 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         files[1] = capture(@mutable pool[..], @mutable used, 1, "left/lib.omg", "public machine value() -> u64 { 7u64 }");
         files[2] = capture(@mutable pool[..], @mutable used, 2, "right/lib.omg", "public machine value() -> u64 { 9u64 }");
         let bytes: @[u8] = @pool[..];
-        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
         let imports: [|sources|::SourceImportBinding; 2] = [
             |sources|::SourceImportBinding {
                 importer_source_id: 0,
@@ -703,211 +623,150 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
                 declaration_source_id: second_id
             }
         ];
-        match |packed|::block_create() {
-            |packed|::BlockCreateOutcome::Failed -> {
-                crash Trap;
-            },
-            |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-                mutable pages: |packed|::Block = move pages_init;
-                match |syntax|::parsed_text_create() {
-                    |syntax|::ParsedTextCreateOutcome::Failed -> {
-                        |packed|::block_release(move pages);
-                        crash Trap;
-                    },
-                    |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                        mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                        mutable first: |resolve_batch|::ResolvedPage;
-                        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-                        match |side|::resolved_syntax_side_table_create() {
-                            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                                crash Trap;
-                            },
-                            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                                match |types|::typed_syntax_side_table_create() {
-                                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                        crash Trap;
-                                    },
-                                    |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                        mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                        mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                            |type_batch|::BatchAllocation::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                        };
-                                        match |prepared|::prepared_syntax_side_table_create() {
-                                            |prepared|::PreparedCreateOutcome::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |prepared|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
-                                                mutable facts: |prepared|::PreparedSyntaxSideTable = move facts_init;
-                                                mutable saved: |preparation|::PreparedBatch = match |preparation|::create_batch() {
-                                                    |preparation|::BatchAllocation::Failed -> {
-                                                        crash Trap;
-                                                    },
-                                                    |preparation|::BatchAllocation::Ready { storage } -> move storage
-                                                };
-                                                mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
-                                                    |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
-                                                        crash Trap;
-                                                    },
-                                                    |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
-                                                };
-                                                check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-                                                check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                                check(|resolve_batch|::resolve_imported_with_entry(
-                                                    entry,
-                                                    files[0],
-                                                    @pages_entry.roots,
-                                                    bytes,
-                                                    |packed|::tail(|packed|::view(@pages)),
-                                                    |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-                                                    @imports[..],
-                                                    @mutable first,
-                                                    @mutable bindings[..],
-                                                    @mutable symbols
-                                                ) in |resolve_batch|::ModuleResult::Complete);
-                                                check(|type_batch|::type_with_entry(
-                                                    entry,
-                                                    @pages_entry.roots,
-                                                    @first,
-                                                    bytes,
-                                                    |packed|::tail(|packed|::view(@pages)),
-                                                    @bindings[..],
-                                                    @mutable symbols,
-                                                    @mutable typed,
-                                                    @mutable output
-                                                ) in |type_batch|::ModuleResult::Complete);
-                                                check(|preparation|::prepare_with_entry(
-                                                    @pages_entry.roots,
-                                                    @first,
-                                                    |packed|::tail(|packed|::view(@pages)),
-                                                    @bindings[..],
-                                                    @output,
-                                                    @mutable symbols,
-                                                    @mutable typed,
-                                                    @mutable facts,
-                                                    @mutable saved
-                                                ) in |preparation|::ModuleResult::Complete);
-                                                check(|lowering|::lower_with_entry(
-                                                    entry,
-                                                    @pages_entry,
-                                                    @first,
-                                                    bytes,
-                                                    |packed|::tail(|packed|::view(@pages)),
-                                                    @bindings[..],
-                                                    @output,
-                                                    @saved,
-                                                    @mutable symbols,
-                                                    @mutable typed,
-                                                    @mutable facts,
-                                                    @mutable program
-                                                ) in |lowering|::ModuleResult::Complete);
-                                                check(program.machine_count == 3);
-                                                check(program.inst_count >= 2);
-                                                check(|lowered_program|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(
-                                                    @symbols,
-                                                    bindings[0].root_syms,
-                                                    0
-                                                ));
-                                                check(|lowered_program|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(
-                                                    @symbols,
-                                                    bindings[1].root_syms,
-                                                    0
-                                                ));
-                                                check(|lowered_program|::insts_at(@program, 0).op == |lowered_program|::OP_CALL);
-                                                check(|lowered_program|::insts_at(@program, 0).arg_a == |lowered_program|::machines_at(@program, 1).spec_id);
-                                                check(|lowered_program|::insts_at(@program, 1).op == |lowered_program|::OP_CALL);
-                                                check(|lowered_program|::insts_at(@program, 1).arg_a == |lowered_program|::machines_at(@program, 2).spec_id);
+        mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+        mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+        mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+        mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+        mutable facts: |prepared|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+        mutable saved: |preparation|::PreparedBatch = |test_helpers|::open_prepared_batch();
+        mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+        |test_helpers|::parse_selected_entry(@files[..], bytes, 1, @mutable pages, @mutable pages_entry);
+        |test_helpers|::require_true(|resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages_entry.roots,
+            bytes,
+            |packed|::tail(|packed|::view(@pages)),
+            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) in |resolve_batch|::ModuleResult::Complete);
+        |test_helpers|::expect_type_with_entry(
+            entry,
+            @pages_entry.roots,
+            @first,
+            bytes,
+            @pages,
+            @bindings[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output
+        );
+        |test_helpers|::expect_prepare_with_entry(
+            @pages_entry.roots,
+            @first,
+            @pages,
+            @bindings[..],
+            @output,
+            @mutable symbols,
+            @mutable typed,
+            @mutable facts,
+            @mutable saved
+        );
+        |test_helpers|::require_true(|lowering|::lower_with_entry(
+            entry,
+            @pages_entry,
+            @first,
+            bytes,
+            |packed|::tail(|packed|::view(@pages)),
+            @bindings[..],
+            @output,
+            @saved,
+            @mutable symbols,
+            @mutable typed,
+            @mutable facts,
+            @mutable program
+        ) in |lowering|::ModuleResult::Complete);
+        |test_helpers|::require_true(program.machine_count == 3);
+        |test_helpers|::require_true(program.inst_count >= 2);
+        |test_helpers|::require_true(|lowered_ir|::machines_at(@program, 1).sym_id == |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0));
+        |test_helpers|::require_true(|lowered_ir|::machines_at(@program, 2).sym_id == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
+        |test_helpers|::require_true(|lowered_ir|::insts_at(@program, 0).op == |lowered_ir|::OP_CALL);
+        |test_helpers|::require_true(|lowered_ir|::insts_at(@program, 0).arg_a == |lowered_ir|::machines_at(@program, 1).spec_id);
+        |test_helpers|::require_true(|lowered_ir|::insts_at(@program, 1).op == |lowered_ir|::OP_CALL);
+        |test_helpers|::require_true(|lowered_ir|::insts_at(@program, 1).arg_a == |lowered_ir|::machines_at(@program, 2).spec_id);
 
-                                                mutable verdict: |checked|::CheckedProgramVerdict = match |checked|::verdict_create() {
-                                                    |checked|::VerdictCreateOutcome::Failed -> {
-                                                        crash Trap;
-                                                    },
-                                                    |checked|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> move created_verdict
-                                                };
-                                                |stage06|::check_lowered_program(@program, @mutable verdict);
-                                                check(|stage06|::is_admitted(@verdict));
-                                                let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-                                                mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-                                                mutable artifact: [u8; 32768];
-                                                let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-                                                    @program,
-                                                    @verdict,
-                                                    @custody,
-                                                    "main",
-                                                    @mutable publication,
-                                                    @mutable artifact[..]
-                                                );
-                                                check(published.result.ok);
-                                                check(published.result.written > 0);
-                                                check(published.result.entry_machine_id == 1);
-                                                check(publication.input.machine_count == 3);
-                                                check_name(@publication, 0, "main.omg::main");
-                                                check(|stage07|::select_entry(@program, "main") == 1);
-                                                check(|stage07|::select_entry(@program, "main.omg::main") == 0);
-                                                check_name(@publication, 1, "left/lib.omg::value");
-                                                check_name(@publication, 2, "right/lib.omg::value");
+        mutable verdict: |checked_verdict|::CheckedProgramVerdict = |envelope_test_helpers|::open_checked_verdict();
+        |stage06|::check_lowered_program(@program, @mutable verdict);
+        |test_helpers|::require_true(|stage06|::is_admitted(@verdict));
+        let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+        mutable artifact: [u8; 32768];
+        let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+            @program,
+            @verdict,
+            @custody,
+            "main",
+            @mutable publication,
+            @mutable artifact[..]
+        );
+        |test_helpers|::require_true(published.result.ok);
+        |test_helpers|::require_true(published.result.written > 0);
+        |test_helpers|::require_true(published.result.entry_machine_id == 1);
+        |test_helpers|::require_true(publication.input.machine_count == 3);
+        check_name(@publication, 0, "main.omg::main");
+        |test_helpers|::require_true(|stage07|::select_entry(@program, "main") == 1);
+        |test_helpers|::require_true(|stage07|::select_entry(@program, "main.omg::main") == 0);
+        check_name(@publication, 1, "left/lib.omg::value");
+        check_name(@publication, 2, "right/lib.omg::value");
 
-                                                // Reuse the publication workspace. A stale filename must never
-                                                // silently fall back to an ambiguous root name.
-                                                let stale_name: u32 = program.types.publication.names.count +| 1;
-                                                let module_filenames: @mutable [u32] = |pub_facts|::module_filename_mut_slice(@mutable program.types.publication);
-                                                check(module_filenames.length > 0);
-                                                module_filenames[0] = stale_name;
-                                                let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-                                                    @program,
-                                                    @verdict,
-                                                    @custody,
-                                                    "main",
-                                                    @mutable publication,
-                                                    @mutable artifact[..]
-                                                );
-                                                check(!stale.result.ok);
+        // Reuse the publication workspace. A stale filename must never
+        // silently fall back to an ambiguous root name.
+        let stale_name: u32 = program.types.publication.names.count +| 1;
+        let module_filenames: @mutable [u32] = |publication_facts|::module_filename_mut_slice(@mutable program.types.publication);
+        |test_helpers|::require_true(module_filenames.length > 0);
+        module_filenames[0] = stale_name;
+        let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+            @program,
+            @verdict,
+            @custody,
+            "main",
+            @mutable publication,
+            @mutable artifact[..]
+        );
+        |test_helpers|::require_true(!stale.result.ok);
 
-                                                // Distinct source IDs cannot claim the same logical path in
-                                                // one Product, even if the importer gives each a unique alias.
-                                                mutable source_file: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-                                                source_file.path = files[1].path;
-                                                |packed|::set_source_file(@mutable pages, 2, source_file);
-                                                check(|resolve_batch|::resolve_imported_with_entry(
-                                                    entry,
-                                                    files[0],
-                                                    @pages_entry.roots,
-                                                    bytes,
-                                                    |packed|::tail(|packed|::view(@pages)),
-                                                    |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-                                                    @imports[..],
-                                                    @mutable first,
-                                                    @mutable bindings[..],
-                                                    @mutable symbols
-                                                ) in |resolve_batch|::ModuleResult::InvalidPage);
-                                                |preparation|::release_batch(move saved);
-                                                |prepared|::prepared_syntax_side_table_release(move facts);
-                                                |lowered_program|::lowered_program_release(move program);
-                                                |checked|::verdict_release(move verdict);
-                                            }
-                                        };
-                                        |type_batch|::release_batch(move output);
-                                        |types|::typed_syntax_side_table_release(move typed);
-                                    }
-                                };
-                                |side|::resolved_syntax_side_table_release(move symbols);
-                            }
-                        };
-                        |syntax|::parsed_text_release(move pages_entry);
-                    }
-                };
-                |packed|::block_release(move pages);
-            }
-        };
+        // Distinct source IDs cannot claim the same logical path in
+        // one Product, even if the importer gives each a unique alias.
+        mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+        sf2.path = files[1].path;
+        |packed|::set_source_file(@mutable pages, 2, sf2);
+        |test_helpers|::require_true(|resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages_entry.roots,
+            bytes,
+            |packed|::tail(|packed|::view(@pages)),
+            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) in |resolve_batch|::ModuleResult::InvalidPage);
+        |preparation|::release_batch(move saved);
+        |prepared|::prepared_syntax_side_table_release(move facts);
+        |lowered_ir|::lowered_program_release(move program);
+        |checked_verdict|::verdict_release(move verdict);
+
+        |type_batch|::release_batch(move output);
+        |types|::typed_syntax_side_table_release(move typed);
+
+        |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+        |syntax|::parsed_text_release(move pages_entry);
+
+        |packed|::block_release(move pages);
     }
 
     machine capture(
         pool: @mutable [u8],
         used: @mutable u64,
-        id: u64,
+        entry_id: u64,
         path: @[u8],
         source: @[u8]
     ) -> |custody|::SourceFile
@@ -919,12 +778,12 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
                 crash Trap;
             },
             true -> {
-                let body: u64 = |src|::append_bytes(pool, start, path);
-                let end: u64 = |src|::append_bytes(pool, body, source);
-                check(body -| start == path.length);
-                check(end -| body == source.length);
+                let body: u64 = |source_text|::append_bytes(pool, start, path);
+                let end: u64 = |source_text|::append_bytes(pool, body, source);
+                |test_helpers|::require_true(body -| start == path.length);
+                |test_helpers|::require_true(end -| body == source.length);
                 $used = end;
-                mutable item: |custody|::SourceFile = file(id, body, source.length);
+                mutable item: |custody|::SourceFile = |test_helpers|::source_file_span(entry_id, body, source.length);
                 item.path = |custody|::TextSpan { start: start, len: path.length };
                 item.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
                 item
@@ -943,7 +802,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
     {
         let start: u64 = publication.input.machines[index].name_start;
         let length: u64 = publication.input.machines[index].name_len;
-        check(|source_text|::source_bytes_eq(
+        |test_helpers|::require_true(|source_text|::source_bytes_eq(
             @publication.input.name_pool[..],
             |source_text|::SourceByteRange { start: start, end: start +| length },
             expected,

@@ -1,0 +1,280 @@
+// Core Stage 00-04 test harness helpers for `source_batch` tests:
+// assertions, syntax spans, flat crash-on-allocation table openers,
+// and single/multi-file Stage 00-04 pipeline helpers (no Stage 05-07 imports).
+
+use driver/source_batch/stages/parse_source_batch.omg as parse_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/support/packed_syntax.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg as syntax_parser;
+use source-syntax/source_syntax.omg;
+use {omega_source_text}/source_text.omg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {symbol_table}/source_selection.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+
+public machine require_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine source_file_span(
+    source_id: u64,
+    start_offset: u64,
+    byte_length: u64
+) -> |custody|::SourceFile
+    reaches none
+{
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(source_id),
+        source: |custody|::TextSpan { start: start_offset, len: byte_length },
+        ..
+    }
+}
+
+public machine open_parsed_text(
+) -> |source_syntax|::ParsedText
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |source_syntax|::ParsedTextCreateOutcome = |source_syntax|::parsed_text_create();
+    transition outcome {
+        |source_syntax|::ParsedTextCreateOutcome::Ok { parsed } -> move parsed,
+        |source_syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_packed_block(
+) -> |packed_syntax|::Block
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |packed_syntax|::BlockCreateOutcome = |packed_syntax|::block_create();
+    transition outcome {
+        |packed_syntax|::BlockCreateOutcome::Ok { block } -> move block,
+        |packed_syntax|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_resolved_side_table(
+) -> |resolved_table|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |resolved_table|::ResolvedSyntaxSideTableCreateOutcome = |resolved_table|::resolved_syntax_side_table_create();
+    transition outcome {
+        |resolved_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
+        |resolved_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_typed_side_table(
+) -> |typed_table|::TypedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |typed_table|::TypedSyntaxSideTableCreateOutcome = |typed_table|::typed_syntax_side_table_create();
+    transition outcome {
+        |typed_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
+        |typed_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_prepared_side_table(
+) -> |prepared_table|::PreparedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |prepared_table|::PreparedCreateOutcome = |prepared_table|::prepared_syntax_side_table_create();
+    transition outcome {
+        |prepared_table|::PreparedCreateOutcome::Ok { prepared } -> move prepared,
+        |prepared_table|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_typed_batch(
+) -> |type_batch|::TypedBatch
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |type_batch|::BatchAllocation = |type_batch|::create_batch();
+    transition outcome {
+        |type_batch|::BatchAllocation::Ready { storage } -> move storage,
+        |type_batch|::BatchAllocation::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_prepared_batch(
+) -> |prepare_batch|::PreparedBatch
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |prepare_batch|::BatchAllocation = |prepare_batch|::create_batch();
+    transition outcome {
+        |prepare_batch|::BatchAllocation::Ready { storage } -> move storage,
+        |prepare_batch|::BatchAllocation::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine parse_and_resolve_single(
+    source_text: @[u8],
+    parsed: @mutable |source_syntax|::ParsedText,
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
+    require_true(|source_syntax|::parse_text(source_text, parsed) in |source_syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source_text, @parsed.roots, resolved);
+    require_true(|resolved_table|::is_ok(resolved));
+}
+
+public machine parse_resolve_and_type_single(
+    source_text: @[u8],
+    parsed: @mutable |source_syntax|::ParsedText,
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable
+)
+    crashes? Trap
+{
+    parse_and_resolve_single(source_text, parsed, resolved);
+    |type_batch|::type_resolved_file(source_text, @parsed.roots, resolved, typed);
+    require_true(|typed_table|::is_ok(typed));
+}
+
+public machine parse_through_prepare_single(
+    source_text: @[u8],
+    parsed: @mutable |source_syntax|::ParsedText,
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+)
+    crashes? Trap
+{
+    parse_resolve_and_type_single(source_text, parsed, resolved, typed);
+    |prepare_batch|::prepare_typed_file(@parsed.roots, resolved, typed, prepared);
+    require_true(|prepared_table|::is_ok(prepared));
+}
+
+public machine parse_selected_entry(
+    files: @[|custody|::SourceFile],
+    source_bytes: @[u8],
+    first_page: u32,
+    pages: @mutable |packed_syntax|::Block,
+    entry_parsed: @mutable |source_syntax|::ParsedText
+)
+    crashes? Trap
+{
+    let selection: |source_selection|::SourceSelection = |source_selection|::SourceSelection { kind: |source_selection|::SEL_ALL, .. };
+    require_true(|parse_batch|::parse_selected(files, source_bytes, @selection, first_page, pages) in |parse_batch|::BatchResult::Complete);
+    require_true(|packed_syntax|::read(|packed_syntax|::view(pages), 0, entry_parsed));
+}
+
+public machine expect_resolve_imported_entry(
+    entry_bytes: @[u8],
+    entry_file: |custody|::SourceFile,
+    entry_roots: @|syntax_parser|::ParsedRootItems,
+    all_bytes: @[u8],
+    pages: @|packed_syntax|::Block,
+    imports: @[|source_selection|::SourceImportBinding],
+    first_page: @mutable |resolve_batch|::ResolvedPage,
+    dependency_pages: @mutable [|resolve_batch|::ResolvedPage],
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
+    let outcome: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+        entry_bytes,
+        entry_file,
+        entry_roots,
+        all_bytes,
+        |packed_syntax|::tail(|packed_syntax|::view(pages)),
+        |source_selection|::SourceRoots { .. },
+        imports,
+        first_page,
+        dependency_pages,
+        resolved
+    );
+    require_true(outcome in |resolve_batch|::ModuleResult::Complete);
+}
+
+public machine expect_type_with_entry(
+    entry_bytes: @[u8],
+    entry_roots: @|syntax_parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    all_bytes: @[u8],
+    pages: @|packed_syntax|::Block,
+    dependency_bindings: @[|resolve_batch|::ResolvedPage],
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    typed_batch: @mutable |type_batch|::TypedBatch
+)
+    crashes? Trap
+{
+    let outcome: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        entry_bytes,
+        entry_roots,
+        entry_binding,
+        all_bytes,
+        |packed_syntax|::tail(|packed_syntax|::view(pages)),
+        dependency_bindings,
+        resolved,
+        typed,
+        typed_batch
+    );
+    require_true(outcome in |type_batch|::ModuleResult::Complete);
+}
+
+public machine expect_prepare_with_entry(
+    entry_roots: @|syntax_parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    pages: @|packed_syntax|::Block,
+    dependency_bindings: @[|resolve_batch|::ResolvedPage],
+    typed_batch: @|type_batch|::TypedBatch,
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    prepared_batch: @mutable |prepare_batch|::PreparedBatch
+)
+    crashes? Trap
+{
+    let outcome: |prepare_batch|::ModuleResult = |prepare_batch|::prepare_with_entry(
+        entry_roots,
+        entry_binding,
+        |packed_syntax|::tail(|packed_syntax|::view(pages)),
+        dependency_bindings,
+        typed_batch,
+        resolved,
+        typed,
+        prepared,
+        prepared_batch
+    );
+    require_true(outcome in |prepare_batch|::ModuleResult::Complete);
+}

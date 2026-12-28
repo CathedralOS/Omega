@@ -1,3 +1,5 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
 use {omega}/language/core/collections/slice.omg;
 // Exercise the same resolved and lowered rows that both commands inspect.
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -22,27 +24,16 @@ public data SelectionTest = machine(workspace: @mutable Workspace) crashes? Trap
 public machine with_workspace<const Test: SelectionTest>()
     crashes? Trap
 {
-    match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-            match |lowered|::lowered_program_create() {
-                |lowered|::LoweredProgramCreateOutcome::Failed -> {
-                    |symbols|::resolved_syntax_side_table_release(move resolved);
-                    crash Trap;
-                },
-                |lowered|::LoweredProgramCreateOutcome::Ok { program } -> {
-                    mutable workspace: Workspace = Workspace { resolved: move resolved, program: move program };
-                    expect(|symbols|::ensure_symbol_len(@mutable workspace.resolved, 72));
-                    Test(@mutable workspace);
-                    let { resolved as symbols_out, program as program_out } = move workspace;
-                    |lowered|::lowered_program_release(move program_out);
-                    |symbols|::resolved_syntax_side_table_release(move symbols_out);
-                }
-            };
-        }
-    };
+    let resolved: |symbols|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+
+    let program: |lowered|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+
+    mutable workspace: Workspace = Workspace { resolved: move resolved, program: move program };
+    expect(|symbols|::ensure_symbol_len(@mutable workspace.resolved, 72));
+    Test(@mutable workspace);
+    let { resolved as symbols_out, program as program_out } = move workspace;
+    |lowered|::lowered_program_release(move program_out);
+    |symbols|::resolved_syntax_side_table_release(move symbols_out);
 }
 
 machine expect(

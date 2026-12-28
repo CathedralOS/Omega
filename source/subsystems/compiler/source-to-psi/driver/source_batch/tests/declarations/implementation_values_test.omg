@@ -1,41 +1,14 @@
+use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/tests/page_rows.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {wire}/codec_bytes.omg as wire;
-use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
-}
 
 public trait ImplementationValueTests {
     machine run()
@@ -43,7 +16,7 @@ public trait ImplementationValueTests {
 }
 
 machine check_value(
-    symbols: @|side|::ResolvedSyntaxSideTable,
+    symbols: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     alias: u32,
     data_owner: u32,
@@ -52,15 +25,15 @@ machine check_value(
 )
     crashes? Trap
 {
-    let alias_id: u64 = alias as u64;
-    let instance: u32 = match alias_id > 0 && alias_id <= typed.sym_types.length {
-        true -> |types|::sym_types_get(typed, alias_id - 1),
+    let entry_id: u64 = alias as u64;
+    let instance: u32 = match entry_id > 0 && entry_id <= typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, entry_id - 1),
         false -> |types|::TYPE_NONE
     };
-    check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
-    check(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+    |test_helpers|::require_true(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
     // A local provider symbol has no portable artifact identity yet.
-    check(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
+    |test_helpers|::require_true(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
     let start: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
     match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
         false -> {
@@ -68,10 +41,10 @@ machine check_value(
         },
         true -> {
             let value: u32 = |types|::pool_args_get(@typed.pool, start + 1);
-            check(|types|::pool_args_get(@typed.pool, start) == |types|::TYPE_U8);
-            check(|types|::type_kind(@typed.pool, value) == |types|::TY_KIND_CONST_IMPLEMENTATION);
-            check(provider != 0 && bound != 0 && |types|::type_data_a(@typed.pool, value) == provider);
-            check(|types|::type_data_b(@typed.pool, value) == bound && |types|::type_data_c(@typed.pool, value) == |types|::TYPE_U8);
+            |test_helpers|::require_true(|types|::pool_args_get(@typed.pool, start) == |types|::TYPE_U8);
+            |test_helpers|::require_true(|types|::type_kind(@typed.pool, value) == |types|::TY_KIND_CONST_IMPLEMENTATION);
+            |test_helpers|::require_true(provider != 0 && bound != 0 && |types|::type_data_a(@typed.pool, value) == provider);
+            |test_helpers|::require_true(|types|::type_data_b(@typed.pool, value) == bound && |types|::type_data_c(@typed.pool, value) == |types|::TYPE_U8);
         }
     };
 }
@@ -96,192 +69,136 @@ machine application(
 {
     mutable storage: [u8; 512];
     let limit: u64 = entry.length +| policy.length;
-    _ = |wire|::write_bytes(@mutable storage[..], 0, entry);
-    _ = |wire|::write_bytes(@mutable storage[..], entry.length, policy);
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, entry.length), file(1, entry.length, policy.length)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0, entry);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], entry.length, policy);
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, entry.length),
+        |test_helpers|::source_file_span(1, entry.length, policy.length)
+    ];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    match limit <= storage.length {
+        false -> {
             crash Trap;
         },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            match limit <= storage.length {
-                                false -> {
-                                    crash Trap;
-                                },
-                                true -> {
-                                    let bytes: @[u8] = @storage[..limit];
-                                    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    check(|resolve_batch|::resolve_imported_with_entry(
-                                        entry,
-                                        files[0],
-                                        @pages_entry.roots,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        |sources|::SourceRoots { .. },
-                                        @imports[..],
-                                        @mutable first,
-                                        @mutable bindings[..],
-                                        @mutable symbols
-                                    ) in |resolve_batch|::ModuleResult::Complete);
-                                    match |types|::typed_syntax_side_table_create() {
-                                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                            mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                                |type_batch|::BatchAllocation::Failed -> {
-                                                    crash Trap;
-                                                },
-                                                |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                            };
-                                            let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
-                                                entry,
-                                                @pages_entry.roots,
-                                                @first,
-                                                bytes,
-                                                |packed|::tail(|packed|::view(@pages)),
-                                                @bindings[..],
-                                                @mutable symbols,
-                                                @mutable typed,
-                                                @mutable output
-                                            );
-                                            match result {
-                                                |type_batch|::ModuleResult::Complete -> {
-                                                    let alias: u32 = match imported {
-                                                        true -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 1),
-                                                        false -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 2)
-                                                    };
-                                                    let provider: u32 = match imported {
-                                                        true -> |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 2),
-                                                        false -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 1)
-                                                    };
-                                                    match expected {
-                                                        ApplicationResult::Marker -> {
-                                                            let chosen: u32 = argument_at(@typed, symbol_type(@typed, alias), 1);
-                                                            check(|types|::type_data_a(@typed.pool, chosen) == provider && |types|::type_data_c(
-                                                                @typed.pool,
-                                                                chosen
-                                                            ) == 2);
-                                                            check(argument_at(@typed, chosen, 0) == |types|::TYPE_U8);
-                                                            check(|types|::type_data_b(@typed.pool, argument_at(@typed, chosen, 1)) == 2);
-                                                        },
-                                                        ApplicationResult::Independent { carrier } -> {
-                                                            check_provider(
-                                                                @typed,
-                                                                provider,
-                                                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0),
-                                                                |types|::TYPE_U8,
-                                                                true
-                                                            );
-                                                            let view: u32 = symbol_type(@typed, alias);
-                                                            let value: u32 = argument_at(@typed, view, 1);
-                                                            check(|types|::type_data_a(@typed.pool, value) == provider && |types|::type_data_c(
-                                                                @typed.pool,
-                                                                value
-                                                            ) == 3);
-                                                            check(argument_at(@typed, value, 0) == |types|::TYPE_I8);
-                                                            let size: u32 = argument_at(@typed, value, 1);
-                                                            check(|types|::type_kind(@typed.pool, size) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_b(
-                                                                @typed.pool,
-                                                                size
-                                                            ) == 2);
-                                                            check(|types|::type_data_a(@typed.pool, size) == carrier);
-                                                            check(argument_at(@typed, value, 2) == |types|::TYPE_U8);
-                                                            check(value != argument_at(
-                                                                @typed,
-                                                                symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 2)),
-                                                                1
-                                                            ));
-                                                            check(value != argument_at(
-                                                                @typed,
-                                                                symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 3)),
-                                                                1
-                                                            ));
-                                                            check(view == symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 4)));
-                                                        },
-                                                        ApplicationResult::Stored { applied } -> {
-                                                            check_provider(
-                                                                @typed,
-                                                                provider,
-                                                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0),
-                                                                |types|::TYPE_U8,
-                                                                applied
-                                                            );
-                                                            check_value(
-                                                                @symbols,
-                                                                @typed,
-                                                                alias,
-                                                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1),
-                                                                provider,
-                                                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0)
-                                                            );
-                                                        },
-                                                        ApplicationResult::Projected { applied } -> {
-                                                            check_provider(
-                                                                @typed,
-                                                                provider,
-                                                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0),
-                                                                |types|::TYPE_U8,
-                                                                applied
-                                                            );
-                                                            check(symbol_type(@typed, alias) == |types|::TYPE_U8);
-                                                            check_targets(@typed, alias, 0, 0);
-                                                        },
-                                                        _ -> {
-                                                            crash Trap;
-                                                        }
-                                                    }
-                                                },
-                                                |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                                                    check(source_id == 0);
-                                                    match expected {
-                                                        ApplicationResult::Mismatch -> check(refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
-                                                        ApplicationResult::WrongArity -> check(refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
-                                                        ApplicationResult::WrongKind -> check(refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
-                                                        _ -> {
-                                                            crash Trap;
-                                                        }
-                                                    }
-                                                },
-                                                _ -> {
-                                                    crash Trap;
-                                                }
-                                            };
-                                            |type_batch|::release_batch(move output);
-                                            |types|::typed_syntax_side_table_release(move typed);
-                                        }
-                                    };
-                                }
-                            };
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
+        true -> {
+            let bytes: @[u8] = @storage[..limit];
+            |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
+            |test_helpers|::expect_resolve_imported_entry(
+                entry,
+                files[0],
+                @pages_entry.roots,
+                bytes,
+                @pages,
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            );
+            mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+            mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+            let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+                entry,
+                @pages_entry.roots,
+                @first,
+                bytes,
+                |packed|::tail(|packed|::view(@pages)),
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output
+            );
+            match result {
+                |type_batch|::ModuleResult::Complete -> {
+                    let alias: u32 = match imported {
+                        true -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 1),
+                        false -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 2)
                     };
-                    |syntax|::parsed_text_release(move pages_entry);
+                    let provider: u32 = match imported {
+                        true -> |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 2),
+                        false -> |resolve_batch|::symbol_at(@symbols, first.root_syms, 1)
+                    };
+                    match expected {
+                        ApplicationResult::Marker -> {
+                            let chosen: u32 = argument_at(@typed, symbol_type(@typed, alias), 1);
+                            |test_helpers|::require_true(|types|::type_data_a(@typed.pool, chosen) == provider && |types|::type_data_c(@typed.pool, chosen) == 2);
+                            |test_helpers|::require_true(argument_at(@typed, chosen, 0) == |types|::TYPE_U8);
+                            |test_helpers|::require_true(|types|::type_data_b(@typed.pool, argument_at(@typed, chosen, 1)) == 2);
+                        },
+                        ApplicationResult::Independent { carrier } -> {
+                            check_provider(@typed, provider, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0), |types|::TYPE_U8, true);
+                            let view: u32 = symbol_type(@typed, alias);
+                            let value: u32 = argument_at(@typed, view, 1);
+                            |test_helpers|::require_true(|types|::type_data_a(@typed.pool, value) == provider && |types|::type_data_c(@typed.pool, value) == 3);
+                            |test_helpers|::require_true(argument_at(@typed, value, 0) == |types|::TYPE_I8);
+                            let size: u32 = argument_at(@typed, value, 1);
+                            |test_helpers|::require_true(|types|::type_kind(@typed.pool, size) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_b(
+                                @typed.pool,
+                                size
+                            ) == 2);
+                            |test_helpers|::require_true(|types|::type_data_a(@typed.pool, size) == carrier);
+                            |test_helpers|::require_true(argument_at(@typed, value, 2) == |types|::TYPE_U8);
+                            |test_helpers|::require_true(value != argument_at(
+                                @typed,
+                                symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 2)),
+                                1
+                            ));
+                            |test_helpers|::require_true(value != argument_at(
+                                @typed,
+                                symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 3)),
+                                1
+                            ));
+                            |test_helpers|::require_true(view == symbol_type(@typed, |resolve_batch|::symbol_at(@symbols, first.root_syms, 4)));
+                        },
+                        ApplicationResult::Stored { applied } -> {
+                            check_provider(@typed, provider, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0), |types|::TYPE_U8, applied);
+                            check_value(
+                                @symbols,
+                                @typed,
+                                alias,
+                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1),
+                                provider,
+                                |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0)
+                            );
+                        },
+                        ApplicationResult::Projected { applied } -> {
+                            check_provider(@typed, provider, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0), |types|::TYPE_U8, applied);
+                            |test_helpers|::require_true(symbol_type(@typed, alias) == |types|::TYPE_U8);
+                            check_targets(@typed, alias, 0, 0);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
+                },
+                |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    |test_helpers|::require_true(source_id == 0);
+                    match expected {
+                        ApplicationResult::Mismatch -> |test_helpers|::require_true(refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
+                        ApplicationResult::WrongArity -> |test_helpers|::require_true(refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
+                        ApplicationResult::WrongKind -> |test_helpers|::require_true(refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
+                },
+                _ -> {
+                    crash Trap;
                 }
             };
-            |packed|::block_release(move pages);
+            |type_batch|::release_batch(move output);
+            |types|::typed_syntax_side_table_release(move typed);
         }
     };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 }
 
 public machine test_data_implementation_values_match_the_applied_trait()
@@ -406,8 +323,8 @@ machine argument_at(
 ) -> u32
     crashes? Trap
 {
-    check(|types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
-    check(position < |types|::type_data_c(@typed.pool, application));
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
+    |test_helpers|::require_true(position < |types|::type_data_c(@typed.pool, application));
     let index: u64 = (|types|::type_data_b(@typed.pool, application) as u64) + (position as u64);
     transition index < typed.pool.args_count as u64 && index < typed.pool.args.length {
         true -> |types|::pool_args_get(@typed.pool, index),
@@ -507,9 +424,9 @@ machine symbol_type(
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let symbol_id: u64 = symbol as u64;
-    transition symbol_id > 0 && symbol_id <= typed.sym_types.length {
-        true -> |types|::sym_types_get(typed, symbol_id - 1),
+    let entry_id: u64 = symbol as u64;
+    transition entry_id > 0 && entry_id <= typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, entry_id - 1),
         false -> |types|::TYPE_NONE
     }
 }
@@ -526,16 +443,16 @@ machine check_provider(
     crashes? Trap
 {
     let application: u32 = symbol_type(typed, provider);
-    check(provider != 0 && |types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
-    check(|types|::type_data_a(@typed.pool, application) == bound && |types|::type_data_c(@typed.pool, application) == 1);
+    |test_helpers|::require_true(provider != 0 && |types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
+    |test_helpers|::require_true(|types|::type_data_a(@typed.pool, application) == bound && |types|::type_data_c(@typed.pool, application) == 1);
     let start: u64 = |types|::type_data_b(@typed.pool, application) as u64;
     let argument: u32 = match start < typed.pool.args.length {
         true -> |types|::pool_args_get(@typed.pool, start),
         false -> |types|::TYPE_NONE
     };
     match generic {
-        true -> check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM),
-        false -> check(argument == subject)
+        true -> |test_helpers|::require_true(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM),
+        false -> |test_helpers|::require_true(argument == subject)
     };
 }
 
@@ -547,13 +464,13 @@ machine check_targets(
 )
     crashes? Trap
 {
-    let alias_id: u64 = alias as u64;
-    check(alias_id > 0 && alias_id <= typed.provider_alias_targets.length && |types|::provider_alias_targets_get(typed, alias_id - 1) == template);
-    check(alias_id > 0 && alias_id <= typed.direct_provider_targets.length && |types|::direct_provider_targets_get(typed, alias_id - 1) == direct);
+    let entry_id: u64 = alias as u64;
+    |test_helpers|::require_true(entry_id > 0 && entry_id <= typed.provider_alias_targets.length && |types|::provider_alias_targets_get(typed, entry_id - 1) == template);
+    |test_helpers|::require_true(entry_id > 0 && entry_id <= typed.direct_provider_targets.length && |types|::direct_provider_targets_get(typed, entry_id - 1) == direct);
 }
 
 machine check_instance(
-    symbols: @|side|::ResolvedSyntaxSideTable,
+    symbols: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable,
     page: @|resolve_batch|::ResolvedPage,
     policy: @|resolve_batch|::ResolvedPage,
@@ -567,10 +484,13 @@ machine check_instance(
     let view_root: u64 = root as u64;
     let subject: u32 = symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, 1));
     let view: u32 = symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root));
-    check(subject != 0 && |types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_DATA);
+    |test_helpers|::require_true(subject != 0 && |types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_DATA);
     check_provider(typed, provider, |resolve_batch|::symbol_at(symbols, policy.root_syms, 0), subject, template != 0);
-    check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_GENERIC_INSTANCE);
-    check(|types|::type_data_a(@typed.pool, view) == |resolve_batch|::symbol_at(symbols, policy.root_syms, 1) && |types|::type_data_c(@typed.pool, view) == 2);
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_GENERIC_INSTANCE);
+    |test_helpers|::require_true(|types|::type_data_a(@typed.pool, view) == |resolve_batch|::symbol_at(symbols, policy.root_syms, 1) && |types|::type_data_c(
+        @typed.pool,
+        view
+    ) == 2);
     let start: u64 = |types|::type_data_b(@typed.pool, view) as u64;
     match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
         false -> {
@@ -578,19 +498,17 @@ machine check_instance(
         },
         true -> {
             let value: u32 = |types|::pool_args_get(@typed.pool, start + 1);
-            check(|types|::pool_args_get(@typed.pool, start) == subject);
-            check(|types|::type_kind(@typed.pool, value) == |types|::TY_KIND_CONST_IMPLEMENTATION);
-            check(|types|::type_data_a(@typed.pool, value) == provider);
-            check(|types|::type_data_b(@typed.pool, value) == |resolve_batch|::symbol_at(symbols, policy.root_syms, 0) && |types|::type_data_c(
-                @typed.pool,
-                value
-            ) == subject);
+            |test_helpers|::require_true(|types|::pool_args_get(@typed.pool, start) == subject);
+            |test_helpers|::require_true(|types|::type_kind(@typed.pool, value) == |types|::TY_KIND_CONST_IMPLEMENTATION);
+            |test_helpers|::require_true(|types|::type_data_a(@typed.pool, value) == provider);
+            |test_helpers|::require_true(|types|::type_data_b(@typed.pool, value) == |resolve_batch|::symbol_at(symbols, policy.root_syms, 0)
+                && |types|::type_data_c(@typed.pool, value) == subject);
         }
     };
     // All three alias declarations erase to the same carrier. Only the
     // unmodified application carries its selected target across pages.
-    check(view == symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 2)));
-    check(view == symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 3)));
+    |test_helpers|::require_true(view == symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 2)));
+    |test_helpers|::require_true(view == symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 3)));
     check_targets(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root), template, direct);
     check_targets(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 2), 0, 0);
     check_targets(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root + 3), 0, 0);
@@ -612,15 +530,15 @@ machine imported_alias(
     let middle: u64 = entry.length +| user.length;
     let start: u64 = middle +| library.length;
     let limit: u64 = start +| policy.length;
-    _ = |wire|::write_bytes(@mutable storage[..], 0, entry);
-    _ = |wire|::write_bytes(@mutable storage[..], entry.length, user);
-    _ = |wire|::write_bytes(@mutable storage[..], middle, library);
-    _ = |wire|::write_bytes(@mutable storage[..], start, policy);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], 0, entry);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], entry.length, user);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], middle, library);
+    _ = |codec_bytes|::write_bytes(@mutable storage[..], start, policy);
     mutable files: [|custody|::SourceFile; 4] = [
-        file(0, 0, entry.length),
-        file(1, entry.length, user.length),
-        file(2, middle, library.length),
-        file(3, start, policy.length)
+        |test_helpers|::source_file_span(0, 0, entry.length),
+        |test_helpers|::source_file_span(1, entry.length, user.length),
+        |test_helpers|::source_file_span(2, middle, library.length),
+        |test_helpers|::source_file_span(3, start, policy.length)
     ];
     match installed {
         true -> {
@@ -634,7 +552,6 @@ machine imported_alias(
             files[3].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
         }
     };
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 3] = [
         |sources|::SourceImportBinding {
             importer_source_id: 0,
@@ -652,96 +569,63 @@ machine imported_alias(
             declaration_source_id: 3
         }
     ];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 3];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    match limit <= storage.length {
+        false -> {
             crash Trap;
         },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
+        true -> {
+            let bytes: @[u8] = @storage[..limit];
+            |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
+            let resolution: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                entry,
+                files[0],
+                @pages_entry.roots,
+                bytes,
+                |packed|::tail(|packed|::view(@pages)),
+                |sources|::SourceRoots { .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            );
+            match resolution {
+                |resolve_batch|::ModuleResult::Complete -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+                    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+                    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+                        entry,
+                        @pages_entry.roots,
+                        @first,
+                        bytes,
+                        |packed|::tail(|packed|::view(@pages)),
+                        @bindings[..],
+                        @mutable symbols,
+                        @mutable typed,
+                        @mutable output
+                    );
+                    check_alias_result(@symbols, result, expected, @bindings[..], @mutable typed);
+                    |type_batch|::release_batch(move output);
+                    |types|::typed_syntax_side_table_release(move typed);
                 },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 3];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            match limit <= storage.length {
-                                false -> {
-                                    crash Trap;
-                                },
-                                true -> {
-                                    let bytes: @[u8] = @storage[..limit];
-                                    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                                    let resolution: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                                        entry,
-                                        files[0],
-                                        @pages_entry.roots,
-                                        bytes,
-                                        |packed|::tail(|packed|::view(@pages)),
-                                        |sources|::SourceRoots { .. },
-                                        @imports[..],
-                                        @mutable first,
-                                        @mutable bindings[..],
-                                        @mutable symbols
-                                    );
-                                    match resolution {
-                                        |resolve_batch|::ModuleResult::Complete -> {
-                                            match |types|::typed_syntax_side_table_create() {
-                                                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                                    crash Trap;
-                                                },
-                                                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                                    mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                                        |type_batch|::BatchAllocation::Failed -> {
-                                                            crash Trap;
-                                                        },
-                                                        |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                                    };
-                                                    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
-                                                        entry,
-                                                        @pages_entry.roots,
-                                                        @first,
-                                                        bytes,
-                                                        |packed|::tail(|packed|::view(@pages)),
-                                                        @bindings[..],
-                                                        @mutable symbols,
-                                                        @mutable typed,
-                                                        @mutable output
-                                                    );
-                                                    check_alias_result(@symbols, result, expected, @bindings[..], @mutable typed);
-                                                    |type_batch|::release_batch(move output);
-                                                    |types|::typed_syntax_side_table_release(move typed);
-                                                }
-                                            };
-                                        },
-                                        _ -> {
-                                            crash Trap;
-                                        }
-                                    }
-                                }
-                            };
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
+                _ -> {
+                    crash Trap;
                 }
-            };
-            |packed|::block_release(move pages);
+            }
         }
     };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 
     machine check_alias_result(
-        symbols: @|side|::ResolvedSyntaxSideTable,
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
         result: |type_batch|::ModuleResult,
         expected: AliasResult,
         bindings: @[|resolve_batch|::ResolvedPage],
@@ -755,7 +639,7 @@ machine imported_alias(
                 match expected {
                     AliasResult::Closed { view } -> {
                         let template: u32 = |resolve_batch|::symbol_at(symbols, bindings[1].root_syms, 1);
-                        check(template != 0 && symbol_type(typed, template) == |types|::TYPE_NONE);
+                        |test_helpers|::require_true(template != 0 && symbol_type(typed, template) == |types|::TYPE_NONE);
                         check_instance(
                             symbols,
                             typed,
@@ -770,14 +654,18 @@ machine imported_alias(
                     AliasResult::Ordinary -> {
                         let view: u32 = |resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 2);
                         let expansion: u32 = symbol_type(typed, |resolve_batch|::symbol_at(symbols, bindings[1].root_syms, 1));
-                        check(|types|::type_kind(@typed.pool, expansion) == |types|::TY_KIND_GENERIC_INSTANCE);
-                        check(|types|::type_data_a(@typed.pool, expansion) == |resolve_batch|::symbol_at(symbols, bindings[2].root_syms, 1));
-                        check(|types|::type_kind(@typed.pool, symbol_type(typed, view)) == |types|::TY_KIND_GENERIC_INSTANCE);
+                        |test_helpers|::require_true(|types|::type_kind(@typed.pool, expansion) == |types|::TY_KIND_GENERIC_INSTANCE);
+                        |test_helpers|::require_true(|types|::type_data_a(@typed.pool, expansion) == |resolve_batch|::symbol_at(
+                            symbols,
+                            bindings[2].root_syms,
+                            1
+                        ));
+                        |test_helpers|::require_true(|types|::type_kind(@typed.pool, symbol_type(typed, view)) == |types|::TY_KIND_GENERIC_INSTANCE);
                         check_targets(typed, view, 0, 0);
                     },
                     AliasResult::Direct { view } -> {
                         let direct: u32 = |resolve_batch|::symbol_at(symbols, bindings[2].root_syms, 1);
-                        check(direct != 0);
+                        |test_helpers|::require_true(direct != 0);
                         let target_slot: u64 = (view as u64) + 4u64;
                         let target_roots: @[u32] = |resolve_batch|::symbols(symbols, bindings[1].root_syms);
                         check_instance(symbols, typed, @bindings[1], @bindings[2], |page_rows|::at::<u32>(target_roots, target_slot), 0, direct, view);
@@ -791,9 +679,9 @@ machine imported_alias(
             },
             |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
                 match expected {
-                    AliasResult::WrongArity -> check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
-                    AliasResult::OpenSubject -> check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
-                    AliasResult::WrongSubject -> check(source_id == 2 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
+                    AliasResult::WrongArity -> |test_helpers|::require_true(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
+                    AliasResult::OpenSubject -> |test_helpers|::require_true(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
+                    AliasResult::WrongSubject -> |test_helpers|::require_true(source_id == 2 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
                     _ -> {
                         crash Trap;
                     }

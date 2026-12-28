@@ -1,0 +1,796 @@
+// Stage 02-07 envelope and publication test harness helpers for `source_batch` tests:
+// Stage 02-06 workspace openers, slice-driven positive/negative runners,
+// and canonical/application publication assertion helpers.
+
+use driver/source_batch/tests/test_helpers.omg;
+use source_to_psi_envelope.omg as envelope;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+
+public const REFUSAL_ANY_KIND: u8 = 255u8;
+
+public machine open_lowered_program(
+) -> |lowered_ir|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_ir|::LoweredProgramCreateOutcome = |lowered_ir|::lowered_program_create();
+    transition outcome {
+        |lowered_ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |lowered_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_checked_verdict(
+) -> |checked_verdict|::CheckedProgramVerdict
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |checked_verdict|::VerdictCreateOutcome = |checked_verdict|::verdict_create();
+    transition outcome {
+        |checked_verdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_stage02_workspace(
+) -> |envelope|::Stage02Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::Stage02WorkspaceCreateOutcome = |envelope|::stage02_workspace_create();
+    transition outcome {
+        |envelope|::Stage02WorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_stage03_workspace(
+) -> |envelope|::Stage03Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::Stage03WorkspaceCreateOutcome = |envelope|::stage03_workspace_create();
+    transition outcome {
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_stage04_workspace(
+) -> |envelope|::Stage04Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::Stage04WorkspaceCreateOutcome = |envelope|::stage04_workspace_create();
+    transition outcome {
+        |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_stage05_workspace(
+) -> |envelope|::Stage05Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::Stage05WorkspaceCreateOutcome = |envelope|::stage05_workspace_create();
+    transition outcome {
+        |envelope|::Stage05WorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::Stage05WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_stage06_workspace(
+) -> |envelope|::Stage06Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::Stage06WorkspaceCreateOutcome = |envelope|::stage06_workspace_create();
+    transition outcome {
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine expect_stage02_case(
+    workspace: @mutable |envelope|::Stage02Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseAndResolveResult::Complete -> expected_refusal == |resolved_table|::REFUSAL_NONE,
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } ->
+            expected_refusal == REFUSAL_ANY_KIND || (expected_refusal != |resolved_table|::REFUSAL_NONE && refusal.kind == expected_refusal),
+        |envelope|::ParseAndResolveResult::ParseFailed { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage02_ok(
+    workspace: @mutable |envelope|::Stage02Workspace,
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    expect_stage02_case(workspace, source_text, |resolved_table|::REFUSAL_NONE);
+}
+
+public machine expect_stage02_all(
+    workspace: @mutable |envelope|::Stage02Workspace,
+    expected_refusal: u8,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    walk(workspace, expected_refusal, sources, 0u64);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage02Workspace,
+        expected_refusal: u8,
+        sources: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, expected_refusal, sources, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage02Workspace,
+            expected_refusal: u8,
+            sources: @[@[u8]],
+            case_index: u64
+        )
+            requires case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage02_case(workspace, sources[case_index], expected_refusal);
+            walk(workspace, expected_refusal, sources, case_index + 1u64);
+        }
+    }
+}
+
+public machine verify_stage02_ok_and_refused(
+    accepted_sources: @[@[u8]],
+    expected_refusal: u8,
+    refused_sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace = open_stage02_workspace();
+    expect_stage02_all(@mutable workspace, |resolved_table|::REFUSAL_NONE, accepted_sources);
+    expect_stage02_all(@mutable workspace, expected_refusal, refused_sources);
+    |envelope|::stage02_workspace_release(move workspace);
+}
+
+public machine expect_stage03_case(
+    workspace: @mutable |envelope|::Stage03Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseResolveAndTypeResult::Complete -> expected_refusal == |typed_table|::TYPE_REFUSAL_NONE,
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } ->
+            expected_refusal == REFUSAL_ANY_KIND || (expected_refusal != |typed_table|::TYPE_REFUSAL_NONE && refusal.kind == expected_refusal),
+        |envelope|::ParseResolveAndTypeResult::ParseFailed { .. } -> false,
+        |envelope|::ParseResolveAndTypeResult::ResolveRefused { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage03_ok(
+    workspace: @mutable |envelope|::Stage03Workspace,
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    expect_stage03_case(workspace, source_text, |typed_table|::TYPE_REFUSAL_NONE);
+}
+
+public machine expect_stage03_all(
+    workspace: @mutable |envelope|::Stage03Workspace,
+    expected_refusal: u8,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    walk(workspace, expected_refusal, sources, 0u64);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage03Workspace,
+        expected_refusal: u8,
+        sources: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, expected_refusal, sources, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage03Workspace,
+            expected_refusal: u8,
+            sources: @[@[u8]],
+            case_index: u64
+        )
+            requires case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage03_case(workspace, sources[case_index], expected_refusal);
+            walk(workspace, expected_refusal, sources, case_index + 1u64);
+        }
+    }
+}
+
+public machine verify_stage03_case(
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace = open_stage03_workspace();
+    expect_stage03_case(@mutable workspace, source_text, expected_refusal);
+    |envelope|::stage03_workspace_release(move workspace);
+}
+
+public machine verify_stage03_ok_and_refused(
+    accepted_sources: @[@[u8]],
+    expected_refusal: u8,
+    refused_sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace = open_stage03_workspace();
+    expect_stage03_all(@mutable workspace, |typed_table|::TYPE_REFUSAL_NONE, accepted_sources);
+    expect_stage03_all(@mutable workspace, expected_refusal, refused_sources);
+    |envelope|::stage03_workspace_release(move workspace);
+}
+
+public machine expect_stage04_ok(
+    workspace: @mutable |envelope|::Stage04Workspace,
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(|envelope|::parse_through_prepare_text(source_text, workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+}
+
+public machine expect_stage06_case(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseThroughCheckResult::Complete -> expected_refusal == |checked_verdict|::CHECK_REFUSAL_NONE,
+        |envelope|::ParseThroughCheckResult::CheckRefused { .. } ->
+            expected_refusal == REFUSAL_ANY_KIND || (expected_refusal != |checked_verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == expected_refusal),
+        |envelope|::ParseThroughCheckResult::ParseFailed { .. } -> false,
+        |envelope|::ParseThroughCheckResult::ResolveRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::TypeRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::PrepareRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::LowerRefused { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage06_ok(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    expect_stage06_case(workspace, source_text, |checked_verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine expect_stage06_resolve_refusal(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseThroughCheckResult::ResolveRefused { refusal } -> expected_refusal == REFUSAL_ANY_KIND || refusal.kind == expected_refusal,
+        |envelope|::ParseThroughCheckResult::Complete -> false,
+        |envelope|::ParseThroughCheckResult::ParseFailed { .. } -> false,
+        |envelope|::ParseThroughCheckResult::TypeRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::PrepareRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::LowerRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::CheckRefused { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage06_type_refusal(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseThroughCheckResult::TypeRefused { refusal } -> expected_refusal == REFUSAL_ANY_KIND || refusal.kind == expected_refusal,
+        |envelope|::ParseThroughCheckResult::Complete -> false,
+        |envelope|::ParseThroughCheckResult::ParseFailed { .. } -> false,
+        |envelope|::ParseThroughCheckResult::ResolveRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::PrepareRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::LowerRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::CheckRefused { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage06_prepare_refusal(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    let compilation_result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source_text, workspace);
+    let matched: bool8 = match compilation_result {
+        |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> expected_refusal == REFUSAL_ANY_KIND || refusal.kind == expected_refusal,
+        |envelope|::ParseThroughCheckResult::Complete -> false,
+        |envelope|::ParseThroughCheckResult::ParseFailed { .. } -> false,
+        |envelope|::ParseThroughCheckResult::ResolveRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::TypeRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::LowerRefused { .. } -> false,
+        |envelope|::ParseThroughCheckResult::CheckRefused { .. } -> false
+    };
+    |test_helpers|::require_true(matched);
+}
+
+public machine expect_stage06_lower_refusal(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(|envelope|::parse_through_check_text(source_text, workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}
+
+public machine expect_stage06_all(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    expected_refusal: u8,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    walk(workspace, expected_refusal, sources, 0u64);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage06Workspace,
+        expected_refusal: u8,
+        sources: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, expected_refusal, sources, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage06Workspace,
+            expected_refusal: u8,
+            sources: @[@[u8]],
+            case_index: u64
+        )
+            requires case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage06_case(workspace, sources[case_index], expected_refusal);
+            walk(workspace, expected_refusal, sources, case_index + 1u64);
+        }
+    }
+}
+
+public machine expect_stage06_ok_all(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    expect_stage06_all(workspace, |checked_verdict|::CHECK_REFUSAL_NONE, sources);
+}
+
+machine expect_stage06_cases(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    sources: @[@[u8]],
+    refusals: @[u8]
+)
+    requires sources.length == refusals.length
+    crashes? Trap
+{
+    walk(workspace, sources, refusals, 0u64);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage06Workspace,
+        sources: @[@[u8]],
+        refusals: @[u8],
+        case_index: u64
+    )
+        requires sources.length == refusals.length && case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, sources, refusals, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage06Workspace,
+            sources: @[@[u8]],
+            refusals: @[u8],
+            case_index: u64
+        )
+            requires sources.length == refusals.length && case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage06_case(workspace, sources[case_index], refusals[case_index]);
+            walk(workspace, sources, refusals, case_index + 1u64);
+        }
+    }
+}
+
+public machine verify_stage06_case(
+    source_text: @[u8],
+    expected_refusal: u8
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    expect_stage06_case(@mutable workspace, source_text, expected_refusal);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine verify_stage06_ok(
+    source_text: @[u8]
+)
+    crashes? Trap
+{
+    verify_stage06_case(source_text, |checked_verdict|::CHECK_REFUSAL_NONE);
+}
+
+public machine verify_stage06_all(
+    expected_refusal: u8,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    expect_stage06_all(@mutable workspace, expected_refusal, sources);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine verify_stage06_ok_and_refused(
+    accepted_sources: @[@[u8]],
+    expected_refusal: u8,
+    refused_sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_NONE, accepted_sources);
+    expect_stage06_all(@mutable workspace, expected_refusal, refused_sources);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine verify_stage06_cases(
+    sources: @[@[u8]],
+    refusals: @[u8]
+)
+    requires sources.length == refusals.length
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    expect_stage06_cases(@mutable workspace, sources, refusals);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine expect_stage06_last_range(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source_text: @[u8],
+    expected_low: i128,
+    expected_high: i128
+)
+    crashes? Trap
+{
+    expect_stage06_ok(workspace, source_text);
+    let instruction_count: u64 = workspace.lowered.inst_count as u64;
+    |test_helpers|::require_true(instruction_count > 0);
+    |test_helpers|::require_true(instruction_count <= |checked_verdict|::MAX_CHECKED_VALUES);
+    let range: |checked_verdict|::Interval = |checked_verdict|::value_range_at(@workspace.verdict, instruction_count - 1);
+    |test_helpers|::require_true(range.known && range.minimum == expected_low && range.maximum == expected_high);
+}
+
+public machine expect_canonical_psiart_ok(
+    source_text: @[u8],
+    workspace: @mutable |envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace,
+    output_bytes: @mutable [u8]
+) -> u64
+    ensures result > 0
+    ensures result <= output_bytes.length
+    crashes? Trap
+{
+    let publication_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source_text,
+        workspace,
+        publication,
+        output_bytes
+    );
+    |test_helpers|::require_true(publication_result.ok);
+    |test_helpers|::require_true(publication_result.written > 0);
+    |test_helpers|::require_true(publication_result.written <= output_bytes.length);
+    publication_result.written
+}
+
+public machine verify_canonical_psiart_ok(
+    source_text: @[u8],
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    mutable output_bytes: [u8; 16384];
+    _ = expect_canonical_psiart_ok(source_text, @mutable workspace, publication, @mutable output_bytes[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine verify_canonical_psiart_entry(
+    source_text: @[u8],
+    expected_machines: u64,
+    expected_entry_id: u64,
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    mutable output_bytes: [u8; 16384];
+    let publication_result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source_text,
+        @mutable workspace,
+        publication,
+        @mutable output_bytes[..]
+    );
+    |test_helpers|::require_true(publication_result.ok && publication_result.written > 0 && publication_result.written <= output_bytes.length
+        && publication_result.machine_count == expected_machines && publication_result.entry_machine_id == expected_entry_id);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine expect_application_published_ok(
+    entry_name: @[u8],
+    target_kind: u8,
+    workspace: @|envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+    output_bytes: @mutable [u8]
+) -> u64
+    ensures result > 0
+    ensures result <= output_bytes.length
+    crashes? Trap
+{
+    let publication_result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        entry_name,
+        target_kind,
+        workspace,
+        publication,
+        output_bytes
+    );
+    |test_helpers|::require_true(publication_result.ok);
+    |test_helpers|::require_true(publication_result.written > 0);
+    |test_helpers|::require_true(publication_result.written <= output_bytes.length);
+    publication_result.written
+}
+
+public machine expect_application_rejected(
+    entry_name: @[u8],
+    target_kind: u8,
+    workspace: @|envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+    output_bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    let publication_result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        entry_name,
+        target_kind,
+        workspace,
+        publication,
+        output_bytes
+    );
+    |test_helpers|::require_true(!publication_result.ok && publication_result.written == 0);
+}
+
+public machine expect_application_verified(
+    entry_name: @[u8],
+    target_kind: u8,
+    expected_machines: u64,
+    workspace: @|envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+    output_bytes: @mutable [u8]
+) -> u64
+    ensures result > 0
+    ensures result <= output_bytes.length
+    crashes? Trap
+{
+    let written: u64 = expect_application_published_ok(entry_name, target_kind, workspace, publication, output_bytes);
+    |test_helpers|::require_true(|envelope|::verify_canonical_psiart_v4_bytes(@output_bytes[..written]) == expected_machines);
+    written
+}
+
+public machine expect_application_entry_ok(
+    entry_name: @[u8],
+    target_kind: u8,
+    expected_entry_id: u64,
+    workspace: @|envelope|::Stage06Workspace,
+    publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+    output_bytes: @mutable [u8]
+) -> u64
+    ensures result > 0
+    ensures result <= output_bytes.length
+    crashes? Trap
+{
+    let publication_result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        entry_name,
+        target_kind,
+        workspace,
+        publication,
+        output_bytes
+    );
+    |test_helpers|::require_true(publication_result.ok);
+    |test_helpers|::require_true(publication_result.written > 0);
+    |test_helpers|::require_true(publication_result.written <= output_bytes.length);
+    |test_helpers|::require_true(publication_result.entry_machine_id == expected_entry_id);
+    publication_result.written
+}
+
+public machine verify_application_ok_all(
+    entry_name: @[u8],
+    target_kind: u8,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable output_bytes: [u8; 32768];
+    walk(@mutable workspace, @mutable publication, @mutable output_bytes[..], entry_name, target_kind, sources, 0u64);
+    |envelope|::stage06_workspace_release(move workspace);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        output_bytes: @mutable [u8],
+        entry_name: @[u8],
+        target_kind: u8,
+        sources: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, publication, output_bytes, entry_name, target_kind, sources, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage06Workspace,
+            publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+            output_bytes: @mutable [u8],
+            entry_name: @[u8],
+            target_kind: u8,
+            sources: @[@[u8]],
+            case_index: u64
+        )
+            requires case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage06_ok(workspace, sources[case_index]);
+            _ = expect_application_published_ok(entry_name, target_kind, workspace, publication, output_bytes);
+            walk(workspace, publication, output_bytes, entry_name, target_kind, sources, case_index + 1u64);
+        }
+    }
+}
+
+public machine verify_application_verified_all(
+    entry_name: @[u8],
+    target_kind: u8,
+    expected_machines: u64,
+    sources: @[@[u8]]
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable output_bytes: [u8; 32768];
+    walk(@mutable workspace, @mutable publication, @mutable output_bytes[..], entry_name, target_kind, expected_machines, sources, 0u64);
+    |envelope|::stage06_workspace_release(move workspace);
+
+    machine walk(
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        output_bytes: @mutable [u8],
+        entry_name: @[u8],
+        target_kind: u8,
+        expected_machines: u64,
+        sources: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= sources.length
+        terminates by sources.length - case_index
+        crashes? Trap
+    {
+        transition case_index < sources.length {
+            false -> {},
+            true -> step(workspace, publication, output_bytes, entry_name, target_kind, expected_machines, sources, case_index)
+        }
+
+        machine step(
+            workspace: @mutable |envelope|::Stage06Workspace,
+            publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+            output_bytes: @mutable [u8],
+            entry_name: @[u8],
+            target_kind: u8,
+            expected_machines: u64,
+            sources: @[@[u8]],
+            case_index: u64
+        )
+            requires case_index < sources.length
+            terminates by sources.length - case_index
+            crashes? Trap
+        {
+            expect_stage06_ok(workspace, sources[case_index]);
+            _ = expect_application_verified(entry_name, target_kind, expected_machines, workspace, publication, output_bytes);
+            walk(workspace, publication, output_bytes, entry_name, target_kind, expected_machines, sources, case_index + 1u64);
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use driver/source_batch/tests/test_helpers.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -5,20 +6,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 public trait RootBindingTests {
     machine run()
         crashes? Trap;
-}
-
-machine check(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
 }
 
 public machine test_root_operands_resolve_in_their_own_programs()
@@ -51,44 +38,30 @@ machine binding(
 )
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == refusal);
+    match refusal == |symbols|::REFUSAL_INVALID_ROOT_BINDING {
+        true -> {
+            let start: u64 = resolved.refusal.span_start;
+            let end: u64 = resolved.refusal.span_end;
+            |test_helpers|::require_true(start < end);
+            |test_helpers|::require_true(end <= source.length);
+            |test_helpers|::require_true((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
         },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-            match |symbols|::resolved_syntax_side_table_create() {
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-                    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-                    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-                    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-                    check(resolved.refusal.kind == refusal);
-                    match refusal == |symbols|::REFUSAL_INVALID_ROOT_BINDING {
-                        true -> {
-                            let start: u64 = resolved.refusal.span_start;
-                            let end: u64 = resolved.refusal.span_end;
-                            check(start < end);
-                            check(end <= source.length);
-                            check((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
-                        },
-                        false -> {}
-                    };
-                    match refusal == 0 {
-                        true -> {
-                            let count: u64 = page.roots.tables.expressions.count;
-                            check(count > 0);
-                            check(count <= resolved.call_routes.length);
-                            check(|symbols|::call_routes_get(@resolved, count - 1).kind == expected);
-                        },
-                        false -> {}
-                    };
-                    |syntax|::parsed_text_release(move page);
-                    |symbols|::resolved_syntax_side_table_release(move resolved);
-                }
-            };
-        }
+        false -> {}
     };
+    match refusal == 0 {
+        true -> {
+            let count: u64 = page.roots.tables.expressions.count;
+            |test_helpers|::require_true(count > 0);
+            |test_helpers|::require_true(count <= resolved.call_routes.length);
+            |test_helpers|::require_true(|symbols|::call_routes_get(@resolved, count - 1).kind == expected);
+        },
+        false -> {}
+    };
+    |syntax|::parsed_text_release(move page);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 }
