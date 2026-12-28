@@ -28,11 +28,12 @@ pub mod x86_64_decode;
 
 pub use native_pcc_witness::{
     FunctionWitnessDescriptor, FunctionWitnessHeader, HomeEntry, HomeKind, ObligationEntry,
-    ObligationKind, OpSpan, WitnessAbi, WitnessArchitecture, WitnessBuilder, WitnessCodecError,
-    WitnessHeader, WitnessView, compute_text_digest, recompute_witness_outer_hashes,
+    ObligationKind, OpSpan, ParallelExecutor, SerialExecutor, WitnessAbi, WitnessArchitecture,
+    WitnessBuilder, WitnessCodecError, WitnessHeader, WitnessView, compute_text_digest,
+    recompute_witness_outer_hashes,
 };
 pub use psi_extract::PsiVerificationIndex;
 pub use verify::{
     NativePccError, VerificationReport, verify_native_body, verify_native_body_from_psi_bytes,
-    verify_native_body_with_index,
+    verify_native_body_with_index, verify_native_body_with_index_with,
 };

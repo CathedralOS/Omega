@@ -970,7 +970,18 @@ pub struct PsiVerificationIndex {
 
 impl PsiVerificationIndex {
     pub fn from_artifact(artifact: &CanonicalTerminalArtifact) -> Result<Self, NativePccError> {
-        Self::from_admitted_program(artifact, std::iter::empty())
+        Self::from_admitted_program_with(
+            artifact,
+            std::iter::empty(),
+            &native_pcc_witness::SerialExecutor,
+        )
+    }
+
+    pub fn from_artifact_with<Executor: native_pcc_witness::ParallelExecutor>(
+        artifact: &CanonicalTerminalArtifact,
+        executor: &Executor,
+    ) -> Result<Self, NativePccError> {
+        Self::from_admitted_program_with(artifact, std::iter::empty(), executor)
     }
 
     /// Consume the direct-only roster from the checked deployment scope. Standalone
@@ -978,6 +989,17 @@ impl PsiVerificationIndex {
     pub fn from_admitted_program(
         artifact: &CanonicalTerminalArtifact,
         direct_only: impl Iterator<Item = MachineId>,
+    ) -> Result<Self, NativePccError> {
+        Self::from_admitted_program_with(artifact, direct_only, &native_pcc_witness::SerialExecutor)
+    }
+
+    /// Parallel equivalent of [`Self::from_admitted_program`] dispatching
+    /// independent per-machine summary extraction and Section 6 ledger decoding
+    /// onto the caller's existing worker pool via `ParallelExecutor`.
+    pub fn from_admitted_program_with<Executor: native_pcc_witness::ParallelExecutor>(
+        artifact: &CanonicalTerminalArtifact,
+        direct_only: impl Iterator<Item = MachineId>,
+        executor: &Executor,
     ) -> Result<Self, NativePccError> {
         // A saved program needs the decoded Section 6 commitment even if
         // every witness row claims a static discharge or a hardware trap.
@@ -987,11 +1009,48 @@ impl PsiVerificationIndex {
         }
         let identity = artifact.view().identity();
         let semantic_module = artifact.semantic_module();
-        let mut machines: Vec<PsiMachineSummary> = semantic_module
-            .machines
-            .iter()
-            .map(PsiMachineSummary::extract)
-            .collect();
+        let source_machines = semantic_module.machines.as_slice();
+        let worker_count = executor.workers();
+        let effective_workers = worker_count.clamp(1, source_machines.len().max(1));
+        let mut machines: Vec<PsiMachineSummary> =
+            if effective_workers <= 1 || source_machines.len() < 64 {
+                source_machines
+                    .iter()
+                    .map(PsiMachineSummary::extract)
+                    .collect()
+            } else {
+                let total_weight: usize = source_machines
+                    .iter()
+                    .map(|machine| machine.blocks.len().max(1))
+                    .sum();
+                let target_weight = total_weight.div_ceil(effective_workers).max(1);
+                let mut jobs: Vec<(std::ops::Range<usize>, Vec<PsiMachineSummary>)> =
+                    Vec::with_capacity(effective_workers);
+                let mut start = 0usize;
+                let mut acc = 0usize;
+                for (index, machine) in source_machines.iter().enumerate() {
+                    acc += machine.blocks.len().max(1);
+                    if acc >= target_weight && jobs.len() + 1 < effective_workers {
+                        jobs.push((start..index + 1, Vec::new()));
+                        start = index + 1;
+                        acc = 0;
+                    }
+                }
+                if start < source_machines.len() {
+                    jobs.push((start..source_machines.len(), Vec::new()));
+                }
+                executor.for_each_indexed(&mut jobs, |_, (range, out)| {
+                    *out = source_machines[range.clone()]
+                        .iter()
+                        .map(PsiMachineSummary::extract)
+                        .collect();
+                });
+                let mut merged = Vec::with_capacity(source_machines.len());
+                for (_, part) in jobs {
+                    merged.extend(part);
+                }
+                merged
+            };
         if machines.len() > 1 && !machines.is_sorted_by_key(|row| row.machine_id) {
             machines.sort_unstable_by_key(|row| row.machine_id);
         }
@@ -1003,19 +1062,64 @@ impl PsiVerificationIndex {
         }
         let mut ledger_seals = Vec::new();
         if let Some(ledger) = artifact.proof_ledger() {
-            for slot in 0..ledger.machine_count() {
-                let seals = ledger
-                    .decode_machine_seals(slot)
-                    .ok_or(NativePccError::ArtifactDecode)?;
-                for (certificate_index, seal) in seals.iter().enumerate() {
-                    ledger_seals.push(LedgerSealRecord {
-                        machine_id: seal.machine.get(),
-                        obligation_id: u32::try_from(seal.obligation.get())
-                            .map_err(|_| NativePccError::ArtifactDecode)?,
-                        cert_index: u32::try_from(certificate_index)
-                            .map_err(|_| NativePccError::ArtifactDecode)?,
-                        intact: matches!(seal.intact(), Ok(true)),
-                    });
+            let slot_count = ledger.machine_count();
+            let ledger_workers = worker_count.clamp(1, slot_count.max(1));
+            if ledger_workers <= 1 || slot_count < 64 {
+                for slot in 0..slot_count {
+                    let seals = ledger
+                        .decode_machine_seals(slot)
+                        .ok_or(NativePccError::ArtifactDecode)?;
+                    for (certificate_index, seal) in seals.iter().enumerate() {
+                        ledger_seals.push(LedgerSealRecord {
+                            machine_id: seal.machine.get(),
+                            obligation_id: u32::try_from(seal.obligation.get())
+                                .map_err(|_| NativePccError::ArtifactDecode)?,
+                            cert_index: u32::try_from(certificate_index)
+                                .map_err(|_| NativePccError::ArtifactDecode)?,
+                            intact: matches!(seal.intact(), Ok(true)),
+                        });
+                    }
+                }
+            } else {
+                let slots_per_worker = slot_count.div_ceil(ledger_workers);
+                let mut jobs: Vec<(
+                    std::ops::Range<usize>,
+                    Result<Vec<LedgerSealRecord>, NativePccError>,
+                )> = Vec::with_capacity(ledger_workers);
+                let mut start = 0usize;
+                while start < slot_count {
+                    let end = (start + slots_per_worker).min(slot_count);
+                    jobs.push((start..end, Ok(Vec::new())));
+                    start = end;
+                }
+                executor.for_each_indexed(&mut jobs, |_, (range, out)| {
+                    let mut local = Vec::new();
+                    for slot in range.clone() {
+                        let Some(seals) = ledger.decode_machine_seals(slot) else {
+                            *out = Err(NativePccError::ArtifactDecode);
+                            return;
+                        };
+                        for (certificate_index, seal) in seals.iter().enumerate() {
+                            let Ok(obligation_id) = u32::try_from(seal.obligation.get()) else {
+                                *out = Err(NativePccError::ArtifactDecode);
+                                return;
+                            };
+                            let Ok(cert_index) = u32::try_from(certificate_index) else {
+                                *out = Err(NativePccError::ArtifactDecode);
+                                return;
+                            };
+                            local.push(LedgerSealRecord {
+                                machine_id: seal.machine.get(),
+                                obligation_id,
+                                cert_index,
+                                intact: matches!(seal.intact(), Ok(true)),
+                            });
+                        }
+                    }
+                    *out = Ok(local);
+                });
+                for (_, part) in jobs {
+                    ledger_seals.extend(part?);
                 }
             }
             ledger_seals

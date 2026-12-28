@@ -52,6 +52,24 @@ impl instruction_selection::FunctionRanges for RegisterWorkers {
     }
 }
 
+impl native_pcc_verifier::ParallelExecutor for RegisterWorkers {
+    fn workers(&self) -> usize {
+        worker_budget::current_workers()
+    }
+
+    fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+        &self,
+        items: &mut [Item],
+        run: Run,
+    ) {
+        use worker_budget::prelude::*;
+        items
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(index, item)| run(index, item));
+    }
+}
+
 pub(super) enum PlannedRegisterProduction<'proposal> {
     Complete(Produced),
     EmitHosted {

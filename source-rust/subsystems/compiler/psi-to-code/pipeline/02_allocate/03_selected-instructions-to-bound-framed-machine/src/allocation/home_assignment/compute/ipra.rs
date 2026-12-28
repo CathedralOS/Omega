@@ -63,23 +63,39 @@ pub(crate) struct CallGraphOrderEntry {
     pub(crate) has_direct_internal_nontail_caller: bool,
 }
 
-/// Bottom-up wave partition of acyclic internal call graph for parallel streaming IPRA.
-/// Functions in wave `k` only call IPRA-eligible functions in waves `0..k`, so all
-/// functions within a wave can be allocated in parallel against frozen clobbers from
-/// earlier waves.
+/// Dependency DAG over the acyclic internal call graph for dynamic work-stealing
+/// streaming IPRA. Callers wait only on their own direct `ipra_eligible` callees
+/// to finish Stage 06 instead of blocking on whole-program wave barriers.
 #[derive(Debug, Clone)]
-pub(crate) struct CallGraphWaves {
-    pub(crate) waves: Vec<Vec<CallGraphOrderEntry>>,
+pub(crate) struct CallGraphDag {
+    /// Per-function scheduling metadata indexed by `sorted_index` (`0..count`).
+    pub(crate) entries: Vec<CallGraphOrderEntry>,
+    /// Bottom-up reverse topological order (callees before callers) for `O(V + E)`
+    /// critical-path weight computation.
+    pub(crate) topo_order: Vec<usize>,
+    /// Number of unique `ipra_eligible` direct callees (`callee != caller`) that
+    /// must finish Stage 06 before `caller` becomes ready.
+    pub(crate) dep_counts: Vec<u32>,
+    /// CSR offsets (`count + 1`) into `dependent_targets` for each callee.
+    pub(crate) dependent_offsets: Vec<usize>,
+    /// Unique callers waiting on each `ipra_eligible` callee.
+    pub(crate) dependent_targets: Vec<usize>,
 }
 
-impl CallGraphWaves {
+impl CallGraphDag {
     pub(crate) fn compute(
         summaries: &[selected_instructions::SelectedCallSummary],
         contracts: &selected_instructions::SelectedProgramContracts,
     ) -> Self {
         let count = summaries.len();
         if count == 0 {
-            return Self { waves: Vec::new() };
+            return Self {
+                entries: Vec::new(),
+                topo_order: Vec::new(),
+                dep_counts: Vec::new(),
+                dependent_offsets: vec![0],
+                dependent_targets: Vec::new(),
+            };
         }
         let summary_refs: Vec<&selected_instructions::SelectedCallSummary> =
             summaries.iter().collect();
@@ -92,38 +108,70 @@ impl CallGraphWaves {
         if !positions.is_sorted_by_key(|row| row.0) {
             positions.sort_unstable_by_key(|row| row.0);
         }
-        // `order.entries` is in reverse topological order (callees before callers, with
-        // cycle SCC members ineligible so callers never depend on cycle members' clobbers).
-        let mut wave_of = vec![0usize; count];
-        let mut eligible_of = vec![false; count];
-        for &entry in &order.entries {
-            eligible_of[entry.index] = entry.ipra_eligible;
+        let mut entries = vec![
+            CallGraphOrderEntry {
+                index: 0,
+                ipra_eligible: false,
+                preserve_arg_regs: false,
+                has_direct_internal_nontail_caller: false,
+            };
+            count
+        ];
+        let mut topo_order = Vec::with_capacity(count);
+        for entry in order.entries {
+            entries[entry.index] = entry;
+            topo_order.push(entry.index);
         }
-        let mut max_wave = 0usize;
-        for &entry in &order.entries {
-            let mut level = 0usize;
-            for &(callee_machine, _non_tail) in &summaries[entry.index].direct {
-                if callee_machine == summaries[entry.index].machine {
+
+        let mut dep_counts = vec![0u32; count];
+        let mut dependent_counts = vec![0usize; count];
+        let mut callee_scratch = Vec::new();
+        let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+        for (caller_index, summary) in summaries.iter().enumerate() {
+            callee_scratch.clear();
+            for &(callee_machine, _non_tail) in &summary.direct {
+                if callee_machine == summary.machine {
                     continue;
                 }
                 if let Ok(position) = positions.binary_search_by_key(&callee_machine, |row| row.0) {
                     let callee_index = positions[position].1;
-                    if eligible_of[callee_index] {
-                        level = level.max(wave_of[callee_index] + 1);
+                    if entries[callee_index].ipra_eligible {
+                        callee_scratch.push(callee_index);
                     }
                 }
             }
-            wave_of[entry.index] = level;
-            max_wave = max_wave.max(level);
+            if callee_scratch.len() > 1 {
+                callee_scratch.sort_unstable();
+                callee_scratch.dedup();
+            }
+            dep_counts[caller_index] = callee_scratch.len() as u32;
+            for &callee_index in &callee_scratch {
+                dependent_counts[callee_index] += 1;
+                reverse_edges.push((callee_index, caller_index));
+            }
         }
-        let mut waves = vec![Vec::new(); max_wave + 1];
-        for entry in order.entries {
-            waves[wave_of[entry.index]].push(entry);
+
+        let mut dependent_offsets = Vec::with_capacity(count + 1);
+        let mut total_edges = 0usize;
+        for &degree in &dependent_counts {
+            dependent_offsets.push(total_edges);
+            total_edges += degree;
         }
-        for wave in &mut waves {
-            wave.sort_unstable_by_key(|entry| entry.index);
+        dependent_offsets.push(total_edges);
+        let mut dependent_targets = vec![0usize; total_edges];
+        let mut write_cursors = dependent_offsets[..count].to_vec();
+        for (callee_index, caller_index) in reverse_edges {
+            let slot = write_cursors[callee_index];
+            dependent_targets[slot] = caller_index;
+            write_cursors[callee_index] = slot + 1;
         }
-        Self { waves }
+        Self {
+            entries,
+            topo_order,
+            dep_counts,
+            dependent_offsets,
+            dependent_targets,
+        }
     }
 }
 
@@ -545,113 +593,235 @@ fn hash_machine_id(machine: MachineId) -> usize {
 }
 
 /// Exact finalized clobbered physical register units per acyclic internal callee.
+#[derive(Debug)]
+enum IpraClobberStorage {
+    Dynamic {
+        clobbers: Vec<(MachineId, Vec<RegisterUnitId>)>, // Dense entry storage; scanned linearly while `buckets` is empty (<= 8 entries).
+        buckets: Vec<usize>, // Power-of-two open-addressed index storing 1-based positions into `clobbers` (0 = empty).
+    },
+    Indexed {
+        ordered_machines: Vec<MachineId>,
+        slots: Box<[std::sync::OnceLock<Box<[RegisterUnitId]>>]>,
+        published_count: std::sync::atomic::AtomicUsize,
+    },
+}
+
+impl Default for IpraClobberStorage {
+    fn default() -> Self {
+        Self::Dynamic {
+            clobbers: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl Clone for IpraClobberStorage {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Dynamic { clobbers, buckets } => Self::Dynamic {
+                clobbers: clobbers.clone(),
+                buckets: buckets.clone(),
+            },
+            Self::Indexed {
+                ordered_machines,
+                slots,
+                published_count,
+            } => {
+                let cloned_slots: Box<[std::sync::OnceLock<Box<[RegisterUnitId]>>]> = slots
+                    .iter()
+                    .map(|slot| {
+                        let cell = std::sync::OnceLock::new();
+                        if let Some(units) = slot.get() {
+                            let _ = cell.set(units.clone());
+                        }
+                        cell
+                    })
+                    .collect();
+                Self::Indexed {
+                    ordered_machines: ordered_machines.clone(),
+                    slots: cloned_slots,
+                    published_count: std::sync::atomic::AtomicUsize::new(
+                        published_count.load(std::sync::atomic::Ordering::Acquire),
+                    ),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct IpraClobberTable {
-    clobbers: Vec<(MachineId, Vec<RegisterUnitId>)>, // Dense entry storage; scanned linearly while `buckets` is empty (<= 8 entries).
-    buckets: Vec<usize>, // Power-of-two open-addressed index storing 1-based positions into `clobbers` (0 = empty).
+    storage: IpraClobberStorage,
 }
 
 impl IpraClobberTable {
+    pub(crate) fn new_indexed(ordered_machines: Vec<MachineId>) -> Self {
+        let count = ordered_machines.len();
+        let slots = (0..count).map(|_| std::sync::OnceLock::new()).collect();
+        Self {
+            storage: IpraClobberStorage::Indexed {
+                ordered_machines,
+                slots,
+                published_count: std::sync::atomic::AtomicUsize::new(0),
+            },
+        }
+    }
+
+    pub(crate) fn publish_indexed(
+        &self,
+        sorted_index: usize,
+        machine: MachineId,
+        units: Vec<RegisterUnitId>,
+    ) {
+        let IpraClobberStorage::Indexed {
+            ordered_machines,
+            slots,
+            published_count,
+        } = &self.storage
+        else {
+            unreachable!("publish_indexed requires an indexed IPRA clobber table");
+        };
+        debug_assert_eq!(ordered_machines[sorted_index], machine);
+        if slots[sorted_index].set(units.into_boxed_slice()).is_ok() {
+            published_count.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.clobbers.is_empty()
+        match &self.storage {
+            IpraClobberStorage::Dynamic { clobbers, .. } => clobbers.is_empty(),
+            IpraClobberStorage::Indexed {
+                published_count, ..
+            } => published_count.load(std::sync::atomic::Ordering::Acquire) == 0,
+        }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.clobbers.clear();
-        self.buckets.clear();
+        match &mut self.storage {
+            IpraClobberStorage::Dynamic { clobbers, buckets } => {
+                clobbers.clear();
+                buckets.clear();
+            }
+            IpraClobberStorage::Indexed {
+                ordered_machines,
+                slots,
+                published_count,
+            } => {
+                *slots = (0..ordered_machines.len())
+                    .map(|_| std::sync::OnceLock::new())
+                    .collect();
+                published_count.store(0, std::sync::atomic::Ordering::Release);
+            }
+        }
     }
 
     pub(crate) fn get(&self, machine: MachineId) -> Option<&[RegisterUnitId]> {
-        if self.buckets.is_empty() {
-            return self
-                .clobbers
-                .iter()
-                .find(|&&(entry_machine, _)| entry_machine == machine)
-                .map(|(_, units)| units.as_slice());
-        }
-        let mask = self.buckets.len() - 1;
-        let mut slot = hash_machine_id(machine) & mask;
-        loop {
-            let entry = self.buckets[slot];
-            if entry == 0 {
-                return None;
+        match &self.storage {
+            IpraClobberStorage::Indexed {
+                ordered_machines,
+                slots,
+                ..
+            } => ordered_machines
+                .binary_search(&machine)
+                .ok()
+                .and_then(|index| slots[index].get().map(|units| &**units)),
+            IpraClobberStorage::Dynamic { clobbers, buckets } => {
+                if buckets.is_empty() {
+                    return clobbers
+                        .iter()
+                        .find(|&&(entry_machine, _)| entry_machine == machine)
+                        .map(|(_, units)| units.as_slice());
+                }
+                let mask = buckets.len() - 1;
+                let mut slot = hash_machine_id(machine) & mask;
+                loop {
+                    let entry = buckets[slot];
+                    if entry == 0 {
+                        return None;
+                    }
+                    let (entry_machine, units) = &clobbers[entry - 1];
+                    if *entry_machine == machine {
+                        return Some(units.as_slice());
+                    }
+                    slot = (slot + 1) & mask;
+                }
             }
-            let (entry_machine, units) = &self.clobbers[entry - 1];
-            if *entry_machine == machine {
-                return Some(units.as_slice());
-            }
-            slot = (slot + 1) & mask;
         }
     }
 
     fn insert(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
-        if self.buckets.is_empty() {
-            if let Some((_, stored_units)) = self
-                .clobbers
+        let IpraClobberStorage::Dynamic { clobbers, buckets } = &mut self.storage else {
+            unreachable!("insert requires dynamic IPRA storage");
+        };
+        if buckets.is_empty() {
+            if let Some((_, stored_units)) = clobbers
                 .iter_mut()
                 .find(|(entry_machine, _)| *entry_machine == machine)
             {
                 *stored_units = units;
                 return;
             }
-            self.clobbers.push((machine, units));
-            if self.clobbers.len() > 8 {
-                self.rehash(32);
+            clobbers.push((machine, units));
+            if clobbers.len() > 8 {
+                Self::rehash_dynamic(clobbers, buckets, 32);
             }
             return;
         }
-        if (self.clobbers.len() + 1) * 2 > self.buckets.len() {
-            self.rehash(self.buckets.len() * 2);
+        if (clobbers.len() + 1) * 2 > buckets.len() {
+            Self::rehash_dynamic(clobbers, buckets, buckets.len() * 2);
         }
-        let mask = self.buckets.len() - 1;
+        let mask = buckets.len() - 1;
         let mut slot = hash_machine_id(machine) & mask;
         loop {
-            let entry = self.buckets[slot];
+            let entry = buckets[slot];
             if entry == 0 {
-                self.clobbers.push((machine, units));
-                self.buckets[slot] = self.clobbers.len();
+                clobbers.push((machine, units));
+                buckets[slot] = clobbers.len();
                 return;
             }
-            if self.clobbers[entry - 1].0 == machine {
-                self.clobbers[entry - 1].1 = units;
+            if clobbers[entry - 1].0 == machine {
+                clobbers[entry - 1].1 = units;
                 return;
             }
             slot = (slot + 1) & mask;
         }
     }
 
-    fn rehash(&mut self, bucket_count: usize) {
+    fn rehash_dynamic(
+        clobbers: &[(MachineId, Vec<RegisterUnitId>)],
+        buckets: &mut Vec<usize>,
+        bucket_count: usize,
+    ) {
         let mask = bucket_count - 1;
-        let mut buckets = vec![0usize; bucket_count];
-        for (entry_index, &(machine, _)) in self.clobbers.iter().enumerate() {
+        let mut next = vec![0usize; bucket_count];
+        for (entry_index, &(machine, _)) in clobbers.iter().enumerate() {
             let mut slot = hash_machine_id(machine) & mask;
-            while buckets[slot] != 0 {
+            while next[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
-            buckets[slot] = entry_index + 1;
+            next[slot] = entry_index + 1;
         }
-        self.buckets = buckets;
+        *buckets = next;
     }
 
     fn remove(&mut self, machine: MachineId) {
-        if let Some(entry_position) = self
-            .clobbers
+        let IpraClobberStorage::Dynamic { clobbers, buckets } = &mut self.storage else {
+            unreachable!("remove requires dynamic IPRA storage");
+        };
+        if let Some(entry_position) = clobbers
             .iter()
             .position(|(entry_machine, _)| *entry_machine == machine)
         {
-            self.clobbers.swap_remove(entry_position);
-            if !self.buckets.is_empty() {
-                if self.clobbers.len() <= 8 {
-                    self.buckets.clear();
+            clobbers.swap_remove(entry_position);
+            if !buckets.is_empty() {
+                if clobbers.len() <= 8 {
+                    buckets.clear();
                 } else {
-                    self.rehash(self.buckets.len());
+                    let count = buckets.len();
+                    Self::rehash_dynamic(clobbers, buckets, count);
                 }
             }
         }
-    }
-
-    pub(crate) fn insert_computed(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
-        self.insert(machine, units);
     }
 
     /// Computes the exact physical register units clobbered by an already-allocated

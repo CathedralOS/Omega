@@ -118,6 +118,208 @@ pub(crate) struct VZeroUpperPlan {
     callee_requires_clean_entry: Vec<bool>,
 }
 
+struct VZeroUpperGraphFacts {
+    direct_callee_offsets: Vec<usize>,
+    direct_callee_targets: Vec<usize>,
+    may_dirty_ymm: Vec<bool>,
+    emit_before_return: Vec<bool>,
+}
+
+fn analyze_vzeroupper_graph(
+    summaries: &[VZeroUpperFunctionSummary],
+    entry_avx_proven: &[bool],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> Option<VZeroUpperGraphFacts> {
+    let function_count = summaries.len();
+    if function_count == 0 {
+        return None;
+    }
+    let mut may_dirty_ymm: Vec<bool> = summaries
+        .iter()
+        .map(|summary| summary.directly_dirty)
+        .collect();
+    if !may_dirty_ymm.contains(&true) {
+        return None;
+    }
+
+    let total_direct: usize = summaries
+        .iter()
+        .map(|summary| summary.direct_callees.len())
+        .sum();
+    let total_tail: usize = summaries
+        .iter()
+        .map(|summary| summary.tail_callees.len())
+        .sum();
+    let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
+    let mut direct_callee_targets: Vec<usize> = Vec::with_capacity(total_direct);
+    let mut tail_callee_offsets = Vec::with_capacity(function_count + 1);
+    let mut tail_callee_targets: Vec<usize> = Vec::with_capacity(total_tail);
+    for (func_index, summary) in summaries.iter().enumerate() {
+        direct_callee_offsets.push(direct_callee_targets.len());
+        tail_callee_offsets.push(tail_callee_targets.len());
+        direct_callee_targets.extend_from_slice(&summary.direct_callees);
+        tail_callee_targets.extend_from_slice(&summary.tail_callees);
+        if summary.has_indirect_call {
+            may_dirty_ymm[func_index] = true;
+        }
+    }
+    direct_callee_offsets.push(direct_callee_targets.len());
+    tail_callee_offsets.push(tail_callee_targets.len());
+
+    if !direct_callee_targets.is_empty() {
+        propagate_dirty_ymm_backward_bfs(
+            function_count,
+            &direct_callee_offsets,
+            &direct_callee_targets,
+            &mut may_dirty_ymm,
+        );
+    }
+
+    let mut returns_to_foreign = vec![false; function_count];
+    if let Some(contracts) = contracts
+        && let Some(execution) = contracts.execution()
+    {
+        let mut has_internal_caller = vec![false; function_count];
+        for &callee_idx in &direct_callee_targets {
+            has_internal_caller[callee_idx] = true;
+        }
+        let roots = &execution.callable_invocations().roots;
+        for (func_index, summary) in summaries.iter().enumerate() {
+            let is_root = roots.binary_search(&summary.machine).is_ok()
+                || summary.machine == execution.roots().entry
+                || !has_internal_caller[func_index];
+            let is_asm_entry = contracts.function_abi(summary.machine).is_some_and(|abi| {
+                abi.assembly_verbatim
+                    || abi.assembly_hardware_entry.is_some()
+                    || abi.assembly_return.is_some()
+            });
+            if is_root || is_asm_entry || summary.external_win64 {
+                returns_to_foreign[func_index] = true;
+            }
+        }
+        if !tail_callee_targets.is_empty() {
+            propagate_foreign_returns_forward_bfs(
+                function_count,
+                &tail_callee_offsets,
+                &tail_callee_targets,
+                &mut returns_to_foreign,
+            );
+        }
+    } else {
+        returns_to_foreign.fill(true);
+    }
+
+    let mut all_callers_avx_proven = vec![true; function_count];
+    for caller_idx in 0..function_count {
+        if !entry_avx_proven[caller_idx] {
+            let start = direct_callee_offsets[caller_idx];
+            let end = direct_callee_offsets[caller_idx + 1];
+            for &callee_idx in &direct_callee_targets[start..end] {
+                all_callers_avx_proven[callee_idx] = false;
+            }
+        }
+    }
+    let emit_before_return: Vec<bool> = (0..function_count)
+        .map(|func_index| {
+            returns_to_foreign[func_index]
+                || !entry_avx_proven[func_index]
+                || !all_callers_avx_proven[func_index]
+        })
+        .collect();
+
+    Some(VZeroUpperGraphFacts {
+        direct_callee_offsets,
+        direct_callee_targets,
+        may_dirty_ymm,
+        emit_before_return,
+    })
+}
+
+/// Returns the exact subset of unpromoted non-AVX functions whose local
+/// `touches_non_gpr` or `has_vzeroupper_barrier_inst` flags could still affect
+/// `VZeroUpperPlan::solve`. Every skipped function is mathematically proved to
+/// produce an identical `callee_requires_clean_entry` verdict with or without
+/// Pass-0 Stage-05 promotion.
+pub(crate) fn vzeroupper_followup_promotion_indices(
+    summaries: &[VZeroUpperFunctionSummary],
+    promoted: &[bool],
+    entry_avx_proven: &[bool],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> Vec<usize> {
+    let Some(graph) = analyze_vzeroupper_graph(summaries, entry_avx_proven, contracts) else {
+        return Vec::new();
+    };
+    let function_count = summaries.len();
+    let mut guaranteed_clean_entry: Vec<bool> = (0..function_count)
+        .map(|func_index| {
+            let summary = &summaries[func_index];
+            if !graph.may_dirty_ymm[func_index]
+                && (graph.emit_before_return[func_index]
+                    || (promoted[func_index] && summary.has_vzeroupper_barrier_inst))
+            {
+                return true;
+            }
+            if entry_avx_proven[func_index] {
+                return false;
+            }
+            summary.saves_xmm_for_call
+                || (promoted[func_index]
+                    && (summary.touches_non_gpr || summary.has_vzeroupper_barrier_inst))
+        })
+        .collect();
+    if !graph.direct_callee_targets.is_empty() {
+        let mut caller_counts = vec![0usize; function_count];
+        for &callee_index in &graph.direct_callee_targets {
+            caller_counts[callee_index] += 1;
+        }
+        let mut caller_offsets = Vec::with_capacity(function_count + 1);
+        let mut running = 0usize;
+        for &count in &caller_counts {
+            caller_offsets.push(running);
+            running += count;
+        }
+        caller_offsets.push(running);
+        let mut caller_edges = vec![0usize; running];
+        let mut write_cursors = caller_offsets[..function_count].to_vec();
+        for caller_index in 0..function_count {
+            let start = graph.direct_callee_offsets[caller_index];
+            let end = graph.direct_callee_offsets[caller_index + 1];
+            for &callee_index in &graph.direct_callee_targets[start..end] {
+                let slot = write_cursors[callee_index];
+                caller_edges[slot] = caller_index;
+                write_cursors[callee_index] = slot + 1;
+            }
+        }
+        let mut worklist: Vec<usize> = (0..function_count)
+            .filter(|&index| guaranteed_clean_entry[index])
+            .collect();
+        while let Some(callee_index) = worklist.pop() {
+            let start = caller_offsets[callee_index];
+            let end = caller_offsets[callee_index + 1];
+            for &caller_index in &caller_edges[start..end] {
+                if !entry_avx_proven[caller_index] && !guaranteed_clean_entry[caller_index] {
+                    guaranteed_clean_entry[caller_index] = true;
+                    worklist.push(caller_index);
+                }
+            }
+        }
+    }
+    (0..function_count)
+        .filter(|&func_index| {
+            if promoted[func_index] || summaries[func_index].scalar_effects_are_stable() {
+                return false;
+            }
+            if entry_avx_proven[func_index] {
+                !graph.may_dirty_ymm[func_index]
+                    && !graph.emit_before_return[func_index]
+                    && summaries[func_index].has_vzeroupper_barrier_inst
+            } else {
+                graph.may_dirty_ymm[func_index] && !guaranteed_clean_entry[func_index]
+            }
+        })
+        .collect()
+}
+
 impl VZeroUpperPlan {
     pub(crate) fn solve(
         summaries: &[VZeroUpperFunctionSummary],
@@ -125,102 +327,13 @@ impl VZeroUpperPlan {
         contracts: Option<&selected_instructions::SelectedProgramContracts>,
         ordered_machines: Vec<semantic_vocabulary::MachineId>,
     ) -> Option<Self> {
+        let VZeroUpperGraphFacts {
+            direct_callee_offsets,
+            direct_callee_targets,
+            may_dirty_ymm,
+            emit_before_return,
+        } = analyze_vzeroupper_graph(summaries, entry_avx_proven, contracts)?;
         let function_count = summaries.len();
-        if function_count == 0 {
-            return None;
-        }
-        let mut may_dirty_ymm: Vec<bool> = summaries
-            .iter()
-            .map(|summary| summary.directly_dirty)
-            .collect();
-        if !may_dirty_ymm.contains(&true) {
-            return None;
-        }
-
-        let total_direct: usize = summaries
-            .iter()
-            .map(|summary| summary.direct_callees.len())
-            .sum();
-        let total_tail: usize = summaries
-            .iter()
-            .map(|summary| summary.tail_callees.len())
-            .sum();
-        let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
-        let mut direct_callee_targets: Vec<usize> = Vec::with_capacity(total_direct);
-        let mut tail_callee_offsets = Vec::with_capacity(function_count + 1);
-        let mut tail_callee_targets: Vec<usize> = Vec::with_capacity(total_tail);
-        for (func_index, summary) in summaries.iter().enumerate() {
-            direct_callee_offsets.push(direct_callee_targets.len());
-            tail_callee_offsets.push(tail_callee_targets.len());
-            direct_callee_targets.extend_from_slice(&summary.direct_callees);
-            tail_callee_targets.extend_from_slice(&summary.tail_callees);
-            if summary.has_indirect_call {
-                may_dirty_ymm[func_index] = true;
-            }
-        }
-        direct_callee_offsets.push(direct_callee_targets.len());
-        tail_callee_offsets.push(tail_callee_targets.len());
-
-        if !direct_callee_targets.is_empty() {
-            propagate_dirty_ymm_backward_bfs(
-                function_count,
-                &direct_callee_offsets,
-                &direct_callee_targets,
-                &mut may_dirty_ymm,
-            );
-        }
-
-        let mut returns_to_foreign = vec![false; function_count];
-        if let Some(contracts) = contracts
-            && let Some(execution) = contracts.execution()
-        {
-            let mut has_internal_caller = vec![false; function_count];
-            for &callee_idx in &direct_callee_targets {
-                has_internal_caller[callee_idx] = true;
-            }
-            let roots = &execution.callable_invocations().roots;
-            for (func_index, summary) in summaries.iter().enumerate() {
-                let is_root = roots.binary_search(&summary.machine).is_ok()
-                    || summary.machine == execution.roots().entry
-                    || !has_internal_caller[func_index];
-                let is_asm_entry = contracts.function_abi(summary.machine).is_some_and(|abi| {
-                    abi.assembly_verbatim
-                        || abi.assembly_hardware_entry.is_some()
-                        || abi.assembly_return.is_some()
-                });
-                if is_root || is_asm_entry || summary.external_win64 {
-                    returns_to_foreign[func_index] = true;
-                }
-            }
-            if !tail_callee_targets.is_empty() {
-                propagate_foreign_returns_forward_bfs(
-                    function_count,
-                    &tail_callee_offsets,
-                    &tail_callee_targets,
-                    &mut returns_to_foreign,
-                );
-            }
-        } else {
-            returns_to_foreign.fill(true);
-        }
-
-        let mut all_callers_avx_proven = vec![true; function_count];
-        for caller_idx in 0..function_count {
-            if !entry_avx_proven[caller_idx] {
-                let start = direct_callee_offsets[caller_idx];
-                let end = direct_callee_offsets[caller_idx + 1];
-                for &callee_idx in &direct_callee_targets[start..end] {
-                    all_callers_avx_proven[callee_idx] = false;
-                }
-            }
-        }
-        let emit_before_return: Vec<bool> = (0..function_count)
-            .map(|func_index| {
-                returns_to_foreign[func_index]
-                    || !entry_avx_proven[func_index]
-                    || !all_callers_avx_proven[func_index]
-            })
-            .collect();
 
         let mut callee_requires_clean_entry: Vec<bool> = (0..function_count)
             .map(|func_index| {

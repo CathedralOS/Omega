@@ -66,8 +66,12 @@ fn program_verification_index(
         .iter()
         .map(|machine| machine.id)
         .filter(|&machine| scope.permits_extended_arguments(machine));
-    native_pcc_verifier::PsiVerificationIndex::from_admitted_program(artifact, direct_only)
-        .map_err(|error| realization_error("proof verification", error))
+    native_pcc_verifier::PsiVerificationIndex::from_admitted_program_with(
+        artifact,
+        direct_only,
+        &crate::driver::register::RegisterWorkers,
+    )
+    .map_err(|error| realization_error("proof verification", error))
 }
 
 pub(super) fn plan_program_image<'proposal>(

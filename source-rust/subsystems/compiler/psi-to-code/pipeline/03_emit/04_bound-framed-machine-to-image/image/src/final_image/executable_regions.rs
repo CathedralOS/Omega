@@ -201,34 +201,32 @@ fn place_executable_extent_iter<R: Region + Send>(
     + Send
     + Sync,
 ) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
-    let (placed, (text_digest, text_report_fingerprint)) = {
-        (
-            TEXT.place_parallel("executable", text_bytes, text_address, regions, build),
-            (
-                TEXT.extent_digest(text_bytes),
-                byte_report_fingerprint(text_bytes),
-            ),
-        )
-    };
-    let (regions, unclassified_gaps) = placed?;
-    let (inventory_digest, inventory_report_fingerprint) = {
-        (
+    let (regions, unclassified_gaps) =
+        TEXT.place_parallel("executable", text_bytes, text_address, regions, build)?;
+    let (text_digest, text_report_fingerprint) = worker_budget::join(
+        || TEXT.extent_digest_parallel(text_bytes),
+        || byte_report_fingerprint(text_bytes),
+    );
+    let (inventory_digest, inventory_report_fingerprint) = worker_budget::join(
+        || {
             TEXT.inventory_digest(
                 text_address,
                 text_bytes.len(),
                 text_digest,
                 &regions,
                 &unclassified_gaps,
-            ),
+            )
+        },
+        || {
             crate::region_extent::inventory_report_fingerprint(
                 text_address,
                 text_bytes.len(),
                 text_report_fingerprint,
                 &regions,
                 &unclassified_gaps,
-            ),
-        )
-    };
+            )
+        },
+    );
     Ok(PlacedExecutableRegionInventory {
         text_address,
         text_byte_count: text_bytes.len(),
@@ -292,6 +290,55 @@ pub(crate) fn digest_bytes(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
     digest.finish()
 }
 
+pub(crate) fn digest_bytes_parallel(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
+    use wire::crypto::blake3::{Hasher, hash_full_chunks_range};
+    use worker_budget::prelude::*;
+
+    const BLAKE3_CHUNK_LEN: usize = 1024;
+    let prefix_len = domain.len().saturating_add(8);
+    let workers = worker_budget::current_workers();
+    if bytes.len() < 128 * 1024 || prefix_len >= BLAKE3_CHUNK_LEN || workers <= 1 {
+        return digest_bytes(domain, bytes);
+    }
+
+    // Complete chunk 0 (`domain || len_le || bytes[..first_chunk_body_len]`) directly,
+    // then hash all intermediate full 1024-byte chunks in parallel across the worker
+    // pool while retaining a non-empty tail (`1..=1024` bytes) for finalization.
+    let first_chunk_body_len = BLAKE3_CHUNK_LEN - prefix_len;
+    let rest = &bytes[first_chunk_body_len..];
+    let full_chunks = (rest.len() - 1) / BLAKE3_CHUNK_LEN;
+    if full_chunks < workers * 4 {
+        return digest_bytes(domain, bytes);
+    }
+
+    let mut hasher = Hasher::new();
+    if !domain.is_empty() {
+        hasher.update(domain);
+    }
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update(&bytes[..first_chunk_body_len]);
+
+    let chunks_per_worker = full_chunks.div_ceil(workers);
+    let mut chaining_values = vec![[0u32; 8]; full_chunks];
+    chaining_values
+        .par_chunks_mut(chunks_per_worker)
+        .enumerate()
+        .for_each(|(slice_index, out_cvs)| {
+            let chunk_start = slice_index * chunks_per_worker;
+            let byte_start = chunk_start * BLAKE3_CHUNK_LEN;
+            let byte_end = byte_start + out_cvs.len() * BLAKE3_CHUNK_LEN;
+            hash_full_chunks_range(
+                &rest[byte_start..byte_end],
+                (1 + chunk_start) as u64,
+                out_cvs,
+            );
+        });
+    hasher.add_full_chunk_chaining_values(&chaining_values);
+    let tail = &rest[full_chunks * BLAKE3_CHUNK_LEN..];
+    hasher.update(tail);
+    hasher.finalize().into()
+}
+
 pub(crate) fn byte_report_fingerprint(bytes: &[u8]) -> u64 {
     let mut hash = FNV_OFFSET;
     fingerprint_bytes(&mut hash, bytes);
@@ -304,4 +351,38 @@ pub(crate) fn fingerprint_bytes(hash: &mut u64, bytes: &[u8]) {
     let mut fingerprint = wire::fnv1a::Fnv1a::resume(*hash);
     fingerprint.bytes(bytes);
     *hash = fingerprint.finish();
+}
+
+#[cfg(test)]
+mod parallel_digest_tests {
+    use super::{digest_bytes, digest_bytes_parallel};
+
+    #[test]
+    fn digest_bytes_parallel_matches_serial_across_chunk_boundaries() {
+        let domain = b"omega.final-image.executable-text.blake3.v1\0";
+        let prefix = domain.len() + 8;
+        let sizes = [
+            0usize,
+            1,
+            1024 - prefix,
+            1024 - prefix + 1,
+            128 * 1024 - prefix,
+            128 * 1024 - prefix + 1,
+            128 * 1024,
+            256 * 1024 - prefix,
+            256 * 1024,
+            300_000,
+        ];
+        for size in sizes {
+            let bytes: Vec<u8> = (0..size)
+                .map(|index| ((index.wrapping_mul(131) ^ (index >> 7)) & 0xff) as u8)
+                .collect();
+            let serial = digest_bytes(domain, &bytes);
+            let parallel = digest_bytes_parallel(domain, &bytes);
+            assert_eq!(
+                parallel, serial,
+                "parallel digest mismatch for size={size} (prefix={prefix})"
+            );
+        }
+    }
 }

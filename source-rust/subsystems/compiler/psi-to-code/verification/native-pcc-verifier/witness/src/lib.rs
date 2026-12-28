@@ -306,20 +306,136 @@ impl std::fmt::Display for WitnessCodecError {
 
 impl std::error::Error for WitnessCodecError {}
 
-pub fn compute_text_digest(text_bytes: &[u8]) -> [u8; 32] {
+/// Zero-dependency parallel work dispatcher supplied by the caller so the
+/// trusted witness codec and standalone PCC verifier stay TCB #2 pure while
+/// reusing the caller's existing worker pool without spawning OS threads.
+pub trait ParallelExecutor: Sync {
+    fn workers(&self) -> usize;
+
+    fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+        &self,
+        items: &mut [Item],
+        run: Run,
+    );
+}
+
+/// Default single-threaded executor for standalone callers and tests.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SerialExecutor;
+
+impl ParallelExecutor for SerialExecutor {
+    fn workers(&self) -> usize {
+        1
+    }
+
+    fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+        &self,
+        items: &mut [Item],
+        run: Run,
+    ) {
+        for (index, item) in items.iter_mut().enumerate() {
+            run(index, item);
+        }
+    }
+}
+
+const BLAKE3_CHUNK_BYTES: usize = 1024;
+const MIN_PARALLEL_CHUNKS: usize = 64;
+
+fn hash_domain_prefixed_with<Executor: ParallelExecutor>(
+    domain: &[u8],
+    payload: &[u8],
+    executor: &Executor,
+) -> [u8; 32] {
+    let prefix_len = domain.len() + 8;
+    debug_assert!(prefix_len < BLAKE3_CHUNK_BYTES);
+    let first_chunk_payload = BLAKE3_CHUNK_BYTES - prefix_len;
+    let worker_count = executor.workers();
+    if worker_count <= 1 || payload.len() <= first_chunk_payload {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(domain);
+        hasher.update(&(payload.len() as u64).to_le_bytes());
+        hasher.update(payload);
+        return *hasher.finalize().as_bytes();
+    }
+    let rest = &payload[first_chunk_payload..];
+    // Leave at least one trailing byte for the final root chunk required by
+    // `Hasher::add_full_chunk_chaining_values`.
+    let full_chunks = rest.len().saturating_sub(1) / BLAKE3_CHUNK_BYTES;
+    if full_chunks < MIN_PARALLEL_CHUNKS {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(domain);
+        hasher.update(&(payload.len() as u64).to_le_bytes());
+        hasher.update(payload);
+        return *hasher.finalize().as_bytes();
+    }
+
     let mut hasher = blake3::Hasher::new();
-    hasher.update(WITNESS_TEXT_DIGEST_DOMAIN);
-    hasher.update(&(text_bytes.len() as u64).to_le_bytes());
-    hasher.update(text_bytes);
+    hasher.update(domain);
+    hasher.update(&(payload.len() as u64).to_le_bytes());
+    hasher.update(&payload[..first_chunk_payload]);
+
+    let full_bytes = &rest[..full_chunks * BLAKE3_CHUNK_BYTES];
+    let trailing_bytes = &rest[full_chunks * BLAKE3_CHUNK_BYTES..];
+    let effective_workers = worker_count.min(full_chunks / 16).max(1);
+    let mut chaining_values = vec![[0u32; 8]; full_chunks];
+    if effective_workers <= 1 {
+        blake3::hash_full_chunks_range(full_bytes, 1, &mut chaining_values);
+    } else {
+        let chunks_per_worker = full_chunks.div_ceil(effective_workers);
+        let mut work_slices: Vec<(usize, &mut [[u32; 8]])> = Vec::with_capacity(effective_workers);
+        let mut remaining_cvs = chaining_values.as_mut_slice();
+        let mut chunk_offset = 0usize;
+        while !remaining_cvs.is_empty() {
+            let take = chunks_per_worker.min(remaining_cvs.len());
+            let (cv_slice, tail_cvs) = remaining_cvs.split_at_mut(take);
+            remaining_cvs = tail_cvs;
+            work_slices.push((chunk_offset, cv_slice));
+            chunk_offset += take;
+        }
+        executor.for_each_indexed(&mut work_slices, |_, (offset, cv_slice)| {
+            let byte_start = *offset * BLAKE3_CHUNK_BYTES;
+            let byte_end = (*offset + cv_slice.len()) * BLAKE3_CHUNK_BYTES;
+            blake3::hash_full_chunks_range(
+                &full_bytes[byte_start..byte_end],
+                1u64 + (*offset as u64),
+                cv_slice,
+            );
+        });
+    }
+    hasher.add_full_chunk_chaining_values(&chaining_values);
+    hasher.update(trailing_bytes);
     *hasher.finalize().as_bytes()
 }
 
+pub fn compute_text_digest(text_bytes: &[u8]) -> [u8; 32] {
+    hash_domain_prefixed_with(WITNESS_TEXT_DIGEST_DOMAIN, text_bytes, &SerialExecutor)
+}
+
+pub fn compute_text_digest_with<Executor: ParallelExecutor>(
+    text_bytes: &[u8],
+    executor: &Executor,
+) -> [u8; 32] {
+    hash_domain_prefixed_with(WITNESS_TEXT_DIGEST_DOMAIN, text_bytes, executor)
+}
+
 pub fn compute_witness_commitment(payload_without_commitment: &[u8]) -> [u8; 32] {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(WITNESS_COMMITMENT_DOMAIN);
-    hasher.update(&(payload_without_commitment.len() as u64).to_le_bytes());
-    hasher.update(payload_without_commitment);
-    *hasher.finalize().as_bytes()
+    hash_domain_prefixed_with(
+        WITNESS_COMMITMENT_DOMAIN,
+        payload_without_commitment,
+        &SerialExecutor,
+    )
+}
+
+pub fn compute_witness_commitment_with<Executor: ParallelExecutor>(
+    payload_without_commitment: &[u8],
+    executor: &Executor,
+) -> [u8; 32] {
+    hash_domain_prefixed_with(
+        WITNESS_COMMITMENT_DOMAIN,
+        payload_without_commitment,
+        executor,
+    )
 }
 
 /// Recomputes both `text_digest` and the trailing BLAKE3 commitment on a raw
@@ -508,6 +624,14 @@ impl WitnessBuilder {
     }
 
     pub fn finish(self, text_bytes: &[u8]) -> Result<Vec<u8>, WitnessCodecError> {
+        self.finish_with(text_bytes, &SerialExecutor)
+    }
+
+    pub fn finish_with<Executor: ParallelExecutor>(
+        self,
+        text_bytes: &[u8],
+        executor: &Executor,
+    ) -> Result<Vec<u8>, WitnessCodecError> {
         let function_rows = self.functions.storage_view().items;
         let op_span_rows = self.op_spans.storage_view().items;
         let home_rows = self.homes.storage_view().items;
@@ -531,7 +655,7 @@ impl WitnessBuilder {
         let total_len = payload_len
             .checked_add(COMMITMENT_BYTES)
             .ok_or(WitnessCodecError::CountOverflow)?;
-        let text_digest = compute_text_digest(text_bytes);
+        let text_digest = compute_text_digest_with(text_bytes, executor);
 
         let mut output = Vec::with_capacity(total_len);
         output.extend_from_slice(WITNESS_MAGIC);
@@ -563,7 +687,7 @@ impl WitnessBuilder {
         }
 
         debug_assert_eq!(output.len(), payload_len);
-        let commitment = compute_witness_commitment(&output);
+        let commitment = compute_witness_commitment_with(&output, executor);
         output.extend_from_slice(&commitment);
         debug_assert_eq!(output.len(), total_len);
         Ok(output)
@@ -608,6 +732,13 @@ pub struct WitnessView<'input> {
 
 impl<'input> WitnessView<'input> {
     pub fn parse(bytes: &'input [u8]) -> Result<Self, WitnessCodecError> {
+        Self::parse_with(bytes, &SerialExecutor)
+    }
+
+    pub fn parse_with<Executor: ParallelExecutor>(
+        bytes: &'input [u8],
+        executor: &Executor,
+    ) -> Result<Self, WitnessCodecError> {
         let split = bytes
             .len()
             .checked_sub(COMMITMENT_BYTES)
@@ -616,7 +747,7 @@ impl<'input> WitnessView<'input> {
         if payload.len() < HEADER_BYTES {
             return Err(WitnessCodecError::Truncated);
         }
-        if compute_witness_commitment(payload).as_slice() != commitment {
+        if compute_witness_commitment_with(payload, executor).as_slice() != commitment {
             return Err(WitnessCodecError::CommitmentMismatch);
         }
         let mut cursor = Cursor::new(payload);
@@ -1112,5 +1243,43 @@ mod tests {
             WitnessView::parse(&tampered).unwrap_err(),
             WitnessCodecError::NonZeroReservedField
         );
+    }
+
+    #[test]
+    fn parallel_witness_hashes_match_sequential_exactly() {
+        struct MultiSliceTestExecutor(usize);
+        impl ParallelExecutor for MultiSliceTestExecutor {
+            fn workers(&self) -> usize {
+                self.0
+            }
+            fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+                &self,
+                items: &mut [Item],
+                run: Run,
+            ) {
+                // Execute in reverse order to prove chunk-order independence.
+                for (index, item) in items.iter_mut().enumerate().rev() {
+                    run(index, item);
+                }
+            }
+        }
+
+        for length in [
+            0usize, 1, 982, 983, 984, 1024, 65_536, 70_000, 131_072, 262_144,
+        ] {
+            let bytes: Vec<u8> = (0..length)
+                .map(|index| ((index.wrapping_mul(131) ^ (index >> 5)) & 0xff) as u8)
+                .collect();
+            let expected_text = compute_text_digest(&bytes);
+            let expected_commit = compute_witness_commitment(&bytes);
+            for workers in [1usize, 2, 4, 8] {
+                let executor = MultiSliceTestExecutor(workers);
+                assert_eq!(compute_text_digest_with(&bytes, &executor), expected_text);
+                assert_eq!(
+                    compute_witness_commitment_with(&bytes, &executor),
+                    expected_commit
+                );
+            }
+        }
     }
 }

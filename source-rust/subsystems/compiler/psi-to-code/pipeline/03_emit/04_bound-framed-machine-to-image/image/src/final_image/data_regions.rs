@@ -197,34 +197,32 @@ fn place_data_extent_iter<R: Region + Send>(
     extent_name: &'static str,
     build: impl Fn(R, u64, PlacedDataRegionBytesDigest, u64) -> PlacedDataRegion + Send + Sync,
 ) -> Result<PlacedDataRegionInventory, Diagnostic> {
-    let (placed, (data_digest, data_report_fingerprint)) = {
-        (
-            DATA.place_parallel(extent_name, extent_bytes, base_address, regions, build),
-            (
-                DATA.extent_digest(extent_bytes),
-                byte_report_fingerprint(extent_bytes),
-            ),
-        )
-    };
-    let (regions, unclassified_gaps) = placed?;
-    let (inventory_digest, inventory_report_fingerprint) = {
-        (
+    let (regions, unclassified_gaps) =
+        DATA.place_parallel(extent_name, extent_bytes, base_address, regions, build)?;
+    let (data_digest, data_report_fingerprint) = worker_budget::join(
+        || DATA.extent_digest_parallel(extent_bytes),
+        || byte_report_fingerprint(extent_bytes),
+    );
+    let (inventory_digest, inventory_report_fingerprint) = worker_budget::join(
+        || {
             DATA.inventory_digest(
                 base_address,
                 extent_bytes.len(),
                 data_digest,
                 &regions,
                 &unclassified_gaps,
-            ),
+            )
+        },
+        || {
             crate::region_extent::inventory_report_fingerprint(
                 base_address,
                 extent_bytes.len(),
                 data_report_fingerprint,
                 &regions,
                 &unclassified_gaps,
-            ),
-        )
-    };
+            )
+        },
+    );
     Ok(PlacedDataRegionInventory {
         data_address: base_address,
         data_byte_count: extent_bytes.len(),

@@ -26,7 +26,7 @@ use crate::selected_rewrites::vector_promotion::{
     VZeroUpperFunctionSummary, VZeroUpperPlan, X86_FORM_FEATURES,
     normalize_baseline_addressing_one, observe_encoded_scalar_function,
     promote_and_simplify_one_function, select_x86_forms_for_function, solve_encoded_scalar_plan,
-    summarize_vzeroupper_function,
+    summarize_vzeroupper_function, vzeroupper_followup_promotion_indices,
 };
 use crate::selected_rewrites::{
     CompactLiveRangeStageError, MachineContexts, SelectedOptimizationInput,
@@ -71,6 +71,27 @@ pub struct Stage05Pass0Summary {
     x86_post_avx_dispatch: Option<X86FunctionDispatchSummary>,
     vzeroupper: Option<VZeroUpperFunctionSummary>,
     needs_late_x86: bool,
+    promoted_in_pass0: bool,
+}
+
+/// Deferred Pass-0 promotion update for one seed or `VZeroUpper` follow-up function.
+pub struct Stage05DeferredPromotionUpdate {
+    x86_post_avx_dispatch: Option<X86FunctionDispatchSummary>,
+    vzeroupper: Option<VZeroUpperFunctionSummary>,
+    needs_late_x86: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass0X86PromotionMode {
+    None,
+    /// Baseline SSE2 deployment with local CPUID probes: keep `ContractDeferral`
+    /// active during the full Pass-0 scan, then re-select and promote ONLY the
+    /// seed functions (local probes / pre-existing wide ops) and any minimal
+    /// `VZeroUpper` follow-up subset.
+    DeferredUntilSeed,
+    /// Deployment already enables AVX globally: materialize contracts and promote
+    /// during Pass 0 directly.
+    EagerAll,
 }
 
 /// Per-worker scratch for Pass 0 observation.
@@ -161,7 +182,7 @@ pub struct PreparedSelectedOptimization {
     executed_phase: Option<(OptimizationExecutionPhase, AllocatorAvailabilityRequirement)>,
     x86_policies: Option<TargetCpuFeaturePolicies>,
     has_any_x86_probe: bool,
-    needs_pass0_x86_promotion: bool,
+    pass0_x86_promotion: Pass0X86PromotionMode,
     encoded_scalar_plan: Option<EncodedScalarPlan>,
     x86_features: Option<SolvedX86Features>,
     vzeroupper_plan: Option<VZeroUpperPlan>,
@@ -293,9 +314,18 @@ impl PreparedSelectedOptimization {
         } else {
             None
         };
-        let needs_pass0_x86_promotion = target.architecture == Architecture::X86_64
-            && has_packed_vector
-            && (has_any_x86_probe || deployment.contains(X86TargetFeature::Avx));
+        let pass0_x86_promotion =
+            if target.architecture == Architecture::X86_64 && has_packed_vector {
+                if deployment.contains(X86TargetFeature::Avx) {
+                    Pass0X86PromotionMode::EagerAll
+                } else if has_any_x86_probe {
+                    Pass0X86PromotionMode::DeferredUntilSeed
+                } else {
+                    Pass0X86PromotionMode::None
+                }
+            } else {
+                Pass0X86PromotionMode::None
+            };
 
         Ok(Self {
             target,
@@ -322,7 +352,7 @@ impl PreparedSelectedOptimization {
             executed_phase,
             x86_policies,
             has_any_x86_probe,
-            needs_pass0_x86_promotion,
+            pass0_x86_promotion,
             encoded_scalar_plan: None,
             x86_features: None,
             vzeroupper_plan: None,
@@ -335,10 +365,18 @@ impl PreparedSelectedOptimization {
             || (self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe)
     }
 
-    /// True if Pass 0 observer needs materialized provenance/structural contracts
-    /// (only when x86 AVX/probes require running Stage 05 promotion in Pass 0 for `VZeroUpper`).
+    /// True if the initial whole-body Pass 0 scan needs materialized
+    /// provenance/structural contracts. Baseline SSE2 deployments with CPUID
+    /// probes defer Stage 05 promotion to the tiny seed/follow-up re-selection
+    /// pass so the whole-body Pass 0 scan keeps contract deferral enabled.
     pub fn pass0_needs_materialized_contracts(&self) -> bool {
-        self.needs_pass0_x86_promotion
+        self.pass0_x86_promotion == Pass0X86PromotionMode::EagerAll
+    }
+
+    /// True if Pass 0 deferred x86 Stage-05 promotion to targeted re-selection
+    /// of probe/wide seeds and any minimal `VZeroUpper` follow-up subset.
+    pub fn needs_deferred_pass0_x86_promotion(&self) -> bool {
+        self.pass0_x86_promotion == Pass0X86PromotionMode::DeferredUntilSeed
     }
 
     pub fn has_structural_rewrites(&self) -> bool {
@@ -408,64 +446,59 @@ impl PreparedSelectedOptimization {
         let mut x86_post_avx_dispatch = None;
         let mut vzeroupper = None;
         let mut needs_late_x86 = false;
-        if self.needs_pass0_x86_promotion
-            && let Some(config) = &self.packed_config
-        {
-            let deployment = self.base_contracts.x86_deployment_features().with_implied();
-            // Without an entry feature, a local probe or an existing wide
-            // operation, promotion cannot establish an AVX path. Share the
-            // original graph only if the ABI effects are also invariant.
-            if !deployment.contains(X86TargetFeature::Avx)
-                && let Some(dispatch) = &x86_pre_dispatch
-                && dispatch.probes.is_empty()
-                && let Some(policy) = worker.machines.calling_policy(&function)
-                && let Some(upper) = summarize_vzeroupper_function(
+        let mut promoted_in_pass0 = false;
+        match self.pass0_x86_promotion {
+            Pass0X86PromotionMode::None => {}
+            Pass0X86PromotionMode::DeferredUntilSeed => {
+                // Capture the pre-promotion `VZeroUpper` summary without running
+                // Stage 05 promotion yet; seed and follow-up indices are promoted
+                // afterward with materialized contracts.
+                let external_win64 = worker.machines.calling_policy(&function)
+                    == Some(calling_conventions::CallingPolicy::MicrosoftX64);
+                vzeroupper = summarize_vzeroupper_function(
                     &function,
                     &self.ordered_machines,
-                    policy == calling_conventions::CallingPolicy::MicrosoftX64,
+                    external_win64,
                     &self.register_environment,
                     &self.keys,
-                )
-                && upper.scalar_effects_are_stable()
-            {
-                return Ok(Stage05Pass0Summary {
-                    encoded_scalar,
-                    x86_pre_dispatch,
-                    x86_post_avx_dispatch: None,
-                    vzeroupper: Some(upper),
-                    needs_late_x86: false,
-                });
+                );
             }
-            let outcome = promote_and_simplify_one_function(
-                &mut function,
-                X86FeatureSet::EMPTY,
-                X86FeatureSet::EMPTY,
-                deployment.contains(X86TargetFeature::Avx512f)
-                    || deployment.contains(X86TargetFeature::Avx2)
-                    || deployment.contains(X86TargetFeature::Bmi2),
-                &self.base_contracts,
-                &mut selected_value_ranges,
-                config,
-                &self.register_environment,
-                self.merged_search_policy,
-                worker.emit_rows.as_ref(),
-                &mut worker.machines,
-                &mut worker.promote_scratch,
-            )
-            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-            needs_late_x86 = outcome.late_x86_rewrites;
-            x86_post_avx_dispatch = Some(summarize_x86_dispatch(
-                &function,
-                self.x86_policies,
-                self.vec256_class,
-            ));
-            vzeroupper = summarize_vzeroupper_function(
-                &function,
-                &self.ordered_machines,
-                outcome.external_win64,
-                &self.register_environment,
-                &self.keys,
-            );
+            Pass0X86PromotionMode::EagerAll => {
+                if let Some(config) = &self.packed_config {
+                    let deployment = self.base_contracts.x86_deployment_features().with_implied();
+                    let outcome = promote_and_simplify_one_function(
+                        &mut function,
+                        X86FeatureSet::EMPTY,
+                        X86FeatureSet::EMPTY,
+                        deployment.contains(X86TargetFeature::Avx512f)
+                            || deployment.contains(X86TargetFeature::Avx2)
+                            || deployment.contains(X86TargetFeature::Bmi2),
+                        &self.base_contracts,
+                        &mut selected_value_ranges,
+                        config,
+                        &self.register_environment,
+                        self.merged_search_policy,
+                        worker.emit_rows.as_ref(),
+                        &mut worker.machines,
+                        &mut worker.promote_scratch,
+                    )
+                    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+                    needs_late_x86 = outcome.late_x86_rewrites;
+                    x86_post_avx_dispatch = Some(summarize_x86_dispatch(
+                        &function,
+                        self.x86_policies,
+                        self.vec256_class,
+                    ));
+                    vzeroupper = summarize_vzeroupper_function(
+                        &function,
+                        &self.ordered_machines,
+                        outcome.external_win64,
+                        &self.register_environment,
+                        &self.keys,
+                    );
+                    promoted_in_pass0 = true;
+                }
+            }
         }
 
         Ok(Stage05Pass0Summary {
@@ -474,7 +507,172 @@ impl PreparedSelectedOptimization {
             x86_post_avx_dispatch,
             vzeroupper,
             needs_late_x86,
+            promoted_in_pass0,
         })
+    }
+
+    /// Returns the sorted function indices that carry a local x86 CPUID probe or
+    /// pre-existing wide vector operation and therefore require Pass-0 Stage-05
+    /// promotion with materialized contracts.
+    pub fn pass0_seed_promotion_indices(&self, summaries: &[Stage05Pass0Summary]) -> Vec<usize> {
+        if self.pass0_x86_promotion != Pass0X86PromotionMode::DeferredUntilSeed {
+            return Vec::new();
+        }
+        summaries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, summary)| {
+                if summary.promoted_in_pass0 {
+                    return None;
+                }
+                let has_local_probe = summary
+                    .x86_pre_dispatch
+                    .as_ref()
+                    .is_some_and(|dispatch| !dispatch.probes.is_empty());
+                let already_dirty = summary
+                    .vzeroupper
+                    .as_ref()
+                    .is_some_and(|upper| upper.directly_dirty);
+                (has_local_probe || already_dirty).then_some(index)
+            })
+            .collect()
+    }
+
+    /// After seed promotion has finished, returns the exact minimal set of
+    /// remaining unpromoted functions whose local `touches_non_gpr` or barrier
+    /// flags could still affect `VZeroUpperPlan::solve`.
+    pub fn pass0_vzeroupper_followup_indices(
+        &self,
+        summaries: &[Stage05Pass0Summary],
+    ) -> Vec<usize> {
+        if self.pass0_x86_promotion != Pass0X86PromotionMode::DeferredUntilSeed {
+            return Vec::new();
+        }
+        if !summaries.iter().any(|summary| {
+            summary
+                .vzeroupper
+                .as_ref()
+                .is_some_and(|upper| upper.directly_dirty)
+        }) {
+            return Vec::new();
+        }
+        let function_count = summaries.len();
+        let mut post_avx_dispatch = Vec::with_capacity(function_count);
+        let mut vzu_summaries = Vec::with_capacity(function_count);
+        let mut promoted = Vec::with_capacity(function_count);
+        for summary in summaries {
+            if let Some(dispatch) = summary
+                .x86_post_avx_dispatch
+                .as_ref()
+                .or(summary.x86_pre_dispatch.as_ref())
+            {
+                post_avx_dispatch.push(dispatch);
+            }
+            let Some(vzu) = summary.vzeroupper.as_ref() else {
+                return Vec::new();
+            };
+            vzu_summaries.push(vzu);
+            promoted.push(summary.promoted_in_pass0);
+        }
+        let deployment = self.base_contracts.x86_deployment_features().with_implied();
+        let entry_avx_proven = if deployment.contains(X86TargetFeature::Avx) {
+            vec![true; function_count]
+        } else {
+            let after = DispatchProofs::new(&post_avx_dispatch, &self.base_contracts);
+            if after.graph.entry_vector.is_empty() {
+                vec![false; function_count]
+            } else {
+                after.into_frame_avx()
+            }
+        };
+        let owned_summaries: Vec<VZeroUpperFunctionSummary> = vzu_summaries
+            .into_iter()
+            .map(|summary| VZeroUpperFunctionSummary {
+                machine: summary.machine,
+                directly_dirty: summary.directly_dirty,
+                direct_callees: summary.direct_callees.clone(),
+                tail_callees: summary.tail_callees.clone(),
+                has_indirect_call: summary.has_indirect_call,
+                external_win64: summary.external_win64,
+                touches_non_gpr: summary.touches_non_gpr,
+                saves_xmm_for_call: summary.saves_xmm_for_call,
+                has_vzeroupper_barrier_inst: summary.has_vzeroupper_barrier_inst,
+            })
+            .collect();
+        vzeroupper_followup_promotion_indices(
+            &owned_summaries,
+            &promoted,
+            &entry_avx_proven,
+            Some(&self.base_contracts),
+        )
+    }
+
+    /// Runs Pass-0 Stage-05 promotion on one re-selected seed or follow-up
+    /// function (with materialized contracts) and returns its updated summaries.
+    pub fn promote_pass0_function(
+        &self,
+        worker: &mut Stage05Pass0Worker<'_>,
+        _sorted_index: usize,
+        mut function: SelectedFunction,
+        mut selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+    ) -> Result<Stage05DeferredPromotionUpdate, SelectedInstructionOptimizationError> {
+        let Some(config) = &self.packed_config else {
+            return Ok(Stage05DeferredPromotionUpdate {
+                x86_post_avx_dispatch: None,
+                vzeroupper: None,
+                needs_late_x86: false,
+            });
+        };
+        let deployment = self.base_contracts.x86_deployment_features().with_implied();
+        let outcome = promote_and_simplify_one_function(
+            &mut function,
+            X86FeatureSet::EMPTY,
+            X86FeatureSet::EMPTY,
+            deployment.contains(X86TargetFeature::Avx512f)
+                || deployment.contains(X86TargetFeature::Avx2)
+                || deployment.contains(X86TargetFeature::Bmi2),
+            &self.base_contracts,
+            &mut selected_value_ranges,
+            config,
+            &self.register_environment,
+            self.merged_search_policy,
+            worker.emit_rows.as_ref(),
+            &mut worker.machines,
+            &mut worker.promote_scratch,
+        )
+        .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        let x86_post_avx_dispatch = Some(summarize_x86_dispatch(
+            &function,
+            self.x86_policies,
+            self.vec256_class,
+        ));
+        let vzeroupper = summarize_vzeroupper_function(
+            &function,
+            &self.ordered_machines,
+            outcome.external_win64,
+            &self.register_environment,
+            &self.keys,
+        );
+        Ok(Stage05DeferredPromotionUpdate {
+            x86_post_avx_dispatch,
+            vzeroupper,
+            needs_late_x86: outcome.late_x86_rewrites,
+        })
+    }
+
+    /// Applies deferred Pass-0 promotion updates in place before `finalize_pass0`.
+    pub fn apply_pass0_promotion_updates(
+        &self,
+        summaries: &mut [Stage05Pass0Summary],
+        updates: Vec<(usize, Stage05DeferredPromotionUpdate)>,
+    ) {
+        for (sorted_index, update) in updates {
+            let slot = &mut summaries[sorted_index];
+            slot.x86_post_avx_dispatch = update.x86_post_avx_dispatch;
+            slot.vzeroupper = update.vzeroupper;
+            slot.needs_late_x86 = update.needs_late_x86;
+            slot.promoted_in_pass0 = true;
+        }
     }
 
     /// Solves global Pass-0 summaries (`EncodedScalarPlan`, x86 entry feature

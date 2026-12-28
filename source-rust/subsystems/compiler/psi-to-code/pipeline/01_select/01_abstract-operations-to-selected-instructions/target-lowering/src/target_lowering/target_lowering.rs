@@ -142,7 +142,8 @@ pub(crate) mod optimized {
             settlements,
             installation,
         } = request;
-        let target_rules = require_lowering_context(&optimized, &lowering_facts, target)?;
+        let target_rules =
+            require_lowering_context_in::<Workers>(&optimized, &lowering_facts, target)?;
         let bindings =
             super::provider_evidence::bind_provider_executions(optimized.plan(), settlements)
                 .map_err(|error| error.with_boundary_context(optimized.plan()))?;
@@ -297,6 +298,20 @@ pub(crate) mod optimized {
         lowering_facts: &AdmittedLoweringFacts,
         target: NativeTarget,
     ) -> Result<optimization_core::OptimizationPhaseSelections, LoweringError> {
+        require_lowering_context_in::<legalized_operations::function_ranges::SingleRange>(
+            optimized,
+            lowering_facts,
+            target,
+        )
+    }
+
+    pub(crate) fn require_lowering_context_in<
+        Workers: legalized_operations::function_ranges::FunctionRanges,
+    >(
+        optimized: &OptimizedAbstractProgram,
+        lowering_facts: &AdmittedLoweringFacts,
+        target: NativeTarget,
+    ) -> Result<optimization_core::OptimizationPhaseSelections, LoweringError> {
         use optimization_core::Optimization;
         let phase = OptimizationExecutionPhase::TargetOperations;
         let rules = optimized.selections().project_phase(phase);
@@ -332,7 +347,7 @@ pub(crate) mod optimized {
         lowering_facts
             .require_lowering_context(plan, target)
             .map_err(LoweringError::ForeignLoweringFacts)?;
-        optimization_unit::validate_runtime_evidence_context(
+        optimization_unit::validate_runtime_evidence_context_in::<Workers>(
             optimized.unit(),
             plan.psi,
             lowering_facts.module(),

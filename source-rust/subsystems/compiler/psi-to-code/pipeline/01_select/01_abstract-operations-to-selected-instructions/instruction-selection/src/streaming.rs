@@ -23,7 +23,7 @@ use crate::instruction_selection::selection::construction::caller_ranges::{
     self, CallerFacts, Updates as CallerRangeUpdates,
 };
 use crate::instruction_selection::selection::construction::{
-    needs_wide_reselect, scan_plan_streaming_facts, vectorize_deferred_loops,
+    needs_wide_reselect, scan_plan_streaming_facts_in, vectorize_deferred_loops,
 };
 use crate::instruction_selection::selection::foreign_scalar_backings::{
     BackingAnalysis, BackingProof, ForeignScalarBackings, ForeignScalarBackingsIndex,
@@ -380,8 +380,8 @@ impl PreparedSelectionSession {
             .map(|(_, catalog)| catalog)
             .collect();
 
-        let streaming_facts = scan_plan_streaming_facts(&bound, &function_refs);
-        let backings_index = ForeignScalarBackingsIndex::new(
+        let streaming_facts = scan_plan_streaming_facts_in::<Workers>(&bound, &function_refs);
+        let backings_index = ForeignScalarBackingsIndex::new_in::<Workers>(
             target,
             function_refs,
             bound.callable_invocations(),
@@ -394,11 +394,23 @@ impl PreparedSelectionSession {
             let parts = map_selection_ranges::<Workers, _>(
                 operation_counts.iter().map(|&count| count.max(1)),
                 |range| {
+                    let any_query_in_range = range
+                        .clone()
+                        .any(|index| backings_index.has_query_site(index));
+                    if !any_query_in_range {
+                        return Ok((0..range.len()).map(|_| Vec::new()).collect());
+                    }
                     let layouts = build_geometries(&unique_catalogs, target.target)?;
                     let analysis =
                         BackingAnalysis::with_index(Arc::clone(&backings_index), &layouts);
                     range
-                        .map(|index| analysis.proofs(index))
+                        .map(|index| {
+                            if backings_index.has_query_site(index) {
+                                analysis.proofs(index)
+                            } else {
+                                Ok(Vec::new())
+                            }
+                        })
                         .collect::<Result<Vec<_>, _>>()
                 },
             );
@@ -878,6 +890,108 @@ impl PreparedSelectionSession {
                 )?;
         }
         Ok((call_summaries, observations))
+    }
+
+    /// Re-selects a targeted subset of functions with materialized contracts for
+    /// a deferred Pass-0 observer pass (e.g., x86 CPUID probe seeds and minimal
+    /// `VZeroUpper` follow-up functions), reusing the exact wide-feature proofs
+    /// already solved by `run_prepass`.
+    pub fn reselect_for_observer<Workers, WorkerState, Summary, E>(
+        &self,
+        indices: &[usize],
+        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
+        observe_function: impl Fn(
+            &mut WorkerState,
+            usize,
+            SelectedFunction,
+            Option<Arc<SelectedValueRanges>>,
+        ) -> Result<Summary, E>
+        + Sync,
+    ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>>
+    where
+        Workers: FunctionRanges,
+        Summary: Send,
+        E: Send,
+    {
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut selection = self.bound_plan();
+        selection.allow_auto_vectorize &= !self.defer_loops;
+        let constraints = self.register_environment.selected_keys_ref();
+        let environment = &self.register_environment;
+        let base_contracts = &self.base_contracts;
+        let call_key_index = &self.call_key_index;
+        let target_facts = self.target_facts;
+        let proofs = &self.proofs;
+        let parts = map_selection_ranges::<Workers, _>(
+            indices.iter().map(|&index| self.selection_work(index)),
+            |range| {
+                let mut scratch = self.new_worker_scratch().map_err(Ok)?;
+                let mut worker_state = init_worker().map_err(Err)?;
+                let mut rows = Vec::with_capacity(range.len());
+                for &sorted_index in &indices[range] {
+                    let source = self.source_ref(sorted_index);
+                    let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    let wide_features = if self.dispatch {
+                        self.local_wide_features
+                            .get(sorted_index)
+                            .and_then(|local| local.as_deref())
+                            .map(|blocks| WideFeatures {
+                                entry: self.dispatch_entries[sorted_index],
+                                blocks,
+                            })
+                    } else {
+                        None
+                    };
+                    let bundle = scalar_graph::build(
+                        sorted_index,
+                        source,
+                        scratch
+                            .geometries
+                            .get(declarations, inputs)
+                            .ok_or_else(|| {
+                                Ok(OptimizedSelectionPipelineError::Selection(
+                                    SelectedInstructionError::custody(),
+                                ))
+                            })?,
+                        SelectionContext {
+                            constraints,
+                            environment,
+                            call_key_index,
+                            backings: &backings,
+                            input: &selection,
+                            wide_features,
+                            normalize_entry_integers: base_contracts
+                                .requires_entry_integer_normalization(source.machine),
+                            defer_contracts: ContractDeferral {
+                                provenance: false,
+                                structural: false,
+                            },
+                            target_facts,
+                        },
+                        &mut scratch.cleanup,
+                        &mut scratch.instructions,
+                    )
+                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+                    let observed = observe_function(
+                        &mut worker_state,
+                        sorted_index,
+                        bundle.function,
+                        bundle.transport.selected_value_ranges,
+                    )
+                    .map_err(Err)?;
+                    rows.push((sorted_index, observed));
+                }
+                Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
+            },
+        );
+        let mut results = Vec::with_capacity(indices.len());
+        for part in parts {
+            results.extend(part?);
+        }
+        Ok(results)
     }
 
     /// Move out the owned function slots after the interprocedural prepass.
