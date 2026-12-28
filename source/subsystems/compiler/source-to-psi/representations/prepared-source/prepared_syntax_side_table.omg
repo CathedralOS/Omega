@@ -411,85 +411,32 @@ public data PreparedCreateOutcome {
     case Failed;
 }
 
-// Small grouped bundles keep create/release shallow and cleanly balanced.
-data SpecCoreGroup [linear] {
-    template_sym: |dynamic_buffer|::DynamicBuffer<u32>;
-    provider: |dynamic_buffer|::DynamicBuffer<u32>;
-    decl_index: |dynamic_buffer|::DynamicBuffer<u32>;
-    is_nested: |dynamic_buffer|::DynamicBuffer<bool8>;
-    arg_start: |dynamic_buffer|::DynamicBuffer<u32>;
-    arg_count: |dynamic_buffer|::DynamicBuffer<u32>;
+// Generic linear buffer-group composition for balanced allocation and cleanup.
+data BufferPair<First [copy], Second [copy]> [linear] {
+    first: |dynamic_buffer|::DynamicBuffer<First>;
+    second: |dynamic_buffer|::DynamicBuffer<Second>;
 }
 
-data SpecCoreOutcome {
-    case Ok(group: SpecCoreGroup);
+data BufferPairOutcome<First [copy], Second [copy]> {
+    case Ok(pair: BufferPair<First, Second>);
     case Failed;
 }
 
-machine spec_core_create(
-) -> SpecCoreOutcome
+machine allocate_buffer_pair<First [copy], Second [copy]>(
+) -> BufferPairOutcome<First, Second>
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SpecCoreOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> SpecCoreOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as template_sym } -> {
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
+    let outcome: BufferPairOutcome<First, Second> = match |dynamic_buffer|::allocate::<First>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BufferPairOutcome::<First,
+        Second>::Failed, |dynamic_buffer|::CreateOutcome::Ok { buffer as first } -> {
+            match |dynamic_buffer|::allocate::<Second>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move template_sym);
-                    SpecCoreOutcome::Failed
+                    |dynamic_buffer|::release::<First>(move first);
+                    BufferPairOutcome::<First, Second>::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as provider } -> {
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move provider);
-                            |dynamic_buffer|::release::<u32>(move template_sym);
-                            SpecCoreOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as decl_index } -> {
-                            match |dynamic_buffer|::allocate::<bool8>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move decl_index);
-                                    |dynamic_buffer|::release::<u32>(move provider);
-                                    |dynamic_buffer|::release::<u32>(move template_sym);
-                                    SpecCoreOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as is_nested } -> {
-                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<bool8>(move is_nested);
-                                            |dynamic_buffer|::release::<u32>(move decl_index);
-                                            |dynamic_buffer|::release::<u32>(move provider);
-                                            |dynamic_buffer|::release::<u32>(move template_sym);
-                                            SpecCoreOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arg_start } -> {
-                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u32>(move arg_start);
-                                                    |dynamic_buffer|::release::<bool8>(move is_nested);
-                                                    |dynamic_buffer|::release::<u32>(move decl_index);
-                                                    |dynamic_buffer|::release::<u32>(move provider);
-                                                    |dynamic_buffer|::release::<u32>(move template_sym);
-                                                    SpecCoreOutcome::Failed
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arg_count } ->
-                                                    SpecCoreOutcome::Ok {
-                                                        group: SpecCoreGroup {
-                                                            template_sym: move template_sym,
-                                                            provider: move provider,
-                                                            decl_index: move decl_index,
-                                                            is_nested: move is_nested,
-                                                            arg_start: move arg_start,
-                                                            arg_count: move arg_count
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as second } -> BufferPairOutcome::<First,
+                Second>::Ok {
+                    pair: BufferPair::<First, Second> { first: move first, second: move second }
                 }
             }
         }
@@ -497,103 +444,49 @@ machine spec_core_create(
     outcome
 }
 
-machine spec_core_release(
-    group: SpecCoreGroup
+machine release_buffer_pair<First [copy], Second [copy]>(
+    pair: BufferPair<First, Second>
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let {
-        template_sym,
-        provider,
-        decl_index,
-        is_nested,
-        arg_start,
-        arg_count
-    } = move group;
-    |dynamic_buffer|::release::<u32>(move arg_count);
-    |dynamic_buffer|::release::<u32>(move arg_start);
-    |dynamic_buffer|::release::<bool8>(move is_nested);
-    |dynamic_buffer|::release::<u32>(move decl_index);
-    |dynamic_buffer|::release::<u32>(move provider);
-    |dynamic_buffer|::release::<u32>(move template_sym);
+    let { first, second } = move pair;
+    |dynamic_buffer|::release::<Second>(move second);
+    |dynamic_buffer|::release::<First>(move first);
 }
 
-data SpecArgsGroup [linear] {
-    type_args: |dynamic_buffer|::DynamicBuffer<u32>;
-    structured_types: |dynamic_buffer|::DynamicBuffer<u32>;
-    has_const_value: |dynamic_buffer|::DynamicBuffer<bool8>;
-    const_values: |dynamic_buffer|::DynamicBuffer<u64>;
-    mono_buckets: |dynamic_buffer|::DynamicBuffer<u64>;
-    app_buckets: |dynamic_buffer|::DynamicBuffer<u64>;
+data BufferQuad<First [copy], Second [copy], Third [copy], Fourth [copy]> [linear] {
+    first: |dynamic_buffer|::DynamicBuffer<First>;
+    second: |dynamic_buffer|::DynamicBuffer<Second>;
+    third: |dynamic_buffer|::DynamicBuffer<Third>;
+    fourth: |dynamic_buffer|::DynamicBuffer<Fourth>;
 }
 
-data SpecArgsOutcome {
-    case Ok(group: SpecArgsGroup);
+data BufferQuadOutcome<First [copy], Second [copy], Third [copy], Fourth [copy]> {
+    case Ok(quad: BufferQuad<First, Second, Third, Fourth>);
     case Failed;
 }
 
-machine spec_args_create(
-) -> SpecArgsOutcome
+machine allocate_buffer_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+) -> BufferQuadOutcome<First, Second, Third, Fourth>
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SpecArgsOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> SpecArgsOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as type_args } -> {
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move type_args);
-                    SpecArgsOutcome::Failed
+    let outcome: BufferQuadOutcome<First, Second, Third, Fourth> = match allocate_buffer_pair::<First, Second>() {
+        BufferPairOutcome::Failed -> BufferQuadOutcome::<First,
+        Second, Third, Fourth>::Failed, BufferPairOutcome::Ok { pair as lower_pair } -> {
+            match allocate_buffer_pair::<Third, Fourth>() {
+                BufferPairOutcome::Failed -> {
+                    release_buffer_pair::<First, Second>(move lower_pair);
+                    BufferQuadOutcome::<First, Second, Third, Fourth>::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as structured_types } -> {
-                    match |dynamic_buffer|::allocate::<bool8>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move structured_types);
-                            |dynamic_buffer|::release::<u32>(move type_args);
-                            SpecArgsOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as has_const_value } -> {
-                            match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<bool8>(move has_const_value);
-                                    |dynamic_buffer|::release::<u32>(move structured_types);
-                                    |dynamic_buffer|::release::<u32>(move type_args);
-                                    SpecArgsOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as const_values } -> {
-                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u64>(move const_values);
-                                            |dynamic_buffer|::release::<bool8>(move has_const_value);
-                                            |dynamic_buffer|::release::<u32>(move structured_types);
-                                            |dynamic_buffer|::release::<u32>(move type_args);
-                                            SpecArgsOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as mono_buckets } -> {
-                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u64>(move mono_buckets);
-                                                    |dynamic_buffer|::release::<u64>(move const_values);
-                                                    |dynamic_buffer|::release::<bool8>(move has_const_value);
-                                                    |dynamic_buffer|::release::<u32>(move structured_types);
-                                                    |dynamic_buffer|::release::<u32>(move type_args);
-                                                    SpecArgsOutcome::Failed
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as app_buckets } ->
-                                                    SpecArgsOutcome::Ok {
-                                                        group: SpecArgsGroup {
-                                                            type_args: move type_args,
-                                                            structured_types: move structured_types,
-                                                            has_const_value: move has_const_value,
-                                                            const_values: move const_values,
-                                                            mono_buckets: move mono_buckets,
-                                                            app_buckets: move app_buckets
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                BufferPairOutcome::Ok { pair as upper_pair } -> {
+                    let { first, second } = move lower_pair;
+                    let { first as third, second as fourth } = move upper_pair;
+                    BufferQuadOutcome::<First, Second, Third, Fourth>::Ok {
+                        quad: BufferQuad::<First, Second, Third, Fourth> {
+                            first: move first,
+                            second: move second,
+                            third: move third,
+                            fourth: move fourth
                         }
                     }
                 }
@@ -601,6 +494,191 @@ machine spec_args_create(
         }
     };
     outcome
+}
+
+machine release_buffer_quad<First [copy], Second [copy], Third [copy], Fourth [copy]>(
+    quad: BufferQuad<First, Second, Third, Fourth>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { first, second, third, fourth } = move quad;
+    |dynamic_buffer|::release::<Fourth>(move fourth);
+    |dynamic_buffer|::release::<Third>(move third);
+    |dynamic_buffer|::release::<Second>(move second);
+    |dynamic_buffer|::release::<First>(move first);
+}
+
+// Generic column accessors and clear helpers shared across all table columns.
+machine slice_get_or_zero<Element [copy]>(
+    rows: @[Element],
+    index: u64
+) -> Element {
+    transition index < rows.length {
+        true -> rows[index],
+        false -> zero_value::<Element>()
+    }
+}
+
+machine column_get<Element [copy]>(
+    buffer: @|dynamic_buffer|::DynamicBuffer<Element>,
+    slot: u64
+) -> Element {
+    let rows: @[Element] = |dynamic_buffer|::as_slice::<Element>(buffer);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<Element>()
+    }
+}
+
+machine column_set<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    slot: u64,
+    value: Element
+)
+    ensures buffer.length == old(buffer.length)
+{
+    let rows: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
+}
+
+machine column_write_in_bounds<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    slot: u64,
+    value: Element
+) -> bool8
+    ensures buffer.length == old(buffer.length)
+{
+    let rows: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
+    let written: bool8 = match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+            true
+        },
+        false -> false
+    };
+    written
+}
+
+machine read_one_based_column<Element [copy]>(
+    buffer: @|dynamic_buffer|::DynamicBuffer<Element>,
+    one_based_id: u32
+) -> Element {
+    transition one_based_id == 0u32 {
+        true -> zero_value::<Element>(),
+        false -> column_get::<Element>(buffer, (one_based_id - 1u32) as u64)
+    }
+}
+
+machine read_dirty_symbol_column<Element [copy]>(
+    buffer: @|dynamic_buffer|::DynamicBuffer<Element>,
+    dirty_flags: u32,
+    dirty_bit: u32,
+    symbol_id: u32
+) -> Element {
+    transition symbol_id == 0u32 || (dirty_flags & dirty_bit) == 0u32 {
+        true -> zero_value::<Element>(),
+        false -> column_get::<Element>(buffer, (symbol_id - 1u32) as u64)
+    }
+}
+
+data ColumnWriteStatus [copy] {
+    case Ignored;
+    case Written;
+    case OutOfCapacity;
+}
+
+machine write_one_based_column<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    one_based_id: u32,
+    value: Element
+) -> ColumnWriteStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ColumnWriteStatus = match one_based_id == 0u32 {
+        true -> ColumnWriteStatus::Ignored,
+        false -> {
+            let slot: u64 = (one_based_id - 1u32) as u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<Element>(buffer, slot + 1u64) {
+                true -> {
+                    let rows: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
+                    rows[slot] = value;
+                    ColumnWriteStatus::Written
+                },
+                false -> ColumnWriteStatus::OutOfCapacity
+            }
+        }
+    };
+    outcome
+}
+
+machine clear_slice_range_loop<Element [copy]>(
+    rows: @mutable [Element],
+    empty_row: Element,
+    cursor: u64,
+    limit: u64
+)
+    requires limit <= rows.length && cursor <= limit
+    terminates by limit - cursor
+{
+    match limit >= 4u64 && cursor <= limit - 4u64 {
+        true -> {
+            rows[cursor] = empty_row;
+            rows[cursor + 1u64] = empty_row;
+            rows[cursor + 2u64] = empty_row;
+            rows[cursor + 3u64] = empty_row;
+            clear_slice_range_loop::<Element>(rows, empty_row, cursor + 4u64, limit)
+        },
+        false -> {
+            match cursor < limit {
+                true -> {
+                    rows[cursor] = empty_row;
+                    clear_slice_range_loop::<Element>(rows, empty_row, cursor + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+    };
+}
+
+machine clear_slice_range<Element [copy]>(
+    rows: @mutable [Element],
+    start: u64,
+    end: u64
+)
+    requires start <= end
+{
+    let limit: u64 = clamp_prepared_u64(end, rows.length);
+    let empty_row: Element = zero_value::<Element>();
+    transition start < limit {
+        true -> clear_slice_range_loop::<Element>(rows, empty_row, start, limit),
+        false -> {}
+    }
+}
+
+machine clear_buffer_prefix<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    limit: u64
+) {
+    let rows: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
+    let end: u64 = clamp_prepared_u64(limit, rows.length);
+    clear_slice_range::<Element>(rows, 0u64, end);
+}
+
+machine clear_dirty_buffer_prefix<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    dirty_flags: u32,
+    dirty_bit: u32,
+    limit: u64
+) {
+    match (dirty_flags & dirty_bit) != 0u32 {
+        true -> clear_buffer_prefix::<Element>(buffer, limit),
+        false -> {}
+    };
 }
 
 data SpecTableOutcome {
@@ -612,34 +690,42 @@ machine specialization_table_create(
 ) -> SpecTableOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SpecTableOutcome = match spec_core_create() {
-        SpecCoreOutcome::Failed -> SpecTableOutcome::Failed,
-        SpecCoreOutcome::Ok { group as core } -> {
-            match spec_args_create() {
-                SpecArgsOutcome::Failed -> {
-                    spec_core_release(move core);
+    let outcome: SpecTableOutcome = match allocate_buffer_quad::<u32, u32, u32, bool8>() {
+        BufferQuadOutcome::Failed -> SpecTableOutcome::Failed,
+        BufferQuadOutcome::Ok { quad as identity_columns } ->
+            match allocate_buffer_quad::<u32,
+        u32, u32, u32>() {
+            BufferQuadOutcome::Failed -> {
+                release_buffer_quad::<u32, u32, u32, bool8>(move identity_columns);
+                SpecTableOutcome::Failed
+            },
+            BufferQuadOutcome::Ok { quad as argument_columns } -> match allocate_buffer_quad::<bool8, u64, u64, u64>() {
+                BufferQuadOutcome::Failed -> {
+                    release_buffer_quad::<u32, u32, u32, u32>(move argument_columns);
+                    release_buffer_quad::<u32, u32, u32, bool8>(move identity_columns);
                     SpecTableOutcome::Failed
                 },
-                SpecArgsOutcome::Ok { group as args } -> {
+                BufferQuadOutcome::Ok { quad as value_and_bucket_columns } -> {
                     let {
-                        template_sym,
-                        provider,
-                        decl_index,
-                        is_nested,
-                        arg_start,
-                        arg_count
-                    } = move core;
+                        first as template_sym,
+                        second as provider,
+                        third as decl_index,
+                        fourth as is_nested
+                    } = move identity_columns;
                     let {
-                        type_args,
-                        structured_types,
-                        has_const_value,
-                        const_values,
-                        mono_buckets,
-                        app_buckets
-                    } = move args;
+                        first as arg_start,
+                        second as arg_count,
+                        third as type_args,
+                        fourth as structured_types
+                    } = move argument_columns;
+                    let {
+                        first as has_const_value,
+                        second as const_values,
+                        third as mono_buckets,
+                        fourth as app_buckets
+                    } = move value_and_bucket_columns;
                     SpecTableOutcome::Ok {
                         specs: SpecializationTable {
-                            count: 0u32,
                             template_sym: move template_sym,
                             provider: move provider,
                             decl_index: move decl_index,
@@ -650,11 +736,9 @@ machine specialization_table_create(
                             structured_types: move structured_types,
                             has_const_value: move has_const_value,
                             const_values: move const_values,
-                            type_args_count: 0u32,
                             mono_buckets: move mono_buckets,
                             app_buckets: move app_buckets,
-                            index_epoch: 0u16,
-                            indexed_count: 0u32
+                            ..
                         }
                     }
                 }
@@ -670,7 +754,6 @@ machine specialization_table_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
-        count as _,
         template_sym,
         provider,
         decl_index,
@@ -681,11 +764,9 @@ machine specialization_table_release(
         structured_types,
         has_const_value,
         const_values,
-        type_args_count as _,
         mono_buckets,
         app_buckets,
-        index_epoch as _,
-        indexed_count as _
+        ..
     } = move specs;
     |dynamic_buffer|::release::<u64>(move app_buckets);
     |dynamic_buffer|::release::<u64>(move mono_buckets);
@@ -701,82 +782,103 @@ machine specialization_table_release(
     |dynamic_buffer|::release::<u32>(move template_sym);
 }
 
-data ExprGroup [linear] {
-    closed_calls: |dynamic_buffer|::DynamicBuffer<ClosedCall>;
-    expr_const: |dynamic_buffer|::DynamicBuffer<ConstValue>;
-    calls: |dynamic_buffer|::DynamicBuffer<PreparedCall>;
-    prep_work_items: |dynamic_buffer|::DynamicBuffer<PreparedWorkItem>;
-    machine_work_items: |dynamic_buffer|::DynamicBuffer<MachineWorkItem>;
-    closed_call_buckets: |dynamic_buffer|::DynamicBuffer<u64>;
+data PreparedLowerColumns [linear] {
+    quad0: BufferQuad<ClosedCall, ConstValue, PreparedCall, PreparedWorkItem>;
+    quad1: BufferQuad<MachineWorkItem, BodyDemand, OpenCall, u64>;
+    quad2: BufferQuad<u64, u32, OpenArgument, u64>;
 }
 
-data ExprGroupOutcome {
-    case Ok(group: ExprGroup);
+data PreparedLowerColumnsOutcome {
+    case Ok(columns: PreparedLowerColumns);
     case Failed;
 }
 
-machine expr_group_create(
-) -> ExprGroupOutcome
+machine allocate_prepared_lower_columns(
+) -> PreparedLowerColumnsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExprGroupOutcome = match |dynamic_buffer|::allocate::<ClosedCall>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> ExprGroupOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as closed_calls } -> {
-            match |dynamic_buffer|::allocate::<ConstValue>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-                    ExprGroupOutcome::Failed
+    let outcome: PreparedLowerColumnsOutcome = match allocate_buffer_quad::<ClosedCall, ConstValue, PreparedCall, PreparedWorkItem>() {
+        BufferQuadOutcome::Failed -> PreparedLowerColumnsOutcome::Failed,
+        BufferQuadOutcome::Ok { quad as quad0 } ->
+            match allocate_buffer_quad::<MachineWorkItem,
+        BodyDemand, OpenCall, u64>() {
+            BufferQuadOutcome::Failed -> {
+                release_buffer_quad::<ClosedCall, ConstValue, PreparedCall, PreparedWorkItem>(move quad0);
+                PreparedLowerColumnsOutcome::Failed
+            },
+            BufferQuadOutcome::Ok { quad as quad1 } -> match allocate_buffer_quad::<u64, u32, OpenArgument, u64>() {
+                BufferQuadOutcome::Failed -> {
+                    release_buffer_quad::<MachineWorkItem, BodyDemand, OpenCall, u64>(move quad1);
+                    release_buffer_quad::<ClosedCall, ConstValue, PreparedCall, PreparedWorkItem>(move quad0);
+                    PreparedLowerColumnsOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as expr_const } -> {
-                    match |dynamic_buffer|::allocate::<PreparedCall>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<ConstValue>(move expr_const);
-                            |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-                            ExprGroupOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } -> {
-                            match |dynamic_buffer|::allocate::<PreparedWorkItem>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<PreparedCall>(move calls);
-                                    |dynamic_buffer|::release::<ConstValue>(move expr_const);
-                                    |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-                                    ExprGroupOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as prep_work_items } -> {
-                                    match |dynamic_buffer|::allocate::<MachineWorkItem>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<PreparedWorkItem>(move prep_work_items);
-                                            |dynamic_buffer|::release::<PreparedCall>(move calls);
-                                            |dynamic_buffer|::release::<ConstValue>(move expr_const);
-                                            |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-                                            ExprGroupOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_work_items } -> {
-                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<MachineWorkItem>(move machine_work_items);
-                                                    |dynamic_buffer|::release::<PreparedWorkItem>(move prep_work_items);
-                                                    |dynamic_buffer|::release::<PreparedCall>(move calls);
-                                                    |dynamic_buffer|::release::<ConstValue>(move expr_const);
-                                                    |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-                                                    ExprGroupOutcome::Failed
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as closed_call_buckets } ->
-                                                    ExprGroupOutcome::Ok {
-                                                        group: ExprGroup {
-                                                            closed_calls: move closed_calls,
-                                                            expr_const: move expr_const,
-                                                            calls: move calls,
-                                                            prep_work_items: move prep_work_items,
-                                                            machine_work_items: move machine_work_items,
-                                                            closed_call_buckets: move closed_call_buckets
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                BufferQuadOutcome::Ok { quad as quad2 } ->
+                    PreparedLowerColumnsOutcome::Ok {
+                        columns: PreparedLowerColumns { quad0: move quad0, quad1: move quad1, quad2: move quad2 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_prepared_lower_columns(
+    columns: PreparedLowerColumns
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { quad0, quad1, quad2 } = move columns;
+    release_buffer_quad::<u64, u32, OpenArgument, u64>(move quad2);
+    release_buffer_quad::<MachineWorkItem, BodyDemand, OpenCall, u64>(move quad1);
+    release_buffer_quad::<ClosedCall, ConstValue, PreparedCall, PreparedWorkItem>(move quad0);
+}
+
+data PreparedUpperColumns [linear] {
+    quad3: BufferQuad<ConstValue, AggregateOperand, u32, u32>;
+    quad4: BufferQuad<u8, u32, u32, u32>;
+    quad5: BufferQuad<u8, u32, u32, u32>;
+    pair6: BufferPair<u8, u64>;
+}
+
+data PreparedUpperColumnsOutcome {
+    case Ok(columns: PreparedUpperColumns);
+    case Failed;
+}
+
+machine allocate_prepared_upper_columns(
+) -> PreparedUpperColumnsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PreparedUpperColumnsOutcome = match allocate_buffer_quad::<ConstValue, AggregateOperand, u32, u32>() {
+        BufferQuadOutcome::Failed -> PreparedUpperColumnsOutcome::Failed,
+        BufferQuadOutcome::Ok { quad as quad3 } ->
+            match allocate_buffer_quad::<u8,
+        u32, u32, u32>() {
+            BufferQuadOutcome::Failed -> {
+                release_buffer_quad::<ConstValue, AggregateOperand, u32, u32>(move quad3);
+                PreparedUpperColumnsOutcome::Failed
+            },
+            BufferQuadOutcome::Ok { quad as quad4 } -> match allocate_buffer_quad::<u8, u32, u32, u32>() {
+                BufferQuadOutcome::Failed -> {
+                    release_buffer_quad::<u8, u32, u32, u32>(move quad4);
+                    release_buffer_quad::<ConstValue, AggregateOperand, u32, u32>(move quad3);
+                    PreparedUpperColumnsOutcome::Failed
+                },
+                BufferQuadOutcome::Ok { quad as quad5 } ->
+                    match allocate_buffer_pair::<u8,
+                u64>() {
+                    BufferPairOutcome::Failed -> {
+                        release_buffer_quad::<u8, u32, u32, u32>(move quad5);
+                        release_buffer_quad::<u8, u32, u32, u32>(move quad4);
+                        release_buffer_quad::<ConstValue, AggregateOperand, u32, u32>(move quad3);
+                        PreparedUpperColumnsOutcome::Failed
+                    },
+                    BufferPairOutcome::Ok { pair as pair6 } -> PreparedUpperColumnsOutcome::Ok {
+                        columns: PreparedUpperColumns {
+                            quad3: move quad3,
+                            quad4: move quad4,
+                            quad5: move quad5,
+                            pair6: move pair6
                         }
                     }
                 }
@@ -786,532 +888,112 @@ machine expr_group_create(
     outcome
 }
 
-machine expr_group_release(
-    group: ExprGroup
+machine release_prepared_upper_columns(
+    columns: PreparedUpperColumns
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let {
-        closed_calls,
-        expr_const,
-        calls,
-        prep_work_items,
-        machine_work_items,
-        closed_call_buckets
-    } = move group;
-    |dynamic_buffer|::release::<u64>(move closed_call_buckets);
-    |dynamic_buffer|::release::<MachineWorkItem>(move machine_work_items);
-    |dynamic_buffer|::release::<PreparedWorkItem>(move prep_work_items);
-    |dynamic_buffer|::release::<PreparedCall>(move calls);
-    |dynamic_buffer|::release::<ConstValue>(move expr_const);
-    |dynamic_buffer|::release::<ClosedCall>(move closed_calls);
-}
-
-data OpenGroup [linear] {
-    open_calls: |dynamic_buffer|::DynamicBuffer<OpenCall>;
-    open_call_first: |dynamic_buffer|::DynamicBuffer<u64>;
-    open_call_last: |dynamic_buffer|::DynamicBuffer<u64>;
-    open_call_next: |dynamic_buffer|::DynamicBuffer<u32>;
-    open_arguments: |dynamic_buffer|::DynamicBuffer<OpenArgument>;
-}
-
-data OpenGroupOutcome {
-    case Ok(group: OpenGroup);
-    case Failed;
-}
-
-machine open_group_create(
-) -> OpenGroupOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: OpenGroupOutcome = match |dynamic_buffer|::allocate::<OpenCall>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> OpenGroupOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as open_calls } -> {
-            match |dynamic_buffer|::allocate::<u64>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<OpenCall>(move open_calls);
-                    OpenGroupOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as open_call_first } -> {
-                    match |dynamic_buffer|::allocate::<u64>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move open_call_first);
-                            |dynamic_buffer|::release::<OpenCall>(move open_calls);
-                            OpenGroupOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as open_call_last } -> {
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move open_call_last);
-                                    |dynamic_buffer|::release::<u64>(move open_call_first);
-                                    |dynamic_buffer|::release::<OpenCall>(move open_calls);
-                                    OpenGroupOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as open_call_next } -> {
-                                    match |dynamic_buffer|::allocate::<OpenArgument>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move open_call_next);
-                                            |dynamic_buffer|::release::<u64>(move open_call_last);
-                                            |dynamic_buffer|::release::<u64>(move open_call_first);
-                                            |dynamic_buffer|::release::<OpenCall>(move open_calls);
-                                            OpenGroupOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as open_arguments } ->
-                                            OpenGroupOutcome::Ok {
-                                                group: OpenGroup {
-                                                    open_calls: move open_calls,
-                                                    open_call_first: move open_call_first,
-                                                    open_call_last: move open_call_last,
-                                                    open_call_next: move open_call_next,
-                                                    open_arguments: move open_arguments
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine open_group_release(
-    group: OpenGroup
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let {
-        open_calls,
-        open_call_first,
-        open_call_last,
-        open_call_next,
-        open_arguments
-    } = move group;
-    |dynamic_buffer|::release::<OpenArgument>(move open_arguments);
-    |dynamic_buffer|::release::<u32>(move open_call_next);
-    |dynamic_buffer|::release::<u64>(move open_call_last);
-    |dynamic_buffer|::release::<u64>(move open_call_first);
-    |dynamic_buffer|::release::<OpenCall>(move open_calls);
-}
-
-data BodyGroup [linear] {
-    bodies: |dynamic_buffer|::DynamicBuffer<BodyDemand>;
-    sym_const: |dynamic_buffer|::DynamicBuffer<ConstValue>;
-    aggregate_operands: |dynamic_buffer|::DynamicBuffer<AggregateOperand>;
-    sym_field_offset: |dynamic_buffer|::DynamicBuffer<u32>;
-    sym_field_count: |dynamic_buffer|::DynamicBuffer<u32>;
-}
-
-data BodyGroupOutcome {
-    case Ok(group: BodyGroup);
-    case Failed;
-}
-
-machine body_group_create(
-) -> BodyGroupOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: BodyGroupOutcome = match |dynamic_buffer|::allocate::<BodyDemand>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> BodyGroupOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as bodies } -> {
-            match |dynamic_buffer|::allocate::<ConstValue>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<BodyDemand>(move bodies);
-                    BodyGroupOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_const } -> {
-                    match |dynamic_buffer|::allocate::<AggregateOperand>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<ConstValue>(move sym_const);
-                            |dynamic_buffer|::release::<BodyDemand>(move bodies);
-                            BodyGroupOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as aggregate_operands } -> {
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<AggregateOperand>(move aggregate_operands);
-                                    |dynamic_buffer|::release::<ConstValue>(move sym_const);
-                                    |dynamic_buffer|::release::<BodyDemand>(move bodies);
-                                    BodyGroupOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_field_offset } -> {
-                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move sym_field_offset);
-                                            |dynamic_buffer|::release::<AggregateOperand>(move aggregate_operands);
-                                            |dynamic_buffer|::release::<ConstValue>(move sym_const);
-                                            |dynamic_buffer|::release::<BodyDemand>(move bodies);
-                                            BodyGroupOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_field_count } ->
-                                            BodyGroupOutcome::Ok {
-                                                group: BodyGroup {
-                                                    bodies: move bodies,
-                                                    sym_const: move sym_const,
-                                                    aggregate_operands: move aggregate_operands,
-                                                    sym_field_offset: move sym_field_offset,
-                                                    sym_field_count: move sym_field_count
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine body_group_release(
-    group: BodyGroup
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let {
-        bodies,
-        sym_const,
-        aggregate_operands,
-        sym_field_offset,
-        sym_field_count
-    } = move group;
-    |dynamic_buffer|::release::<u32>(move sym_field_count);
-    |dynamic_buffer|::release::<u32>(move sym_field_offset);
-    |dynamic_buffer|::release::<AggregateOperand>(move aggregate_operands);
-    |dynamic_buffer|::release::<ConstValue>(move sym_const);
-    |dynamic_buffer|::release::<BodyDemand>(move bodies);
-}
-
-data SymMetaGroup [linear] {
-    const_eval_state: |dynamic_buffer|::DynamicBuffer<u8>;
-    sym_param_count: |dynamic_buffer|::DynamicBuffer<u32>;
-    sym_generic_param_count: |dynamic_buffer|::DynamicBuffer<u32>;
-    runtime_formals: |dynamic_buffer|::DynamicBuffer<u32>;
-    runtime_value_binder: |dynamic_buffer|::DynamicBuffer<u8>;
-}
-
-data SymMetaOutcome {
-    case Ok(group: SymMetaGroup);
-    case Failed;
-}
-
-machine sym_meta_create(
-) -> SymMetaOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: SymMetaOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> SymMetaOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as const_eval_state } -> {
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u8>(move const_eval_state);
-                    SymMetaOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_param_count } -> {
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move sym_param_count);
-                            |dynamic_buffer|::release::<u8>(move const_eval_state);
-                            SymMetaOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_generic_param_count } -> {
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move sym_generic_param_count);
-                                    |dynamic_buffer|::release::<u32>(move sym_param_count);
-                                    |dynamic_buffer|::release::<u8>(move const_eval_state);
-                                    SymMetaOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as runtime_formals } -> {
-                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move runtime_formals);
-                                            |dynamic_buffer|::release::<u32>(move sym_generic_param_count);
-                                            |dynamic_buffer|::release::<u32>(move sym_param_count);
-                                            |dynamic_buffer|::release::<u8>(move const_eval_state);
-                                            SymMetaOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as runtime_value_binder } ->
-                                            SymMetaOutcome::Ok {
-                                                group: SymMetaGroup {
-                                                    const_eval_state: move const_eval_state,
-                                                    sym_param_count: move sym_param_count,
-                                                    sym_generic_param_count: move sym_generic_param_count,
-                                                    runtime_formals: move runtime_formals,
-                                                    runtime_value_binder: move runtime_value_binder
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine sym_meta_release(
-    group: SymMetaGroup
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let {
-        const_eval_state,
-        sym_param_count,
-        sym_generic_param_count,
-        runtime_formals,
-        runtime_value_binder
-    } = move group;
-    |dynamic_buffer|::release::<u8>(move runtime_value_binder);
-    |dynamic_buffer|::release::<u32>(move runtime_formals);
-    |dynamic_buffer|::release::<u32>(move sym_generic_param_count);
-    |dynamic_buffer|::release::<u32>(move sym_param_count);
-    |dynamic_buffer|::release::<u8>(move const_eval_state);
-}
-
-data SymTailGroup [linear] {
-    forwarded_callback: |dynamic_buffer|::DynamicBuffer<u32>;
-    sym_enclosing_generic_param_count: |dynamic_buffer|::DynamicBuffer<u32>;
-    sym_lifetime_param_count: |dynamic_buffer|::DynamicBuffer<u32>;
-    sym_flags: |dynamic_buffer|::DynamicBuffer<u8>;
-    spec_hashes: |dynamic_buffer|::DynamicBuffer<u64>;
-}
-
-data SymTailOutcome {
-    case Ok(group: SymTailGroup);
-    case Failed;
-}
-
-machine sym_tail_create(
-) -> SymTailOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: SymTailOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> SymTailOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as forwarded_callback } -> {
-            match |dynamic_buffer|::allocate::<u32>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move forwarded_callback);
-                    SymTailOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_enclosing_generic_param_count } -> {
-                    match |dynamic_buffer|::allocate::<u32>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move sym_enclosing_generic_param_count);
-                            |dynamic_buffer|::release::<u32>(move forwarded_callback);
-                            SymTailOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_lifetime_param_count } -> {
-                            match |dynamic_buffer|::allocate::<u8>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move sym_lifetime_param_count);
-                                    |dynamic_buffer|::release::<u32>(move sym_enclosing_generic_param_count);
-                                    |dynamic_buffer|::release::<u32>(move forwarded_callback);
-                                    SymTailOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_flags } -> {
-                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u8>(move sym_flags);
-                                            |dynamic_buffer|::release::<u32>(move sym_lifetime_param_count);
-                                            |dynamic_buffer|::release::<u32>(move sym_enclosing_generic_param_count);
-                                            |dynamic_buffer|::release::<u32>(move forwarded_callback);
-                                            SymTailOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as spec_hashes } ->
-                                            SymTailOutcome::Ok {
-                                                group: SymTailGroup {
-                                                    forwarded_callback: move forwarded_callback,
-                                                    sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
-                                                    sym_lifetime_param_count: move sym_lifetime_param_count,
-                                                    sym_flags: move sym_flags,
-                                                    spec_hashes: move spec_hashes
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine sym_tail_release(
-    group: SymTailGroup
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let {
-        forwarded_callback,
-        sym_enclosing_generic_param_count,
-        sym_lifetime_param_count,
-        sym_flags,
-        spec_hashes
-    } = move group;
-    |dynamic_buffer|::release::<u64>(move spec_hashes);
-    |dynamic_buffer|::release::<u8>(move sym_flags);
-    |dynamic_buffer|::release::<u32>(move sym_lifetime_param_count);
-    |dynamic_buffer|::release::<u32>(move sym_enclosing_generic_param_count);
-    |dynamic_buffer|::release::<u32>(move forwarded_callback);
+    let { quad3, quad4, quad5, pair6 } = move columns;
+    release_buffer_pair::<u8, u64>(move pair6);
+    release_buffer_quad::<u8, u32, u32, u32>(move quad5);
+    release_buffer_quad::<u8, u32, u32, u32>(move quad4);
+    release_buffer_quad::<ConstValue, AggregateOperand, u32, u32>(move quad3);
 }
 
 public machine prepared_syntax_side_table_create(
 ) -> PreparedCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PreparedCreateOutcome = match expr_group_create() {
-        ExprGroupOutcome::Failed -> PreparedCreateOutcome::Failed,
-        ExprGroupOutcome::Ok { group as exprs } -> {
-            match open_group_create() {
-                OpenGroupOutcome::Failed -> {
-                    expr_group_release(move exprs);
+    let outcome: PreparedCreateOutcome = match allocate_prepared_lower_columns() {
+        PreparedLowerColumnsOutcome::Failed -> PreparedCreateOutcome::Failed,
+        PreparedLowerColumnsOutcome::Ok { columns as lower_columns } ->
+            match allocate_prepared_upper_columns() {
+                PreparedUpperColumnsOutcome::Failed -> {
+                    release_prepared_lower_columns(move lower_columns);
                     PreparedCreateOutcome::Failed
                 },
-                OpenGroupOutcome::Ok { group as opens } -> {
-                    match body_group_create() {
-                        BodyGroupOutcome::Failed -> {
-                            open_group_release(move opens);
-                            expr_group_release(move exprs);
+                PreparedUpperColumnsOutcome::Ok { columns as upper_columns } ->
+                    match specialization_table_create() {
+                        SpecTableOutcome::Failed -> {
+                            release_prepared_upper_columns(move upper_columns);
+                            release_prepared_lower_columns(move lower_columns);
                             PreparedCreateOutcome::Failed
                         },
-                        BodyGroupOutcome::Ok { group as bodies_g } -> {
-                            match sym_meta_create() {
-                                SymMetaOutcome::Failed -> {
-                                    body_group_release(move bodies_g);
-                                    open_group_release(move opens);
-                                    expr_group_release(move exprs);
-                                    PreparedCreateOutcome::Failed
-                                },
-                                SymMetaOutcome::Ok { group as meta } -> {
-                                    match sym_tail_create() {
-                                        SymTailOutcome::Failed -> {
-                                            sym_meta_release(move meta);
-                                            body_group_release(move bodies_g);
-                                            open_group_release(move opens);
-                                            expr_group_release(move exprs);
-                                            PreparedCreateOutcome::Failed
-                                        },
-                                        SymTailOutcome::Ok { group as tail } -> {
-                                            match specialization_table_create() {
-                                                SpecTableOutcome::Failed -> {
-                                                    sym_tail_release(move tail);
-                                                    sym_meta_release(move meta);
-                                                    body_group_release(move bodies_g);
-                                                    open_group_release(move opens);
-                                                    expr_group_release(move exprs);
-                                                    PreparedCreateOutcome::Failed
-                                                },
-                                                SpecTableOutcome::Ok { specs } -> {
-                                                    let {
-                                                        closed_calls,
-                                                        expr_const,
-                                                        calls,
-                                                        prep_work_items,
-                                                        machine_work_items,
-                                                        closed_call_buckets
-                                                    } = move exprs;
-                                                    let {
-                                                        open_calls,
-                                                        open_call_first,
-                                                        open_call_last,
-                                                        open_call_next,
-                                                        open_arguments
-                                                    } = move opens;
-                                                    let {
-                                                        bodies,
-                                                        sym_const,
-                                                        aggregate_operands,
-                                                        sym_field_offset,
-                                                        sym_field_count
-                                                    } = move bodies_g;
-                                                    let {
-                                                        const_eval_state,
-                                                        sym_param_count,
-                                                        sym_generic_param_count,
-                                                        runtime_formals,
-                                                        runtime_value_binder
-                                                    } = move meta;
-                                                    let {
-                                                        forwarded_callback,
-                                                        sym_enclosing_generic_param_count,
-                                                        sym_lifetime_param_count,
-                                                        sym_flags,
-                                                        spec_hashes
-                                                    } = move tail;
-                                                    PreparedCreateOutcome::Ok {
-                                                        prepared: PreparedSyntaxSideTable {
-                                                            pending_bodies: 0u64,
-                                                            prepared_bodies: 0u64,
-                                                            open_count: 0u32,
-                                                            open_call_indexed_count: 0u32,
-                                                            open_call_epoch: 0u16,
-                                                            open_argument_count: 0u32,
-                                                            closed_count: 0u32,
-                                                            closed_call_indexed_count: 0u32,
-                                                            closed_call_epoch: 0u16,
-                                                            sym_dirty: 0u32,
-                                                            aggregate_operand_count: 0u64,
-                                                            refusal: PrepareRefusal { .. },
-                                                            metrics: PreparedMetrics { .. },
-                                                            initialized: false,
-                                                            exposed_symbols: PreparedExtent::Unknown,
-                                                            expressions_empty: false,
-                                                            expression_extent: PreparedExtent::Unknown,
-                                                            prep_work_length: 0u64,
-                                                            machine_work_length: 0u64,
-                                                            closed_calls: move closed_calls,
-                                                            expr_const: move expr_const,
-                                                            calls: move calls,
-                                                            prep_work_items: move prep_work_items,
-                                                            machine_work_items: move machine_work_items,
-                                                            record_plans: zero_value::<|record_layouts|::Plans>(),
-                                                            bodies: move bodies,
-                                                            open_calls: move open_calls,
-                                                            open_call_first: move open_call_first,
-                                                            open_call_last: move open_call_last,
-                                                            open_call_next: move open_call_next,
-                                                            open_arguments: move open_arguments,
-                                                            closed_call_buckets: move closed_call_buckets,
-                                                            sym_const: move sym_const,
-                                                            aggregate_operands: move aggregate_operands,
-                                                            sym_field_offset: move sym_field_offset,
-                                                            sym_field_count: move sym_field_count,
-                                                            specs: move specs,
-                                                            const_eval_state: move const_eval_state,
-                                                            sym_param_count: move sym_param_count,
-                                                            sym_generic_param_count: move sym_generic_param_count,
-                                                            runtime_formals: move runtime_formals,
-                                                            runtime_value_binder: move runtime_value_binder,
-                                                            forwarded_callback: move forwarded_callback,
-                                                            sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
-                                                            sym_lifetime_param_count: move sym_lifetime_param_count,
-                                                            sym_flags: move sym_flags,
-                                                            spec_hashes: move spec_hashes
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                        SpecTableOutcome::Ok { specs } -> {
+                            let { quad0, quad1, quad2 } = move lower_columns;
+                            let { quad3, quad4, quad5, pair6 } = move upper_columns;
+                            let {
+                                first as closed_calls,
+                                second as expr_const,
+                                third as calls,
+                                fourth as prep_work_items
+                            } = move quad0;
+                            let {
+                                first as machine_work_items,
+                                second as bodies,
+                                third as open_calls,
+                                fourth as open_call_first
+                            } = move quad1;
+                            let {
+                                first as open_call_last,
+                                second as open_call_next,
+                                third as open_arguments,
+                                fourth as closed_call_buckets
+                            } = move quad2;
+                            let {
+                                first as sym_const,
+                                second as aggregate_operands,
+                                third as sym_field_offset,
+                                fourth as sym_field_count
+                            } = move quad3;
+                            let {
+                                first as const_eval_state,
+                                second as sym_param_count,
+                                third as sym_generic_param_count,
+                                fourth as runtime_formals
+                            } = move quad4;
+                            let {
+                                first as runtime_value_binder,
+                                second as forwarded_callback,
+                                third as sym_enclosing_generic_param_count,
+                                fourth as sym_lifetime_param_count
+                            } = move quad5;
+                            let { first as sym_flags, second as spec_hashes } = move pair6;
+                            PreparedCreateOutcome::Ok {
+                                prepared: PreparedSyntaxSideTable {
+                                    closed_calls: move closed_calls,
+                                    expr_const: move expr_const,
+                                    calls: move calls,
+                                    prep_work_items: move prep_work_items,
+                                    machine_work_items: move machine_work_items,
+                                    bodies: move bodies,
+                                    open_calls: move open_calls,
+                                    open_call_first: move open_call_first,
+                                    open_call_last: move open_call_last,
+                                    open_call_next: move open_call_next,
+                                    open_arguments: move open_arguments,
+                                    closed_call_buckets: move closed_call_buckets,
+                                    sym_const: move sym_const,
+                                    aggregate_operands: move aggregate_operands,
+                                    sym_field_offset: move sym_field_offset,
+                                    sym_field_count: move sym_field_count,
+                                    specs: move specs,
+                                    const_eval_state: move const_eval_state,
+                                    sym_param_count: move sym_param_count,
+                                    sym_generic_param_count: move sym_generic_param_count,
+                                    runtime_formals: move runtime_formals,
+                                    runtime_value_binder: move runtime_value_binder,
+                                    forwarded_callback: move forwarded_callback,
+                                    sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
+                                    sym_lifetime_param_count: move sym_lifetime_param_count,
+                                    sym_flags: move sym_flags,
+                                    spec_hashes: move spec_hashes,
+                                    ..
                                 }
                             }
                         }
                     }
-                }
             }
-        }
     };
     outcome
 }
@@ -1322,31 +1004,11 @@ public machine prepared_syntax_side_table_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
-        pending_bodies as _,
-        prepared_bodies as _,
-        open_count as _,
-        open_call_indexed_count as _,
-        open_call_epoch as _,
-        open_argument_count as _,
-        closed_count as _,
-        closed_call_indexed_count as _,
-        closed_call_epoch as _,
-        sym_dirty as _,
-        aggregate_operand_count as _,
-        refusal as _,
-        metrics as _,
-        initialized as _,
-        exposed_symbols as _,
-        expressions_empty as _,
-        expression_extent as _,
-        prep_work_length as _,
-        machine_work_length as _,
         closed_calls,
         expr_const,
         calls,
         prep_work_items,
         machine_work_items,
-        record_plans as _,
         bodies,
         open_calls,
         open_call_first,
@@ -1368,7 +1030,8 @@ public machine prepared_syntax_side_table_release(
         sym_enclosing_generic_param_count,
         sym_lifetime_param_count,
         sym_flags,
-        spec_hashes
+        spec_hashes,
+        ..
     } = move prepared;
     specialization_table_release(move specs);
     |dynamic_buffer|::release::<u64>(move spec_hashes);
@@ -1569,7 +1232,7 @@ machine clamp_prepared_u64(
     value: u64,
     ceiling: u64
 ) -> u64
-    ensures result <= ceiling
+    ensures result <= value && result <= ceiling
 {
     transition value <= ceiling {
         true -> value,
@@ -1598,14 +1261,14 @@ machine is_pow2_u64(
 }
 
 machine clear_u64_buffer(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(buf);
+    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(buffer);
     |symbols|::clear_u64_rows(rows, rows.length);
 }
 
 machine ensure_pow2_u64_buckets(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     needed_entries: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -1614,12 +1277,12 @@ machine ensure_pow2_u64_buckets(
         false -> false,
         true -> {
             let needed: u64 = needed_entries * 2u64;
-            let current: u64 = buf.length;
+            let current: u64 = buffer.length;
             match current >= needed && is_pow2_u64(current) {
                 true -> true,
                 false -> {
                     let target: u64 = next_pow2_at_least(needed, INITIAL_HASH_BUCKETS);
-                    target >= current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(buf, target)
+                    target >= current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(buffer, target)
                 }
             }
         }
@@ -1634,9 +1297,9 @@ public machine ensure_expr_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let ok_const: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.expr_const, min_len);
-    let ok_calls: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<PreparedCall>(@mutable prepared.calls, min_len);
-    ok_const && ok_calls
+    let constants_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.expr_const, min_len);
+    let calls_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<PreparedCall>(@mutable prepared.calls, min_len);
+    constants_ready && calls_ready
 }
 
 public machine ensure_sym_len(
@@ -1645,20 +1308,21 @@ public machine ensure_sym_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let a: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<BodyDemand>(@mutable prepared.bodies, min_len);
-    let b: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.sym_const, min_len);
-    let c: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_field_offset, min_len);
-    let d: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_field_count, min_len);
-    let e: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.const_eval_state, min_len);
-    let f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_param_count, min_len);
-    let g: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_generic_param_count, min_len);
-    let h: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.runtime_formals, min_len);
-    let i: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.runtime_value_binder, min_len);
-    let j: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.forwarded_callback, min_len);
-    let k: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_enclosing_generic_param_count, min_len);
-    let l: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_lifetime_param_count, min_len);
-    let m: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.sym_flags, min_len);
-    a && b && c && d && e && f && g && h && i && j && k && l && m
+    let bodies_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<BodyDemand>(@mutable prepared.bodies, min_len);
+    let consts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.sym_const, min_len);
+    let field_offsets_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_field_offset, min_len);
+    let field_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_field_count, min_len);
+    let eval_states_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.const_eval_state, min_len);
+    let param_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_param_count, min_len);
+    let generic_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_generic_param_count, min_len);
+    let runtime_formals_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.runtime_formals, min_len);
+    let runtime_binders_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.runtime_value_binder, min_len);
+    let forwarded_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.forwarded_callback, min_len);
+    let enclosing_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_enclosing_generic_param_count, min_len);
+    let lifetime_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_lifetime_param_count, min_len);
+    let flags_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.sym_flags, min_len);
+    bodies_ready && consts_ready && field_offsets_ready && field_counts_ready && eval_states_ready && param_counts_ready && generic_counts_ready
+        && runtime_formals_ready && runtime_binders_ready && forwarded_ready && enclosing_counts_ready && lifetime_counts_ready && flags_ready
 }
 
 public machine ensure_spec_len(
@@ -1667,14 +1331,14 @@ public machine ensure_spec_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let a: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.template_sym, min_len);
-    let b: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.provider, min_len);
-    let c: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.decl_index, min_len);
-    let d: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable prepared.specs.is_nested, min_len);
-    let e: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.arg_start, min_len);
-    let f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.arg_count, min_len);
-    let g: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.spec_hashes, min_len);
-    a && b && c && d && e && f && g
+    let template_symbols_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.template_sym, min_len);
+    let providers_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.provider, min_len);
+    let declarations_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.decl_index, min_len);
+    let nested_flags_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable prepared.specs.is_nested, min_len);
+    let argument_starts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.arg_start, min_len);
+    let argument_counts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.specs.arg_count, min_len);
+    let hashes_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.spec_hashes, min_len);
+    template_symbols_ready && providers_ready && declarations_ready && nested_flags_ready && argument_starts_ready && argument_counts_ready && hashes_ready
 }
 
 public machine ensure_spec_args_len(
@@ -1683,11 +1347,11 @@ public machine ensure_spec_args_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let a: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.type_args, min_len);
-    let b: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.structured_types, min_len);
-    let c: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable specs.has_const_value, min_len);
-    let d: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable specs.const_values, min_len);
-    a && b && c && d
+    let type_arguments_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.type_args, min_len);
+    let structured_types_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable specs.structured_types, min_len);
+    let has_const_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable specs.has_const_value, min_len);
+    let const_values_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable specs.const_values, min_len);
+    type_arguments_ready && structured_types_ready && has_const_ready && const_values_ready
 }
 
 public machine ensure_open_arguments_len(
@@ -1754,49 +1418,13 @@ public machine clear_expressions(
 )
     requires end <= constants.length && end <= calls.length
 {
-    let empty_const: ConstValue = zero_value::<ConstValue>();
-    let empty_call: PreparedCall = zero_value::<PreparedCall>();
-    clear_loop(constants, calls, empty_const, empty_call, start, end)
-
-    machine clear_loop(
-        constants: @mutable [ConstValue],
-        calls: @mutable [PreparedCall],
-        empty_const: ConstValue,
-        empty_call: PreparedCall,
-        start: u64,
-        end: u64
-    )
-        requires end <= constants.length && end <= calls.length
-        terminates by end
-    {
-        match start < end {
-            false -> {},
-            true ->
-                match end >= 4u64 && start <= end - 4u64 {
-                    true -> {
-                        let s0: u64 = end - 1u64;
-                        let s1: u64 = end - 2u64;
-                        let s2: u64 = end - 3u64;
-                        let s3: u64 = end - 4u64;
-                        constants[s0] = empty_const;
-                        constants[s1] = empty_const;
-                        constants[s2] = empty_const;
-                        constants[s3] = empty_const;
-                        calls[s0] = empty_call;
-                        calls[s1] = empty_call;
-                        calls[s2] = empty_call;
-                        calls[s3] = empty_call;
-                        clear_loop(constants, calls, empty_const, empty_call, start, s3)
-                    },
-                    false -> {
-                        let slot: u64 = end - 1u64;
-                        constants[slot] = empty_const;
-                        calls[slot] = empty_call;
-                        clear_loop(constants, calls, empty_const, empty_call, start, slot)
-                    }
-                }
-        };
-    }
+    match start < end {
+        false -> {},
+        true -> {
+            clear_slice_range::<ConstValue>(constants, start, end);
+            clear_slice_range::<PreparedCall>(calls, start, end);
+        }
+    };
 }
 
 public machine begin_page(
@@ -1819,10 +1447,7 @@ public machine clear_expression_columns(
 ) {
     let constant_value_buffer: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable prepared.expr_const);
     let prepared_call_buffer: @mutable [PreparedCall] = |dynamic_buffer|::as_mut_slice::<PreparedCall>(@mutable prepared.calls);
-    let limit: u64 = match constant_value_buffer.length <= prepared_call_buffer.length {
-        true -> constant_value_buffer.length,
-        false -> prepared_call_buffer.length
-    };
+    let limit: u64 = clamp_prepared_u64(constant_value_buffer.length, prepared_call_buffer.length);
     clear_expressions(constant_value_buffer, prepared_call_buffer, 0u64, limit);
     prepared.expressions_empty = true;
 }
@@ -1833,14 +1458,8 @@ public machine clear_expression_prefix(
 ) {
     let constant_value_buffer: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable prepared.expr_const);
     let prepared_call_buffer: @mutable [PreparedCall] = |dynamic_buffer|::as_mut_slice::<PreparedCall>(@mutable prepared.calls);
-    let shared: u64 = match constant_value_buffer.length <= prepared_call_buffer.length {
-        true -> constant_value_buffer.length,
-        false -> prepared_call_buffer.length
-    };
-    let limit: u64 = match count <= shared {
-        true -> count,
-        false -> shared
-    };
+    let shared_limit: u64 = clamp_prepared_u64(constant_value_buffer.length, prepared_call_buffer.length);
+    let limit: u64 = clamp_prepared_u64(count, shared_limit);
     clear_expressions(constant_value_buffer, prepared_call_buffer, 0u64, limit);
 }
 
@@ -1851,70 +1470,7 @@ public machine clear_u8_range(
 )
     requires from <= to
 {
-    let limit: u64 = clamp_prepared_u64(to, col.length);
-    transition from < limit {
-        true -> loop_u8(col, from, limit),
-        false -> {}
-    }
-
-    machine loop_u8(
-        col: @mutable [u8],
-        index: u64,
-        end: u64
-    )
-        requires end <= col.length && index <= end
-        terminates by end - index
-    {
-        match end >= 8u64 && index <= end - 8u64 {
-            true -> {
-                col[index] = 0u8;
-                col[index + 1u64] = 0u8;
-                col[index + 2u64] = 0u8;
-                col[index + 3u64] = 0u8;
-                col[index + 4u64] = 0u8;
-                col[index + 5u64] = 0u8;
-                col[index + 6u64] = 0u8;
-                col[index + 7u64] = 0u8;
-                loop_u8(col, index + 8u64, end)
-            },
-            false -> {
-                match index < end {
-                    true -> {
-                        col[index] = 0u8;
-                        loop_u8(col, index + 1u64, end)
-                    },
-                    false -> {}
-                }
-            }
-        };
-    }
-}
-
-machine clear_buf_u8(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    limit: u64
-) {
-    let collection: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    clear_u8_range(collection, 0u64, end);
-}
-
-machine clear_buf_u32(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
-    limit: u64
-) {
-    let collection: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    |symbols|::clear_u32_rows(collection, end);
-}
-
-machine clear_buf_u64(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
-    limit: u64
-) {
-    let collection: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    |symbols|::clear_u64_rows(collection, end);
+    clear_slice_range::<u8>(col, from, to);
 }
 
 public machine clear_bodies_range(
@@ -1924,126 +1480,7 @@ public machine clear_bodies_range(
 )
     requires from <= to
 {
-    let limit: u64 = clamp_prepared_u64(to, col.length);
-    transition from < limit {
-        true -> loop_body(col, from, limit),
-        false -> {}
-    }
-
-    machine loop_body(
-        col: @mutable [BodyDemand],
-        index: u64,
-        end: u64
-    )
-        requires end <= col.length && index <= end
-        terminates by end - index
-    {
-        match end >= 4u64 && index <= end - 4u64 {
-            true -> {
-                col[index] = BodyDemand::Unselected;
-                col[index + 1u64] = BodyDemand::Unselected;
-                col[index + 2u64] = BodyDemand::Unselected;
-                col[index + 3u64] = BodyDemand::Unselected;
-                loop_body(col, index + 4u64, end)
-            },
-            false -> {
-                match index < end {
-                    true -> {
-                        col[index] = BodyDemand::Unselected;
-                        loop_body(col, index + 1u64, end)
-                    },
-                    false -> {}
-                }
-            }
-        };
-    }
-}
-
-machine clear_buf_bodies(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<BodyDemand>,
-    limit: u64
-) {
-    let collection: @mutable [BodyDemand] = |dynamic_buffer|::as_mut_slice::<BodyDemand>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    clear_bodies_range(collection, 0u64, end);
-}
-
-machine clear_buf_consts(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<ConstValue>,
-    limit: u64
-) {
-    let collection: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    let empty: ConstValue = const_none();
-    loop_const(collection, empty, 0u64, end)
-
-    machine loop_const(
-        col: @mutable [ConstValue],
-        empty: ConstValue,
-        index: u64,
-        end: u64
-    )
-        requires end <= col.length && index <= end
-        terminates by end - index
-    {
-        match end >= 4u64 && index <= end - 4u64 {
-            true -> {
-                col[index] = empty;
-                col[index + 1u64] = empty;
-                col[index + 2u64] = empty;
-                col[index + 3u64] = empty;
-                loop_const(col, empty, index + 4u64, end)
-            },
-            false -> {
-                match index < end {
-                    true -> {
-                        col[index] = empty;
-                        loop_const(col, empty, index + 1u64, end)
-                    },
-                    false -> {}
-                }
-            }
-        };
-    }
-}
-
-machine clear_buf_calls(
-    buf: @mutable |dynamic_buffer|::DynamicBuffer<PreparedCall>,
-    limit: u64
-) {
-    let collection: @mutable [PreparedCall] = |dynamic_buffer|::as_mut_slice::<PreparedCall>(buf);
-    let end: u64 = clamp_prepared_u64(limit, collection.length);
-    let empty: PreparedCall = zero_value::<PreparedCall>();
-    loop_call(collection, empty, 0u64, end)
-
-    machine loop_call(
-        col: @mutable [PreparedCall],
-        empty: PreparedCall,
-        index: u64,
-        end: u64
-    )
-        requires end <= col.length && index <= end
-        terminates by end - index
-    {
-        match end >= 4u64 && index <= end - 4u64 {
-            true -> {
-                col[index] = empty;
-                col[index + 1u64] = empty;
-                col[index + 2u64] = empty;
-                col[index + 3u64] = empty;
-                loop_call(col, empty, index + 4u64, end)
-            },
-            false -> {
-                match index < end {
-                    true -> {
-                        col[index] = empty;
-                        loop_call(col, empty, index + 1u64, end)
-                    },
-                    false -> {}
-                }
-            }
-        };
-    }
+    clear_slice_range::<BodyDemand>(col, from, to);
 }
 
 machine clear_prepared_symbol_prefix(
@@ -2055,58 +1492,19 @@ machine clear_prepared_symbol_prefix(
         true -> 4294967295u32,
         false -> prepared.sym_dirty
     };
-    match (dirty & SYM_DIRTY_CONST_EVAL_STATE) != 0u32 {
-        true -> clear_buf_u8(@mutable prepared.const_eval_state, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_FLAGS) != 0u32 {
-        true -> clear_buf_u8(@mutable prepared.sym_flags, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_BODIES) != 0u32 {
-        true -> clear_buf_bodies(@mutable prepared.bodies, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_FIELD_OFFSET) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_field_offset, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_FIELD_COUNT) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_field_count, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_PARAM_COUNT) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_param_count, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_RUNTIME_FORMALS) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.runtime_formals, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_RUNTIME_VALUE_BINDER) != 0u32 {
-        true -> clear_buf_u8(@mutable prepared.runtime_value_binder, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_GENERIC_PARAM_COUNT) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_generic_param_count, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_FORWARDED_CALLBACK) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.forwarded_callback, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_enclosing_generic_param_count, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_LIFETIME_PARAM_COUNT) != 0u32 {
-        true -> clear_buf_u32(@mutable prepared.sym_lifetime_param_count, symbol_limit),
-        false -> {}
-    };
-    match (dirty & SYM_DIRTY_CONST) != 0u32 {
-        true -> clear_buf_consts(@mutable prepared.sym_const, symbol_limit),
-        false -> {}
-    };
+    clear_dirty_buffer_prefix::<u8>(@mutable prepared.const_eval_state, dirty, SYM_DIRTY_CONST_EVAL_STATE, symbol_limit);
+    clear_dirty_buffer_prefix::<u8>(@mutable prepared.sym_flags, dirty, SYM_DIRTY_FLAGS, symbol_limit);
+    clear_dirty_buffer_prefix::<BodyDemand>(@mutable prepared.bodies, dirty, SYM_DIRTY_BODIES, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_field_offset, dirty, SYM_DIRTY_FIELD_OFFSET, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_field_count, dirty, SYM_DIRTY_FIELD_COUNT, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_param_count, dirty, SYM_DIRTY_PARAM_COUNT, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.runtime_formals, dirty, SYM_DIRTY_RUNTIME_FORMALS, symbol_limit);
+    clear_dirty_buffer_prefix::<u8>(@mutable prepared.runtime_value_binder, dirty, SYM_DIRTY_RUNTIME_VALUE_BINDER, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_generic_param_count, dirty, SYM_DIRTY_GENERIC_PARAM_COUNT, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.forwarded_callback, dirty, SYM_DIRTY_FORWARDED_CALLBACK, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_enclosing_generic_param_count, dirty, SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT, symbol_limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable prepared.sym_lifetime_param_count, dirty, SYM_DIRTY_LIFETIME_PARAM_COUNT, symbol_limit);
+    clear_dirty_buffer_prefix::<ConstValue>(@mutable prepared.sym_const, dirty, SYM_DIRTY_CONST, symbol_limit);
 }
 
 machine clear_expression_extent_dynamic(
@@ -2117,8 +1515,8 @@ machine clear_expression_extent_dynamic(
         PreparedExtent::Unknown -> 18446744073709551615u64,
         PreparedExtent::Rows { count } -> count
     };
-    clear_buf_consts(@mutable prepared.expr_const, limit);
-    clear_buf_calls(@mutable prepared.calls, limit);
+    clear_buffer_prefix::<ConstValue>(@mutable prepared.expr_const, limit);
+    clear_buffer_prefix::<PreparedCall>(@mutable prepared.calls, limit);
 }
 
 machine init_prepared_side_table_with_extent(
@@ -2150,17 +1548,17 @@ machine init_prepared_side_table_with_extent(
                 false -> {
                     clear_prepared_symbol_prefix(prepared, 18446744073709551615u64, true);
                     clear_expression_extent_dynamic(prepared, PreparedExtent::Unknown);
-                    clear_buf_u64(@mutable prepared.spec_hashes, 18446744073709551615u64);
+                    clear_buffer_prefix::<u64>(@mutable prepared.spec_hashes, 18446744073709551615u64);
                 },
                 true -> {
                     match previous_symbols {
                         PreparedExtent::Unknown -> {
                             clear_prepared_symbol_prefix(prepared, 18446744073709551615u64, true);
-                            clear_buf_u64(@mutable prepared.spec_hashes, 18446744073709551615u64);
+                            clear_buffer_prefix::<u64>(@mutable prepared.spec_hashes, 18446744073709551615u64);
                         },
                         PreparedExtent::Rows { count } -> {
                             clear_prepared_symbol_prefix(prepared, count, false);
-                            clear_buf_u64(@mutable prepared.spec_hashes, previous_spec_count);
+                            clear_buffer_prefix::<u64>(@mutable prepared.spec_hashes, previous_spec_count);
                         }
                     };
                     match previous_expressions_empty {
@@ -2241,7 +1639,7 @@ machine spec_index_fresh(
     specs.index_epoch != 0u16 && specs.indexed_count == specs.count
 }
 
-machine spec_bucket_entry(
+machine epoch_bucket_entry(
     buckets: @[u64],
     epoch: u16,
     bucket: u64
@@ -2251,6 +1649,18 @@ machine spec_bucket_entry(
     let word: u64 = buckets[bucket];
     transition (word >> 32u64) == (epoch as u64) {
         true -> (word & 4294967295u64) as u32,
+        false -> 0u32
+    }
+}
+
+machine epoch_stamped_entry(
+    buffer: @|dynamic_buffer|::DynamicBuffer<u64>,
+    epoch: u16,
+    slot: u64
+) -> u32 {
+    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(buffer);
+    transition slot < rows.length {
+        true -> epoch_bucket_entry(rows, epoch, slot),
         false -> 0u32
     }
 }
@@ -2270,21 +1680,21 @@ machine bump_spec_epoch(
     };
 }
 
-machine insert_spec_bucket(
+machine insert_epoch_bucket(
     buckets: @mutable [u64],
     epoch: u16,
     start_bucket: u64,
-    spec_id: u32
+    entry_id: u32
 )
     requires buckets.length > 0u64 && start_bucket < buckets.length
 {
     let mask: u64 = buckets.length - 1u64;
-    place(buckets, epoch, spec_id, mask, start_bucket, 0u64)
+    place(buckets, epoch, entry_id, mask, start_bucket, 0u64)
 
     machine place(
         buckets: @mutable [u64],
         epoch: u16,
-        spec_id: u32,
+        entry_id: u32,
         mask: u64,
         bucket: u64,
         steps: u64
@@ -2299,12 +1709,12 @@ machine insert_spec_bucket(
                 let occupied: bool8 = (word >> 32u64) == (epoch as u64) && ((word & 4294967295u64) as u32) != 0u32;
                 match occupied {
                     false -> {
-                        buckets[bucket] = ((epoch as u64) << 32u64) | (spec_id as u64);
+                        buckets[bucket] = ((epoch as u64) << 32u64) | (entry_id as u64);
                     },
                     true -> {
                         let next_bucket: u64 = (bucket + 1u64) & mask;
                         match next_bucket < buckets.length {
-                            true -> place(buckets, epoch, spec_id, mask, next_bucket, steps + 1u64),
+                            true -> place(buckets, epoch, entry_id, mask, next_bucket, steps + 1u64),
                             false -> {}
                         }
                     }
@@ -2314,6 +1724,32 @@ machine insert_spec_bucket(
     }
 }
 
+machine insert_spec_entry(
+    prepared: @mutable PreparedSyntaxSideTable,
+    epoch: u16,
+    spec_id: u32,
+    template_sym: u32,
+    key_hash: u64,
+    is_mono: bool8
+) {
+    match is_mono {
+        true -> {
+            let mono_buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.mono_buckets);
+            match mono_buckets.length > 0u64 {
+                true -> insert_epoch_bucket(mono_buckets, epoch, mono_spec_bucket(template_sym, mono_buckets.length), spec_id),
+                false -> {}
+            }
+        },
+        false -> {
+            let app_buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.app_buckets);
+            match app_buckets.length > 0u64 {
+                true -> insert_epoch_bucket(app_buckets, epoch, app_spec_bucket(template_sym, key_hash, app_buckets.length), spec_id),
+                false -> {}
+            }
+        }
+    };
+}
+
 public machine rebuild_spec_index(
     prepared: @mutable PreparedSyntaxSideTable
 )
@@ -2321,9 +1757,9 @@ public machine rebuild_spec_index(
 {
     bump_spec_epoch(@mutable prepared.specs);
     let limit: u64 = prepared.specs.count as u64;
-    let ok_mono: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.mono_buckets, limit);
-    let ok_app: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.app_buckets, limit);
-    match ok_mono && ok_app {
+    let mono_ready: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.mono_buckets, limit);
+    let app_ready: bool8 = ensure_pow2_u64_buckets(@mutable prepared.specs.app_buckets, limit);
+    match mono_ready && app_ready {
         false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
         true -> {
             reindex(prepared, 0u64, limit);
@@ -2343,34 +1779,16 @@ public machine rebuild_spec_index(
             false -> {},
             true -> {
                 let epoch: u16 = prepared.specs.index_epoch;
-                let tsyms: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.template_sym);
-                let acounts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
+                let template_symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.template_sym);
+                let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
                 let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.spec_hashes);
-                match slot < tsyms.length && slot < acounts.length {
+                match slot < template_symbols.length && slot < argument_counts.length {
                     true -> {
-                        let template_symbol: u32 = tsyms[slot];
-                        let is_mono: bool8 = acounts[slot] == 0u32;
-                        let key_hash: u64 = match slot < hashes.length {
-                            true -> hashes[slot],
-                            false -> 0u64
-                        };
+                        let template_symbol: u32 = template_symbols[slot];
+                        let is_mono: bool8 = argument_counts[slot] == 0u32;
+                        let key_hash: u64 = slice_get_or_zero::<u64>(hashes, slot);
                         let spec_id: u32 = (slot + 1u64) as u32;
-                        match is_mono {
-                            true -> {
-                                let mono: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.mono_buckets);
-                                match mono.length > 0u64 {
-                                    true -> insert_spec_bucket(mono, epoch, mono_spec_bucket(template_symbol, mono.length), spec_id),
-                                    false -> {}
-                                };
-                            },
-                            false -> {
-                                let app: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.app_buckets);
-                                match app.length > 0u64 {
-                                    true -> insert_spec_bucket(app, epoch, app_spec_bucket(template_symbol, key_hash, app.length), spec_id),
-                                    false -> {}
-                                };
-                            }
-                        };
+                        insert_spec_entry(prepared, epoch, spec_id, template_symbol, key_hash, is_mono);
                     },
                     false -> {}
                 };
@@ -2397,42 +1815,48 @@ machine index_registered_spec(
         needs_grow -> rebuild_spec_index(prepared),
         prepared.specs.index_epoch == 0u16 && slot == 0u64 -> {
             prepared.specs.index_epoch = 1u16;
-            insert_one(prepared, 1u16, spec_id, template_sym, key_hash, is_mono);
+            insert_spec_entry(prepared, 1u16, spec_id, template_sym, key_hash, is_mono);
             prepared.specs.indexed_count = spec_id;
         },
         prepared.specs.index_epoch != 0u16 && (prepared.specs.indexed_count as u64) == slot -> {
             let epoch: u16 = prepared.specs.index_epoch;
-            insert_one(prepared, epoch, spec_id, template_sym, key_hash, is_mono);
+            insert_spec_entry(prepared, epoch, spec_id, template_sym, key_hash, is_mono);
             prepared.specs.indexed_count = spec_id;
         },
         _ -> rebuild_spec_index(prepared)
     };
+}
 
-    machine insert_one(
-        prepared: @mutable PreparedSyntaxSideTable,
-        epoch: u16,
-        spec_id: u32,
-        template_sym: u32,
-        key_hash: u64,
-        is_mono: bool8
-    ) {
-        match is_mono {
-            true -> {
-                let mono: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.mono_buckets);
-                match mono.length > 0u64 {
-                    true -> insert_spec_bucket(mono, epoch, mono_spec_bucket(template_sym, mono.length), spec_id),
-                    false -> {}
-                }
-            },
-            false -> {
-                let app: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.specs.app_buckets);
-                match app.length > 0u64 {
-                    true -> insert_spec_bucket(app, epoch, app_spec_bucket(template_sym, key_hash, app.length), spec_id),
-                    false -> {}
-                }
-            }
-        };
-    }
+machine write_spec_row(
+    prepared: @mutable PreparedSyntaxSideTable,
+    slot: u64,
+    template: MachineTemplate,
+    decl_index: u32,
+    is_nested: bool8,
+    arg_start: u32,
+    arg_count: u32,
+    key_hash: u64
+) {
+    let template_symbols: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.template_sym);
+    let providers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.provider);
+    let declarations: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.decl_index);
+    let nested_flags: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable prepared.specs.is_nested);
+    let argument_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_start);
+    let argument_counts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_count);
+    let hashes: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.spec_hashes);
+    match slot < template_symbols.length && slot < providers.length && slot < declarations.length && slot < nested_flags.length && slot < argument_starts.length
+            && slot < argument_counts.length && slot < hashes.length {
+        true -> {
+            template_symbols[slot] = template.symbol;
+            providers[slot] = template.provider;
+            declarations[slot] = decl_index;
+            nested_flags[slot] = is_nested;
+            argument_starts[slot] = arg_start;
+            argument_counts[slot] = arg_count;
+            hashes[slot] = key_hash;
+        },
+        false -> {}
+    };
 }
 
 public machine needs_call(
@@ -2458,23 +1882,33 @@ public machine find_monomorphic_spec(
     template_sym: u32
 ) -> u32 {
     let limit: u64 = specs.count as u64;
-    let mono: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
-    let tsyms: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
+    let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
+    let template_symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
     let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
-    let acounts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
+    let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
     let outcome: u32 = match {
         limit > MAX_SPECS || template_sym == 0u32 -> SPEC_NONE,
-        spec_index_fresh(specs) && mono.length > 0u64 ->
-            probe(mono, tsyms, providers, acounts, specs.index_epoch, template_sym, limit, mono_spec_bucket(template_sym, mono.length), 0u64),
-        _ -> scan(tsyms, providers, acounts, template_sym, 0u64, limit)
+        spec_index_fresh(specs) && mono_buckets.length > 0u64 ->
+            probe(
+                mono_buckets,
+                template_symbols,
+                providers,
+                argument_counts,
+                specs.index_epoch,
+                template_sym,
+                limit,
+                mono_spec_bucket(template_sym, mono_buckets.length),
+                0u64
+            ),
+        _ -> scan(template_symbols, providers, argument_counts, template_sym, 0u64, limit)
     };
     outcome
 
     machine probe(
         buckets: @[u64],
-        tsyms: @[u32],
+        template_symbols: @[u32],
         providers: @[u32],
-        acounts: @[u32],
+        argument_counts: @[u32],
         epoch: u16,
         template_sym: u32,
         limit: u64,
@@ -2487,19 +1921,19 @@ public machine find_monomorphic_spec(
         let outcome: u32 = match steps == buckets.length {
             true -> SPEC_NONE,
             false -> {
-                let entry: u32 = spec_bucket_entry(buckets, epoch, bucket);
+                let entry: u32 = epoch_bucket_entry(buckets, epoch, bucket);
                 match entry == 0u32 {
                     true -> SPEC_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        let matched: bool8 = slot < limit && slot < tsyms.length && slot < providers.length && slot < acounts.length && tsyms[slot] == template_sym
-                            && providers[slot] == 0 && acounts[slot] == 0u32;
+                        let matched: bool8 = slot < limit && slot < template_symbols.length && slot < providers.length && slot < argument_counts.length
+                            && template_symbols[slot] == template_sym && providers[slot] == 0 && argument_counts[slot] == 0u32;
                         match matched {
                             true -> entry as u32,
                             false -> {
                                 let next_bucket: u64 = (bucket + 1u64) & (buckets.length - 1u64);
                                 match next_bucket < buckets.length {
-                                    true -> probe(buckets, tsyms, providers, acounts, epoch, template_sym, limit, next_bucket, steps + 1u64),
+                                    true -> probe(buckets, template_symbols, providers, argument_counts, epoch, template_sym, limit, next_bucket, steps + 1u64),
                                     false -> SPEC_NONE
                                 }
                             }
@@ -2512,9 +1946,9 @@ public machine find_monomorphic_spec(
     }
 
     machine scan(
-        tsyms: @[u32],
+        template_symbols: @[u32],
         providers: @[u32],
-        acounts: @[u32],
+        argument_counts: @[u32],
         template_sym: u32,
         slot: u64,
         limit: u64
@@ -2524,11 +1958,11 @@ public machine find_monomorphic_spec(
     {
         let outcome: u32 = match slot < limit {
             true -> {
-                let matched: bool8 = slot < tsyms.length && slot < providers.length && slot < acounts.length && tsyms[slot] == template_sym && providers[slot] == 0
-                    && acounts[slot] == 0u32;
+                let matched: bool8 = slot < template_symbols.length && slot < providers.length && slot < argument_counts.length && template_symbols[slot] == template_sym
+                    && providers[slot] == 0 && argument_counts[slot] == 0u32;
                 match matched {
                     true -> (slot + 1u64) as u32,
-                    false -> scan(tsyms, providers, acounts, template_sym, slot + 1u64, limit)
+                    false -> scan(template_symbols, providers, argument_counts, template_sym, slot + 1u64, limit)
                 }
             },
             false -> SPEC_NONE
@@ -2564,7 +1998,7 @@ public machine register_monomorphic_spec(
                         },
                         true -> {
                             let spec_id: u32 = needed as u32;
-                            write_mono_row(prepared, slot, template_sym, decl_index, is_nested);
+                            write_spec_row(prepared, slot, MachineTemplate { symbol: template_sym,.. }, decl_index, is_nested, 0u32, 0u32, 0u64);
                             prepared.specs.count = spec_id;
                             index_registered_spec(prepared, slot, spec_id, template_sym, 0u64, true);
                             match spec_index_fresh(@prepared.specs) {
@@ -2578,65 +2012,6 @@ public machine register_monomorphic_spec(
         }
     };
     outcome
-
-    machine write_mono_row(
-        prepared: @mutable PreparedSyntaxSideTable,
-        slot: u64,
-        template_sym: u32,
-        decl_index: u32,
-        is_nested: bool8
-    ) {
-        let tsyms: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.template_sym);
-        let providers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.provider);
-        let declarations: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.decl_index);
-        let nested: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable prepared.specs.is_nested);
-        let astarts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_start);
-        let acounts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_count);
-        let hashes: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.spec_hashes);
-        match slot < tsyms.length && slot < providers.length && slot < declarations.length && slot < nested.length && slot < astarts.length && slot < acounts.length
-                && slot < hashes.length {
-            true -> {
-                tsyms[slot] = template_sym;
-                providers[slot] = 0u32;
-                declarations[slot] = decl_index;
-                nested[slot] = is_nested;
-                astarts[slot] = 0u32;
-                acounts[slot] = 0u32;
-                hashes[slot] = 0u64;
-            },
-            false -> {}
-        };
-    }
-}
-
-machine structure_at(
-    structures: @[u32],
-    index: u64
-) -> u32 {
-    transition index < structures.length {
-        true -> structures[index],
-        false -> 0
-    }
-}
-
-machine has_const_at(
-    has_const: @[bool8],
-    index: u64
-) -> bool8 {
-    transition index < has_const.length {
-        true -> has_const[index],
-        false -> false
-    }
-}
-
-machine const_val_at(
-    const_vals: @[u64],
-    index: u64
-) -> u64 {
-    transition index < const_vals.length {
-        true -> const_vals[index],
-        false -> 0u64
-    }
 }
 
 machine spec_type_args_match(
@@ -2651,17 +2026,17 @@ machine spec_type_args_match(
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
     terminates by query_args.length - offset
 {
-    let s_targs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.type_args);
-    let s_structs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.structured_types);
-    let s_hc: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@stored.has_const_value);
-    let s_cv: @[u64] = |dynamic_buffer|::as_slice::<u64>(@stored.const_values);
-    scan(s_targs, s_structs, s_hc, s_cv, arg_start, query_args, structures, has_const, const_vals, offset)
+    let stored_type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.type_args);
+    let stored_structures: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.structured_types);
+    let stored_has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@stored.has_const_value);
+    let stored_const_values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@stored.const_values);
+    scan(stored_type_args, stored_structures, stored_has_const, stored_const_values, arg_start, query_args, structures, has_const, const_vals, offset)
 
     machine scan(
-        s_targs: @[u32],
-        s_structs: @[u32],
-        s_hc: @[bool8],
-        s_cv: @[u64],
+        stored_type_args: @[u32],
+        stored_structures: @[u32],
+        stored_has_const: @[bool8],
+        stored_const_values: @[u64],
         arg_start: u64,
         query_args: @[u32],
         structures: @[u32],
@@ -2676,14 +2051,28 @@ machine spec_type_args_match(
             false -> true,
             true -> {
                 let entry_index: u64 = arg_start + offset;
-                let hc: bool8 = has_const_at(has_const, offset);
-                let cv: u64 = const_val_at(const_vals, offset);
-                let slot_ok: bool8 = entry_index < s_targs.length && entry_index < s_structs.length && entry_index < s_hc.length && entry_index < s_cv.length
-                    && s_targs[entry_index] == query_args[offset] && s_structs[entry_index] == structure_at(structures, offset) && s_hc[entry_index] == hc
-                    && (!hc || s_cv[entry_index] == cv);
+                let query_has_const: bool8 = slice_get_or_zero::<bool8>(has_const, offset);
+                let query_const_value: u64 = slice_get_or_zero::<u64>(const_vals, offset);
+                let slot_ok: bool8 = entry_index < stored_type_args.length && entry_index < stored_structures.length && entry_index < stored_has_const.length
+                    && entry_index < stored_const_values.length && stored_type_args[entry_index] == query_args[offset] && stored_structures[entry_index] == slice_get_or_zero::<u32>(
+                    structures,
+                    offset
+                ) && stored_has_const[entry_index] == query_has_const && (!query_has_const || stored_const_values[entry_index] == query_const_value);
                 match slot_ok {
                     false -> false,
-                    true -> scan(s_targs, s_structs, s_hc, s_cv, arg_start, query_args, structures, has_const, const_vals, offset + 1u64)
+                    true ->
+                        scan(
+                            stored_type_args,
+                            stored_structures,
+                            stored_has_const,
+                            stored_const_values,
+                            arg_start,
+                            query_args,
+                            structures,
+                            has_const,
+                            const_vals,
+                            offset + 1u64
+                        )
                 }
             }
         };
@@ -2703,17 +2092,17 @@ machine copy_spec_type_args(
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
     terminates by query_args.length - offset
 {
-    let s_targs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.type_args);
-    let s_structs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.structured_types);
-    let s_hc: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable stored.has_const_value);
-    let s_cv: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stored.const_values);
-    write(s_targs, s_structs, s_hc, s_cv, arg_start, query_args, structures, has_const, const_vals, offset)
+    let stored_type_args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.type_args);
+    let stored_structures: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.structured_types);
+    let stored_has_const: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable stored.has_const_value);
+    let stored_const_values: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stored.const_values);
+    write(stored_type_args, stored_structures, stored_has_const, stored_const_values, arg_start, query_args, structures, has_const, const_vals, offset)
 
     machine write(
-        s_targs: @mutable [u32],
-        s_structs: @mutable [u32],
-        s_hc: @mutable [bool8],
-        s_cv: @mutable [u64],
+        stored_type_args: @mutable [u32],
+        stored_structures: @mutable [u32],
+        stored_has_const: @mutable [bool8],
+        stored_const_values: @mutable [u64],
         arg_start: u64,
         query_args: @[u32],
         structures: @[u32],
@@ -2728,16 +2117,28 @@ machine copy_spec_type_args(
             false -> {},
             true -> {
                 let entry_index: u64 = arg_start + offset;
-                match entry_index < s_targs.length && entry_index < s_structs.length && entry_index < s_hc.length && entry_index < s_cv.length {
+                match entry_index < stored_type_args.length && entry_index < stored_structures.length && entry_index < stored_has_const.length
+                        && entry_index < stored_const_values.length {
                     true -> {
-                        s_targs[entry_index] = query_args[offset];
-                        s_structs[entry_index] = structure_at(structures, offset);
-                        s_hc[entry_index] = has_const_at(has_const, offset);
-                        s_cv[entry_index] = const_val_at(const_vals, offset);
+                        stored_type_args[entry_index] = query_args[offset];
+                        stored_structures[entry_index] = slice_get_or_zero::<u32>(structures, offset);
+                        stored_has_const[entry_index] = slice_get_or_zero::<bool8>(has_const, offset);
+                        stored_const_values[entry_index] = slice_get_or_zero::<u64>(const_vals, offset);
                     },
                     false -> {}
                 };
-                write(s_targs, s_structs, s_hc, s_cv, arg_start, query_args, structures, has_const, const_vals, offset + 1u64)
+                write(
+                    stored_type_args,
+                    stored_structures,
+                    stored_has_const,
+                    stored_const_values,
+                    arg_start,
+                    query_args,
+                    structures,
+                    has_const,
+                    const_vals,
+                    offset + 1u64
+                )
             }
         };
     }
@@ -2766,13 +2167,13 @@ machine find_application(
     const_vals: @[u64]
 ) -> u32 {
     let limit: u64 = specs.count as u64;
-    let mono: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
-    let app: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
+    let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
+    let app_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
     let outcome: u32 = match {
         limit > MAX_SPECS || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
-        spec_index_fresh(specs) && type_args.length == 0u64 && mono.length > 0u64 ->
+        spec_index_fresh(specs) && type_args.length == 0u64 && mono_buckets.length > 0u64 ->
             probe(
-                mono,
+                mono_buckets,
                 specs,
                 spec_hashes,
                 template,
@@ -2782,12 +2183,12 @@ machine find_application(
                 has_const,
                 const_vals,
                 limit,
-                mono_spec_bucket(template.symbol, mono.length),
+                mono_spec_bucket(template.symbol, mono_buckets.length),
                 0u64
             ),
-        spec_index_fresh(specs) && app.length > 0u64 ->
+        spec_index_fresh(specs) && app_buckets.length > 0u64 ->
             probe(
-                app,
+                app_buckets,
                 specs,
                 spec_hashes,
                 template,
@@ -2797,7 +2198,7 @@ machine find_application(
                 has_const,
                 const_vals,
                 limit,
-                app_spec_bucket(template.symbol, key_hash, app.length),
+                app_spec_bucket(template.symbol, key_hash, app_buckets.length),
                 0u64
             ),
         _ -> scan(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, 0u64, limit)
@@ -2818,16 +2219,16 @@ machine find_application(
     ) -> bool8
         requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length
     {
-        let tsyms: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
+        let template_symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
         let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
-        let acounts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
-        let astarts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_start);
-        let header_matches: bool8 = slot < tsyms.length && slot < providers.length && slot < acounts.length && slot < astarts.length && spec_hashes[slot] == key_hash
-            && tsyms[slot] == template.symbol && providers[slot] == template.provider && (acounts[slot] as u64) == type_args.length;
+        let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
+        let argument_starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_start);
+        let header_matches: bool8 = slot < template_symbols.length && slot < providers.length && slot < argument_counts.length && slot < argument_starts.length
+            && spec_hashes[slot] == key_hash && template_symbols[slot] == template.symbol && providers[slot] == template.provider && (argument_counts[slot] as u64) == type_args.length;
         let outcome: bool8 = match header_matches {
             false -> false,
             true -> {
-                let start: u64 = astarts[slot] as u64;
+                let start: u64 = argument_starts[slot] as u64;
                 match start <= MAX_SPEC_ARGS && type_args.length <= MAX_SPEC_ARGS - start {
                     true -> spec_type_args_match(specs, start, type_args, structures, has_const, const_vals, 0u64),
                     false -> false
@@ -2857,7 +2258,7 @@ machine find_application(
         let outcome: u32 = match steps == buckets.length {
             true -> SPEC_NONE,
             false -> {
-                let entry: u32 = spec_bucket_entry(buckets, specs.index_epoch, bucket);
+                let entry: u32 = epoch_bucket_entry(buckets, specs.index_epoch, bucket);
                 match entry == 0u32 {
                     true -> SPEC_NONE,
                     false -> {
@@ -3019,9 +2420,9 @@ public machine register_specialization(
                     SPEC_NONE
                 },
                 true -> {
-                    let ok_spec: bool8 = ensure_spec_len(prepared, slot + 1u64);
-                    let valid_arguments: bool8 = ensure_spec_args_len(@mutable prepared.specs, argument_base + type_args.length);
-                    match ok_spec && valid_arguments {
+                    let spec_ready: bool8 = ensure_spec_len(prepared, slot + 1u64);
+                    let arguments_ready: bool8 = ensure_spec_args_len(@mutable prepared.specs, argument_base + type_args.length);
+                    match spec_ready && arguments_ready {
                         false -> {
                             record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_symbol);
                             SPEC_NONE
@@ -3044,110 +2445,49 @@ public machine register_specialization(
         }
     };
     outcome
+}
 
-    machine write_spec_row(
-        prepared: @mutable PreparedSyntaxSideTable,
-        slot: u64,
-        template: MachineTemplate,
-        decl_index: u32,
-        is_nested: bool8,
-        arg_start: u32,
-        arg_count: u32,
-        key_hash: u64
-    ) {
-        let tsyms: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.template_sym);
-        let providers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.provider);
-        let declarations: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.decl_index);
-        let nested: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable prepared.specs.is_nested);
-        let astarts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_start);
-        let acounts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.specs.arg_count);
-        let hashes: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.spec_hashes);
-        match slot < tsyms.length && slot < providers.length && slot < declarations.length && slot < nested.length && slot < astarts.length && slot < acounts.length
-                && slot < hashes.length {
-            true -> {
-                tsyms[slot] = template.symbol;
-                providers[slot] = template.provider;
-                declarations[slot] = decl_index;
-                nested[slot] = is_nested;
-                astarts[slot] = arg_start;
-                acounts[slot] = arg_count;
-                hashes[slot] = key_hash;
-            },
-            false -> {}
-        };
-    }
+machine apply_symbol_write_status(
+    prepared: @mutable PreparedSyntaxSideTable,
+    symbol_id: u32,
+    dirty_bit: u32,
+    status: ColumnWriteStatus
+) {
+    match status {
+        ColumnWriteStatus::Ignored -> {},
+        ColumnWriteStatus::Written -> {
+            prepared.sym_dirty = prepared.sym_dirty | dirty_bit;
+        },
+        ColumnWriteStatus::OutOfCapacity -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, symbol_id)
+    };
 }
 
 public machine get_expr_const(
     prepared: @PreparedSyntaxSideTable,
     expression_id: u32
 ) -> ConstValue {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.expr_const);
-    let outcome: ConstValue = match expression_id == 0u32 {
-        true -> const_none(),
-        false -> {
-            let expression_slot: u64 = (expression_id - 1u32) as u64;
-            match expression_slot < rows.length {
-                true -> rows[expression_slot],
-                false -> const_none()
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<ConstValue>(@prepared.expr_const, expression_id)
 }
 
 public machine get_expr_const_kind(
     prepared: @PreparedSyntaxSideTable,
     expression_id: u32
 ) -> u8 {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.expr_const);
-    let outcome: u8 = match expression_id == 0u32 {
-        true -> CONST_NONE,
-        false -> {
-            let expression_slot: u64 = (expression_id - 1u32) as u64;
-            match expression_slot < rows.length {
-                true -> rows[expression_slot].kind,
-                false -> CONST_NONE
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<ConstValue>(@prepared.expr_const, expression_id).kind
 }
 
 public machine get_sym_const_kind(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u8 {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.sym_const);
-    let outcome: u8 = match sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST) == 0u32 {
-        true -> CONST_NONE,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot].kind,
-                false -> CONST_NONE
-            }
-        }
-    };
-    outcome
+    read_dirty_symbol_column::<ConstValue>(@prepared.sym_const, prepared.sym_dirty, SYM_DIRTY_CONST, sym_id).kind
 }
 
 public machine get_sym_const(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> ConstValue {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.sym_const);
-    let outcome: ConstValue = match sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST) == 0u32 {
-        true -> const_none(),
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> const_none()
-            }
-        }
-    };
-    outcome
+    read_dirty_symbol_column::<ConstValue>(@prepared.sym_const, prepared.sym_dirty, SYM_DIRTY_CONST, sym_id)
 }
 
 public machine set_sym_const(
@@ -3157,38 +2497,15 @@ public machine set_sym_const(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match sym_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.sym_const, slot + 1u64) {
-                true -> {
-                    let rows: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable prepared.sym_const);
-                    rows[slot] = value;
-                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_CONST;
-                },
-                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
-            }
-        }
-    };
+    let status: ColumnWriteStatus = write_one_based_column::<ConstValue>(@mutable prepared.sym_const, sym_id, value);
+    apply_symbol_write_status(prepared, sym_id, SYM_DIRTY_CONST, status);
 }
 
 public machine get_const_eval_state(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.const_eval_state);
-    let outcome: u8 = match sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST_EVAL_STATE) == 0u32 {
-        true -> CONST_STATE_UNVISITED,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> CONST_STATE_UNVISITED
-            }
-        }
-    };
-    outcome
+    read_dirty_symbol_column::<u8>(@prepared.const_eval_state, prepared.sym_dirty, SYM_DIRTY_CONST_EVAL_STATE, sym_id)
 }
 
 public machine set_const_eval_state(
@@ -3198,38 +2515,15 @@ public machine set_const_eval_state(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match sym_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.const_eval_state, slot + 1u64) {
-                true -> {
-                    let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.const_eval_state);
-                    rows[slot] = state;
-                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_CONST_EVAL_STATE;
-                },
-                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
-            }
-        }
-    };
+    let status: ColumnWriteStatus = write_one_based_column::<u8>(@mutable prepared.const_eval_state, sym_id, state);
+    apply_symbol_write_status(prepared, sym_id, SYM_DIRTY_CONST_EVAL_STATE, status);
 }
 
 public machine get_sym_flags(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.sym_flags);
-    let outcome: u8 = match sym_id == 0u32 {
-        true -> SYM_FLAG_NONE,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> SYM_FLAG_NONE
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u8>(@prepared.sym_flags, sym_id)
 }
 
 public machine set_sym_flag_bits(
@@ -3267,18 +2561,7 @@ public machine get_sym_param_count(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_param_count);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_param_count, sym_id)
 }
 
 public machine set_sym_param_count(
@@ -3292,9 +2575,9 @@ public machine set_sym_param_count(
         true -> {},
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
-            let ok_p: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_param_count, slot + 1u64);
-            let ok_f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.sym_flags, slot + 1u64);
-            match ok_p && ok_f {
+            let param_count_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_param_count, slot + 1u64);
+            let flags_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prepared.sym_flags, slot + 1u64);
+            match param_count_ready && flags_ready {
                 true -> {
                     let parameters: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_param_count);
                     let flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.sym_flags);
@@ -3312,37 +2595,21 @@ public machine value_formals(
     prepared: @PreparedSyntaxSideTable,
     symbol: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.runtime_formals);
-    transition symbol != 0 && ((symbol - 1u32) as u64) < rows.length {
-        true -> rows[(symbol - 1u32) as u64],
-        false -> 0
-    }
+    read_one_based_column::<u32>(@prepared.runtime_formals, symbol)
 }
 
 public machine is_runtime_value_binder(
     prepared: @PreparedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.runtime_value_binder);
-    symbol != 0u32 && ((symbol - 1u32) as u64) < rows.length && rows[(symbol - 1u32) as u64] != 0u8
+    read_one_based_column::<u8>(@prepared.runtime_value_binder, symbol) != 0u8
 }
 
 public machine get_sym_generic_param_count(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_generic_param_count);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_generic_param_count, sym_id)
 }
 
 public machine set_sym_generic_param_count(
@@ -3352,38 +2619,15 @@ public machine set_sym_generic_param_count(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match sym_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_generic_param_count, slot + 1u64) {
-                true -> {
-                    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_generic_param_count);
-                    rows[slot] = generic_param_count;
-                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_GENERIC_PARAM_COUNT;
-                },
-                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
-            }
-        }
-    };
+    let status: ColumnWriteStatus = write_one_based_column::<u32>(@mutable prepared.sym_generic_param_count, sym_id, generic_param_count);
+    apply_symbol_write_status(prepared, sym_id, SYM_DIRTY_GENERIC_PARAM_COUNT, status);
 }
 
 public machine get_sym_enclosing_generic_param_count(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_enclosing_generic_param_count);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_enclosing_generic_param_count, sym_id)
 }
 
 public machine set_sym_enclosing_generic_param_count(
@@ -3393,38 +2637,15 @@ public machine set_sym_enclosing_generic_param_count(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match sym_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_enclosing_generic_param_count, slot + 1u64) {
-                true -> {
-                    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_enclosing_generic_param_count);
-                    rows[slot] = enclosing_generic_param_count;
-                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT;
-                },
-                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
-            }
-        }
-    };
+    let status: ColumnWriteStatus = write_one_based_column::<u32>(@mutable prepared.sym_enclosing_generic_param_count, sym_id, enclosing_generic_param_count);
+    apply_symbol_write_status(prepared, sym_id, SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT, status);
 }
 
 public machine get_sym_lifetime_param_count(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_lifetime_param_count);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_lifetime_param_count, sym_id)
 }
 
 public machine set_sym_lifetime_param_count(
@@ -3434,38 +2655,15 @@ public machine set_sym_lifetime_param_count(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match sym_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_lifetime_param_count, slot + 1u64) {
-                true -> {
-                    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_lifetime_param_count);
-                    rows[slot] = lifetime_param_count;
-                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_LIFETIME_PARAM_COUNT;
-                },
-                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
-            }
-        }
-    };
+    let status: ColumnWriteStatus = write_one_based_column::<u32>(@mutable prepared.sym_lifetime_param_count, sym_id, lifetime_param_count);
+    apply_symbol_write_status(prepared, sym_id, SYM_DIRTY_LIFETIME_PARAM_COUNT, status);
 }
 
 public machine get_spec_hash(
     prepared: @PreparedSyntaxSideTable,
     spec_id: u32
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.spec_hashes);
-    let outcome: u64 = match spec_id == SPEC_NONE {
-        true -> 0u64,
-        false -> {
-            let slot: u64 = (spec_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u64
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u64>(@prepared.spec_hashes, spec_id)
 }
 
 public machine set_spec_hash(
@@ -3481,15 +2679,15 @@ public machine set_spec_hash(
             let slot: u64 = (spec_id - 1u32) as u64;
             match slot < prepared.specs.count as u64 {
                 true -> {
-                    let ok_h: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.spec_hashes, slot + 1u64);
-                    match ok_h {
+                    let hashes_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.spec_hashes, slot + 1u64);
+                    match hashes_ready {
                         false -> {},
                         true -> {
                             let hashes: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.spec_hashes);
                             let changed: bool8 = hashes[slot] != key_hash;
                             hashes[slot] = key_hash;
-                            let acounts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
-                            let has_arguments: bool8 = slot < acounts.length && acounts[slot] > 0u32;
+                            let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
+                            let has_arguments: bool8 = slot < argument_counts.length && argument_counts[slot] > 0u32;
                             match changed && has_arguments && spec_index_fresh(@prepared.specs) {
                                 true -> rebuild_spec_index(prepared),
                                 false -> {}
@@ -3507,11 +2705,7 @@ public machine get_call_route_kind(
     prepared: @PreparedSyntaxSideTable,
     expr_slot: u64
 ) -> u8 {
-    let rows: @[PreparedCall] = |dynamic_buffer|::as_slice::<PreparedCall>(@prepared.calls);
-    transition expr_slot < rows.length {
-        true -> rows[expr_slot].route,
-        false -> 0u8
-    }
+    column_get::<PreparedCall>(@prepared.calls, expr_slot).route
 }
 
 public machine set_call_route_kind(
@@ -3539,36 +2733,14 @@ public machine get_sym_field_count(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_field_count);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_field_count, sym_id)
 }
 
 public machine get_sym_field_offset(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_field_offset);
-    let outcome: u32 = match sym_id == 0u32 {
-        true -> 0u32,
-        false -> {
-            let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < rows.length {
-                true -> rows[slot],
-                false -> 0u32
-            }
-        }
-    };
-    outcome
+    read_one_based_column::<u32>(@prepared.sym_field_offset, sym_id)
 }
 
 machine closed_call_bucket(
@@ -3588,20 +2760,6 @@ machine closed_call_index_fresh(
     prepared.closed_call_epoch != 0u16 && prepared.closed_call_indexed_count == prepared.closed_count
 }
 
-machine closed_call_bucket_entry(
-    buckets: @[u64],
-    epoch: u16,
-    bucket: u64
-) -> u32
-    requires bucket < buckets.length
-{
-    let word: u64 = buckets[bucket];
-    transition (word >> 32u64) == (epoch as u64) {
-        true -> (word & 4294967295u64) as u32,
-        false -> 0u32
-    }
-}
-
 machine bump_closed_call_epoch(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
@@ -3614,50 +2772,6 @@ machine bump_closed_call_epoch(
             prepared.closed_call_epoch = 1u16;
         }
     };
-}
-
-machine insert_closed_call_bucket(
-    buckets: @mutable [u64],
-    epoch: u16,
-    start_bucket: u64,
-    entry_id: u32
-)
-    requires buckets.length > 0u64 && start_bucket < buckets.length
-{
-    let mask: u64 = buckets.length - 1u64;
-    place(buckets, epoch, entry_id, mask, start_bucket, 0u64)
-
-    machine place(
-        buckets: @mutable [u64],
-        epoch: u16,
-        entry_id: u32,
-        mask: u64,
-        bucket: u64,
-        steps: u64
-    )
-        requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length
-        terminates by buckets.length - steps
-    {
-        match steps == buckets.length {
-            true -> {},
-            false -> {
-                let word: u64 = buckets[bucket];
-                let occupied: bool8 = (word >> 32u64) == (epoch as u64) && ((word & 4294967295u64) as u32) != 0u32;
-                match occupied {
-                    false -> {
-                        buckets[bucket] = ((epoch as u64) << 32u64) | (entry_id as u64);
-                    },
-                    true -> {
-                        let next_bucket: u64 = (bucket + 1u64) & mask;
-                        match next_bucket < buckets.length {
-                            true -> place(buckets, epoch, entry_id, mask, next_bucket, steps + 1u64),
-                            false -> {}
-                        }
-                    }
-                }
-            }
-        };
-    }
 }
 
 public machine rebuild_closed_call_index(
@@ -3693,8 +2807,7 @@ public machine rebuild_closed_call_index(
                         let epoch: u16 = prepared.closed_call_epoch;
                         let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
                         match buckets.length > 0u64 {
-                            true ->
-                                insert_closed_call_bucket(buckets, epoch, closed_call_bucket(row.caller_spec, row.site, buckets.length), (slot + 1u64) as u32),
+                            true -> insert_epoch_bucket(buckets, epoch, closed_call_bucket(row.caller_spec, row.site, buckets.length), (slot + 1u64) as u32),
                             false -> {}
                         };
                     },
@@ -3721,28 +2834,31 @@ machine index_appended_closed_call(
         needs_grow -> rebuild_closed_call_index(prepared),
         prepared.closed_call_epoch == 0u16 && slot == 0u64 -> {
             prepared.closed_call_epoch = 1u16;
-            let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
-            match buckets.length > 0u64 {
-                true -> {
-                    insert_closed_call_bucket(buckets, 1u16, closed_call_bucket(caller_spec, site, buckets.length), entry_id);
-                    prepared.closed_call_indexed_count = entry_id;
-                },
-                false -> {}
-            }
+            insert_single_closed_call(prepared, 1u16, entry_id, caller_spec, site);
         },
         prepared.closed_call_epoch != 0u16 && (prepared.closed_call_indexed_count as u64) == slot -> {
             let epoch: u16 = prepared.closed_call_epoch;
-            let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
-            match buckets.length > 0u64 {
-                true -> {
-                    insert_closed_call_bucket(buckets, epoch, closed_call_bucket(caller_spec, site, buckets.length), entry_id);
-                    prepared.closed_call_indexed_count = entry_id;
-                },
-                false -> {}
-            }
+            insert_single_closed_call(prepared, epoch, entry_id, caller_spec, site);
         },
         _ -> rebuild_closed_call_index(prepared)
     };
+
+    machine insert_single_closed_call(
+        prepared: @mutable PreparedSyntaxSideTable,
+        epoch: u16,
+        entry_id: u32,
+        caller_spec: u32,
+        site: u32
+    ) {
+        let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
+        match buckets.length > 0u64 {
+            true -> {
+                insert_epoch_bucket(buckets, epoch, closed_call_bucket(caller_spec, site, buckets.length), entry_id);
+                prepared.closed_call_indexed_count = entry_id;
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine append_closed_call(
@@ -3815,25 +2931,14 @@ public machine closed_call_target(
         let outcome: CallTarget = match steps == buckets.length {
             true -> CallTarget::Missing,
             false -> {
-                let entry: u32 = closed_call_bucket_entry(buckets, epoch, bucket);
+                let entry: u32 = epoch_bucket_entry(buckets, epoch, bucket);
                 match entry == 0u32 {
                     true -> CallTarget::Missing,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        match slot < limit && slot < rows.length {
-                            true -> {
-                                let row: ClosedCall = rows[slot];
-                                match row.caller_spec == caller && row.site == site {
-                                    true -> row.target,
-                                    false -> {
-                                        let next_bucket: u64 = (bucket + 1u64) & (buckets.length - 1u64);
-                                        match next_bucket < buckets.length {
-                                            true -> probe(buckets, rows, epoch, caller, site, limit, next_bucket, steps + 1u64),
-                                            false -> CallTarget::Missing
-                                        }
-                                    }
-                                }
-                            },
+                        let matched: bool8 = slot < limit && slot < rows.length && rows[slot].caller_spec == caller && rows[slot].site == site;
+                        match matched {
+                            true -> rows[slot].target,
                             false -> {
                                 let next_bucket: u64 = (bucket + 1u64) & (buckets.length - 1u64);
                                 match next_bucket < buckets.length {
@@ -3873,42 +2978,6 @@ public machine closed_call_target(
     }
 }
 
-machine open_call_first_entry(
-    prepared: @PreparedSyntaxSideTable,
-    caller_slot: u64
-) -> u32 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.open_call_first);
-    let outcome: u32 = match caller_slot < rows.length {
-        true -> {
-            let word: u64 = rows[caller_slot];
-            match (word >> 32u64) == (prepared.open_call_epoch as u64) {
-                true -> (word & 4294967295u64) as u32,
-                false -> 0u32
-            }
-        },
-        false -> 0u32
-    };
-    outcome
-}
-
-machine open_call_last_entry(
-    prepared: @PreparedSyntaxSideTable,
-    caller_slot: u64
-) -> u32 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.open_call_last);
-    let outcome: u32 = match caller_slot < rows.length {
-        true -> {
-            let word: u64 = rows[caller_slot];
-            match (word >> 32u64) == (prepared.open_call_epoch as u64) {
-                true -> (word & 4294967295u64) as u32,
-                false -> 0u32
-            }
-        },
-        false -> 0u32
-    };
-    outcome
-}
-
 machine bump_open_call_epoch(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
@@ -3933,23 +3002,23 @@ machine link_open_call_entry(
     reaches |virtual_memory|::OsPageMemory
     requires entry_id > 0u32
 {
-    let ok_next: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.open_call_next, slot +| 1u64);
-    match ok_next {
+    let next_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.open_call_next, slot +| 1u64);
+    match next_ready {
         false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller),
         true -> {
-            set_next_entry(@mutable prepared.open_call_next, slot, 0u32);
+            column_set::<u32>(@mutable prepared.open_call_next, slot, 0u32);
             let caller_u64: u64 = caller as u64;
             match caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
                 false -> {},
                 true -> {
                     let caller_slot: u64 = caller_u64 - 1u64;
-                    let ok_f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_first, caller_slot + 1u64);
-                    let ok_l: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_last, caller_slot + 1u64);
-                    match ok_f && ok_l {
+                    let first_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_first, caller_slot + 1u64);
+                    let last_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable prepared.open_call_last, caller_slot + 1u64);
+                    match first_ready && last_ready {
                         false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, caller),
                         true -> {
                             let stamped: u64 = ((prepared.open_call_epoch as u64) << 32u64) | (entry_id as u64);
-                            let tail: u32 = open_call_last_entry(prepared, caller_slot);
+                            let tail: u32 = epoch_stamped_entry(@prepared.open_call_last, prepared.open_call_epoch, caller_slot);
                             match tail == 0u32 {
                                 true -> {
                                     open_call_first_set(prepared, caller_slot, stamped);
@@ -3957,7 +3026,7 @@ machine link_open_call_entry(
                                 },
                                 false -> {
                                     let tail_slot: u64 = (tail as u64) - 1u64;
-                                    set_next_entry(@mutable prepared.open_call_next, tail_slot, entry_id);
+                                    column_set::<u32>(@mutable prepared.open_call_next, tail_slot, entry_id);
                                     open_call_last_set(prepared, caller_slot, stamped);
                                 }
                             }
@@ -3967,20 +3036,6 @@ machine link_open_call_entry(
             }
         }
     };
-
-    machine set_next_entry(
-        buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
-        index: u64,
-        value: u32
-    ) {
-        let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(buf);
-        match index < rows.length {
-            true -> {
-                rows[index] = value;
-            },
-            false -> {}
-        };
-    }
 }
 
 public machine rebuild_open_call_index(
@@ -4005,22 +3060,11 @@ public machine rebuild_open_call_index(
         match slot < limit {
             false -> {},
             true -> {
-                let caller: u32 = read_open_caller(@prepared.open_calls, slot);
+                let caller: u32 = column_get::<OpenCall>(@prepared.open_calls, slot).caller;
                 link_open_call_entry(prepared, slot, (slot + 1u64) as u32, caller);
                 insert_all(prepared, slot + 1u64, limit)
             }
         };
-    }
-
-    machine read_open_caller(
-        buf: @|dynamic_buffer|::DynamicBuffer<OpenCall>,
-        slot: u64
-    ) -> u32 {
-        let rows: @[OpenCall] = |dynamic_buffer|::as_slice::<OpenCall>(buf);
-        transition slot < rows.length {
-            true -> rows[slot].caller,
-            false -> 0u32
-        }
     }
 }
 
@@ -4069,11 +3113,11 @@ public machine first_open_call_for_caller(
     caller: u32
 ) -> u32 {
     let caller_u64: u64 = caller as u64;
-    let outcome: u32 = match open_call_index_ready(prepared) && caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
+    let index_ready: bool8 = open_call_index_ready(prepared);
+    transition index_ready && caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
         false -> 0u32,
-        true -> open_call_first_entry(prepared, caller_u64 - 1u64) as u32
-    };
-    outcome
+        true -> epoch_stamped_entry(@prepared.open_call_first, prepared.open_call_epoch, caller_u64 - 1u64)
+    }
 }
 
 public machine next_open_call_for_caller(
@@ -4081,12 +3125,11 @@ public machine next_open_call_for_caller(
     entry_id: u32
 ) -> u32 {
     let id_u64: u64 = entry_id as u64;
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.open_call_next);
-    let outcome: u32 = match open_call_index_ready(prepared) && id_u64 > 0u64 && id_u64 <= (prepared.open_count as u64) && (id_u64 - 1u64) < rows.length {
+    let index_ready: bool8 = open_call_index_ready(prepared);
+    transition index_ready && id_u64 > 0u64 && id_u64 <= (prepared.open_count as u64) {
         false -> 0u32,
-        true -> rows[id_u64 - 1u64]
-    };
-    outcome
+        true -> column_get::<u32>(@prepared.open_call_next, id_u64 - 1u64)
+    }
 }
 
 public machine encode_spec_const_value(
@@ -4218,11 +3261,7 @@ public machine spec_template_sym_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.template_sym, slot)
 }
 
 public machine spec_template_sym_set(
@@ -4232,13 +3271,7 @@ public machine spec_template_sym_set(
 )
     ensures specs.template_sym.length == old(specs.template_sym.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.template_sym);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.template_sym, slot, value);
 }
 
 public machine spec_provider_slice(
@@ -4261,11 +3294,7 @@ public machine spec_provider_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.provider, slot)
 }
 
 public machine spec_provider_set(
@@ -4275,13 +3304,7 @@ public machine spec_provider_set(
 )
     ensures specs.provider.length == old(specs.provider.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.provider);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.provider, slot, value);
 }
 
 public machine spec_decl_index_slice(
@@ -4304,11 +3327,7 @@ public machine spec_decl_index_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.decl_index);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.decl_index, slot)
 }
 
 public machine spec_decl_index_set(
@@ -4318,13 +3337,7 @@ public machine spec_decl_index_set(
 )
     ensures specs.decl_index.length == old(specs.decl_index.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.decl_index);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.decl_index, slot, value);
 }
 
 public machine spec_is_nested_slice(
@@ -4347,11 +3360,7 @@ public machine spec_is_nested_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> bool8 {
-    let rows: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@specs.is_nested);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> false
-    }
+    column_get::<bool8>(@specs.is_nested, slot)
 }
 
 public machine spec_is_nested_set(
@@ -4361,13 +3370,7 @@ public machine spec_is_nested_set(
 )
     ensures specs.is_nested.length == old(specs.is_nested.length)
 {
-    let rows: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable specs.is_nested);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<bool8>(@mutable specs.is_nested, slot, value);
 }
 
 public machine spec_arg_start_slice(
@@ -4390,11 +3393,7 @@ public machine spec_arg_start_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_start);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.arg_start, slot)
 }
 
 public machine spec_arg_start_set(
@@ -4404,13 +3403,7 @@ public machine spec_arg_start_set(
 )
     ensures specs.arg_start.length == old(specs.arg_start.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.arg_start);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.arg_start, slot, value);
 }
 
 public machine spec_arg_count_slice(
@@ -4433,11 +3426,7 @@ public machine spec_arg_count_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.arg_count, slot)
 }
 
 public machine spec_arg_count_set(
@@ -4447,13 +3436,7 @@ public machine spec_arg_count_set(
 )
     ensures specs.arg_count.length == old(specs.arg_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.arg_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.arg_count, slot, value);
 }
 
 public machine spec_type_args_slice(
@@ -4476,11 +3459,7 @@ public machine spec_type_args_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.type_args);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.type_args, slot)
 }
 
 public machine spec_type_args_set(
@@ -4490,13 +3469,7 @@ public machine spec_type_args_set(
 )
     ensures specs.type_args.length == old(specs.type_args.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.type_args);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.type_args, slot, value);
 }
 
 public machine spec_structured_types_slice(
@@ -4519,11 +3492,7 @@ public machine spec_structured_types_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.structured_types);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@specs.structured_types, slot)
 }
 
 public machine spec_structured_types_set(
@@ -4533,13 +3502,7 @@ public machine spec_structured_types_set(
 )
     ensures specs.structured_types.length == old(specs.structured_types.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable specs.structured_types);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable specs.structured_types, slot, value);
 }
 
 public machine spec_has_const_value_slice(
@@ -4562,11 +3525,7 @@ public machine spec_has_const_value_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> bool8 {
-    let rows: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@specs.has_const_value);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> false
-    }
+    column_get::<bool8>(@specs.has_const_value, slot)
 }
 
 public machine spec_has_const_value_set(
@@ -4576,13 +3535,7 @@ public machine spec_has_const_value_set(
 )
     ensures specs.has_const_value.length == old(specs.has_const_value.length)
 {
-    let rows: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable specs.has_const_value);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<bool8>(@mutable specs.has_const_value, slot, value);
 }
 
 public machine spec_const_values_slice(
@@ -4605,11 +3558,7 @@ public machine spec_const_values_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.const_values);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@specs.const_values, slot)
 }
 
 public machine spec_const_values_set(
@@ -4619,13 +3568,7 @@ public machine spec_const_values_set(
 )
     ensures specs.const_values.length == old(specs.const_values.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable specs.const_values);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable specs.const_values, slot, value);
 }
 
 public machine spec_mono_buckets_slice(
@@ -4648,11 +3591,7 @@ public machine spec_mono_buckets_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@specs.mono_buckets, slot)
 }
 
 public machine spec_mono_buckets_set(
@@ -4662,13 +3601,7 @@ public machine spec_mono_buckets_set(
 )
     ensures specs.mono_buckets.length == old(specs.mono_buckets.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable specs.mono_buckets);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable specs.mono_buckets, slot, value);
 }
 
 public machine spec_app_buckets_slice(
@@ -4691,11 +3624,7 @@ public machine spec_app_buckets_get(
     specs: @SpecializationTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@specs.app_buckets, slot)
 }
 
 public machine spec_app_buckets_set(
@@ -4705,13 +3634,7 @@ public machine spec_app_buckets_set(
 )
     ensures specs.app_buckets.length == old(specs.app_buckets.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable specs.app_buckets);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable specs.app_buckets, slot, value);
 }
 
 // --- PreparedSyntaxSideTable dynamic buffer accessors ---
@@ -4735,11 +3658,7 @@ public machine closed_calls_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> ClosedCall {
-    let rows: @[ClosedCall] = |dynamic_buffer|::as_slice::<ClosedCall>(@prepared.closed_calls);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<ClosedCall>()
-    }
+    column_get::<ClosedCall>(@prepared.closed_calls, slot)
 }
 
 public machine closed_calls_set(
@@ -4749,13 +3668,7 @@ public machine closed_calls_set(
 )
     ensures prepared.closed_calls.length == old(prepared.closed_calls.length)
 {
-    let rows: @mutable [ClosedCall] = |dynamic_buffer|::as_mut_slice::<ClosedCall>(@mutable prepared.closed_calls);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<ClosedCall>(@mutable prepared.closed_calls, slot, value);
 }
 
 public machine expr_const_slice(
@@ -4778,11 +3691,7 @@ public machine expr_const_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> ConstValue {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.expr_const);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<ConstValue>()
-    }
+    column_get::<ConstValue>(@prepared.expr_const, slot)
 }
 
 public machine expr_const_set(
@@ -4792,13 +3701,7 @@ public machine expr_const_set(
 )
     ensures prepared.expr_const.length == old(prepared.expr_const.length)
 {
-    let rows: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable prepared.expr_const);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<ConstValue>(@mutable prepared.expr_const, slot, value);
 }
 
 public machine calls_slice(
@@ -4821,11 +3724,7 @@ public machine calls_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> PreparedCall {
-    let rows: @[PreparedCall] = |dynamic_buffer|::as_slice::<PreparedCall>(@prepared.calls);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<PreparedCall>()
-    }
+    column_get::<PreparedCall>(@prepared.calls, slot)
 }
 
 public machine calls_set(
@@ -4835,13 +3734,7 @@ public machine calls_set(
 )
     ensures prepared.calls.length == old(prepared.calls.length)
 {
-    let rows: @mutable [PreparedCall] = |dynamic_buffer|::as_mut_slice::<PreparedCall>(@mutable prepared.calls);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<PreparedCall>(@mutable prepared.calls, slot, value);
 }
 
 public machine prep_work_items_slice(
@@ -4864,11 +3757,7 @@ public machine prep_work_items_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> PreparedWorkItem {
-    let rows: @[PreparedWorkItem] = |dynamic_buffer|::as_slice::<PreparedWorkItem>(@prepared.prep_work_items);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<PreparedWorkItem>()
-    }
+    column_get::<PreparedWorkItem>(@prepared.prep_work_items, slot)
 }
 
 public machine prep_work_items_set(
@@ -4878,13 +3767,7 @@ public machine prep_work_items_set(
 )
     ensures prepared.prep_work_items.length == old(prepared.prep_work_items.length)
 {
-    let rows: @mutable [PreparedWorkItem] = |dynamic_buffer|::as_mut_slice::<PreparedWorkItem>(@mutable prepared.prep_work_items);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<PreparedWorkItem>(@mutable prepared.prep_work_items, slot, value);
 }
 
 public machine machine_work_items_slice(
@@ -4907,11 +3790,7 @@ public machine machine_work_items_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> MachineWorkItem {
-    let rows: @[MachineWorkItem] = |dynamic_buffer|::as_slice::<MachineWorkItem>(@prepared.machine_work_items);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<MachineWorkItem>()
-    }
+    column_get::<MachineWorkItem>(@prepared.machine_work_items, slot)
 }
 
 public machine machine_work_items_set(
@@ -4921,13 +3800,7 @@ public machine machine_work_items_set(
 )
     ensures prepared.machine_work_items.length == old(prepared.machine_work_items.length)
 {
-    let rows: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable prepared.machine_work_items);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<MachineWorkItem>(@mutable prepared.machine_work_items, slot, value);
 }
 
 public machine bodies_slice(
@@ -4950,11 +3823,7 @@ public machine bodies_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> BodyDemand {
-    let rows: @[BodyDemand] = |dynamic_buffer|::as_slice::<BodyDemand>(@prepared.bodies);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<BodyDemand>()
-    }
+    column_get::<BodyDemand>(@prepared.bodies, slot)
 }
 
 public machine bodies_set(
@@ -4964,13 +3833,7 @@ public machine bodies_set(
 )
     ensures prepared.bodies.length == old(prepared.bodies.length)
 {
-    let rows: @mutable [BodyDemand] = |dynamic_buffer|::as_mut_slice::<BodyDemand>(@mutable prepared.bodies);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<BodyDemand>(@mutable prepared.bodies, slot, value);
 }
 
 public machine open_calls_slice(
@@ -4993,11 +3856,7 @@ public machine open_calls_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> OpenCall {
-    let rows: @[OpenCall] = |dynamic_buffer|::as_slice::<OpenCall>(@prepared.open_calls);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<OpenCall>()
-    }
+    column_get::<OpenCall>(@prepared.open_calls, slot)
 }
 
 public machine open_calls_set(
@@ -5007,13 +3866,7 @@ public machine open_calls_set(
 )
     ensures prepared.open_calls.length == old(prepared.open_calls.length)
 {
-    let rows: @mutable [OpenCall] = |dynamic_buffer|::as_mut_slice::<OpenCall>(@mutable prepared.open_calls);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<OpenCall>(@mutable prepared.open_calls, slot, value);
 }
 
 public machine open_call_first_slice(
@@ -5036,11 +3889,7 @@ public machine open_call_first_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.open_call_first);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@prepared.open_call_first, slot)
 }
 
 public machine open_call_first_set(
@@ -5050,13 +3899,7 @@ public machine open_call_first_set(
 )
     ensures prepared.open_call_first.length == old(prepared.open_call_first.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.open_call_first);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable prepared.open_call_first, slot, value);
 }
 
 public machine open_call_last_slice(
@@ -5079,11 +3922,7 @@ public machine open_call_last_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.open_call_last);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@prepared.open_call_last, slot)
 }
 
 public machine open_call_last_set(
@@ -5093,13 +3932,7 @@ public machine open_call_last_set(
 )
     ensures prepared.open_call_last.length == old(prepared.open_call_last.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.open_call_last);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable prepared.open_call_last, slot, value);
 }
 
 public machine open_call_next_slice(
@@ -5122,11 +3955,7 @@ public machine open_call_next_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.open_call_next);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.open_call_next, slot)
 }
 
 public machine open_call_next_set(
@@ -5136,13 +3965,7 @@ public machine open_call_next_set(
 )
     ensures prepared.open_call_next.length == old(prepared.open_call_next.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.open_call_next);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.open_call_next, slot, value);
 }
 
 public machine open_arguments_slice(
@@ -5165,11 +3988,7 @@ public machine open_arguments_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> OpenArgument {
-    let rows: @[OpenArgument] = |dynamic_buffer|::as_slice::<OpenArgument>(@prepared.open_arguments);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<OpenArgument>()
-    }
+    column_get::<OpenArgument>(@prepared.open_arguments, slot)
 }
 
 public machine open_arguments_set(
@@ -5179,13 +3998,7 @@ public machine open_arguments_set(
 )
     ensures prepared.open_arguments.length == old(prepared.open_arguments.length)
 {
-    let rows: @mutable [OpenArgument] = |dynamic_buffer|::as_mut_slice::<OpenArgument>(@mutable prepared.open_arguments);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<OpenArgument>(@mutable prepared.open_arguments, slot, value);
 }
 
 public machine closed_call_buckets_slice(
@@ -5208,11 +4021,7 @@ public machine closed_call_buckets_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.closed_call_buckets);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@prepared.closed_call_buckets, slot)
 }
 
 public machine closed_call_buckets_set(
@@ -5222,13 +4031,7 @@ public machine closed_call_buckets_set(
 )
     ensures prepared.closed_call_buckets.length == old(prepared.closed_call_buckets.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.closed_call_buckets);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable prepared.closed_call_buckets, slot, value);
 }
 
 public machine sym_const_slice(
@@ -5251,11 +4054,7 @@ public machine sym_const_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> ConstValue {
-    let rows: @[ConstValue] = |dynamic_buffer|::as_slice::<ConstValue>(@prepared.sym_const);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<ConstValue>()
-    }
+    column_get::<ConstValue>(@prepared.sym_const, slot)
 }
 
 public machine sym_const_set(
@@ -5265,13 +4064,7 @@ public machine sym_const_set(
 )
     ensures prepared.sym_const.length == old(prepared.sym_const.length)
 {
-    let rows: @mutable [ConstValue] = |dynamic_buffer|::as_mut_slice::<ConstValue>(@mutable prepared.sym_const);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<ConstValue>(@mutable prepared.sym_const, slot, value);
 }
 
 public machine aggregate_operands_slice(
@@ -5294,11 +4087,7 @@ public machine aggregate_operands_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> AggregateOperand {
-    let rows: @[AggregateOperand] = |dynamic_buffer|::as_slice::<AggregateOperand>(@prepared.aggregate_operands);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> zero_value::<AggregateOperand>()
-    }
+    column_get::<AggregateOperand>(@prepared.aggregate_operands, slot)
 }
 
 public machine aggregate_operands_set(
@@ -5308,13 +4097,7 @@ public machine aggregate_operands_set(
 )
     ensures prepared.aggregate_operands.length == old(prepared.aggregate_operands.length)
 {
-    let rows: @mutable [AggregateOperand] = |dynamic_buffer|::as_mut_slice::<AggregateOperand>(@mutable prepared.aggregate_operands);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<AggregateOperand>(@mutable prepared.aggregate_operands, slot, value);
 }
 
 public machine sym_field_offset_slice(
@@ -5337,11 +4120,7 @@ public machine sym_field_offset_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_field_offset);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_field_offset, slot)
 }
 
 public machine sym_field_offset_set(
@@ -5351,13 +4130,7 @@ public machine sym_field_offset_set(
 )
     ensures prepared.sym_field_offset.length == old(prepared.sym_field_offset.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_field_offset);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_field_offset, slot, value);
 }
 
 public machine sym_field_count_slice(
@@ -5380,11 +4153,7 @@ public machine sym_field_count_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_field_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_field_count, slot)
 }
 
 public machine sym_field_count_set(
@@ -5394,13 +4163,7 @@ public machine sym_field_count_set(
 )
     ensures prepared.sym_field_count.length == old(prepared.sym_field_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_field_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_field_count, slot, value);
 }
 
 public machine const_eval_state_slice(
@@ -5423,11 +4186,7 @@ public machine const_eval_state_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.const_eval_state);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u8
-    }
+    column_get::<u8>(@prepared.const_eval_state, slot)
 }
 
 public machine const_eval_state_set(
@@ -5437,13 +4196,7 @@ public machine const_eval_state_set(
 )
     ensures prepared.const_eval_state.length == old(prepared.const_eval_state.length)
 {
-    let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.const_eval_state);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u8>(@mutable prepared.const_eval_state, slot, value);
 }
 
 public machine sym_param_count_slice(
@@ -5466,11 +4219,7 @@ public machine sym_param_count_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_param_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_param_count, slot)
 }
 
 public machine sym_param_count_set(
@@ -5480,13 +4229,7 @@ public machine sym_param_count_set(
 )
     ensures prepared.sym_param_count.length == old(prepared.sym_param_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_param_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_param_count, slot, value);
 }
 
 public machine sym_generic_param_count_slice(
@@ -5509,11 +4252,7 @@ public machine sym_generic_param_count_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_generic_param_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_generic_param_count, slot)
 }
 
 public machine sym_generic_param_count_set(
@@ -5523,13 +4262,7 @@ public machine sym_generic_param_count_set(
 )
     ensures prepared.sym_generic_param_count.length == old(prepared.sym_generic_param_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_generic_param_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_generic_param_count, slot, value);
 }
 
 public machine runtime_formals_slice(
@@ -5552,11 +4285,7 @@ public machine runtime_formals_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.runtime_formals);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.runtime_formals, slot)
 }
 
 public machine runtime_formals_set(
@@ -5566,13 +4295,7 @@ public machine runtime_formals_set(
 )
     ensures prepared.runtime_formals.length == old(prepared.runtime_formals.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.runtime_formals);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.runtime_formals, slot, value);
 }
 
 public machine runtime_value_binder_slice(
@@ -5595,11 +4318,7 @@ public machine runtime_value_binder_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.runtime_value_binder);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u8
-    }
+    column_get::<u8>(@prepared.runtime_value_binder, slot)
 }
 
 public machine runtime_value_binder_set(
@@ -5609,13 +4328,7 @@ public machine runtime_value_binder_set(
 )
     ensures prepared.runtime_value_binder.length == old(prepared.runtime_value_binder.length)
 {
-    let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.runtime_value_binder);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u8>(@mutable prepared.runtime_value_binder, slot, value);
 }
 
 public machine forwarded_callback_slice(
@@ -5638,11 +4351,7 @@ public machine forwarded_callback_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.forwarded_callback);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.forwarded_callback, slot)
 }
 
 public machine forwarded_callback_set(
@@ -5652,10 +4361,8 @@ public machine forwarded_callback_set(
 )
     ensures prepared.forwarded_callback.length == old(prepared.forwarded_callback.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.forwarded_callback);
-    match slot < rows.length {
+    match column_write_in_bounds::<u32>(@mutable prepared.forwarded_callback, slot, value) {
         true -> {
-            rows[slot] = value;
             prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_FORWARDED_CALLBACK;
         },
         false -> {}
@@ -5682,11 +4389,7 @@ public machine sym_enclosing_generic_param_count_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_enclosing_generic_param_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_enclosing_generic_param_count, slot)
 }
 
 public machine sym_enclosing_generic_param_count_set(
@@ -5696,13 +4399,7 @@ public machine sym_enclosing_generic_param_count_set(
 )
     ensures prepared.sym_enclosing_generic_param_count.length == old(prepared.sym_enclosing_generic_param_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_enclosing_generic_param_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_enclosing_generic_param_count, slot, value);
 }
 
 public machine sym_lifetime_param_count_slice(
@@ -5725,11 +4422,7 @@ public machine sym_lifetime_param_count_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.sym_lifetime_param_count);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u32
-    }
+    column_get::<u32>(@prepared.sym_lifetime_param_count, slot)
 }
 
 public machine sym_lifetime_param_count_set(
@@ -5739,13 +4432,7 @@ public machine sym_lifetime_param_count_set(
 )
     ensures prepared.sym_lifetime_param_count.length == old(prepared.sym_lifetime_param_count.length)
 {
-    let rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.sym_lifetime_param_count);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u32>(@mutable prepared.sym_lifetime_param_count, slot, value);
 }
 
 public machine sym_flags_slice(
@@ -5768,11 +4455,7 @@ public machine sym_flags_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u8 {
-    let rows: @[u8] = |dynamic_buffer|::as_slice::<u8>(@prepared.sym_flags);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u8
-    }
+    column_get::<u8>(@prepared.sym_flags, slot)
 }
 
 public machine sym_flags_set(
@@ -5782,13 +4465,7 @@ public machine sym_flags_set(
 )
     ensures prepared.sym_flags.length == old(prepared.sym_flags.length)
 {
-    let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.sym_flags);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u8>(@mutable prepared.sym_flags, slot, value);
 }
 
 public machine spec_hashes_slice(
@@ -5811,11 +4488,7 @@ public machine spec_hashes_get(
     prepared: @PreparedSyntaxSideTable,
     slot: u64
 ) -> u64 {
-    let rows: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.spec_hashes);
-    transition slot < rows.length {
-        true -> rows[slot],
-        false -> 0u64
-    }
+    column_get::<u64>(@prepared.spec_hashes, slot)
 }
 
 public machine spec_hashes_set(
@@ -5825,11 +4498,5 @@ public machine spec_hashes_set(
 )
     ensures prepared.spec_hashes.length == old(prepared.spec_hashes.length)
 {
-    let rows: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable prepared.spec_hashes);
-    match slot < rows.length {
-        true -> {
-            rows[slot] = value;
-        },
-        false -> {}
-    };
+    column_set::<u64>(@mutable prepared.spec_hashes, slot, value);
 }
