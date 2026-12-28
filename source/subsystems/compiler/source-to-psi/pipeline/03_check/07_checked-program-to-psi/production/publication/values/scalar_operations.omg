@@ -880,16 +880,13 @@ machine resolve_float_operation(
                 }
             },
         op_index <= 55u32 -> {
-            let domain: u8 = match selection {
-                0u32 -> 1u8,
-                1u32 -> 1u8,
-                3u32 -> 3u8,
-                4u32 -> 4u8,
-                _ -> 0u8
-            };
-            match domain == 0u8 {
-                true -> unsupported,
-                false -> {
+            match selection == 0u32 || selection == 1u32 || selection == 3u32 || selection == 4u32 {
+                false -> unsupported,
+                true -> {
+                    let domain: u8 = match selection == 0u32 {
+                        true -> 1u8,
+                        false -> selection as u8
+                    };
                     let from_f64: bool8 = op_index >= 48u32;
                     let offset: u32 = match from_f64 {
                         true -> op_index - 48u32,
