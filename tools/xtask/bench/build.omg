@@ -11,7 +11,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "xtask_bench" };
 
-    let allowed: [BoundaryServiceReference; 13] = [
+    let allowed_services: [BoundaryServiceReference; 13] = [
         Build::service::<|process_authority|::ProcessArguments>(builder),
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
@@ -28,13 +28,14 @@ machine build(
     ];
 
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+    _ = |dependency|::add(builder, system_dependency, @allowed_services[..]);
 
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed_services[..]);
+
+    // Retained solely for `tools/xtask/main.omg`'s legacy `@|page_arena|::TextList` argument adapter.
     let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
-    _ = |dependency|::add(builder, samples_dependency, @allowed[..]);
-
-    let qualify_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../qualify" });
-    _ = |dependency|::add(builder, qualify_dependency, @allowed[..]);
+    _ = |dependency|::add(builder, samples_dependency, @allowed_services[..]);
 
     _ = builder.tests.group::<|tests|::BenchTests::run>();
 }

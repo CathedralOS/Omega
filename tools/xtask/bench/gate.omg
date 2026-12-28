@@ -1,13 +1,12 @@
+use support.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/float/float_operations.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_qualify}/arithmetic.omg;
-use {xtask_samples}/foundation/byte_text.omg;
-use {xtask_samples}/foundation/host_io.omg;
-use {xtask_samples}/foundation/json_codec.omg;
-use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/text_list.omg;
 
 // Performance regression gate (`tools/xtask/src/bench_gate.rs`).
 // Supports `# omega-bench-results/1` TSV (UTF-8 BOM stripped, columns 0/1/5/6/8)
@@ -17,15 +16,14 @@ use {xtask_samples}/foundation/page_arena.omg;
 
 public data MetricTable [linear] {
     entry_count: u64;
-    names: |page_arena|::TextList;
-    statuses: |page_arena|::TextList;
-    wall_ns_bytes: |page_arena|::PageArena;
-    rss_bytes_store: |page_arena|::PageArena;
+    names: |text_list|::TextList;
+    statuses: |text_list|::TextList;
+    wall_ns: |support|::U64List;
+    rss_bytes: |support|::U64List;
 }
 
 public data MetricLoadOutcome {
-    case OutOfMemory;
-    case Error(message: |page_arena|::PageArena);
+    case Error(message: |byte_buffer|::ByteBuffer);
     case Ready(table: MetricTable);
 }
 
@@ -35,19 +33,18 @@ public data GateConfig [linear] {
     min_wall_ns: u64;
     check_scaling: bool8;
     max_scaling_milli: u64;
-    only_filter: |page_arena|::PageArena;
+    only_filter: |byte_buffer|::ByteBuffer;
 }
 
 public data GateReport [linear] {
     compared_count: u64;
     failure_count: u64;
-    table_text: |page_arena|::PageArena;
-    failures: |page_arena|::TextList;
+    table_text: |byte_buffer|::ByteBuffer;
+    failures: |text_list|::TextList;
 }
 
 public data GateEvalOutcome {
-    case OutOfMemory;
-    case Error(message: |page_arena|::PageArena);
+    case Error(message: |byte_buffer|::ByteBuffer);
     case Ready(report: GateReport);
 }
 
@@ -66,73 +63,60 @@ data ParsedTsvFields [copy] {
     rss_bytes: u64;
 }
 
-machine safe_mul_u64(
-    left: u64,
-    right: u64
-) -> u64
-    reaches none {
-    let outcome: u64 = match right == 0u64 {
-        true -> 0u64,
-        false ->
-            match left <= 18446744073709551615u64 / right {
-                true -> left *% right,
-                false -> 18446744073709551615u64
-            }
-    };
-    outcome
-}
-
 public machine f64_is_finite(
     value: f64
 ) -> bool8
-    reaches none {
-    (value - value) == 0.0f64
+    reaches none
+{
+    |support|::f64_is_finite(value)
 }
 
 public machine f64_gt(
-    left: f64,
-    right: f64
+    left_value: f64,
+    right_value: f64
 ) -> bool8
-    reaches none {
-    f64_is_finite(left) && f64_is_finite(right) && left > right
+    reaches none
+{
+    |support|::f64_gt(left_value, right_value)
 }
 
 public machine f64_ge(
-    left: f64,
-    right: f64
+    left_value: f64,
+    right_value: f64
 ) -> bool8
-    reaches none {
-    f64_is_finite(left) && f64_is_finite(right) && left >= right
+    reaches none
+{
+    |support|::f64_ge(left_value, right_value)
+}
+
+public machine parse_decimal_scaled_u64(
+    text: @[u8],
+    unit_scale: u64
+) -> |byte_buffer|::ParsedU64
+    reaches none
+{
+    |support|::parse_decimal_scaled_u64(text, unit_scale)
 }
 
 public machine metric_table_close(
     table: MetricTable
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let MetricTable {
-        entry_count as _unused_count,
-        names,
-        statuses,
-        wall_ns_bytes,
-        rss_bytes_store
-    } = move table;
-    |page_arena|::text_list_close(move names);
-    |page_arena|::text_list_close(move statuses);
-    |page_arena|::arena_close(move wall_ns_bytes);
-    |page_arena|::arena_close(move rss_bytes_store);
+{
+    let MetricTable { entry_count as _, names, statuses, wall_ns, rss_bytes } = move table;
+    |text_list|::text_list_release(move names);
+    |text_list|::text_list_release(move statuses);
+    |support|::u64_list_release(move wall_ns);
+    |support|::u64_list_release(move rss_bytes);
 }
 
 public machine metric_load_outcome_close(
     outcome: MetricLoadOutcome
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+{
     transition move outcome {
-        MetricLoadOutcome::OutOfMemory -> {},
-        MetricLoadOutcome::Error { message } -> |page_arena|::arena_close(move message),
+        MetricLoadOutcome::Error { message } -> |byte_buffer|::buffer_release(move message),
         MetricLoadOutcome::Ready { table } -> metric_table_close(move table)
     }
 }
@@ -141,363 +125,108 @@ public machine gate_config_close(
     config: GateConfig
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+{
     let GateConfig {
-        max_wall_percent_milli as _unused_wall,
-        max_rss_percent_milli as _unused_rss_limit,
-        min_wall_ns as _unused_minimum,
-        check_scaling as _unused_scale,
-        max_scaling_milli as _unused_ratio,
+        max_wall_percent_milli as _,
+        max_rss_percent_milli as _,
+        min_wall_ns as _,
+        check_scaling as _,
+        max_scaling_milli as _,
         only_filter
     } = move config;
-    |page_arena|::arena_close(move only_filter);
+    |byte_buffer|::buffer_release(move only_filter);
 }
 
 public machine gate_report_close(
     report: GateReport
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+{
     let GateReport {
-        compared_count as _unused_compared,
-        failure_count as _unused_fail,
+        compared_count as _,
+        failure_count as _,
         table_text,
         failures
     } = move report;
-    |page_arena|::arena_close(move table_text);
-    |page_arena|::text_list_close(move failures);
+    |byte_buffer|::buffer_release(move table_text);
+    |text_list|::text_list_release(move failures);
 }
 
 public machine gate_eval_outcome_close(
     outcome: GateEvalOutcome
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+{
     transition move outcome {
-        GateEvalOutcome::OutOfMemory -> {},
-        GateEvalOutcome::Error { message } -> |page_arena|::arena_close(move message),
+        GateEvalOutcome::Error { message } -> |byte_buffer|::buffer_release(move message),
         GateEvalOutcome::Ready { report } -> gate_report_close(move report)
     }
 }
 
-machine arena_slice(
-    arena: @|page_arena|::PageArena
-) -> @[u8]
-    reaches none {
-    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-    let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
-    @full[0..used]
-}
-
-machine open_arena_error_text(
-    text: @[u8]
-) -> |page_arena|::ArenaOpenOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let reserve_bytes: u64 = |page_arena|::checked_add_u64(text.length, 64u64);
-    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve_bytes) {
-        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-            match |page_arena|::arena_push_slice(move arena, text) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
-    };
-    outcome
-}
-
-machine open_gate_error_fallback(
-    text: @[u8]
-) -> MetricLoadOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: MetricLoadOutcome = match open_arena_error_text(text) {
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> MetricLoadOutcome::Error { message: move arena },
-        |page_arena|::ArenaOpenOutcome::Failed -> MetricLoadOutcome::OutOfMemory
-    };
-    outcome
-}
-
-machine open_eval_error_fallback(
-    text: @[u8]
-) -> GateEvalOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: GateEvalOutcome = match open_arena_error_text(text) {
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> GateEvalOutcome::Error { message: move arena },
-        |page_arena|::ArenaOpenOutcome::Failed -> GateEvalOutcome::OutOfMemory
-    };
-    outcome
-}
-
-machine open_metric_table(
+machine create_metric_table(
     expected_entries: u64
-) -> MetricLoadOutcome
+) -> MetricTable
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let float_bytes: u64 = |page_arena|::checked_add_u64(safe_mul_u64(expected_entries, 8u64), 64u64);
-    let outcome: MetricLoadOutcome = match |page_arena|::text_list_open() {
-        |page_arena|::TextListOpenOutcome::Failed -> open_gate_error_fallback("out of memory allocating metric names"),
-        |page_arena|::TextListOpenOutcome::Ready { list as names } ->
-            match |page_arena|::text_list_open() {
-                |page_arena|::TextListOpenOutcome::Failed -> {
-                    |page_arena|::text_list_close(move names);
-                    open_gate_error_fallback("out of memory allocating metric statuses")
-                },
-                |page_arena|::TextListOpenOutcome::Ready { list as statuses } ->
-                    match |page_arena|::open_arena(float_bytes) {
-                        |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::text_list_close(move names);
-                            |page_arena|::text_list_close(move statuses);
-                            open_gate_error_fallback("out of memory allocating wall buffer")
-                        },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as walls } ->
-                            match |page_arena|::open_arena(float_bytes) {
-                                |page_arena|::ArenaOpenOutcome::Failed -> {
-                                    |page_arena|::text_list_close(move names);
-                                    |page_arena|::text_list_close(move statuses);
-                                    |page_arena|::arena_close(move walls);
-                                    open_gate_error_fallback("out of memory allocating rss buffer")
-                                },
-                                |page_arena|::ArenaOpenOutcome::Ready { arena as rss_arena } ->
-                                    MetricLoadOutcome::Ready {
-                                        table: MetricTable {
-                                            entry_count: 0u64,
-                                            names: move names,
-                                            statuses: move statuses,
-                                            wall_ns_bytes: move walls,
-                                            rss_bytes_store: move rss_arena
-                                        }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-machine append_u64_le_word(
-    arena: |page_arena|::PageArena,
-    word: u64
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    mutable encoded: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    |page_arena|::write_u64_le_at(@mutable encoded[..], 0u64, word);
-    |page_arena|::arena_push_slice(move arena, @encoded[..])
+    crashes? Abort
+{
+    MetricTable {
+        entry_count: 0u64,
+        names: |text_list|::text_list_create(),
+        statuses: |text_list|::text_list_create(),
+        wall_ns: |support|::u64_list_create(expected_entries),
+        rss_bytes: |support|::u64_list_create(expected_entries)
+    }
 }
 
 machine append_metric_row(
-    table: MetricTable,
+    table: @mutable MetricTable,
     workload_name: @[u8],
     status_text: @[u8],
     wall_ns: u64,
     rss_bytes: u64
-) -> MetricLoadOutcome
+)
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let MetricTable { entry_count, names, statuses, wall_ns_bytes, rss_bytes_store } = move table;
-    let outcome: MetricLoadOutcome = match |page_arena|::text_list_push(move names, workload_name) {
-        |page_arena|::TextListOutcome::Failed { list as kept_names } -> {
-            |page_arena|::text_list_close(move kept_names);
-            |page_arena|::text_list_close(move statuses);
-            |page_arena|::arena_close(move wall_ns_bytes);
-            |page_arena|::arena_close(move rss_bytes_store);
-            open_gate_error_fallback("out of memory pushing workload name")
-        },
-        |page_arena|::TextListOutcome::Ready { list as next_names } ->
-            match |page_arena|::text_list_push(move statuses, status_text) {
-                |page_arena|::TextListOutcome::Failed { list as kept_statuses } -> {
-                    |page_arena|::text_list_close(move next_names);
-                    |page_arena|::text_list_close(move kept_statuses);
-                    |page_arena|::arena_close(move wall_ns_bytes);
-                    |page_arena|::arena_close(move rss_bytes_store);
-                    open_gate_error_fallback("out of memory pushing workload status")
-                },
-                |page_arena|::TextListOutcome::Ready { list as next_statuses } ->
-                    match append_u64_le_word(move wall_ns_bytes, wall_ns) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_walls } -> {
-                            |page_arena|::text_list_close(move next_names);
-                            |page_arena|::text_list_close(move next_statuses);
-                            |page_arena|::arena_close(move kept_walls);
-                            |page_arena|::arena_close(move rss_bytes_store);
-                            open_gate_error_fallback("out of memory pushing wall timing")
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_walls } ->
-                            match append_u64_le_word(move rss_bytes_store, rss_bytes) {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept_rss } -> {
-                                    |page_arena|::text_list_close(move next_names);
-                                    |page_arena|::text_list_close(move next_statuses);
-                                    |page_arena|::arena_close(move next_walls);
-                                    |page_arena|::arena_close(move kept_rss);
-                                    open_gate_error_fallback("out of memory pushing rss metric")
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as next_rss } ->
-                                    MetricLoadOutcome::Ready {
-                                        table: MetricTable {
-                                            entry_count: entry_count +% 1u64,
-                                            names: move next_names,
-                                            statuses: move next_statuses,
-                                            wall_ns_bytes: move next_walls,
-                                            rss_bytes_store: move next_rss
-                                        }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-public machine parse_decimal_scaled_u64(
-    text: @[u8],
-    unit_scale: u64
-) -> |byte_text|::ParsedU64
-    reaches none {
-    transition text.length == 0u64 {
-        true -> |byte_text|::ParsedU64::Invalid,
-        false -> scan_whole(text, 0u64, 0u64, unit_scale)
-    }
-
-    machine scan_whole(
-        bytes: @[u8],
-        position: u64,
-        whole_total: u64,
-        scale: u64
-    ) -> |byte_text|::ParsedU64
-        requires position <= bytes.length
-        terminates by bytes.length - position
-        reaches none {
-        let outcome: |byte_text|::ParsedU64 = match position >= bytes.length {
-            true -> |byte_text|::ParsedU64::Ok { value: safe_mul_u64(whole_total, scale) },
-            false -> {
-                let current_byte: u8 = bytes[position];
-                match current_byte == 46u8 {
-                    true -> scan_fraction(bytes, position + 1u64, safe_mul_u64(whole_total, scale), 0u64, 1u64, scale),
-                    false ->
-                        match current_byte >= 48u8 && current_byte <= 57u8 {
-                            false -> |byte_text|::ParsedU64::Invalid,
-                            true -> {
-                                let digit: u64 = (current_byte - 48u8) as u64;
-                                scan_whole(bytes, position + 1u64, |page_arena|::checked_add_u64(safe_mul_u64(whole_total, 10u64), digit), scale)
-                            }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_fraction(
-        bytes: @[u8],
-        position: u64,
-        whole_scaled: u64,
-        fraction_numerator: u64,
-        fraction_denominator: u64,
-        scale: u64
-    ) -> |byte_text|::ParsedU64
-        requires position <= bytes.length, fraction_denominator >= 1u64
-        terminates by bytes.length - position
-        reaches none {
-        let outcome: |byte_text|::ParsedU64 = match position >= bytes.length {
-            true -> {
-                let extra: u64 = match fraction_denominator <= 1u64 {
-                    true -> 0u64,
-                    false -> |page_arena|::checked_add_u64(safe_mul_u64(fraction_numerator, scale), fraction_denominator / 2u64) / fraction_denominator
-                };
-                |byte_text|::ParsedU64::Ok { value: |page_arena|::checked_add_u64(whole_scaled, extra) }
-            },
-            false -> {
-                let current_byte: u8 = bytes[position];
-                match current_byte >= 48u8 && current_byte <= 57u8 {
-                    false -> |byte_text|::ParsedU64::Invalid,
-                    true -> {
-                        let digit: u64 = (current_byte - 48u8) as u64;
-                        match fraction_denominator <= 100000000u64 {
-                            true ->
-                                scan_fraction(
-                                    bytes,
-                                    position + 1u64,
-                                    whole_scaled,
-                                    |page_arena|::checked_add_u64(safe_mul_u64(fraction_numerator, 10u64), digit),
-                                    fraction_denominator * 10u64,
-                                    scale
-                                ),
-                            false -> scan_fraction(bytes, position + 1u64, whole_scaled, fraction_numerator, fraction_denominator, scale)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
+    crashes? Abort
+{
+    |text_list|::text_list_append(@mutable table.names, workload_name);
+    |text_list|::text_list_append(@mutable table.statuses, status_text);
+    |support|::u64_list_append(@mutable table.wall_ns, wall_ns);
+    |support|::u64_list_append(@mutable table.rss_bytes, rss_bytes);
+    table.entry_count = table.entry_count +% 1u64;
 }
 
 public machine read_metric_wall_ns(
     table: @MetricTable,
     slot_index: u64
 ) -> u64
-    reaches none {
-    let slice: @[u8] = arena_slice(@table.wall_ns_bytes);
-    let max_slots: u64 = slice.length / 8u64;
-    let offset: u64 = slot_index *% 8u64;
-    transition slot_index < max_slots && slice.length >= 8u64 && offset <= slice.length - 8u64 {
-        true -> |page_arena|::read_u64_le_at(slice, offset),
-        false -> 0u64
-    }
+    reaches none
+{
+    |support|::u64_list_get(@table.wall_ns, slot_index)
 }
 
 public machine read_metric_rss_bytes(
     table: @MetricTable,
     slot_index: u64
 ) -> u64
-    reaches none {
-    let slice: @[u8] = arena_slice(@table.rss_bytes_store);
-    let max_slots: u64 = slice.length / 8u64;
-    let offset: u64 = slot_index *% 8u64;
-    transition slot_index < max_slots && slice.length >= 8u64 && offset <= slice.length - 8u64 {
-        true -> |page_arena|::read_u64_le_at(slice, offset),
-        false -> 0u64
-    }
-}
-
-machine read_list_slice(
-    list: @|page_arena|::TextList,
-    slot_index: u64
-) -> @[u8]
-    reaches none {
-    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
-    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
-    let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-    let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
-    @backing[bounded_start..bounded_end]
+    reaches none
+{
+    |support|::u64_list_get(@table.rss_bytes, slot_index)
 }
 
 public machine find_metric_slot(
-    names: @|page_arena|::TextList,
+    names: @|text_list|::TextList,
     target_name: @[u8],
     position: u64,
     total: u64
 ) -> u64
     requires position <= total
     terminates by total - position
-    reaches none {
+    reaches none
+{
     let outcome: u64 = match position >= total {
         true -> total,
         false ->
-            match |byte_text|::bytes_equal(read_list_slice(names, position), target_name) {
+            match |byte_buffer|::bytes_equal(|text_list|::text_list_at(names, position), target_name) {
                 true -> position,
                 false -> find_metric_slot(names, target_name, position + 1u64, total)
             }
@@ -505,36 +234,37 @@ public machine find_metric_slot(
     outcome
 }
 
-machine strip_utf8_bom(
-    bytes: @[u8]
-) -> @[u8]
-    reaches none {
-    transition bytes.length >= 3u64 && bytes[0] == 239u8 && bytes[1] == 187u8 && bytes[2] == 191u8 {
-        true -> @bytes[3..bytes.length],
-        false -> bytes
-    }
-}
-
 public machine parse_tsv_metrics(
     input_bytes: @[u8]
 ) -> MetricLoadOutcome
     terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let clean_bytes: @[u8] = strip_utf8_bom(input_bytes);
+    crashes? Abort
+{
+    let clean_bytes: @[u8] = |support|::strip_utf8_bom(input_bytes);
     let row_estimate: u64 = count_w_rows(clean_bytes, 0u64, 0u64);
     let has_header: bool8 = detect_bench_header(clean_bytes, 0u64);
     let outcome: MetricLoadOutcome = match !has_header || row_estimate == 0u64 {
-        true -> open_gate_error_fallback("missing `# omega-bench-results/1` header and W rows"),
-        false ->
-            match open_metric_table(row_estimate) {
-                MetricLoadOutcome::OutOfMemory -> MetricLoadOutcome::OutOfMemory,
-                MetricLoadOutcome::Error { message } -> MetricLoadOutcome::Error { message: move message },
-                MetricLoadOutcome::Ready { table } -> scan_tsv_lines(clean_bytes, 0u64, move table)
-            }
+        true -> MetricLoadOutcome::Error {
+                message: |byte_buffer|::buffer_from_bytes("missing `# omega-bench-results/1` header and W rows")
+            },
+        false -> {
+            let table: MetricTable = create_metric_table(row_estimate);
+            scan_tsv_lines(clean_bytes, 0u64, move table)
+        }
     };
     outcome
+
+    machine strip_trailing_cr<'view>(
+        line: @'view [u8]
+    ) -> @'view [u8]
+        reaches none
+    {
+        transition line.length > 0u64 && line[line.length - 1u64] == 13u8 {
+            true -> @line[0..line.length - 1u64],
+            false -> line
+        }
+    }
 
     machine detect_bench_header(
         bytes: @[u8],
@@ -542,14 +272,16 @@ public machine parse_tsv_metrics(
     ) -> bool8
         requires offset <= bytes.length
         terminates by bytes.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset >= bytes.length {
             true -> false,
             false -> {
-                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
-                match |byte_text|::bytes_equal(@bytes[offset..boundary.end], "# omega-bench-results/1") {
+                let line_step: |support|::LineAdvance = |support|::next_line_advance(bytes, offset);
+                let line: @[u8] = @bytes[line_step.line_start..line_step.line_end];
+                match |byte_buffer|::bytes_equal(line, "# omega-bench-results/1") {
                     true -> true,
-                    false -> detect_bench_header(bytes, boundary.next)
+                    false -> detect_bench_header(bytes, line_step.next_offset)
                 }
             }
         };
@@ -563,17 +295,18 @@ public machine parse_tsv_metrics(
     ) -> u64
         requires offset <= bytes.length
         terminates by bytes.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match offset >= bytes.length {
             true -> count,
             false -> {
-                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
-                let line_slice: @[u8] = @bytes[offset..boundary.end];
-                let added: u64 = match line_slice.length >= 2u64 && line_slice[0] == 87u8 && line_slice[1] == 9u8 {
+                let line_step: |support|::LineAdvance = |support|::next_line_advance(bytes, offset);
+                let line: @[u8] = @bytes[line_step.line_start..line_step.line_end];
+                let added: u64 = match line.length >= 2u64 && line[0] == 87u8 && line[1] == 9u8 {
                     true -> 1u64,
                     false -> 0u64
                 };
-                count_w_rows(bytes, boundary.next, count +% added)
+                count_w_rows(bytes, line_step.next_offset, count +% added)
             }
         };
         outcome
@@ -587,54 +320,59 @@ public machine parse_tsv_metrics(
         requires offset <= bytes.length
         terminates by bytes.length - offset
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: MetricLoadOutcome = match offset >= bytes.length {
             true ->
                 match table.entry_count == 0u64 {
                     true -> {
                         metric_table_close(move table);
-                        open_gate_error_fallback("no workload rows in TSV")
+                        MetricLoadOutcome::Error {
+                            message: |byte_buffer|::buffer_from_bytes("no workload rows in TSV")
+                        }
                     },
                     false -> MetricLoadOutcome::Ready { table: move table }
                 },
             false -> {
-                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
-                let line_slice: @[u8] = @bytes[offset..boundary.end];
-                let is_row: bool8 = line_slice.length >= 2u64 && line_slice[0] == 87u8 && line_slice[1] == 9u8;
+                let line_step: |support|::LineAdvance = |support|::next_line_advance(bytes, offset);
+                let line: @[u8] = @bytes[line_step.line_start..line_step.line_end];
+                let is_row: bool8 = line.length >= 2u64 && line[0] == 87u8 && line[1] == 9u8;
                 match !is_row {
-                    true -> scan_tsv_lines(bytes, boundary.next, move table),
+                    true -> scan_tsv_lines(bytes, line_step.next_offset, move table),
                     false -> {
-                        let parsed: ParsedTsvFields = parse_tsv_w_line(line_slice);
+                        let parsed: ParsedTsvFields = parse_tsv_w_line(line);
                         match !parsed.valid {
                             true -> {
                                 metric_table_close(move table);
-                                open_gate_error_fallback("malformed W row in TSV")
+                                MetricLoadOutcome::Error {
+                                    message: |byte_buffer|::buffer_from_bytes("malformed W row in TSV")
+                                }
                             },
                             false -> {
-                                let name_end: u64 = |page_arena|::minimum_u64(parsed.name_end, line_slice.length);
-                                let name_start: u64 = |page_arena|::minimum_u64(parsed.name_start, name_end);
-                                let workload_name: @[u8] = @line_slice[name_start..name_end];
-                                let status_end: u64 = |page_arena|::minimum_u64(parsed.status_end, line_slice.length);
-                                let status_start: u64 = |page_arena|::minimum_u64(parsed.status_start, status_end);
+                                let name_end: u64 = |byte_buffer|::min_u64(parsed.name_end, line.length);
+                                let name_start: u64 = |byte_buffer|::min_u64(parsed.name_start, name_end);
+                                let workload_name: @[u8] = @line[name_start..name_end];
+                                let status_end: u64 = |byte_buffer|::min_u64(parsed.status_end, line.length);
+                                let status_start: u64 = |byte_buffer|::min_u64(parsed.status_start, status_end);
                                 let duplicate_slot: u64 = find_metric_slot(@table.names, workload_name, 0u64, table.entry_count);
                                 match duplicate_slot < table.entry_count {
                                     true -> {
                                         metric_table_close(move table);
-                                        open_gate_error_fallback("duplicate workload row in TSV")
-                                    },
-                                    false ->
-                                        match append_metric_row(
-                                                move table,
-                                                workload_name,
-                                                @line_slice[status_start..status_end],
-                                                parsed.wall_ns,
-                                                parsed.rss_bytes
-                                            ) {
-                                            MetricLoadOutcome::OutOfMemory -> MetricLoadOutcome::OutOfMemory,
-                                            MetricLoadOutcome::Error { message } -> MetricLoadOutcome::Error { message: move message },
-                                            MetricLoadOutcome::Ready { table as next_table } -> scan_tsv_lines(bytes, boundary.next, move next_table)
+                                        MetricLoadOutcome::Error {
+                                            message: |byte_buffer|::buffer_from_bytes("duplicate workload row in TSV")
                                         }
+                                    },
+                                    false -> {
+                                        mutable updated_table: MetricTable = move table;
+                                        append_metric_row(
+                                            @mutable updated_table,
+                                            workload_name,
+                                            @line[status_start..status_end],
+                                            parsed.wall_ns,
+                                            parsed.rss_bytes
+                                        );
+                                        scan_tsv_lines(bytes, line_step.next_offset, move updated_table)
+                                    }
                                 }
                             }
                         }
@@ -648,95 +386,47 @@ public machine parse_tsv_metrics(
     machine parse_tsv_w_line(
         line: @[u8]
     ) -> ParsedTsvFields
-        reaches none {
+        reaches none
+    {
         // TSV columns: 0=W, 1=name, 2=mode, 3=files, 4=loc, 5=status, 6=wall_ns, 7=compile_rss?, 8=max_rss_bytes
-        let column0_tab: u64 = |byte_text|::find_byte(line, 9u8, 0u64);
-        let column1_start: u64 = match column0_tab < line.length {
-            true -> column0_tab + 1u64,
-            false -> line.length
+        let invalid_row: ParsedTsvFields = ParsedTsvFields {
+            valid: false,
+            name_start: 0u64,
+            name_end: 0u64,
+            status_start: 0u64,
+            status_end: 0u64,
+            wall_ns: 0u64,
+            rss_bytes: 0u64
         };
-        let column1_tab: u64 = |byte_text|::find_byte(line, 9u8, column1_start);
-        let column2_start: u64 = match column1_tab < line.length {
-            true -> column1_tab + 1u64,
-            false -> line.length
-        };
-        let column2_tab: u64 = |byte_text|::find_byte(line, 9u8, column2_start);
-        let column3_start: u64 = match column2_tab < line.length {
-            true -> column2_tab + 1u64,
-            false -> line.length
-        };
-        let column3_tab: u64 = |byte_text|::find_byte(line, 9u8, column3_start);
-        let column4_start: u64 = match column3_tab < line.length {
-            true -> column3_tab + 1u64,
-            false -> line.length
-        };
-        let column4_tab: u64 = |byte_text|::find_byte(line, 9u8, column4_start);
-        let column5_start: u64 = match column4_tab < line.length {
-            true -> column4_tab + 1u64,
-            false -> line.length
-        };
-        let column5_tab: u64 = |byte_text|::find_byte(line, 9u8, column5_start);
-        let column6_start: u64 = match column5_tab < line.length {
-            true -> column5_tab + 1u64,
-            false -> line.length
-        };
-        let column6_tab: u64 = |byte_text|::find_byte(line, 9u8, column6_start);
-        let column7_start: u64 = match column6_tab < line.length {
-            true -> column6_tab + 1u64,
-            false -> line.length
-        };
-        let column7_tab: u64 = |byte_text|::find_byte(line, 9u8, column7_start);
-        let column8_start: u64 = match column7_tab < line.length {
-            true -> column7_tab + 1u64,
-            false -> line.length
-        };
-        let column8_tab: u64 = |byte_text|::find_byte(line, 9u8, column8_start);
-        let has_all_columns: bool8 = column0_tab < line.length && column1_tab < line.length && column2_tab < line.length && column3_tab < line.length
-            && column4_tab < line.length && column5_tab < line.length && column6_tab < line.length && column7_tab < line.length && column1_tab > column1_start
-            && column5_tab > column5_start;
-        let outcome: ParsedTsvFields = match !has_all_columns {
-            true -> ParsedTsvFields {
-                    valid: false,
-                    name_start: 0u64,
-                    name_end: 0u64,
-                    status_start: 0u64,
-                    status_end: 0u64,
-                    wall_ns: 0u64,
-                    rss_bytes: 0u64
-                },
+        let column_0: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, 0u64, 9u8);
+        let column_1: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_0.next_offset, 9u8);
+        let column_2: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_1.next_offset, 9u8);
+        let column_3: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_2.next_offset, 9u8);
+        let column_4: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_3.next_offset, 9u8);
+        let column_5: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_4.next_offset, 9u8);
+        let column_6: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_5.next_offset, 9u8);
+        let column_7: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_6.next_offset, 9u8);
+        let column_8: |support|::DelimitedAdvance = |support|::next_delimited_advance(line, column_7.next_offset, 9u8);
+        let has_columns: bool8 = column_0.found_delimiter && column_1.found_delimiter && column_2.found_delimiter && column_3.found_delimiter
+            && column_4.found_delimiter && column_5.found_delimiter && column_6.found_delimiter && column_7.found_delimiter && column_1.item_end > column_1.item_start
+            && column_5.item_end > column_5.item_start;
+        let outcome: ParsedTsvFields = match !has_columns {
+            true -> invalid_row,
             false -> {
-                let wall_ns_out: |byte_text|::ParsedU64 = |byte_text|::parse_u64_decimal(@line[column6_start..column6_tab]);
-                let rss_bytes_out: |byte_text|::ParsedU64 = |byte_text|::parse_u64_decimal(@line[column8_start..column8_tab]);
-                match wall_ns_out {
-                    |byte_text|::ParsedU64::Invalid ->
-                        ParsedTsvFields {
-                            valid: false,
-                            name_start: 0u64,
-                            name_end: 0u64,
-                            status_start: 0u64,
-                            status_end: 0u64,
-                            wall_ns: 0u64,
-                            rss_bytes: 0u64
-                        },
-                    |byte_text|::ParsedU64::Ok { value as wall_ns } ->
-                        match rss_bytes_out {
-                            |byte_text|::ParsedU64::Invalid ->
-                                ParsedTsvFields {
-                                    valid: false,
-                                    name_start: 0u64,
-                                    name_end: 0u64,
-                                    status_start: 0u64,
-                                    status_end: 0u64,
-                                    wall_ns: 0u64,
-                                    rss_bytes: 0u64
-                                },
-                            |byte_text|::ParsedU64::Ok { value as rss_bytes } ->
+                let wall_parsed: |byte_buffer|::ParsedU64 = |byte_buffer|::parse_u64_decimal(@line[column_6.item_start..column_6.item_end]);
+                let rss_parsed: |byte_buffer|::ParsedU64 = |byte_buffer|::parse_u64_decimal(@line[column_8.item_start..column_8.item_end]);
+                match wall_parsed {
+                    |byte_buffer|::ParsedU64::Invalid -> invalid_row,
+                    |byte_buffer|::ParsedU64::Ok { value as wall_ns } ->
+                        match rss_parsed {
+                            |byte_buffer|::ParsedU64::Invalid -> invalid_row,
+                            |byte_buffer|::ParsedU64::Ok { value as rss_bytes } ->
                                 ParsedTsvFields {
                                     valid: true,
-                                    name_start: column1_start,
-                                    name_end: column1_tab,
-                                    status_start: column5_start,
-                                    status_end: column5_tab,
+                                    name_start: column_1.item_start,
+                                    name_end: column_1.item_end,
+                                    status_start: column_5.item_start,
+                                    status_end: column_5.item_end,
                                     wall_ns: wall_ns,
                                     rss_bytes: rss_bytes
                                 }
@@ -754,80 +444,105 @@ public machine parse_host_json_metrics(
 ) -> MetricLoadOutcome
     terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let has_bom: bool8 = json_bytes.length >= 3u64 && json_bytes[0] == 239u8 && json_bytes[1] == 187u8 && json_bytes[2] == 191u8;
-    let selected_outcome: MetricLoadOutcome = match has_bom {
-        true -> open_gate_error_fallback("invalid JSON in host data file (UTF-8 BOM is not allowed)"),
-        false ->
-            match |json_codec|::json_parse(json_bytes) {
-                |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> open_gate_error_fallback("invalid JSON in host data file"),
-                |json_codec|::JsonParseOutcome::Ok { document } -> {
-                    let doc_full: @[u8] = arena_slice(@document.bytes);
-                    let profiles_node: u64 = |json_codec|::json_object_get(@document, document.root_node, "profiles");
-                    let total_profiles: u64 = match |json_codec|::json_node_kind(@document, profiles_node) == |json_codec|::JSON_ARRAY {
-                        true -> |json_codec|::json_container_length(@document, profiles_node),
-                        false -> 0u64
-                    };
-                    let matched_profile: u64 = find_profile(@document, profiles_node, profile_id, 0u64, total_profiles);
-                    let outcome: MetricLoadOutcome = match matched_profile == |json_codec|::JSON_INVALID_NODE {
-                        true -> open_gate_error_fallback("profile not found in host JSON"),
-                        false -> extract_compile_workloads(@document, doc_full, matched_profile)
-                    };
-                    |json_codec|::json_document_close(move document);
-                    outcome
+    crashes? Abort
+{
+    let outcome: MetricLoadOutcome = match |support|::has_utf8_bom(json_bytes) {
+        true -> MetricLoadOutcome::Error {
+                message: |byte_buffer|::buffer_from_bytes("invalid JSON in host data file (UTF-8 BOM is not allowed)")
+            },
+        false -> {
+            let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_bytes, 0u64);
+            let valid_root: bool8 = root_span.found && |json_codec|::json_skip_whitespace(json_bytes, root_span.end) == json_bytes.length;
+            match !valid_root {
+                true -> MetricLoadOutcome::Error {
+                        message: |byte_buffer|::buffer_from_bytes("invalid JSON in host data file")
+                    },
+                false -> {
+                    let profiles_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(json_bytes, root_span, "profiles");
+                    let profiles_cursor: |support|::JsonContainerCursor = |support|::json_array_open(json_bytes, profiles_span);
+                    let matched_profile: |json_codec|::JsonSpan = find_profile(json_bytes, profiles_cursor, profile_id);
+                    match !matched_profile.found {
+                        true -> MetricLoadOutcome::Error {
+                                message: |byte_buffer|::buffer_from_bytes("profile not found in host JSON")
+                            },
+                        false -> extract_compile_workloads(json_bytes, matched_profile)
+                    }
                 }
             }
+        }
     };
-    selected_outcome
+    outcome
 
     machine find_profile(
-        document: @|json_codec|::JsonDocument,
-        profiles_node: u64,
-        profile_id: @[u8],
-        position: u64,
-        total: u64
-    ) -> u64
-        requires position <= total
-        terminates by total - position
-        reaches none {
-        let outcome: u64 = match position >= total {
-            true -> |json_codec|::JSON_INVALID_NODE,
-            false -> {
-                let item_node: u64 = |json_codec|::json_array_get(document, profiles_node, position);
-                let id_node: u64 = |json_codec|::json_object_get(document, item_node, "id");
-                match |json_codec|::json_node_equals(document, id_node, profile_id) {
-                    true -> item_node,
-                    false -> find_profile(document, profiles_node, profile_id, position + 1u64, total)
-                }
-            }
+        source: @[u8],
+        cursor: |support|::JsonContainerCursor,
+        target_profile_id: @[u8]
+    ) -> |json_codec|::JsonSpan
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let step: |support|::JsonArrayStep = |support|::json_array_next(source, cursor);
+        let next_cursor: |support|::JsonContainerCursor = match step {
+            |support|::JsonArrayStep::End -> cursor,
+            |support|::JsonArrayStep::Invalid -> cursor,
+            |support|::JsonArrayStep::Item { item_span as _, next_cursor as after } -> after
         };
-        outcome
+        let found_span: |json_codec|::JsonSpan = match step {
+            |support|::JsonArrayStep::End -> |json_codec|::json_span_missing(),
+            |support|::JsonArrayStep::Invalid -> |json_codec|::json_span_missing(),
+            |support|::JsonArrayStep::Item { item_span, next_cursor as _ } ->
+                match |support|::json_field_equals_string(source, item_span, "id", target_profile_id) {
+                    true -> item_span,
+                    false -> |json_codec|::json_span_missing()
+                }
+        };
+        let keep_scanning: bool8 = match step {
+            |support|::JsonArrayStep::End -> false,
+            |support|::JsonArrayStep::Invalid -> false,
+            |support|::JsonArrayStep::Item { item_span as _, next_cursor as _ } -> !found_span.found
+        };
+        transition keep_scanning {
+            false -> found_span,
+            true -> find_profile(source, next_cursor, target_profile_id)
+        }
     }
 
     machine extract_compile_workloads(
-        document: @|json_codec|::JsonDocument,
-        doc_full: @[u8],
-        profile_node: u64
+        source: @[u8],
+        profile_span: |json_codec|::JsonSpan
     ) -> MetricLoadOutcome
         terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let compile_node: u64 = |json_codec|::json_object_get(document, profile_node, "compile");
-        let workloads_node: u64 = |json_codec|::json_object_get(document, compile_node, "workloads");
-        let outcome: MetricLoadOutcome = match |json_codec|::json_node_kind(document, workloads_node) != |json_codec|::JSON_ARRAY {
-            true -> open_gate_error_fallback("missing compile.workloads array in host JSON"),
+        crashes? Abort
+    {
+        let compile_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, profile_span, "compile");
+        let workloads_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, compile_span, "workloads");
+        let workloads_cursor: |support|::JsonContainerCursor = |support|::json_array_open(source, workloads_span);
+        let outcome: MetricLoadOutcome = match !workloads_cursor.valid {
+            true -> MetricLoadOutcome::Error {
+                    message: |byte_buffer|::buffer_from_bytes("missing compile.workloads array in host JSON")
+                },
             false -> {
-                let total: u64 = |json_codec|::json_container_length(document, workloads_node);
-                match total == 0u64 {
-                    true -> open_gate_error_fallback("empty compile.workloads in host JSON"),
-                    false ->
-                        match open_metric_table(total) {
-                            MetricLoadOutcome::OutOfMemory -> MetricLoadOutcome::OutOfMemory,
-                            MetricLoadOutcome::Error { message } -> MetricLoadOutcome::Error { message: move message },
-                            MetricLoadOutcome::Ready { table } -> collect_workloads(document, doc_full, workloads_node, 0u64, total, move table)
+                mutable table: MetricTable = create_metric_table(16u64);
+                let error_message: |byte_buffer|::ByteBuffer = collect_workloads(source, workloads_cursor, @mutable table);
+                match !|byte_buffer|::buffer_is_empty(@error_message) {
+                    true -> {
+                        metric_table_close(move table);
+                        MetricLoadOutcome::Error { message: move error_message }
+                    },
+                    false -> {
+                        |byte_buffer|::buffer_release(move error_message);
+                        match table.entry_count == 0u64 {
+                            true -> {
+                                metric_table_close(move table);
+                                MetricLoadOutcome::Error {
+                                    message: |byte_buffer|::buffer_from_bytes("empty compile.workloads in host JSON")
+                                }
+                            },
+                            false -> MetricLoadOutcome::Ready { table: move table }
                         }
+                    }
                 }
             }
         };
@@ -835,93 +550,112 @@ public machine parse_host_json_metrics(
     }
 
     machine collect_workloads(
-        document: @|json_codec|::JsonDocument,
-        doc_full: @[u8],
-        workloads_node: u64,
-        position: u64,
-        total: u64,
-        table: MetricTable
-    ) -> MetricLoadOutcome
-        requires position <= total
-        terminates by total - position
+        source: @[u8],
+        cursor: |support|::JsonContainerCursor,
+        table: @mutable MetricTable
+    ) -> |byte_buffer|::ByteBuffer
+        terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: MetricLoadOutcome = match position >= total {
-            true ->
-                match table.entry_count == 0u64 {
-                    true -> {
-                        metric_table_close(move table);
-                        open_gate_error_fallback("no workloads loaded from host JSON")
-                    },
-                    false -> MetricLoadOutcome::Ready { table: move table }
-                },
-            false -> {
-                let workload_obj: u64 = |json_codec|::json_array_get(document, workloads_node, position);
-                let name_node: u64 = |json_codec|::json_object_get(document, workload_obj, "name");
-                let status_node: u64 = |json_codec|::json_object_get(document, workload_obj, "status");
-                let wall_node: u64 = |json_codec|::json_object_get(document, workload_obj, "wall_ms");
-                let rss_node: u64 = |json_codec|::json_object_get(document, workload_obj, "rss_mib");
-
-                let name_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, name_node);
-                let name_end: u64 = |page_arena|::minimum_u64(name_span.end, doc_full.length);
-                let name_start: u64 = |page_arena|::minimum_u64(name_span.start, name_end);
-                let workload_name: @[u8] = @doc_full[name_start..name_end];
-
-                let status_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, status_node);
-                let status_end: u64 = |page_arena|::minimum_u64(status_span.end, doc_full.length);
-                let status_start: u64 = |page_arena|::minimum_u64(status_span.start, status_end);
-                let status_text: @[u8] = match |json_codec|::json_node_kind(document, status_node) == |json_codec|::JSON_STRING && status_end > status_start {
-                    true -> @doc_full[status_start..status_end],
-                    false -> "FAIL"
-                };
-
-                let wall_parsed: ParsedMetricU64 = parse_json_scaled_f64(document, wall_node, 1000000.0f64);
-                let rss_parsed: ParsedMetricU64 = parse_json_scaled_f64(document, rss_node, 1048576.0f64);
-                let name_ok: bool8 = |json_codec|::json_node_kind(document, name_node) == |json_codec|::JSON_STRING && workload_name.length > 0u64;
-                match !name_ok {
-                    true -> {
-                        metric_table_close(move table);
-                        open_gate_error_fallback("workload entry missing string name")
-                    },
-                    false ->
-                        match !wall_parsed.valid || !rss_parsed.valid {
-                            true -> {
-                                metric_table_close(move table);
-                                open_gate_error_fallback("invalid numeric wall_ms or rss_mib in host JSON")
-                            },
-                            false ->
-                                match append_metric_row(move table, workload_name, status_text, wall_parsed.value, rss_parsed.value) {
-                                    MetricLoadOutcome::OutOfMemory -> MetricLoadOutcome::OutOfMemory,
-                                    MetricLoadOutcome::Error { message } -> MetricLoadOutcome::Error { message: move message },
-                                    MetricLoadOutcome::Ready { table as next_table } ->
-                                        collect_workloads(document, doc_full, workloads_node, position + 1u64, total, move next_table)
-                                }
-                        }
-                }
-            }
+        crashes? Abort
+    {
+        let array_step: |support|::JsonArrayStep = |support|::json_array_next(source, cursor);
+        let item_span: |json_codec|::JsonSpan = match array_step {
+            |support|::JsonArrayStep::Item { item_span, next_cursor as _ } -> item_span,
+            |support|::JsonArrayStep::Invalid -> |json_codec|::json_span_missing(),
+            |support|::JsonArrayStep::End -> |json_codec|::json_span_missing()
         };
-        outcome
+        let next_cursor: |support|::JsonContainerCursor = match array_step {
+            |support|::JsonArrayStep::Item { item_span as _, next_cursor } -> next_cursor,
+            |support|::JsonArrayStep::Invalid -> cursor,
+            |support|::JsonArrayStep::End -> cursor
+        };
+        let step_tag: u64 = match array_step {
+            |support|::JsonArrayStep::End -> 0u64,
+            |support|::JsonArrayStep::Invalid -> 1u64,
+            |support|::JsonArrayStep::Item { item_span as _, next_cursor as _ } -> 2u64
+        };
+        transition step_tag {
+            0u64 -> |byte_buffer|::buffer_create(8u64),
+            1u64 -> |byte_buffer|::buffer_from_bytes("invalid JSON in host data file"),
+            _ -> process_workload_and_continue(source, item_span, next_cursor, table)
+        }
+
+        machine process_workload_and_continue(
+            source: @[u8],
+            item_span: |json_codec|::JsonSpan,
+            next_cursor: |support|::JsonContainerCursor,
+            table: @mutable MetricTable
+        ) -> |byte_buffer|::ByteBuffer
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Abort
+        {
+            let name_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, item_span, "name");
+            let status_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, item_span, "status");
+            let wall_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, item_span, "wall_ms");
+            let rss_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, item_span, "rss_mib");
+            let wall_parsed: ParsedMetricU64 = parse_json_scaled_f64(source, wall_span, 1000000.0f64);
+            let rss_parsed: ParsedMetricU64 = parse_json_scaled_f64(source, rss_span, 1048576.0f64);
+            let name_ok: bool8 = |support|::json_field_is_non_empty_string(source, item_span, "name");
+            let error_code: u64 = match !name_ok {
+                true -> 1u64,
+                false ->
+                    match !wall_parsed.valid || !rss_parsed.valid {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            };
+            transition error_code {
+                1u64 -> |byte_buffer|::buffer_from_bytes("workload entry missing string name"),
+                2u64 -> |byte_buffer|::buffer_from_bytes("invalid numeric wall_ms or rss_mib in host JSON"),
+                _ -> append_workload_and_continue(source, name_span, status_span, wall_parsed.value, rss_parsed.value, next_cursor, table)
+            }
+        }
+
+        machine append_workload_and_continue(
+            source: @[u8],
+            name_span: |json_codec|::JsonSpan,
+            status_span: |json_codec|::JsonSpan,
+            wall_ns: u64,
+            rss_bytes: u64,
+            next_cursor: |support|::JsonContainerCursor,
+            table: @mutable MetricTable
+        ) -> |byte_buffer|::ByteBuffer
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Abort
+        {
+            let workload_name: |byte_buffer|::ByteBuffer = |support|::json_decode_string_or_empty(source, name_span);
+            mutable status_buffer: |byte_buffer|::ByteBuffer = |support|::json_decode_string_or_empty(source, status_span);
+            match |byte_buffer|::buffer_is_empty(@status_buffer) {
+                true -> |byte_buffer|::buffer_append_bytes(@mutable status_buffer, "FAIL"),
+                false -> {}
+            };
+            append_metric_row(table, |byte_buffer|::buffer_as_bytes(@workload_name), |byte_buffer|::buffer_as_bytes(@status_buffer), wall_ns, rss_bytes);
+            |byte_buffer|::buffer_release(move status_buffer);
+            |byte_buffer|::buffer_release(move workload_name);
+            collect_workloads(source, next_cursor, table)
+        }
     }
 
     machine parse_json_scaled_f64(
-        document: @|json_codec|::JsonDocument,
-        node_id: u64,
+        source: @[u8],
+        value_span: |json_codec|::JsonSpan,
         scale_factor: f64
     ) -> ParsedMetricU64
-        reaches none {
-        let kind: u64 = |json_codec|::json_node_kind(document, node_id);
-        let outcome: ParsedMetricU64 = match node_id == |json_codec|::JSON_INVALID_NODE || kind == |json_codec|::JSON_NULL {
+        reaches none
+    {
+        let outcome: ParsedMetricU64 = match !value_span.found {
             true -> ParsedMetricU64 { valid: true, value: 0u64 },
             false ->
-                match kind == |json_codec|::JSON_NUMBER {
-                    false -> ParsedMetricU64 { valid: false, value: 0u64 },
-                    true ->
-                        match |json_codec|::json_node_f64(document, node_id) {
-                            |json_codec|::ParsedF64::Invalid -> ParsedMetricU64 { valid: false, value: 0u64 },
-                            |json_codec|::ParsedF64::Ok { value } -> {
+                match |json_codec|::json_value_kind(source, value_span) {
+                    |json_codec|::JsonValueKind::Null -> ParsedMetricU64 { valid: true, value: 0u64 },
+                    |json_codec|::JsonValueKind::Number ->
+                        match |support|::json_span_parse_f64(source, value_span) {
+                            |support|::ParsedF64::Invalid -> ParsedMetricU64 { valid: false, value: 0u64 },
+                            |support|::ParsedF64::Ok { value } -> {
                                 let scaled: f64 = value * scale_factor;
-                                match !f64_is_finite(value) || value < 0.0f64 || !f64_is_finite(scaled) || scaled > 9000000000000000000.0f64 {
+                                match !|support|::f64_is_finite(value) || value < 0.0f64 || !|support|::f64_is_finite(scaled) || scaled > 9000000000000000000.0f64 {
                                     true -> ParsedMetricU64 { valid: false, value: 0u64 },
                                     false -> {
                                         let saturated: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(scaled + 0.5f64);
@@ -932,7 +666,12 @@ public machine parse_host_json_metrics(
                                     }
                                 }
                             }
-                        }
+                        },
+                    |json_codec|::JsonValueKind::Invalid -> ParsedMetricU64 { valid: false, value: 0u64 },
+                    |json_codec|::JsonValueKind::Bool -> ParsedMetricU64 { valid: false, value: 0u64 },
+                    |json_codec|::JsonValueKind::String -> ParsedMetricU64 { valid: false, value: 0u64 },
+                    |json_codec|::JsonValueKind::Array -> ParsedMetricU64 { valid: false, value: 0u64 },
+                    |json_codec|::JsonValueKind::Object -> ParsedMetricU64 { valid: false, value: 0u64 }
                 }
         };
         outcome
@@ -940,41 +679,37 @@ public machine parse_host_json_metrics(
 }
 
 public machine load_metrics_from_file(
-    path: @[u8],
+    file_path: @[u8],
     profile_id: @[u8]
 ) -> MetricLoadOutcome
     blocks?
     terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let selected_outcome: MetricLoadOutcome = match blocks? |host_io|::read_file_exact(path) {
-        |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> open_gate_error_fallback("failed reading metrics file"),
-        |host_io|::FileReadOutcome::Ready { arena as file_bytes } -> {
-            let input_bytes: @[u8] = arena_slice(@file_bytes);
-            let trimmed_slice: @[u8] = trim_leading_whitespace(input_bytes);
-            let trimmed_after_bom: @[u8] = trim_leading_whitespace(strip_utf8_bom(input_bytes));
-            let looks_json: bool8 = |byte_text|::ends_with(path, ".json") || (trimmed_slice.length > 0u64 && trimmed_slice[0] == 123u8) || (trimmed_after_bom.length > 0u64
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: MetricLoadOutcome = match blocks? |host_io|::read_whole_file(file_path) {
+        |host_io|::FileReadOutcome::Missing -> MetricLoadOutcome::Error {
+                message: |byte_buffer|::buffer_from_bytes("failed reading metrics file")
+            },
+        |host_io|::FileReadOutcome::Failed { kind as _ } ->
+            MetricLoadOutcome::Error {
+                message: |byte_buffer|::buffer_from_bytes("failed reading metrics file")
+            },
+        |host_io|::FileReadOutcome::Ok { contents } -> {
+            let input_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@contents);
+            let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(input_bytes);
+            let trimmed_after_bom: @[u8] = |byte_buffer|::trim_ascii_bytes(|support|::strip_utf8_bom(input_bytes));
+            let looks_json: bool8 = |byte_buffer|::bytes_ends_with(file_path, ".json") || (trimmed.length > 0u64 && trimmed[0] == 123u8) || (trimmed_after_bom.length > 0u64
                 && trimmed_after_bom[0] == 123u8);
             let outcome: MetricLoadOutcome = match looks_json {
                 true -> parse_host_json_metrics(input_bytes, profile_id),
                 false -> parse_tsv_metrics(input_bytes)
             };
-            |page_arena|::arena_close(move file_bytes);
-            outcome
+            |byte_buffer|::buffer_release(move contents);
+            move outcome
         }
     };
-    selected_outcome
-
-    machine trim_leading_whitespace(
-        bytes: @[u8]
-    ) -> @[u8]
-        reaches none {
-        let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(bytes);
-        let bounded_end: u64 = |page_arena|::minimum_u64(span.end, bytes.length);
-        let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
-        @bytes[bounded_start..bounded_end]
-    }
+    outcome
 }
 
 public machine evaluate_gate(
@@ -984,65 +719,161 @@ public machine evaluate_gate(
 ) -> GateEvalOutcome
     terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let table_reserve: u64 = |page_arena|::checked_add_u64(safe_mul_u64(candidate.entry_count, 192u64), 1024u64);
-    let outcome: GateEvalOutcome = match |page_arena|::open_arena(table_reserve) {
-        |page_arena|::ArenaOpenOutcome::Failed -> open_eval_error_fallback("out of memory allocating gate report"),
-        |page_arena|::ArenaOpenOutcome::Ready { arena as table_arena } ->
-            match |page_arena|::text_list_open() {
-                |page_arena|::TextListOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move table_arena);
-                    open_eval_error_fallback("out of memory allocating failure list")
-                },
-                |page_arena|::TextListOpenOutcome::Ready { list as failure_list } ->
-                    run_gate_eval(baseline, candidate, gate_config, move table_arena, move failure_list)
+    crashes? Abort
+{
+    let reserve_bytes: u64 = |support|::checked_add_u64(|support|::safe_mul_u64(candidate.entry_count, 192u64), 1024u64);
+    mutable table_text: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(reserve_bytes);
+    mutable failures: |text_list|::TextList = |text_list|::text_list_create();
+    |byte_buffer|::buffer_append_bytes(
+        @mutable table_text,
+        "workload               base_ms   cand_ms    wall%   base_rss   cand_rss     rss%  verdict\n----------------------------------------------------------------------------------------------\n"
+    );
+    let only_prefix: @[u8] = |byte_buffer|::buffer_as_bytes(@gate_config.only_filter);
+    let compared_count: u64 = step_workloads(
+        baseline,
+        candidate,
+        gate_config,
+        only_prefix,
+        0u64,
+        candidate.entry_count,
+        0u64,
+        @mutable table_text,
+        @mutable failures
+    );
+    let initial_failures: u64 = |text_list|::text_list_count(@failures);
+    let outcome: GateEvalOutcome = match compared_count == 0u64 && initial_failures == 0u64 {
+        true -> {
+            |byte_buffer|::buffer_release(move table_text);
+            |text_list|::text_list_release(move failures);
+            GateEvalOutcome::Error {
+                message: |byte_buffer|::buffer_from_bytes("no matching workloads found between baseline and candidate (check --only or file contents)")
             }
+        },
+        false -> {
+            match gate_config.check_scaling {
+                false -> {},
+                true -> {
+                    evaluate_scale_pair(
+                        baseline,
+                        candidate,
+                        gate_config,
+                        only_prefix,
+                        "scale_files",
+                        "scale_files_1x",
+                        "scale_files_16x",
+                        @mutable table_text,
+                        @mutable failures
+                    );
+                    evaluate_scale_pair(
+                        baseline,
+                        candidate,
+                        gate_config,
+                        only_prefix,
+                        "scale_joins",
+                        "scale_joins_1x",
+                        "scale_joins_16x",
+                        @mutable table_text,
+                        @mutable failures
+                    );
+                }
+            };
+            GateEvalOutcome::Ready {
+                report: GateReport {
+                    compared_count: compared_count,
+                    failure_count: |text_list|::text_list_count(@failures),
+                    table_text: move table_text,
+                    failures: move failures
+                }
+            }
+        }
     };
     outcome
 
-    machine run_gate_eval(
-        baseline: @MetricTable,
-        candidate: @MetricTable,
-        gate_config: @GateConfig,
-        table_arena: |page_arena|::PageArena,
-        failure_list: |page_arena|::TextList
-    ) -> GateEvalOutcome
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let header_grow: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
-            move table_arena,
-            "workload               base_ms   cand_ms    wall%   base_rss   cand_rss     rss%  verdict\n----------------------------------------------------------------------------------------------\n"
-        );
-        let outcome: GateEvalOutcome = match header_grow {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                |page_arena|::arena_close(move kept);
-                |page_arena|::text_list_close(move failure_list);
-                open_eval_error_fallback("out of memory formatting gate header")
-            },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_table } -> {
-                let only_prefix: @[u8] = arena_slice(@gate_config.only_filter);
-                match step_workloads(baseline, candidate, gate_config, only_prefix, 0u64, candidate.entry_count, 0u64, move ready_table, move failure_list) {
-                    GateEvalOutcome::OutOfMemory -> GateEvalOutcome::OutOfMemory,
-                    GateEvalOutcome::Error { message } -> GateEvalOutcome::Error { message: move message },
-                    GateEvalOutcome::Ready { report } ->
-                        match report.compared_count == 0u64 && report.failure_count == 0u64 {
-                            true -> {
-                                gate_report_close(move report);
-                                open_eval_error_fallback("no matching workloads found between baseline and candidate (check --only or file contents)")
-                            },
-                            false ->
-                                match gate_config.check_scaling {
-                                    false -> GateEvalOutcome::Ready { report: move report },
-                                    true -> check_superlinear_pairs(baseline, candidate, gate_config, only_prefix, move report)
-                                }
-                        }
+    machine matches_only_filter(
+        workload_name: @[u8],
+        filter_prefix: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match filter_prefix.length == 0u64 {
+            true -> true,
+            false ->
+                match |byte_buffer|::bytes_equal(workload_name, filter_prefix) {
+                    true -> true,
+                    false ->
+                        workload_name.length > filter_prefix.length && |byte_buffer|::bytes_starts_with(workload_name, filter_prefix) && workload_name[filter_prefix.length] == 95u8
                 }
+        };
+        outcome
+    }
+
+    machine ratio_milli(
+        numerator: u64,
+        denominator: u64
+    ) -> u64
+        reaches none
+    {
+        let outcome: u64 = match denominator == 0u64 {
+            true -> 0u64,
+            false -> {
+                let whole: u64 = numerator / denominator;
+                let remainder: u64 = numerator % denominator;
+                let fraction_milli: u64 = |support|::safe_mul_u64(remainder, 1000u64) / denominator;
+                |support|::checked_add_u64(|support|::safe_mul_u64(whole, 1000u64), fraction_milli)
             }
         };
         outcome
+    }
+
+    machine compute_absolute_percent_milli(
+        baseline_value: u64,
+        candidate_value: u64
+    ) -> u64
+        reaches none
+    {
+        let outcome: u64 = match baseline_value == 0u64 {
+            true -> 0u64,
+            false -> {
+                let difference: u64 = match candidate_value >= baseline_value {
+                    true -> candidate_value - baseline_value,
+                    false -> baseline_value - candidate_value
+                };
+                |support|::safe_mul_u64(ratio_milli(difference, baseline_value), 100u64)
+            }
+        };
+        outcome
+    }
+
+    machine append_signed_percent_milli(
+        buffer: @mutable |byte_buffer|::ByteBuffer,
+        is_negative: bool8,
+        abs_milli: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let sign_byte: u8 = match is_negative {
+            true -> 45u8,
+            false -> 43u8
+        };
+        |byte_buffer|::buffer_append_byte(buffer, sign_byte);
+        let tenths: u64 = |support|::checked_add_u64(abs_milli, 50u64) / 100u64;
+        |support|::append_fixed_decimals_u64(buffer, tenths, 1u64);
+        |byte_buffer|::buffer_append_byte(buffer, 37u8);
+    }
+
+    machine append_fail_reason(
+        failures: @mutable |text_list|::TextList,
+        workload_name: @[u8],
+        reason_text: @[u8],
+        detail_text: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(workload_name, reason_text, detail_text);
+        |text_list|::text_list_append(failures, |byte_buffer|::buffer_as_bytes(@message));
+        |byte_buffer|::buffer_release(move message);
     }
 
     machine step_workloads(
@@ -1053,37 +884,29 @@ public machine evaluate_gate(
         position: u64,
         total: u64,
         compared: u64,
-        table_arena: |page_arena|::PageArena,
-        failure_list: |page_arena|::TextList
-    ) -> GateEvalOutcome
+        table_text: @mutable |byte_buffer|::ByteBuffer,
+        failures: @mutable |text_list|::TextList
+    ) -> u64
         requires position <= total
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: GateEvalOutcome = match position >= total {
-            true ->
-                GateEvalOutcome::Ready {
-                    report: GateReport {
-                        compared_count: compared,
-                        failure_count: |page_arena|::text_list_count(@failure_list),
-                        table_text: move table_arena,
-                        failures: move failure_list
-                    }
-                },
+        crashes? Abort
+    {
+        let outcome: u64 = match position >= total {
+            true -> compared,
             false -> {
-                let workload_name: @[u8] = read_list_slice(@candidate.names, position);
-                let candidate_status: @[u8] = read_list_slice(@candidate.statuses, position);
-                let candidate_passing: bool8 = |byte_text|::bytes_equal(candidate_status, "PASS");
+                let workload_name: @[u8] = |text_list|::text_list_at(@candidate.names, position);
+                let candidate_status: @[u8] = |text_list|::text_list_at(@candidate.statuses, position);
+                let candidate_passing: bool8 = |byte_buffer|::bytes_equal(candidate_status, "PASS");
                 let filter_match: bool8 = matches_only_filter(workload_name, only_prefix);
                 let base_slot: u64 = find_metric_slot(@baseline.names, workload_name, 0u64, baseline.entry_count);
                 match !filter_match || (candidate_passing && base_slot >= baseline.entry_count) {
-                    true -> step_workloads(baseline, candidate, gate_config, only_prefix, position + 1u64, total, compared, move table_arena, move failure_list),
+                    true -> step_workloads(baseline, candidate, gate_config, only_prefix, position + 1u64, total, compared, table_text, failures),
                     false -> {
-                        let base_passing: bool8 = match base_slot < baseline.entry_count {
-                            true -> |byte_text|::bytes_equal(read_list_slice(@baseline.statuses, base_slot), "PASS"),
-                            false -> false
-                        };
+                        let base_passing: bool8 = base_slot < baseline.entry_count && |byte_buffer|::bytes_equal(
+                            |text_list|::text_list_at(@baseline.statuses, base_slot),
+                            "PASS"
+                        );
                         let base_ns: u64 = match base_slot < baseline.entry_count {
                             true -> read_metric_wall_ns(baseline, base_slot),
                             false -> 0u64
@@ -1102,212 +925,50 @@ public machine evaluate_gate(
                             && candidate_ns > base_ns && wall_percent_milli > gate_config.max_wall_percent_milli;
                         let rss_regressed: bool8 = base_passing && candidate_passing && base_rss > 0u64 && candidate_rss > 0u64 && candidate_rss > base_rss
                             && rss_percent_milli > gate_config.max_rss_percent_milli;
-                        let verdict_text: @[u8] = match !candidate_passing {
+                        let verdict_text: @[u8] = match !candidate_passing || wall_regressed || rss_regressed {
                             true -> "FAIL",
-                            false ->
-                                match wall_regressed || rss_regressed {
-                                    true -> "FAIL",
-                                    false -> "PASS"
-                                }
+                            false -> "PASS"
                         };
-                        match append_gate_row(
-                                move table_arena,
-                                workload_name,
-                                base_passing,
-                                base_ns,
-                                candidate_ns,
-                                wall_decreased,
-                                wall_percent_milli,
-                                base_rss,
-                                candidate_rss,
-                                rss_decreased,
-                                rss_percent_milli,
-                                verdict_text
-                            ) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept_table } -> {
-                                |page_arena|::arena_close(move kept_table);
-                                |page_arena|::text_list_close(move failure_list);
-                                open_eval_error_fallback("out of memory formatting gate table row")
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_table } -> {
-                                let initial_fails: |page_arena|::TextListOutcome = |page_arena|::TextListOutcome::Ready { list: move failure_list };
-                                let after_status_fail: |page_arena|::TextListOutcome = maybe_push_fail_reason(
-                                    move initial_fails,
-                                    !candidate_passing,
-                                    workload_name,
-                                    ": candidate status ",
-                                    candidate_status
-                                );
-                                let after_wall_fail: |page_arena|::TextListOutcome = maybe_push_fail_reason(
-                                    move after_status_fail,
-                                    wall_regressed,
-                                    workload_name,
-                                    ": wall regression",
-                                    ""
-                                );
-                                let after_rss_fail: |page_arena|::TextListOutcome = maybe_push_fail_reason(
-                                    move after_wall_fail,
-                                    rss_regressed,
-                                    workload_name,
-                                    ": RSS regression",
-                                    ""
-                                );
-                                match after_rss_fail {
-                                    |page_arena|::TextListOutcome::Failed { list as kept_fails } -> {
-                                        |page_arena|::arena_close(move next_table);
-                                        |page_arena|::text_list_close(move kept_fails);
-                                        open_eval_error_fallback("out of memory recording gate failure")
-                                    },
-                                    |page_arena|::TextListOutcome::Ready { list as next_fails } -> {
-                                        let next_compared: u64 = match candidate_passing {
-                                            true -> compared +% 1u64,
-                                            false -> compared
-                                        };
-                                        step_workloads(
-                                            baseline,
-                                            candidate,
-                                            gate_config,
-                                            only_prefix,
-                                            position + 1u64,
-                                            total,
-                                            next_compared,
-                                            move next_table,
-                                            move next_fails
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        append_gate_row(
+                            table_text,
+                            workload_name,
+                            base_passing,
+                            base_ns,
+                            candidate_ns,
+                            wall_decreased,
+                            wall_percent_milli,
+                            base_rss,
+                            candidate_rss,
+                            rss_decreased,
+                            rss_percent_milli,
+                            verdict_text
+                        );
+                        match !candidate_passing {
+                            true -> append_fail_reason(failures, workload_name, ": candidate status ", candidate_status),
+                            false -> {}
+                        };
+                        match wall_regressed {
+                            true -> append_fail_reason(failures, workload_name, ": wall regression", ""),
+                            false -> {}
+                        };
+                        match rss_regressed {
+                            true -> append_fail_reason(failures, workload_name, ": RSS regression", ""),
+                            false -> {}
+                        };
+                        let next_compared: u64 = match candidate_passing {
+                            true -> compared +% 1u64,
+                            false -> compared
+                        };
+                        step_workloads(baseline, candidate, gate_config, only_prefix, position + 1u64, total, next_compared, table_text, failures)
                     }
                 }
             }
         };
         outcome
-    }
-
-    machine maybe_push_fail_reason(
-        list_outcome: |page_arena|::TextListOutcome,
-        should_push: bool8,
-        workload_name: @[u8],
-        reason_text: @[u8],
-        detail_text: @[u8]
-    ) -> |page_arena|::TextListOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: |page_arena|::TextListOutcome = match list_outcome {
-            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-            |page_arena|::TextListOutcome::Ready { list as current_fails } ->
-                match should_push {
-                    true -> push_fail_reason(move current_fails, workload_name, reason_text, detail_text),
-                    false -> |page_arena|::TextListOutcome::Ready { list: move current_fails }
-                }
-        };
-        outcome
-    }
-
-    machine push_fail_reason(
-        list: |page_arena|::TextList,
-        workload_name: @[u8],
-        reason_text: @[u8],
-        detail_text: @[u8]
-    ) -> |page_arena|::TextListOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let total_bytes: u64 = |page_arena|::checked_add_u64(
-            workload_name.length,
-            |page_arena|::checked_add_u64(reason_text.length, |page_arena|::checked_add_u64(detail_text.length, 16u64))
-        );
-        let outcome: |page_arena|::TextListOutcome = match |page_arena|::open_arena(total_bytes) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move list },
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-                let first_step: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, workload_name);
-                let second_step: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move first_step, reason_text);
-                let third_step: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move second_step, detail_text);
-                match third_step {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::TextListOutcome::Failed { list: move list }
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as message_arena } -> {
-                        let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push_arena(move list, @message_arena);
-                        |page_arena|::arena_close(move message_arena);
-                        pushed
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine ratio_milli(
-        numerator: u64,
-        denominator: u64
-    ) -> u64
-        reaches none {
-        let outcome: u64 = match denominator == 0u64 {
-            true -> 0u64,
-            false -> {
-                let whole: u64 = numerator / denominator;
-                let remainder: u64 = numerator % denominator;
-                let fraction_milli: u64 = safe_mul_u64(remainder, 1000u64) / denominator;
-                |page_arena|::checked_add_u64(safe_mul_u64(whole, 1000u64), fraction_milli)
-            }
-        };
-        outcome
-    }
-
-    machine compute_absolute_percent_milli(
-        baseline_value: u64,
-        candidate_value: u64
-    ) -> u64
-        reaches none {
-        let outcome: u64 = match baseline_value == 0u64 {
-            true -> 0u64,
-            false -> {
-                let difference: u64 = match candidate_value >= baseline_value {
-                    true -> candidate_value - baseline_value,
-                    false -> baseline_value - candidate_value
-                };
-                safe_mul_u64(ratio_milli(difference, baseline_value), 100u64)
-            }
-        };
-        outcome
-    }
-
-    machine push_tenths_from_scaled(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        scaled_tenths: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let whole: u64 = scaled_tenths / 10u64;
-        let tenths_digit: u64 = scaled_tenths % 10u64;
-        let whole_grow: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move outcome, whole);
-        let dot_grow: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move whole_grow, ".");
-        |arithmetic|::push_arena_u64_checked(move dot_grow, tenths_digit)
-    }
-
-    machine push_signed_percent_milli(
-        outcome: |page_arena|::ArenaGrowOutcome,
-        is_negative: bool8,
-        abs_milli: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let signed: |page_arena|::ArenaGrowOutcome = match is_negative {
-            true -> |arithmetic|::push_arena_slice_checked(move outcome, "-"),
-            false -> |arithmetic|::push_arena_slice_checked(move outcome, "+")
-        };
-        let tenths: u64 = |page_arena|::checked_add_u64(abs_milli, 50u64) / 100u64;
-        push_tenths_from_scaled(move signed, tenths)
     }
 
     machine append_gate_row(
-        table_arena: |page_arena|::PageArena,
+        table_text: @mutable |byte_buffer|::ByteBuffer,
         workload_name: @[u8],
         base_passing: bool8,
         base_ns: u64,
@@ -1319,127 +980,57 @@ public machine evaluate_gate(
         rss_decreased: bool8,
         rss_percent_milli: u64,
         verdict_text: @[u8]
-    ) -> |page_arena|::ArenaGrowOutcome
+    )
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let base_ms_tenths: u64 = |page_arena|::checked_add_u64(base_ns, 50000u64) / 100000u64;
-        let candidate_ms_tenths: u64 = |page_arena|::checked_add_u64(candidate_ns, 50000u64) / 100000u64;
-        let base_rss_tenths: u64 = |page_arena|::checked_add_u64(safe_mul_u64(base_rss, 10u64), 524288u64) / 1048576u64;
-        let candidate_rss_tenths: u64 = |page_arena|::checked_add_u64(safe_mul_u64(candidate_rss, 10u64), 524288u64) / 1048576u64;
-        let row_name: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move table_arena, workload_name);
-        let separator_first: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move row_name, " | ");
-        let base_column: |page_arena|::ArenaGrowOutcome = match base_passing {
-            true -> push_tenths_from_scaled(move separator_first, base_ms_tenths),
-            false -> |arithmetic|::push_arena_slice_checked(move separator_first, "-")
+        crashes? Abort
+    {
+        let base_ms_tenths: u64 = |support|::checked_add_u64(base_ns, 50000u64) / 100000u64;
+        let candidate_ms_tenths: u64 = |support|::checked_add_u64(candidate_ns, 50000u64) / 100000u64;
+        let base_rss_tenths: u64 = |support|::checked_add_u64(|support|::safe_mul_u64(base_rss, 10u64), 524288u64) / 1048576u64;
+        let candidate_rss_tenths: u64 = |support|::checked_add_u64(|support|::safe_mul_u64(candidate_rss, 10u64), 524288u64) / 1048576u64;
+        |byte_buffer|::buffer_append_bytes(table_text, workload_name);
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        match base_passing {
+            true -> |support|::append_fixed_decimals_u64(table_text, base_ms_tenths, 1u64),
+            false -> |byte_buffer|::buffer_append_bytes(table_text, "-")
         };
-        let separator_second: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move base_column, " | ");
-        let candidate_column: |page_arena|::ArenaGrowOutcome = push_tenths_from_scaled(move separator_second, candidate_ms_tenths);
-        let separator_third: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move candidate_column, " | ");
-        let percent_column: |page_arena|::ArenaGrowOutcome = match base_passing {
-            true -> |arithmetic|::push_arena_slice_checked(push_signed_percent_milli(move separator_third, wall_decreased, wall_percent_milli), "%"),
-            false -> |arithmetic|::push_arena_slice_checked(move separator_third, "n/a")
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        |support|::append_fixed_decimals_u64(table_text, candidate_ms_tenths, 1u64);
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        match base_passing {
+            true -> append_signed_percent_milli(table_text, wall_decreased, wall_percent_milli),
+            false -> |byte_buffer|::buffer_append_bytes(table_text, "n/a")
         };
-        let separator_fourth: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move percent_column, " | ");
-        let base_rss_column: |page_arena|::ArenaGrowOutcome = match base_passing {
-            true -> |arithmetic|::push_arena_slice_checked(push_tenths_from_scaled(move separator_fourth, base_rss_tenths), "M"),
-            false -> |arithmetic|::push_arena_slice_checked(move separator_fourth, "-")
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        match base_passing {
+            true -> {
+                |support|::append_fixed_decimals_u64(table_text, base_rss_tenths, 1u64);
+                |byte_buffer|::buffer_append_byte(table_text, 77u8);
+            },
+            false -> |byte_buffer|::buffer_append_bytes(table_text, "-")
         };
-        let separator_fifth: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move base_rss_column, " | ");
-        let candidate_rss_column: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
-            push_tenths_from_scaled(move separator_fifth, candidate_rss_tenths),
-            "M | "
-        );
-        let rss_percent_column: |page_arena|::ArenaGrowOutcome = match base_passing && base_rss > 0u64 && candidate_rss > 0u64 {
-            true -> |arithmetic|::push_arena_slice_checked(push_signed_percent_milli(move candidate_rss_column, rss_decreased, rss_percent_milli), "%"),
-            false -> |arithmetic|::push_arena_slice_checked(move candidate_rss_column, "n/a")
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        |support|::append_fixed_decimals_u64(table_text, candidate_rss_tenths, 1u64);
+        |byte_buffer|::buffer_append_bytes(table_text, "M | ");
+        match base_passing && base_rss > 0u64 && candidate_rss > 0u64 {
+            true -> append_signed_percent_milli(table_text, rss_decreased, rss_percent_milli),
+            false -> |byte_buffer|::buffer_append_bytes(table_text, "n/a")
         };
-        let separator_sixth: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move rss_percent_column, " | ");
-        let verdict_column: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move separator_sixth, verdict_text);
-        |arithmetic|::push_arena_slice_checked(move verdict_column, "\n")
+        |byte_buffer|::buffer_append_bytes(table_text, " | ");
+        |byte_buffer|::buffer_append_bytes(table_text, verdict_text);
+        |byte_buffer|::buffer_append_byte(table_text, 10u8);
     }
 
-    machine push_ratio_x(
-        outcome: |page_arena|::ArenaGrowOutcome,
+    machine append_ratio_x(
+        buffer: @mutable |byte_buffer|::ByteBuffer,
         ratio_milli_value: u64
-    ) -> |page_arena|::ArenaGrowOutcome
+    )
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let hundredths: u64 = |page_arena|::checked_add_u64(ratio_milli_value, 5u64) / 10u64;
-        let whole: u64 = hundredths / 100u64;
-        let fraction: u64 = hundredths % 100u64;
-        let tens: u64 = fraction / 10u64;
-        let ones: u64 = fraction % 10u64;
-        let step_whole: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move outcome, whole);
-        let step_dot: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move step_whole, ".");
-        let step_tens: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move step_dot, tens);
-        let step_ones: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_u64_checked(move step_tens, ones);
-        |arithmetic|::push_arena_slice_checked(move step_ones, "x")
-    }
-
-    machine append_scale_row(
-        table_arena: |page_arena|::PageArena,
-        family_name: @[u8],
-        has_base_ratio: bool8,
-        base_ratio_milli: u64,
-        candidate_ratio_milli: u64,
-        status_text: @[u8]
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let row_family: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move table_arena, family_name);
-        let separator_first: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move row_family, " 16x/1x | ");
-        let base_column: |page_arena|::ArenaGrowOutcome = match has_base_ratio {
-            true -> push_ratio_x(move separator_first, base_ratio_milli),
-            false -> |arithmetic|::push_arena_slice_checked(move separator_first, "-")
-        };
-        let separator_second: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move base_column, " | ");
-        let candidate_column: |page_arena|::ArenaGrowOutcome = push_ratio_x(move separator_second, candidate_ratio_milli);
-        let separator_rest: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move candidate_column, " | - | - | - | - | ");
-        let verdict_column: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move separator_rest, status_text);
-        |arithmetic|::push_arena_slice_checked(move verdict_column, "\n")
-    }
-
-    machine check_superlinear_pairs(
-        baseline: @MetricTable,
-        candidate: @MetricTable,
-        gate_config: @GateConfig,
-        only_filter_slice: @[u8],
-        report: GateReport
-    ) -> GateEvalOutcome
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: GateEvalOutcome = match evaluate_scale_pair(baseline, candidate, gate_config, only_filter_slice, "scale_files", "scale_files_1x", "scale_files_16x", move report) {
-            GateEvalOutcome::OutOfMemory -> GateEvalOutcome::OutOfMemory,
-            GateEvalOutcome::Error { message } -> GateEvalOutcome::Error { message: move message },
-            GateEvalOutcome::Ready { report as after_files } ->
-                evaluate_scale_pair(baseline, candidate, gate_config, only_filter_slice, "scale_joins", "scale_joins_1x", "scale_joins_16x", move after_files)
-        };
-        outcome
-    }
-
-    machine matches_only_filter(
-        name: @[u8],
-        filter: @[u8]
-    ) -> bool8
-        reaches none {
-        let outcome: bool8 = match filter.length == 0u64 {
-            true -> true,
-            false ->
-                match |byte_text|::bytes_equal(name, filter) {
-                    true -> true,
-                    false ->
-                        match name.length > filter.length && |byte_text|::starts_with(name, filter) {
-                            true -> name[filter.length] == 95u8,
-                            false -> false
-                        }
-                }
-        };
-        outcome
+        crashes? Abort
+    {
+        let hundredths: u64 = |support|::checked_add_u64(ratio_milli_value, 5u64) / 10u64;
+        |support|::append_fixed_decimals_u64(buffer, hundredths, 2u64);
+        |byte_buffer|::buffer_append_byte(buffer, 120u8);
     }
 
     machine evaluate_scale_pair(
@@ -1450,64 +1041,35 @@ public machine evaluate_gate(
         family_name: @[u8],
         small_name: @[u8],
         large_name: @[u8],
-        report: GateReport
-    ) -> GateEvalOutcome
+        table_text: @mutable |byte_buffer|::ByteBuffer,
+        failures: @mutable |text_list|::TextList
+    )
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let GateReport {
-            compared_count,
-            failure_count as _unused_failures,
-            table_text,
-            failures
-        } = move report;
-        let matched: bool8 = matches_only_filter(large_name, only_filter_slice);
-        let outcome: GateEvalOutcome = match !matched {
-            true ->
-                GateEvalOutcome::Ready {
-                    report: GateReport {
-                        compared_count: compared_count,
-                        failure_count: |page_arena|::text_list_count(@failures),
-                        table_text: move table_text,
-                        failures: move failures
-                    }
-                },
+        crashes? Abort
+    {
+        match !matches_only_filter(large_name, only_filter_slice) {
+            true -> {},
             false -> {
                 let candidate_small: u64 = find_metric_slot(@candidate.names, small_name, 0u64, candidate.entry_count);
                 let candidate_large: u64 = find_metric_slot(@candidate.names, large_name, 0u64, candidate.entry_count);
-                match candidate_small >= candidate.entry_count || candidate_large >= candidate.entry_count {
-                    true ->
-                        GateEvalOutcome::Ready {
-                            report: GateReport {
-                                compared_count: compared_count,
-                                failure_count: |page_arena|::text_list_count(@failures),
-                                table_text: move table_text,
-                                failures: move failures
-                            }
-                        },
+                let candidate_present: bool8 = candidate_small < candidate.entry_count && candidate_large < candidate.entry_count;
+                match !candidate_present {
+                    true -> {},
                     false -> {
-                        let candidate_small_pass: bool8 = |byte_text|::bytes_equal(read_list_slice(@candidate.statuses, candidate_small), "PASS");
-                        let candidate_large_pass: bool8 = |byte_text|::bytes_equal(read_list_slice(@candidate.statuses, candidate_large), "PASS");
+                        let candidate_small_pass: bool8 = |byte_buffer|::bytes_equal(|text_list|::text_list_at(@candidate.statuses, candidate_small), "PASS");
+                        let candidate_large_pass: bool8 = |byte_buffer|::bytes_equal(|text_list|::text_list_at(@candidate.statuses, candidate_large), "PASS");
                         let candidate_small_ns: u64 = read_metric_wall_ns(candidate, candidate_small);
                         let candidate_large_ns: u64 = read_metric_wall_ns(candidate, candidate_large);
                         match !candidate_small_pass || !candidate_large_pass || candidate_small_ns == 0u64 || candidate_large_ns < gate_config.min_wall_ns {
-                            true ->
-                                GateEvalOutcome::Ready {
-                                    report: GateReport {
-                                        compared_count: compared_count,
-                                        failure_count: |page_arena|::text_list_count(@failures),
-                                        table_text: move table_text,
-                                        failures: move failures
-                                    }
-                                },
+                            true -> {},
                             false -> {
                                 let candidate_ratio_milli: u64 = ratio_milli(candidate_large_ns, candidate_small_ns);
                                 let base_small: u64 = find_metric_slot(@baseline.names, small_name, 0u64, baseline.entry_count);
                                 let base_large: u64 = find_metric_slot(@baseline.names, large_name, 0u64, baseline.entry_count);
-                                let base_valid: bool8 = base_small < baseline.entry_count && base_large < baseline.entry_count && |byte_text|::bytes_equal(
-                                    read_list_slice(@baseline.statuses, base_small),
+                                let base_valid: bool8 = base_small < baseline.entry_count && base_large < baseline.entry_count && |byte_buffer|::bytes_equal(
+                                    |text_list|::text_list_at(@baseline.statuses, base_small),
                                     "PASS"
-                                ) && |byte_text|::bytes_equal(read_list_slice(@baseline.statuses, base_large), "PASS") && read_metric_wall_ns(
+                                ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@baseline.statuses, base_large), "PASS") && read_metric_wall_ns(
                                     baseline,
                                     base_small
                                 ) > 0u64;
@@ -1520,55 +1082,33 @@ public machine evaluate_gate(
                                     true ->
                                         match base_ratio_milli <= gate_config.max_scaling_milli {
                                             true -> true,
-                                            false -> candidate_ratio_milli >(safe_mul_u64(base_ratio_milli, 5u64) / 4u64)
+                                            false -> candidate_ratio_milli >(|support|::safe_mul_u64(base_ratio_milli, 5u64) / 4u64)
                                         }
                                 };
                                 let status_text: @[u8] = match regressed {
                                     true -> "FAIL (SUPERLINEAR)",
                                     false -> "PASS"
                                 };
-                                match append_scale_row(move table_text, family_name, base_valid, base_ratio_milli, candidate_ratio_milli, status_text) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept_table } -> {
-                                        |page_arena|::arena_close(move kept_table);
-                                        |page_arena|::text_list_close(move failures);
-                                        open_eval_error_fallback("out of memory formatting scaling table row")
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_table } ->
-                                        match regressed {
-                                            false ->
-                                                GateEvalOutcome::Ready {
-                                                    report: GateReport {
-                                                        compared_count: compared_count,
-                                                        failure_count: |page_arena|::text_list_count(@failures),
-                                                        table_text: move next_table,
-                                                        failures: move failures
-                                                    }
-                                                },
-                                            true ->
-                                                match push_fail_reason(move failures, family_name, ": SUPERLINEAR 16x/1x ratio exceeded", "") {
-                                                    |page_arena|::TextListOutcome::Failed { list as kept_failures } -> {
-                                                        |page_arena|::arena_close(move next_table);
-                                                        |page_arena|::text_list_close(move kept_failures);
-                                                        open_eval_error_fallback("out of memory recording scaling failure")
-                                                    },
-                                                    |page_arena|::TextListOutcome::Ready { list as next_failures } ->
-                                                        GateEvalOutcome::Ready {
-                                                            report: GateReport {
-                                                                compared_count: compared_count,
-                                                                failure_count: |page_arena|::text_list_count(@next_failures),
-                                                                table_text: move next_table,
-                                                                failures: move next_failures
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
+                                |byte_buffer|::buffer_append_bytes(table_text, family_name);
+                                |byte_buffer|::buffer_append_bytes(table_text, " 16x/1x | ");
+                                match base_valid {
+                                    true -> append_ratio_x(table_text, base_ratio_milli),
+                                    false -> |byte_buffer|::buffer_append_bytes(table_text, "-")
+                                };
+                                |byte_buffer|::buffer_append_bytes(table_text, " | ");
+                                append_ratio_x(table_text, candidate_ratio_milli);
+                                |byte_buffer|::buffer_append_bytes(table_text, " | - | - | - | - | ");
+                                |byte_buffer|::buffer_append_bytes(table_text, status_text);
+                                |byte_buffer|::buffer_append_byte(table_text, 10u8);
+                                match regressed {
+                                    true -> append_fail_reason(failures, family_name, ": SUPERLINEAR 16x/1x ratio exceeded", ""),
+                                    false -> {}
+                                };
                             }
-                        }
+                        };
                     }
-                }
+                };
             }
         };
-        outcome
     }
 }
