@@ -512,10 +512,14 @@ impl AeGraphBodyScratch {
         let live_implicit = &mut body_scratch.live_implicit;
         let saved_ranges = &mut body_scratch.saved_ranges;
         saved_ranges.clear();
+        let block_hotness = machine.block_hotness(function);
         let mut any_changed = false;
 
         for block_index in 0..function.blocks.len() {
-            let model = &model.at_block(machine, function.blocks[block_index].id);
+            let block_model = model
+                .at_block(machine, function.blocks[block_index].id)
+                .for_hot_scalar(block_hotness.is_hot(block_index));
+            let model = &block_model;
             if has_settlements
                 && function
                     .boundary_settlements

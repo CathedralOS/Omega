@@ -27,6 +27,7 @@ use target::{
 pub struct FunctionMachineContext {
     target: NativeTarget,
     microarch_profile: MicroarchProfile,
+    pgo_profile: optimization_core::PgoProfile,
     calling_policy: CallingPolicy,
     deployment_x86_features: X86FeatureSet,
     feature_availability: FeatureAvailability,
@@ -75,6 +76,7 @@ impl FunctionMachineContext {
             environment,
         )?;
         context.microarch_profile = contracts.effective_microarch_profile(environment.target());
+        context.pgo_profile = contracts.pgo_profile().clone();
         Some(context)
     }
 
@@ -150,6 +152,7 @@ impl FunctionMachineContext {
         Self {
             target,
             microarch_profile: MicroarchProfile::default_for_target(target),
+            pgo_profile: optimization_core::PgoProfile::empty(),
             calling_policy,
             deployment_x86_features,
             feature_availability,
@@ -221,6 +224,21 @@ impl FunctionMachineContext {
 
     pub const fn microarch_model(&self) -> &'static MicroarchModel {
         MicroarchModel::for_microarch(self.microarch_profile)
+    }
+
+    pub const fn pgo_profile(&self) -> &optimization_core::PgoProfile {
+        &self.pgo_profile
+    }
+
+    pub fn with_pgo_profile(mut self, profile: optimization_core::PgoProfile) -> Self {
+        self.pgo_profile = profile;
+        self
+    }
+
+    /// Static + empirical basic-block hotness for `function` using the carried PGO profile.
+    pub fn block_hotness(&self, function: &SelectedFunction) -> crate::BlockHotness {
+        let profile = (!self.pgo_profile.is_empty()).then_some(&self.pgo_profile);
+        crate::BlockHotness::analyze(function, profile)
     }
 
     pub const fn with_microarch_profile(mut self, profile: MicroarchProfile) -> Self {

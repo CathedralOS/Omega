@@ -34,7 +34,7 @@ use target::{Architecture, NativeTarget};
 pub(crate) mod bitwise;
 mod bounded;
 mod simd;
-pub(super) use simd::{placed_gpr_pressure, placed_score};
+pub(super) use simd::{placed_gpr_pressure, placed_scalar_score, placed_score};
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
 use crate::selected_rewrites::vector_promotion::ScratchArena;
@@ -136,6 +136,10 @@ pub(crate) struct TargetCostModel {
     pub(super) wide_region: bool,
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
+    /// When true (hot loops / PGO-hot blocks), rank scalar GPR regions by
+    /// `MicroarchModel` critical-path latency + execution-port pressure rather
+    /// than encoded byte size, still keeping GPR spill pressure first.
+    pub(crate) optimize_scalar_for_speed: bool,
     /// Per-ISA calibrated latency and reciprocal-throughput table.
     pub(crate) table: IsaCostTable,
 }
@@ -190,8 +194,19 @@ impl TargetCostModel {
             target_vec_reg_budget: registers.vector,
             wide_region: false,
             vec_spill_penalty_per_reg: registers.vector_spill_cycles,
+            optimize_scalar_for_speed: false,
             table,
         }
+    }
+
+    pub(crate) const fn for_hot_scalar(mut self, enabled: bool) -> Self {
+        self.optimize_scalar_for_speed = enabled;
+        self
+    }
+
+    pub(super) const fn prices_hot_scalar(&self) -> bool {
+        self.optimize_scalar_for_speed
+            && matches!(self.arch, Architecture::Aarch64 | Architecture::X86_64)
     }
 
     pub(crate) fn for_machine(machine: &FunctionMachineContext) -> Self {
@@ -394,7 +409,7 @@ impl TargetCostModel {
     }
 
     #[inline]
-    const fn const_materialize_cost(&self, value: u64) -> u32 {
+    pub(super) const fn const_materialize_cost(&self, value: u64) -> u32 {
         match self.arch {
             Architecture::Aarch64 => {
                 selected_instructions::instructions::aarch64_materialization(value, 0).word_count()
@@ -417,11 +432,15 @@ impl TargetCostModel {
     }
 }
 
-/// Lexicographic schedule order. Scalar size leads when no x86 GPRs spill.
+/// Lexicographic schedule order. Excess GPR spills always lead on scalar
+/// regions; native SIMD roots and hot scalar regions then rank by
+/// `MicroarchModel` bottleneck quarter-cycles before encoded byte size, while
+/// cold/warm scalar regions keep `bottleneck_quarter_cycles == 0` so encoded
+/// bytes lead.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
-    bottleneck_quarter_cycles: u32, // Native SIMD roots only.
     excess_gprs: u16,
+    bottleneck_quarter_cycles: u32, // Native SIMD roots and hot scalar roots.
     bytes: u64, // Sum of encoded byte prices across scheduled classes (0 if unpriced).
     penalized_cycles: u64, // `cycles` plus the peak per-class register-spill penalty.
     cycles: u64, // Sum of per-node cycle latencies across the schedule.
@@ -670,6 +689,8 @@ impl DpExtraction {
         {
             *report = Err(if simd::vector_roots(eg, &tree, model, roots) {
                 "simd_bottleneck"
+            } else if simd::hot_scalar_roots(eg, &tree, model, roots) {
+                "hot_scalar_bottleneck"
             } else {
                 "unknown_price"
             });
@@ -718,6 +739,8 @@ impl DpExtraction {
                     // Tree DP optimized the bottleneck, so it cannot certify
                     // a minimum byte count even for a single producer tree.
                     Err("simd_bottleneck")
+                } else if simd::hot_scalar_roots(eg, &tree, model, roots) {
+                    Err("hot_scalar_bottleneck")
                 } else if tree.pressure_overrode_bytes {
                     Err("gpr_pressure")
                 } else {
@@ -876,6 +899,8 @@ impl DpExtraction {
                         } else if plan.bytes < score.bytes {
                             *report = Err(if actual.excess_gprs > score.excess_gprs {
                                 "gpr_pressure"
+                            } else if simd::hot_scalar_roots(eg, &winner, model, roots) {
+                                "hot_scalar_bottleneck"
                             } else {
                                 "simd_bottleneck"
                             });
@@ -921,14 +946,15 @@ impl DpExtraction {
             peak_gprs = peak_gprs.max(cost.gpr_regs_needed);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
+        let is_vector_forest = simd::vector_roots(eg, self, model, roots);
         let bottleneck_quarter_cycles = simd::graph_score(eg, self, model, &schedule, roots);
         ForestScore {
-            bottleneck_quarter_cycles,
-            excess_gprs: if bottleneck_quarter_cycles == 0 {
-                model.scalar_pressure(peak_gprs)
-            } else {
+            excess_gprs: if is_vector_forest {
                 0
+            } else {
+                model.scalar_pressure(peak_gprs)
             },
+            bottleneck_quarter_cycles,
             bytes,
             penalized_cycles: cycles + u64::from(spill),
             cycles,
@@ -951,7 +977,7 @@ impl DpExtraction {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
             let mut minimum_bytes = u64::MAX;
-            type Rank = (u32, u16, u64, u8, u32, u32, u32, u16, u8, u8);
+            type Rank = (u16, u32, u64, u8, u32, u32, u32, u16, u8, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
             let alternatives = match selected.get(class.0 as usize) {
                 Some(Some(wanted)) => std::slice::from_ref(wanted),
@@ -998,6 +1024,10 @@ impl DpExtraction {
                             | RegFileClass::Float32
                             | RegFileClass::Float64
                     );
+                let hot_scalar = !vector
+                    && model.prices_hot_scalar()
+                    && matches!(node.reg_class(), RegFileClass::Gpr);
+                let use_critical_path = vector || hot_scalar;
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
                 let mut throughput_quarter_cycles =
@@ -1020,7 +1050,7 @@ impl DpExtraction {
                         .copied()
                         .unwrap_or(false)
                     {
-                        cycle_cost = if vector {
+                        cycle_cost = if use_critical_path {
                             // Sibling producer chains can execute concurrently.
                             cycle_cost.max(op_cost.latency.saturating_add(child_cost.cycle_cost))
                         } else {
@@ -1062,6 +1092,13 @@ impl DpExtraction {
                         gpr_regs_needed,
                         vec_regs_needed,
                     )
+                } else if hot_scalar {
+                    budget.bottleneck_quarter_cycles(
+                        cycle_cost.saturating_mul(4),
+                        throughput_quarter_cycles,
+                        gpr_regs_needed,
+                        0,
+                    )
                 } else {
                     0
                 };
@@ -1083,12 +1120,12 @@ impl DpExtraction {
                 // external home live across an overlapping output copy.
                 minimum_bytes = minimum_bytes.min(subtree_bytes);
                 let key = (
-                    bottleneck_quarter_cycles,
                     if vector {
                         0
                     } else {
                         model.scalar_pressure(gpr_regs_needed)
                     },
+                    bottleneck_quarter_cycles,
                     subtree_bytes,
                     literal_reads,
                     total_cost,

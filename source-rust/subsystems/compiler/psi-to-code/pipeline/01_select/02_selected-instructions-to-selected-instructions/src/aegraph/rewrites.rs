@@ -179,6 +179,76 @@ impl SaturateScratch {
     }
 }
 
+fn balance_associative_chain(
+    graph: &mut AeGraph,
+    class: EClassId,
+    left: EClassId,
+    right: EClassId,
+    decompose: impl Fn(ENode) -> Option<(EClassId, EClassId)>,
+    construct: impl Fn(EClassId, EClassId) -> ENode,
+    equivs: &mut Vec<(EClassId, ENode)>,
+) {
+    let has_op = |graph: &AeGraph, target: EClassId| {
+        graph
+            .class_nodes(target)
+            .iter()
+            .any(|&node_id| decompose(graph.node(node_id)).is_some())
+    };
+    let left_has_op = has_op(graph, left);
+    let right_has_op = has_op(graph, right);
+
+    // Balance a depth>=3 left-leaning chain `(((x op y) op b) op c)` -> `((x op y) op (b op c))`
+    // only when the opposite side is a non-op leaf, so the balanced result reaches a fixed point
+    // immediately in one round without e-graph blowup.
+    if left_has_op && !right_has_op {
+        let mut candidate = None;
+        for &node_id in graph.class_nodes(left) {
+            if let Some((inner_left, inner_right)) = decompose(graph.node(node_id))
+                && inner_left != class
+                && inner_right != class
+                && inner_left != right
+                && inner_right != right
+            {
+                if has_op(graph, inner_left) {
+                    candidate = Some((inner_left, inner_right, right));
+                    break;
+                }
+                if has_op(graph, inner_right) {
+                    candidate = Some((inner_right, inner_left, right));
+                    break;
+                }
+            }
+        }
+        if let Some((heavy_subtree, middle_leaf, outer_leaf)) = candidate {
+            let right_pair = graph.add(construct(middle_leaf, outer_leaf));
+            equivs.push((class, construct(heavy_subtree, right_pair)));
+        }
+    } else if right_has_op && !left_has_op {
+        let mut candidate = None;
+        for &node_id in graph.class_nodes(right) {
+            if let Some((inner_left, inner_right)) = decompose(graph.node(node_id))
+                && inner_left != class
+                && inner_right != class
+                && inner_left != left
+                && inner_right != left
+            {
+                if has_op(graph, inner_right) {
+                    candidate = Some((left, inner_left, inner_right));
+                    break;
+                }
+                if has_op(graph, inner_left) {
+                    candidate = Some((left, inner_right, inner_left));
+                    break;
+                }
+            }
+        }
+        if let Some((outer_leaf, middle_leaf, heavy_subtree)) = candidate {
+            let left_pair = graph.add(construct(outer_leaf, middle_leaf));
+            equivs.push((class, construct(left_pair, heavy_subtree)));
+        }
+    }
+}
+
 enum Fold {
     Value(EClassId),
     Node(ENode),
@@ -384,6 +454,21 @@ impl SaturateScratch {
                 if left == right && caps.can_introduce_shift_or_mask {
                     equivs.push((class, ENode::ShlImm(left, 1)));
                 }
+                balance_associative_chain(
+                    graph,
+                    class,
+                    left,
+                    right,
+                    |node| {
+                        if let ENode::Add(inner_left, inner_right) = node {
+                            Some((inner_left, inner_right))
+                        } else {
+                            None
+                        }
+                    },
+                    ENode::Add,
+                    equivs,
+                );
                 // Immediate forms for `x + Const(c)`
                 for (var, const_opt) in [(left, right_const), (right, left_const)] {
                     if let Some(constant) = const_opt {
@@ -670,6 +755,21 @@ impl SaturateScratch {
                     equivs.push((class, ENode::Const(left_value.wrapping_mul(right_value))));
                     return;
                 }
+                balance_associative_chain(
+                    graph,
+                    class,
+                    left,
+                    right,
+                    |node| {
+                        if let ENode::Mul(inner_left, inner_right) = node {
+                            Some((inner_left, inner_right))
+                        } else {
+                            None
+                        }
+                    },
+                    ENode::Mul,
+                    equivs,
+                );
                 let pairs = [(left, right_const), (right, left_const)];
                 let active = if left == right {
                     &pairs[..1]
@@ -743,17 +843,48 @@ impl SaturateScratch {
                 }
             }
 
-            // Strength-reduce wrapping immediate multiplies by 0, 1, or positive
-            // powers of two so pre-existing MulImm nodes also lower to 1-cycle shifts.
+            // Strength-reduce wrapping immediate multiplies by 0, 1, powers of
+            // two, and `(2^k + 1) * 2^s` factors so pre-existing MulImm nodes
+            // expose fast 1-2 cycle LEA/shift schedules alongside 3-cycle IMUL.
             ENode::MulImm(source, immediate) => {
                 if immediate == 0 {
                     equivs.push((class, ENode::Const(0)));
                 } else if immediate == 1 {
                     unions.push((class, source));
-                } else if immediate > 1 && (immediate as u32).is_power_of_two() {
-                    let shift = immediate.trailing_zeros() as u8;
-                    if caps.can_introduce_shift_or_mask {
-                        equivs.push((class, ENode::ShlImm(source, shift)));
+                } else if immediate > 1 {
+                    let factor = immediate as u32 as u64;
+                    if factor.is_power_of_two() {
+                        let shift = factor.trailing_zeros() as u8;
+                        if caps.can_introduce_shift_or_mask {
+                            equivs.push((class, ENode::ShlImm(source, shift)));
+                        }
+                    } else {
+                        let trailing_shift = factor.trailing_zeros() as u8;
+                        let odd = factor >> trailing_shift;
+                        if let Some(delta) = odd.checked_sub(1)
+                            && delta.is_power_of_two()
+                        {
+                            let inner_shift = delta.trailing_zeros() as u8;
+                            if inner_shift >= 1 && inner_shift <= caps.max_add_shifted_left {
+                                if trailing_shift == 0 {
+                                    equivs.push((
+                                        class,
+                                        ENode::AddShiftedLeft {
+                                            base: source,
+                                            index: source,
+                                            shift: inner_shift,
+                                        },
+                                    ));
+                                } else if trailing_shift <= 63 && caps.can_introduce_shift_or_mask {
+                                    let scaled = graph.add(ENode::AddShiftedLeft {
+                                        base: source,
+                                        index: source,
+                                        shift: inner_shift,
+                                    });
+                                    equivs.push((class, ENode::ShlImm(scaled, trailing_shift)));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1041,6 +1172,23 @@ impl SaturateScratch {
             }
 
             ENode::And(left, right) => {
+                if left != right {
+                    balance_associative_chain(
+                        graph,
+                        class,
+                        left,
+                        right,
+                        |node| {
+                            if let ENode::And(inner_left, inner_right) = node {
+                                Some((inner_left, inner_right))
+                            } else {
+                                None
+                            }
+                        },
+                        ENode::And,
+                        equivs,
+                    );
+                }
                 if let (Some(left_const), Some(right_const)) =
                     (graph.const_val(left), graph.const_val(right))
                 {
@@ -1117,6 +1265,23 @@ impl SaturateScratch {
             }
 
             ENode::Or(left, right) => {
+                if left != right {
+                    balance_associative_chain(
+                        graph,
+                        class,
+                        left,
+                        right,
+                        |node| {
+                            if let ENode::Or(inner_left, inner_right) = node {
+                                Some((inner_left, inner_right))
+                            } else {
+                                None
+                            }
+                        },
+                        ENode::Or,
+                        equivs,
+                    );
+                }
                 if let (Some(left_const), Some(right_const)) =
                     (graph.const_val(left), graph.const_val(right))
                 {
@@ -1175,6 +1340,23 @@ impl SaturateScratch {
             }
 
             ENode::Xor(left, right) => {
+                if left != right {
+                    balance_associative_chain(
+                        graph,
+                        class,
+                        left,
+                        right,
+                        |node| {
+                            if let ENode::Xor(inner_left, inner_right) = node {
+                                Some((inner_left, inner_right))
+                            } else {
+                                None
+                            }
+                        },
+                        ENode::Xor,
+                        equivs,
+                    );
+                }
                 if let (Some(left_const), Some(right_const)) =
                     (graph.const_val(left), graph.const_val(right))
                 {

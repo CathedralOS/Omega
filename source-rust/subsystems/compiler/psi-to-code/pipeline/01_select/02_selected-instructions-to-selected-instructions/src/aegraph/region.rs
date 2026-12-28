@@ -1853,6 +1853,27 @@ impl RegionScratch {
                 let (old_score, old_peak) = score(region, original)?;
                 reduced_vector_peak = new_peak < old_peak;
                 new_score.cmp(&old_score)
+            } else if model.prices_hot_scalar()
+                && scratch
+                    .touched_vregs
+                    .iter()
+                    .all(|&register| bank(VirtualRegisterId(register)) == RegFileClass::Gpr)
+            {
+                let needed = virtual_register_capacity.max(proposed_register as usize);
+                if scratch.peak_remaining_uses.len() < needed {
+                    scratch.peak_remaining_uses.resize(needed, 0);
+                }
+                let mut score = |instructions: &[SelectedInstruction]| {
+                    dp_extract::placed_scalar_score(
+                        model,
+                        instructions,
+                        &scratch.live_out_vregs,
+                        &mut scratch.peak_remaining_uses,
+                    )
+                };
+                let (new_score, _) = score(&emitted)?;
+                let (old_score, _) = score(region)?;
+                new_score.cmp(&old_score)
             } else if model.arch == Architecture::X86_64
                 && scratch.touched_vregs.len() + proposed_registers.len()
                     > usize::from(model.target_reg_budget)

@@ -62,6 +62,18 @@ impl Schedule {
             u16::try_from(self.peak).unwrap_or(u16::MAX),
         )
     }
+
+    fn scalar_score(&self, model: &TargetCostModel) -> u32 {
+        model.register_budget().bottleneck_quarter_cycles(
+            self.critical_path.saturating_mul(4),
+            model
+                .table
+                .simd
+                .port_issue_quarter_cycles(&self.port_pressure),
+            u16::try_from(self.peak).unwrap_or(u16::MAX),
+            0,
+        )
+    }
 }
 
 const INLINE_TAIL_CAPACITY: usize = 64;
@@ -80,6 +92,20 @@ pub(super) fn vector_roots(
         })
 }
 
+pub(super) fn hot_scalar_roots(
+    graph: &AeGraph,
+    plan: &DpExtraction,
+    model: &TargetCostModel,
+    roots: &[EClassId],
+) -> bool {
+    model.prices_hot_scalar()
+        && !roots.is_empty()
+        && roots.iter().all(|&root| {
+            plan.class_cost(graph, root)
+                .is_some_and(|cost| cost.vec_regs_needed == 0)
+        })
+}
+
 pub(super) fn graph_score(
     graph: &AeGraph,
     plan: &DpExtraction,
@@ -87,7 +113,9 @@ pub(super) fn graph_score(
     schedule: &[EClassId],
     roots: &[EClassId],
 ) -> u32 {
-    if !vector_roots(graph, plan, model, roots) {
+    let is_vector = vector_roots(graph, plan, model, roots);
+    let is_hot_scalar = !is_vector && hot_scalar_roots(graph, plan, model, roots);
+    if !is_vector && !is_hot_scalar {
         return 0;
     }
     let class_count = graph.class_count();
@@ -119,14 +147,15 @@ pub(super) fn graph_score(
         let (children, count) = node.children();
 
         for &child in &children[..count] {
-            let from_gpr = matches!(
-                graph.node(
-                    plan.class_cost(graph, child)
-                        .expect("scheduled input")
-                        .best_node
-                ),
-                ENode::External(_)
-            );
+            let from_gpr = is_vector
+                && matches!(
+                    graph.node(
+                        plan.class_cost(graph, child)
+                            .expect("scheduled input")
+                            .best_node
+                    ),
+                    ENode::External(_)
+                );
             work.require_source(
                 &mut tails[graph.find_const(child).0 as usize],
                 latency,
@@ -134,7 +163,11 @@ pub(super) fn graph_score(
             );
         }
     }
-    work.score(model)
+    if is_vector {
+        work.score(model)
+    } else {
+        work.scalar_score(model)
+    }
 }
 
 /// Graph construction and emission record each arithmetic cost in order.
@@ -192,6 +225,35 @@ pub(in super::super) fn placed_gpr_pressure(
     // Only liveness matters here. A zero latency still marks a required input.
     let work = placed_schedule(instructions, outputs, tails, |_| Some(ScheduleEntry::ZERO))?;
     Some(model.scalar_pressure(u16::try_from(work.peak).unwrap_or(u16::MAX)))
+}
+
+/// Score a placed hot scalar pure region using `MicroarchModel` critical-path
+/// latency, execution-port pressure, and peak GPR spill excess.
+pub(in super::super) fn placed_scalar_score(
+    model: &TargetCostModel,
+    instructions: &[SelectedInstruction],
+    outputs: &[(VirtualRegisterId, usize)],
+    tails: &mut [u32],
+) -> Option<((u16, u32), usize)> {
+    let work = placed_schedule(instructions, outputs, tails, |instruction| {
+        let base = model.table.simd.instruction_entry(instruction.kind);
+        if let SelectedInstructionKind::MaterializeI64 { value } = instruction.kind {
+            let raw = match value {
+                semantic_vocabulary::IntegerValue::Unsigned(number) => number as u64,
+                semantic_vocabulary::IntegerValue::Signed(number) => number as i64 as u64,
+            };
+            let latency = model.const_materialize_cost(raw);
+            return Some(ScheduleEntry::new(
+                latency as u16,
+                (latency as u16).saturating_mul(2),
+                base.uops,
+                base.execution_port_mask,
+            ));
+        }
+        Some(base)
+    })?;
+    let excess_gprs = model.scalar_pressure(u16::try_from(work.peak).unwrap_or(u16::MAX));
+    Some(((excess_gprs, work.scalar_score(model)), work.peak))
 }
 
 fn placed_schedule(
@@ -840,5 +902,221 @@ mod tests {
         // On Zen 4, adding 2 multiplies (FP0|FP3, latency 3 -> 12 q4) exceeds 4 narrows (8 q4)
         // only by critical path (12 q4), not by summing port pressure on the same pipe.
         assert_eq!(zen4_full, 12);
+    }
+
+    #[test]
+    fn hot_scalar_prefers_low_latency_strength_reduction_while_cold_keeps_compact_imul() {
+        use crate::aegraph::rewrites::{TargetRewriteCaps, saturate};
+        use target::NativeTarget;
+
+        let mut graph = AeGraph::with_capacity(16);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let root = graph.add(ENode::MulImm(input, 24));
+        let caps = TargetRewriteCaps {
+            max_add_shifted_left: 3,
+            has_madd: false,
+            has_shifted_alu: false,
+            has_select_transform: false,
+            has_materialize_boolean: false,
+            architecture: Architecture::X86_64,
+            has_add_imm: true,
+            has_mul_imm: true,
+            has_sub_imm: true,
+            can_introduce_shift_or_mask: true,
+            has_vec_mul_add_i16x8: false,
+            has_vec_mul_add_i32x4: false,
+            has_vec_sra_narrow_u8x8: false,
+            has_vec_zero: false,
+            has_sse_zero: false,
+            has_wide_zero: false,
+            has_zmm_zero: false,
+            has_vec_add_i16x8: false,
+            has_vec_sub_i16x8: false,
+            has_vec_mul_i16x8: false,
+            has_vec_sra_i16x8: false,
+            has_vec_pack_i32x4_to_i16x8: false,
+            known_flags: None,
+        };
+        saturate(&mut graph, caps, 4);
+
+        // Price `MulImm` as compact 4 B and `AddShiftedLeft` + `ShlImm` as 4 + 4 = 8 B.
+        let byte_price = |node: ENode| {
+            if matches!(node, ENode::External(_)) {
+                Some(0)
+            } else if matches!(
+                node,
+                ENode::MulImm(_, _) | ENode::AddShiftedLeft { .. } | ENode::ShlImm(_, _)
+            ) {
+                Some(4)
+            } else {
+                Some(8)
+            }
+        };
+
+        let cold_model = TargetCostModel::for_target_and_profile(
+            NativeTarget::linux_x64(),
+            target::MicroarchProfile::X86_64Zen4,
+        );
+        let cold_plan =
+            DpExtraction::solve_legal_roots(&graph, &cold_model, &[root], |_| true, byte_price)
+                .unwrap();
+        assert!(
+            matches!(
+                graph.node(cold_plan.class_cost(&graph, root).unwrap().best_node),
+                ENode::MulImm(_, 24)
+            ),
+            "cold scalar block must keep compact 4-byte MulImm(24)"
+        );
+
+        let hot_model = cold_model.for_hot_scalar(true);
+        let hot_plan =
+            DpExtraction::solve_legal_roots(&graph, &hot_model, &[root], |_| true, byte_price)
+                .unwrap();
+        assert!(
+            matches!(
+                graph.node(hot_plan.class_cost(&graph, root).unwrap().best_node),
+                ENode::ShlImm(_, 3)
+            ),
+            "hot scalar block must choose 2-cycle ShlImm(AddShiftedLeft(x, x, 1), 3) over 3-cycle MulImm"
+        );
+        let hot_schedule = hot_plan.schedule_roots(&graph, &[root]);
+        assert_eq!(
+            graph_score(&graph, &hot_plan, &hot_model, &hot_schedule, &[root]),
+            8
+        );
+    }
+
+    #[test]
+    fn hot_scalar_balances_multiply_chain_unless_gpr_budget_would_spill() {
+        use crate::aegraph::rewrites::{TargetRewriteCaps, saturate};
+        use target::NativeTarget;
+
+        let mut graph = AeGraph::with_capacity(16);
+        let [v0, v1, v2, v3] =
+            [0, 1, 2, 3].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let m01 = graph.add(ENode::Mul(v0, v1));
+        let m012 = graph.add(ENode::Mul(m01, v2));
+        let root = graph.add(ENode::Mul(m012, v3));
+        let caps = TargetRewriteCaps {
+            max_add_shifted_left: 3,
+            has_madd: false,
+            has_shifted_alu: false,
+            has_select_transform: false,
+            has_materialize_boolean: false,
+            architecture: Architecture::X86_64,
+            has_add_imm: true,
+            has_mul_imm: true,
+            has_sub_imm: true,
+            can_introduce_shift_or_mask: true,
+            has_vec_mul_add_i16x8: false,
+            has_vec_mul_add_i32x4: false,
+            has_vec_sra_narrow_u8x8: false,
+            has_vec_zero: false,
+            has_sse_zero: false,
+            has_wide_zero: false,
+            has_zmm_zero: false,
+            has_vec_add_i16x8: false,
+            has_vec_sub_i16x8: false,
+            has_vec_mul_i16x8: false,
+            has_vec_sra_i16x8: false,
+            has_vec_pack_i32x4_to_i16x8: false,
+            known_flags: None,
+        };
+        saturate(&mut graph, caps, 4);
+
+        let byte_price = |node: ENode| {
+            if matches!(node, ENode::External(_)) {
+                Some(0)
+            } else {
+                Some(4)
+            }
+        };
+
+        let hot_model = TargetCostModel::for_target_and_profile(
+            NativeTarget::linux_x64(),
+            target::MicroarchProfile::X86_64Zen4,
+        )
+        .for_hot_scalar(true);
+        let hot_plan =
+            DpExtraction::solve_legal_roots(&graph, &hot_model, &[root], |_| true, byte_price)
+                .unwrap();
+        let hot_root = graph.node(hot_plan.class_cost(&graph, root).unwrap().best_node);
+        let ENode::Mul(left_child, right_child) = hot_root else {
+            panic!("expected Mul root");
+        };
+        assert_ne!(
+            graph.find_const(right_child),
+            graph.find_const(v3),
+            "hot scalar block with spare GPRs should balance (((v0*v1)*v2)*v3) into (v0*v1)*(v2*v3)"
+        );
+        assert_eq!(graph.find_const(left_child), graph.find_const(m01));
+        let hot_schedule = hot_plan.schedule_roots(&graph, &[root]);
+        // Balanced tree cuts critical path from 9 cycles (36 q4) to 6 cycles (24 q4).
+        assert_eq!(
+            graph_score(&graph, &hot_plan, &hot_model, &hot_schedule, &[root]),
+            24
+        );
+
+        // With tight GPR budget (2 registers), balanced tree (Ershov need 3) would spill,
+        // while serial chain (Ershov need 2) fits without spilling and must win.
+        let mut tight_model = hot_model;
+        tight_model.target_reg_budget = 2;
+        let tight_plan =
+            DpExtraction::solve_legal_roots(&graph, &tight_model, &[root], |_| true, byte_price)
+                .unwrap();
+        let tight_root = graph.node(tight_plan.class_cost(&graph, root).unwrap().best_node);
+        let ENode::Mul(tight_left, tight_right) = tight_root else {
+            panic!("expected Mul root under tight GPR budget");
+        };
+        let (canonical_left, canonical_right) =
+            (graph.find_const(tight_left), graph.find_const(tight_right));
+        assert!(
+            (canonical_left == graph.find_const(m012) && canonical_right == graph.find_const(v3))
+                || (canonical_left == graph.find_const(v3)
+                    && canonical_right == graph.find_const(m012)),
+            "tight GPR budget must refuse balanced tree that would introduce GPR spills, got {tight_root:?}"
+        );
+    }
+
+    #[test]
+    fn hot_scalar_port_pressure_distinguishes_skylake_disjoint_lea_shift_from_zen4() {
+        use target::{MicroarchProfile, NativeTarget};
+
+        let mut graph = AeGraph::with_capacity(24);
+        let inputs: Vec<_> = (0..8)
+            .map(|index| graph.add(ENode::External(VirtualRegisterId(index))))
+            .collect();
+        let mut roots = Vec::new();
+        for index in 0..4 {
+            roots.push(graph.add(ENode::AddShiftedLeft {
+                base: inputs[index],
+                index: inputs[index + 4],
+                shift: 1,
+            }));
+            roots.push(graph.add(ENode::ShlImm(inputs[index], 3)));
+        }
+
+        let score_for = |profile: MicroarchProfile| {
+            let model = TargetCostModel::for_target_and_profile(NativeTarget::linux_x64(), profile)
+                .for_hot_scalar(true);
+            let plan = DpExtraction::solve_legal_roots(
+                &graph,
+                &model,
+                &roots,
+                |_| true,
+                fixed_width_bytes,
+            )
+            .unwrap();
+            let schedule = plan.schedule_roots(&graph, &roots);
+            graph_score(&graph, &plan, &model, &schedule, &roots)
+        };
+
+        let skylake = score_for(MicroarchProfile::X86_64Skylake);
+        let zen4 = score_for(MicroarchProfile::X86_64Zen4);
+        // Skylake runs LEA on p15 and shifts on p06 (disjoint -> 2 cycles = 8 q4);
+        // Zen 4 shares alu01 across LEA and shifts (4+4 ops / 2 pipes -> 4 cycles = 16 q4).
+        assert_eq!(skylake, 8);
+        assert_eq!(zen4, 16);
+        assert!(skylake < zen4);
     }
 }
