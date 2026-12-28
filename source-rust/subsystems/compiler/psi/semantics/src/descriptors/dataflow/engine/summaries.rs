@@ -640,7 +640,7 @@ impl<'a> DescriptorDataflow<'a> {
     /// The table whose entries describe `machine` as this analysis sees it. A
     /// replaced row changes the summaries of that machine and of everything
     /// that reaches it, so those live in their own table.
-    fn summaries_for(
+    pub(super) fn summaries_for(
         &self,
         machine: MachineId,
     ) -> Option<&'a super::super::module_summaries::ModuleSummaries<'a>> {

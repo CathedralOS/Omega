@@ -294,14 +294,14 @@ pub enum CrashRouteGuard {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CrashPredicateTerm(Proposition);
+pub struct CrashPredicateTerm(std::sync::Arc<Proposition>);
 
 impl CrashPredicateTerm {
-    pub const fn new(proposition: Proposition) -> Self {
-        Self(proposition)
+    pub fn new(proposition: Proposition) -> Self {
+        Self(std::sync::Arc::new(proposition))
     }
 
-    pub const fn proposition(&self) -> &Proposition {
+    pub fn proposition(&self) -> &Proposition {
         &self.0
     }
 }

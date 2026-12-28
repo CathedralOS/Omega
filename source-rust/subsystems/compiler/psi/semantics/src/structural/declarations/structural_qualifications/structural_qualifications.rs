@@ -867,14 +867,81 @@ impl<'a, 'm> GenericShapeValidationRequest<'a, 'm> {
     }
 }
 
+enum MembershipFactsInput<'a, 'm> {
+    Borrowed(&'a crate::membership_facts::MembershipFacts),
+    Owned(crate::membership_facts::BodyMemberships<'m>),
+}
+
+impl MembershipFactsInput<'_, '_> {
+    fn facts(&self) -> &crate::membership_facts::MembershipFacts {
+        match self {
+            Self::Borrowed(facts) => facts,
+            Self::Owned(memberships) => memberships.facts(),
+        }
+    }
+
+    fn is_owned(&self) -> bool {
+        matches!(self, Self::Owned(_))
+    }
+}
+
 /// Validates generic structural shape, routed replacements, and operation
 /// permissions from precomputed body memberships, collecting every independent
 /// per-machine and operation-permission refusal.
 pub fn validate_generic_shape(
     request: GenericShapeValidationRequest<'_, '_>,
 ) -> Result<(), Vec<StructuralQualificationError>> {
-    let module = request.memberships.module();
-    if let Some(mask) = request.changed_non_scalar
+    validate_generic_shape_inner(
+        request.memberships.module(),
+        MembershipFactsInput::Borrowed(request.memberships.facts()),
+        request.analyses,
+        request.static_parameters,
+        request.source_witnesses,
+        request.private_helpers,
+        request.review_members,
+        request.changed_non_scalar,
+    )
+}
+
+/// Like [`validate_generic_shape`], taking ownership of `memberships` so its
+/// scalar membership tables are dropped immediately after per-machine
+/// declaration checks — before routed-replacement and operation-permission
+/// passes allocate borrowed-storage descriptor rows.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_generic_shape_consuming<'m>(
+    memberships: crate::membership_facts::BodyMemberships<'m>,
+    analyses: Option<&crate::ModuleAnalyses<'m>>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<(), Vec<StructuralQualificationError>> {
+    let module = memberships.module();
+    validate_generic_shape_inner(
+        module,
+        MembershipFactsInput::Owned(memberships),
+        analyses,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        review_members,
+        changed_non_scalar,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_generic_shape_inner<'m>(
+    module: &'m TerminalModule,
+    memberships: MembershipFactsInput<'_, 'm>,
+    analyses: Option<&crate::ModuleAnalyses<'m>>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<(), Vec<StructuralQualificationError>> {
+    if let Some(mask) = changed_non_scalar
         && mask.len() == module.machines.len()
         && mask.iter().all(|&changed| !changed)
     {
@@ -883,18 +950,18 @@ pub fn validate_generic_shape(
     if let Err(error) = validate_access_policies(module) {
         return Err(vec![error]);
     }
-    let rows = match request.analyses {
+    let rows = match analyses {
         Some(analyses) => DescriptorRowSource::of(analyses),
         None => DescriptorRowSource::new(module),
     };
     validate_shape_from_facts_all(
         &rows,
-        request.memberships.facts(),
-        request.static_parameters,
-        request.source_witnesses,
-        request.private_helpers,
-        request.review_members,
-        request.changed_non_scalar,
+        memberships,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        review_members,
+        changed_non_scalar,
     )
 }
 
@@ -907,7 +974,7 @@ fn validate_shape_from_facts(
 ) -> Judged<()> {
     validate_shape_from_facts_all(
         rows,
-        facts,
+        MembershipFactsInput::Borrowed(facts),
         static_parameters,
         source_witnesses,
         private_helpers,
@@ -917,9 +984,10 @@ fn validate_shape_from_facts(
     .map_err(|mut errors| errors.remove(0))
 }
 
-fn validate_shape_from_facts_all(
-    rows: &DescriptorRowSource<'_, '_>,
-    facts: &crate::membership_facts::MembershipFacts,
+#[allow(clippy::too_many_arguments)]
+fn validate_shape_from_facts_all<'m>(
+    rows: &DescriptorRowSource<'_, 'm>,
+    memberships: MembershipFactsInput<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -950,28 +1018,33 @@ fn validate_shape_from_facts_all(
     // Each machine's declarations are checked on their own. Workers return one
     // row per machine, and the loop below merges the rows in module order, so
     // roots and refusals do not depend on which worker finished first.
-    let checked_machines = crate::ordered_work::map_in_order(
-        module.machines.iter().enumerate().collect(),
-        || (),
-        |(), (slot, machine)| {
-            let places = Declared::new(machine)?;
-            let root = permissions.select(&places);
-            let refused = if should_validate(slot) {
-                let changes = match &change_source {
-                    Ok(analyses) => analyses.qualification_changes(machine.id),
-                    Err(index) => index
-                        .for_machine(&module.types.structural_qualification_changes, machine.id),
+    let checked_machines = {
+        let facts = memberships.facts();
+        crate::ordered_work::map_in_order(
+            module.machines.iter().enumerate().collect(),
+            || (),
+            |(), (slot, machine)| {
+                let places = Declared::new(machine)?;
+                let root = permissions.select(&places);
+                let refused = if should_validate(slot) {
+                    let changes = match &change_source {
+                        Ok(analyses) => analyses.qualification_changes(machine.id),
+                        Err(index) => index.for_machine(
+                            &module.types.structural_qualification_changes,
+                            machine.id,
+                        ),
+                    };
+                    validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
+                } else {
+                    None
                 };
-                validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
-            } else {
-                None
-            };
-            let routed = (!routed_domains.is_empty()
-                && machine_mentions_routed(machine, &routed_domains))
-            .then_some(places);
-            Ok((root, refused, routed))
-        },
-    );
+                let routed = (!routed_domains.is_empty()
+                    && machine_mentions_routed(machine, &routed_domains))
+                .then_some(places);
+                Ok((root, refused, routed))
+            },
+        )
+    };
     for (slot, checked) in checked_machines.into_iter().enumerate() {
         let (root, refused, routed) = match checked {
             Ok(checked) => checked,
@@ -1004,6 +1077,14 @@ fn validate_shape_from_facts_all(
         declaration_start.elapsed().as_nanos() as usize,
         std::sync::atomic::Ordering::Relaxed,
     );
+    // `facts` is unused downstream of per-machine declaration checks; drop
+    // owned `BodyMemberships` now before routed/permission descriptor closures
+    // allocate rows.
+    let dropped_owned_memberships = memberships.is_owned();
+    drop(memberships);
+    if dropped_owned_memberships && module.machines.len() >= 1024 {
+        worker_budget::purge_phase_memory();
+    }
     // Both checks consume the same frozen descriptor rows. Report errors in declaration order.
     let routed_result = if any_changed_routed {
         #[cfg(feature = "publication-profile")]

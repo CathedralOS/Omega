@@ -206,11 +206,16 @@ fn bundle_precise_write_frames_share_and_clear_on_mutation() {
         .expect("middle frame reused");
     assert!(Arc::ptr_eq(&first_frame, &second_frame));
 
-    // Rebinding with no mutated slots keeps cached precise write frames;
-    // rebinding after a mutated slot drops them.
+    // Rebinding with no mutated slots keeps cached precise write frames and
+    // callee write-frame metadata; rebinding after a mutated slot drops both.
     let family = top.view().family().expect("shared row family");
     let cached = ModuleSummaries::borrowed_storage(&module, &[]);
-    cached.publish_precise_write_frame(id(MIDDLE), Arc::clone(&first_frame));
+    let meta = super::CalleeWriteFrameMeta {
+        typed_memory: true,
+        no_native_write_reach: true,
+        parameters: Box::new([]),
+    };
+    cached.publish_precise_write_frame(id(MIDDLE), Arc::clone(&first_frame), meta);
     let kept = ModuleSummaries::from_reusable_split(
         &module,
         family,
@@ -223,6 +228,7 @@ fn bundle_precise_write_frames_share_and_clear_on_mutation() {
         kept.precise_write_frame(id(MIDDLE))
             .is_some_and(|frame| Arc::ptr_eq(&frame, &first_frame))
     );
+    assert!(kept.callee_write_frame_meta(id(MIDDLE)).is_some());
     let cleared = ModuleSummaries::from_reusable_split(
         &module,
         family,
@@ -232,6 +238,7 @@ fn bundle_precise_write_frames_share_and_clear_on_mutation() {
         |_| None,
     );
     assert!(cleared.precise_write_frame(id(MIDDLE)).is_none());
+    assert!(cleared.callee_write_frame_meta(id(MIDDLE)).is_none());
 }
 
 #[test]

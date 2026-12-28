@@ -202,7 +202,7 @@ impl MachineValues {
     }
 
     pub fn compact(&mut self) {
-        if self.observation_tail.len() >= 128
+        if self.observation_tail.len() >= 16
             && let Some(packed) = Observations::pack(&self.observation_tail)
         {
             self.packed = Some(Arc::new(packed));

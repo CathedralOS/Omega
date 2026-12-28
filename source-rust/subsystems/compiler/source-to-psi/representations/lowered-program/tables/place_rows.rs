@@ -339,7 +339,7 @@ impl PlaceRows {
         let Some(Geometry::Open(table)) = Arc::get_mut(&mut self.0) else {
             return;
         };
-        if table.len() >= 128
+        if table.len() >= 16
             && let Some(compact) = Geometry::compact(table)
         {
             self.0 = Arc::new(compact);

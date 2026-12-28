@@ -105,6 +105,14 @@ impl<T> SlabRange<T> {
         matches!(&self.0, Storage::Building(rows) if !rows.is_empty())
     }
 
+    /// Mutable access to an owned `Building` vector without detaching a sealed slab.
+    fn building_mut(&mut self) -> Option<&mut [T]> {
+        match &mut self.0 {
+            Storage::Building(rows) => Some(rows.as_mut_slice()),
+            Storage::Sealed { .. } => None,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -235,13 +243,574 @@ impl<T: Clone> ModuleSlab<T> {
     }
 }
 
+fn trim_vec<T>(items: &mut Vec<T>) {
+    let count = items.len();
+    let capacity = items.capacity();
+    if capacity > count && (capacity >= 4 || count == 0) {
+        items.shrink_to_fit();
+    }
+}
+
+fn trim_structural_argument(argument: &mut crate::StructuralArgument) {
+    trim_vec(&mut argument.path);
+}
+
+fn trim_structural_arguments(arguments: &mut Vec<crate::StructuralArgument>) {
+    trim_vec(arguments);
+    for argument in arguments.iter_mut() {
+        trim_structural_argument(argument);
+    }
+}
+
+fn trim_claim_transfers(transfers: &mut Vec<crate::ClaimTransfer>) {
+    trim_vec(transfers);
+    for transfer in transfers.iter_mut() {
+        trim_vec(&mut transfer.path);
+    }
+}
+
+fn trim_crash_routes(routes: &mut Vec<crate::CrashRouteBucket>) {
+    trim_vec(routes);
+    for route in routes.iter_mut() {
+        trim_vec(&mut route.alternatives);
+    }
+}
+
+fn trim_cleanup_actions(actions: &mut Vec<crate::TerminalAffineCleanupAction>) {
+    trim_vec(actions);
+    for action in actions.iter_mut() {
+        match action {
+            crate::TerminalAffineCleanupAction::DiscardRoot(_)
+            | crate::TerminalAffineCleanupAction::RetireHome(_) => {}
+            crate::TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                trim_vec(&mut discard.path);
+            }
+            crate::TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
+                trim_structural_argument(&mut cleanup.subject);
+                trim_claim_transfers(&mut cleanup.claim_transfers);
+                trim_vec(&mut cleanup.requirement_obligations);
+            }
+        }
+    }
+}
+
+fn trim_successor_edge(edge: &mut crate::SuccessorEdge) {
+    trim_vec(&mut edge.arguments);
+    trim_vec(&mut edge.erased_arguments);
+    trim_vec(&mut edge.erased_proof_arguments);
+    trim_structural_arguments(&mut edge.structural_arguments);
+    trim_cleanup_actions(&mut edge.cleanup_actions);
+}
+
+fn trim_operation(operation: &mut crate::Operation) {
+    if let crate::OperationResult::Structural(structural) = &mut operation.result
+        && let Some(structural) = std::sync::Arc::get_mut(structural)
+    {
+        trim_vec(&mut structural.qualifications);
+        trim_vec(&mut structural.projected_qualifications);
+        trim_vec(&mut structural.additional_input_qualifications);
+        trim_vec(&mut structural.qualification_establishments);
+        trim_vec(&mut structural.claims);
+    }
+    match &mut operation.kind {
+        crate::OperationKind::CallStructuralWithScalarArguments {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            selected_evidence,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_vec(erased_arguments);
+            trim_vec(erased_proof_arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_claim_transfers(claim_transfers);
+            trim_vec(requirement_obligations);
+            trim_crash_routes(crash_continuations);
+            trim_vec(selected_evidence);
+        }
+        crate::OperationKind::CallStructural {
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            selected_evidence,
+            ..
+        } => {
+            trim_structural_arguments(structural_arguments);
+            trim_claim_transfers(claim_transfers);
+            trim_vec(requirement_obligations);
+            trim_crash_routes(crash_continuations);
+            trim_vec(selected_evidence);
+        }
+        crate::OperationKind::CallUnit {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        }
+        | crate::OperationKind::CallStructuralScalar {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        }
+        | crate::OperationKind::CallMachine {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_vec(erased_arguments);
+            trim_vec(erased_proof_arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_claim_transfers(claim_transfers);
+            trim_vec(requirement_obligations);
+            trim_crash_routes(crash_continuations);
+        }
+        crate::OperationKind::Call {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_vec(erased_arguments);
+            trim_vec(erased_proof_arguments);
+            trim_vec(requirement_obligations);
+            trim_crash_routes(crash_continuations);
+        }
+        crate::OperationKind::BoundaryCall {
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            requirement_obligations,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_vec(completion_receipts);
+            for receipt in completion_receipts.iter_mut() {
+                trim_vec(&mut receipt.path);
+            }
+            trim_vec(requirement_obligations);
+        }
+        crate::OperationKind::EstablishRecord { fields }
+        | crate::OperationKind::EstablishStructuralCase { fields, .. } => {
+            trim_vec(fields);
+        }
+        crate::OperationKind::EstablishScalarCase { fields, .. } => {
+            trim_vec(fields);
+        }
+        crate::OperationKind::EstablishByteSequenceLiteral {
+            bytes,
+            qualifications,
+            ..
+        } => {
+            trim_vec(bytes);
+            trim_vec(qualifications);
+        }
+        crate::OperationKind::EstablishScalarArray { elements } => {
+            trim_vec(elements);
+        }
+        crate::OperationKind::EstablishStructuralArray { elements } => {
+            trim_structural_arguments(elements);
+        }
+        crate::OperationKind::StoreStructuralField { path, value, .. } => {
+            trim_vec(path);
+            trim_structural_argument(value);
+        }
+        crate::OperationKind::PrimitiveScalarRead { path, .. }
+        | crate::OperationKind::StructuralByteSequenceFieldLength { path, .. }
+        | crate::OperationKind::StructuralByteSequenceFieldByteStore { path, .. }
+        | crate::OperationKind::WriteOnlyPrimitiveStore { path, .. }
+        | crate::OperationKind::StructuralByteSequenceFieldStore { path, .. }
+        | crate::OperationKind::StructuralByteViewFieldStore { path, .. }
+        | crate::OperationKind::StructuralByteSequenceFieldRead { path, .. }
+        | crate::OperationKind::StructuralScalarFieldStore { path, .. }
+        | crate::OperationKind::MoveStructuralField { path, .. }
+        | crate::OperationKind::StructuralLeafCopy { path, .. }
+        | crate::OperationKind::ReleaseReference { path, .. }
+        | crate::OperationKind::StructuralCaseMembership { path, .. }
+        | crate::OperationKind::AtomicAccess { path, .. } => {
+            trim_vec(path);
+        }
+        crate::OperationKind::BooleanStructuralField { path, .. }
+        | crate::OperationKind::ScalarStructuralField { path, .. }
+        | crate::OperationKind::StructuralCaseLeafCopy { path, .. } => {
+            trim_vec(path);
+        }
+        crate::OperationKind::EstablishReference { source, .. }
+        | crate::OperationKind::EstablishAccessReference { source, .. }
+        | crate::OperationKind::MoveStructuralValue { source }
+        | crate::OperationKind::UpgradeMutability { source }
+        | crate::OperationKind::StorageAddress { source }
+        | crate::OperationKind::StorageAlignment { source }
+        | crate::OperationKind::FixedArrayLength { source }
+        | crate::OperationKind::ByteSequenceLength { source }
+        | crate::OperationKind::ByteSequenceRead { source, .. }
+        | crate::OperationKind::ByteSequenceSubslice { source, .. }
+        | crate::OperationKind::EstablishElementView { source, .. }
+        | crate::OperationKind::EstablishMutableElementView { source, .. }
+        | crate::OperationKind::ElementViewLength { source }
+        | crate::OperationKind::ElementViewSubslice { source, .. }
+        | crate::OperationKind::ElementViewFixedArray { source, .. } => {
+            trim_structural_argument(source);
+        }
+        crate::OperationKind::ElementViewRead { source, path, .. } => {
+            trim_structural_argument(source);
+            trim_vec(path);
+        }
+        crate::OperationKind::ElementViewWrite {
+            destination, path, ..
+        } => {
+            trim_structural_argument(destination);
+            trim_vec(path);
+        }
+        crate::OperationKind::ByteSequenceWrite { destination, .. } => {
+            trim_structural_argument(destination);
+        }
+        crate::OperationKind::DecomposeStructuralValue { subject } => {
+            trim_structural_argument(subject);
+        }
+        crate::OperationKind::TransformContent {
+            source,
+            parents,
+            derivations,
+        } => {
+            trim_structural_argument(source);
+            trim_structural_arguments(parents);
+            trim_vec(derivations);
+        }
+        crate::OperationKind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            ..
+        } => {
+            trim_structural_argument(gdt);
+            trim_structural_argument(task_state);
+            trim_structural_argument(scratch);
+        }
+        crate::OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            trim_structural_argument(gdt);
+            trim_structural_argument(scratch);
+        }
+        crate::OperationKind::PackedIntegerUnary { source, .. }
+        | crate::OperationKind::PackedFloatUnary { source, .. }
+        | crate::OperationKind::GlobalDescriptorTable { source, .. }
+        | crate::OperationKind::FxState { source, .. }
+        | crate::OperationKind::ReleaseActivationClaim { source, .. }
+        | crate::OperationKind::SplitActivationClaim { source, .. } => {
+            trim_structural_argument(source);
+        }
+        crate::OperationKind::PackedIntegerBinary { left, right, .. }
+        | crate::OperationKind::PackedFloatBinary { left, right, .. } => {
+            trim_structural_argument(left);
+            trim_structural_argument(right);
+        }
+        crate::OperationKind::PackedIntegerTernary { a, b, c, .. }
+        | crate::OperationKind::PackedFloatTernary { a, b, c, .. } => {
+            trim_structural_argument(a);
+            trim_structural_argument(b);
+            trim_structural_argument(c);
+        }
+        crate::OperationKind::MergeActivationClaim { lower, upper, .. } => {
+            trim_structural_argument(lower);
+            trim_structural_argument(upper);
+        }
+        crate::OperationKind::CpuSupports { .. }
+        | crate::OperationKind::ReadTaskRegister { .. }
+        | crate::OperationKind::ReadSegmentSelector { .. }
+        | crate::OperationKind::ReadScalarApplication { .. }
+        | crate::OperationKind::EstablishNativeCodeLayout { .. }
+        | crate::OperationKind::MachineAddress { .. }
+        | crate::OperationKind::BorrowAt { .. }
+        | crate::OperationKind::EstablishActivationClaim { .. }
+        | crate::OperationKind::EstablishZeroedStructural {}
+        | crate::OperationKind::EstablishStructuralLocal {}
+        | crate::OperationKind::EstablishPrimitiveLocal { .. }
+        | crate::OperationKind::EstablishTrivialAffineLocal { .. }
+        | crate::OperationKind::ByteSequenceStore { .. }
+        | crate::OperationKind::EstablishByteSequenceConcatenation { .. }
+        | crate::OperationKind::ByteSequencePredicate { .. }
+        | crate::OperationKind::ByteSequenceEqual { .. }
+        | crate::OperationKind::SelectMachine { .. }
+        | crate::OperationKind::PortWrite { .. }
+        | crate::OperationKind::RegisterAccess { .. }
+        | crate::OperationKind::IntegerConstant { .. }
+        | crate::OperationKind::BooleanConstant { .. }
+        | crate::OperationKind::IeeeFloatConstant { .. }
+        | crate::OperationKind::FloatResultPolicy { .. }
+        | crate::OperationKind::IeeeFloatCompare { .. }
+        | crate::OperationKind::ScalarRepresentationView { .. }
+        | crate::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | crate::OperationKind::BooleanNot { .. }
+        | crate::OperationKind::BooleanEqual { .. }
+        | crate::OperationKind::IntegerEqual { .. }
+        | crate::OperationKind::IntegerLessThan { .. }
+        | crate::OperationKind::IntegerLessOrEqual { .. }
+        | crate::OperationKind::IntegerBitwiseNot { .. }
+        | crate::OperationKind::IntegerBitOp { .. }
+        | crate::OperationKind::IntegerWiden { .. }
+        | crate::OperationKind::IntegerExactCast { .. }
+        | crate::OperationKind::IntegerBitwiseAnd { .. }
+        | crate::OperationKind::IntegerBitwiseOr { .. }
+        | crate::OperationKind::IntegerBitwiseXor { .. }
+        | crate::OperationKind::WrappingIntegerShiftLeft { .. }
+        | crate::OperationKind::WrappingIntegerShiftRight { .. }
+        | crate::OperationKind::ExactIntegerShiftLeft { .. }
+        | crate::OperationKind::ExactIntegerShiftRight { .. }
+        | crate::OperationKind::ExactIntegerAdd { .. }
+        | crate::OperationKind::ExactIntegerSubtract { .. }
+        | crate::OperationKind::ExactIntegerMultiply { .. }
+        | crate::OperationKind::ExactIntegerDivide { .. }
+        | crate::OperationKind::ExactIntegerRemainder { .. }
+        | crate::OperationKind::WrappingIntegerDivide { .. }
+        | crate::OperationKind::WrappingIntegerRemainder { .. }
+        | crate::OperationKind::SaturatingIntegerDivide { .. }
+        | crate::OperationKind::SaturatingIntegerRemainder { .. }
+        | crate::OperationKind::WrappingIntegerAdd { .. }
+        | crate::OperationKind::SaturatingIntegerAdd { .. }
+        | crate::OperationKind::WrappingIntegerSubtract { .. }
+        | crate::OperationKind::SaturatingIntegerSubtract { .. }
+        | crate::OperationKind::WrappingIntegerMultiply { .. }
+        | crate::OperationKind::SaturatingIntegerMultiply { .. }
+        | crate::OperationKind::TrappingInteger { .. }
+        | crate::OperationKind::AtomicFence { .. } => {}
+    }
+}
+
+fn trim_terminator(terminator: &mut crate::Terminator) {
+    match terminator {
+        crate::Terminator::EliminateEmpty { path, .. } => {
+            trim_vec(path);
+        }
+        crate::Terminator::InvokeNoNormal {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_vec(erased_arguments);
+            trim_vec(erased_proof_arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_claim_transfers(claim_transfers);
+            trim_vec(requirement_obligations);
+            trim_crash_routes(crash_continuations);
+        }
+        crate::Terminator::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            requirement_obligations,
+            frontier_lower_bound,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_vec(requirement_obligations);
+            trim_vec(frontier_lower_bound);
+        }
+        crate::Terminator::Jump {
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            cleanup_actions,
+            ..
+        } => {
+            trim_vec(arguments);
+            trim_vec(erased_arguments);
+            trim_vec(erased_proof_arguments);
+            trim_structural_arguments(structural_arguments);
+            trim_cleanup_actions(cleanup_actions);
+        }
+        crate::Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            trim_successor_edge(when_true);
+            trim_successor_edge(when_false);
+        }
+        crate::Terminator::StructuralCase { path, cases, .. } => {
+            trim_vec(path);
+            trim_vec(cases);
+            for case in cases.iter_mut() {
+                trim_vec(&mut case.payload_fields);
+                trim_structural_arguments(&mut case.structural_arguments);
+                trim_cleanup_actions(&mut case.cleanup_actions);
+            }
+        }
+        crate::Terminator::Return {
+            cleanup_actions, ..
+        }
+        | crate::Terminator::ReturnUnit {
+            cleanup_actions, ..
+        } => {
+            trim_cleanup_actions(cleanup_actions);
+        }
+        crate::Terminator::ReturnStructural {
+            returned_claims,
+            cleanup_actions,
+            ..
+        } => {
+            trim_vec(returned_claims);
+            trim_cleanup_actions(cleanup_actions);
+        }
+        crate::Terminator::Crash {
+            site_guard,
+            frontier_lower_bound,
+            ..
+        } => {
+            trim_vec(site_guard);
+            trim_vec(frontier_lower_bound);
+        }
+        crate::Terminator::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
+            trim_vec(operands);
+            if let Some(registers) = restored_registers {
+                trim_structural_argument(registers);
+            }
+        }
+    }
+}
+
+fn trim_structural_parameter(parameter: &mut crate::StructuralParameterDeclaration) {
+    trim_vec(&mut parameter.qualifications);
+    trim_vec(&mut parameter.projected_qualifications);
+    trim_vec(&mut parameter.additional_input_qualifications);
+}
+
+fn trim_contract(contract: &mut crate::MachineContract) {
+    if let Some(declaration) = &mut contract.declaration {
+        trim_vec(&mut declaration.parameter_types);
+    }
+    trim_vec(&mut contract.parameters);
+    trim_vec(&mut contract.parameter_order);
+    trim_vec(&mut contract.structural_parameters);
+    for parameter in &mut contract.structural_parameters {
+        trim_structural_parameter(parameter);
+    }
+    if let crate::TerminalMachineResult::Structural(result) = &mut contract.result {
+        trim_vec(&mut result.qualifications);
+        trim_vec(&mut result.projected_qualifications);
+        trim_vec(&mut result.reference_sources);
+    }
+    if let Some(lifetimes) = &mut contract.result_lifetimes {
+        trim_vec(lifetimes);
+    }
+    trim_vec(&mut contract.entry_claims);
+    for claim in &mut contract.entry_claims {
+        trim_vec(&mut claim.path);
+    }
+    if let Some(reach) = &mut contract.declared_service_reach {
+        trim_vec(reach);
+    }
+    if let Some(entries) = &mut contract.declared_synchronous_entries {
+        trim_vec(entries);
+    }
+    if let Some(routes) = &mut contract.declared_crash_routes {
+        trim_crash_routes(routes);
+    }
+    trim_vec(&mut contract.published_service_ceiling);
+    trim_vec(&mut contract.published_synchronous_entries);
+    if let Some(writes) = &mut contract.published_writes {
+        trim_vec(writes);
+        for (_, fields) in writes.iter_mut() {
+            trim_vec(fields);
+        }
+    }
+    trim_vec(&mut contract.content_entry_claims);
+    trim_crash_routes(&mut contract.crash_routes);
+    trim_vec(&mut contract.erased_scalar_formals);
+    trim_vec(&mut contract.erased_proof_formals);
+    trim_vec(&mut contract.membership_requires);
+    trim_vec(&mut contract.membership_ensures);
+    trim_vec(&mut contract.termination_premises);
+    trim_vec(&mut contract.requires);
+    trim_vec(&mut contract.source_checked_requires);
+    trim_vec(&mut contract.ensures);
+    trim_vec(&mut contract.outcome_specific_ensures);
+}
+
+fn compact_machine_inner_vecs(machine: &mut crate::TerminalMachine) {
+    trim_contract(&mut machine.contract);
+    if let Some(blocks) = machine.blocks.building_mut() {
+        for block in blocks {
+            trim_vec(&mut block.erased_scalar_formals);
+            trim_vec(&mut block.erased_proof_formals);
+            if let Some(parameters) = block.structural_parameters.building_mut() {
+                for parameter in parameters {
+                    trim_structural_parameter(parameter);
+                }
+            }
+            if let Some(operations) = block.operations.building_mut() {
+                for operation in operations {
+                    trim_operation(operation);
+                }
+            }
+            trim_terminator(&mut block.terminator);
+        }
+    }
+    if let Some(claims) = machine.block_entry_claims.building_mut() {
+        for claim in claims {
+            trim_vec(&mut claim.path);
+        }
+    }
+    if let Some(completions) = machine.loan_completions.building_mut() {
+        for completion in completions {
+            trim_vec(&mut completion.path);
+            trim_vec(&mut completion.claims);
+        }
+    }
+}
+
 impl TerminalModule {
+    /// Trims excess vector capacity inside every machine's contracts, blocks,
+    /// operations, and terminators in place without sealing slabs yet.
+    pub fn compact_machine_vecs(&mut self) {
+        for machine in &mut self.machines {
+            compact_machine_inner_vecs(machine);
+        }
+    }
+
     /// Pack one contiguous slice of machines into dedicated wave slabs so
     /// worker-allocated vectors are consolidated immediately and can be
     /// released per wave during Format 330 streaming publication.
     pub fn pack_machines_slice(machines: &mut [crate::TerminalMachine]) {
         if machines.is_empty() {
             return;
+        }
+        for machine in machines.iter_mut() {
+            compact_machine_inner_vecs(machine);
         }
         ModuleSlab::pack(
             machines

@@ -949,6 +949,22 @@ impl<'a> DescriptorRowView<'a> {
         }
     }
 
+    /// Evaluates `predicate` over every member machine identity in this view
+    /// without forcing lazy re-adaptation of evicted `DescriptorMachine` rows.
+    pub(crate) fn all_member_ids(self, mut predicate: impl FnMut(MachineId) -> bool) -> bool {
+        match self.rows {
+            ViewRows::Slice(rows) => rows.iter().all(|row| predicate(row.id)),
+            ViewRows::Shared {
+                analyses, members, ..
+            }
+            | ViewRows::SharedWithOverrides {
+                analyses, members, ..
+            } => members
+                .iter()
+                .all(|&slot| predicate(analyses.module.machines[slot].id)),
+        }
+    }
+
     /// The row for `machine` when exactly one row has that identity.
     pub fn unique(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
         match self.rows {
@@ -1272,6 +1288,14 @@ pub struct ReusableModuleAnalyses {
 }
 
 impl ReusableModuleAnalyses {
+    /// True when dynamic-call discovery already ran and confirmed zero dynamic
+    /// calls across the module.
+    pub fn has_no_dynamic_calls(&self) -> bool {
+        self.dynamic_slots
+            .get()
+            .is_some_and(|slots| slots.is_empty())
+    }
+
     /// Drops heavy adapted `DescriptorMachine` rows and `ValidatedGraph`s while
     /// keeping `ModuleSummaries`, `callees_by_slot`, `CallFences`,
     /// `ClaimCatalogue`, and all module indices warm for subsequent waves.

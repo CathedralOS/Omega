@@ -359,6 +359,23 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
+    fn callee_write_frame_meta(
+        &self,
+        callee: MachineId,
+    ) -> Option<std::borrow::Cow<'_, super::super::module_summaries::CalleeWriteFrameMeta>> {
+        if let Some(meta) = self
+            .summaries_for(callee)
+            .and_then(|shared| shared.callee_write_frame_meta(callee))
+        {
+            return Some(std::borrow::Cow::Borrowed(meta));
+        }
+        self.machine(callee).map(|body| {
+            std::borrow::Cow::Owned(
+                super::super::module_summaries::CalleeWriteFrameMeta::from_machine(body),
+            )
+        })
+    }
+
     /// Coarsen a runtime-indexed inline fixed-array element actual (`arr[i]`)
     /// passed as a mutable call argument to its owning fixed-array slot (`arr`),
     /// matching direct indexed-write coarsening. Fails closed (`Ok(None)`) if
@@ -366,7 +383,7 @@ impl<'a> DescriptorDataflow<'a> {
     fn coarsened_fixed_array_actual_slot(
         &self,
         machine: &DescriptorMachine,
-        callee: &DescriptorMachine,
+        formal_type: StructuralTypeId,
         call: &DescriptorInvocation,
         parameter: usize,
         written: &DescriptorLocation,
@@ -405,8 +422,8 @@ impl<'a> DescriptorDataflow<'a> {
         if !self
             .inline_layout(machine, query)
             .is_some_and(|layout| layout.tail_start <= prefix.path.len())
-            || !self
-                .inline_layout(callee, &DescriptorContentsQuery::from_location(written))
+            || !DescriptorContentsQuery::from_location(written)
+                .inline_layout_indexed(&self.type_index, formal_type)
                 .is_some_and(|layout| layout.is_inline())
         {
             return Ok(None);
@@ -430,11 +447,11 @@ impl<'a> DescriptorDataflow<'a> {
         machine: &DescriptorMachine,
         before: &State,
         call: &DescriptorInvocation,
-        callee: &DescriptorMachine,
+        callee: &super::super::module_summaries::CalleeWriteFrameMeta,
         located: &mut Vec<StorageWriteTarget>,
     ) -> bool {
-        if !callee.private_storage.typed_memory
-            || !callee.private_storage.no_native_write_reach
+        if !callee.typed_memory
+            || !callee.no_native_write_reach
             || !call.native_address_arguments.is_empty()
         {
             return false;
@@ -478,15 +495,10 @@ impl<'a> DescriptorDataflow<'a> {
                 _ => false,
             }
         };
-        for place in &callee.places {
-            let DescriptorDefinition::Parameter {
-                position,
-                access,
-                structural_type,
-            } = place.definition
-            else {
-                continue;
-            };
+        for param in callee.parameters.iter() {
+            let position = param.position;
+            let access = param.access;
+            let structural_type = param.structural_type;
             match access {
                 StructuralAccess::SharedBorrow => {
                     match crate::shared_mutation_indexed(&self.type_index, structural_type, &[]) {
@@ -898,11 +910,11 @@ impl<'a> DescriptorDataflow<'a> {
 
     fn worker_frame_only_parameter_storage(
         &self,
-        worker: &DescriptorMachine,
+        worker: &super::super::module_summaries::CalleeWriteFrameMeta,
         frame: &[StorageWriteTarget],
     ) -> bool {
         frame.iter().all(|target| match target {
-            StorageWriteTarget::Storage(written) => self.parameter(worker, written.root).is_some(),
+            StorageWriteTarget::Storage(written) => worker.parameter(written.root).is_some(),
             StorageWriteTarget::NativeAddress(_) | StorageWriteTarget::Unlocated => false,
         })
     }
@@ -973,8 +985,8 @@ impl<'a> DescriptorDataflow<'a> {
                     .cached_write_frame(callee)
                     .is_some_and(|frame| frame.is_none());
                 if is_opaque
-                    && let Some(callee_body) = self.machine(callee)
-                    && self.callee_parameter_write_ceiling_blocked(callee_body, call)
+                    && let Some(callee_meta) = self.callee_write_frame_meta(callee)
+                    && self.callee_parameter_write_ceiling_blocked(&callee_meta, call)
                 {
                     return Ok(None);
                 }
@@ -1203,16 +1215,20 @@ impl<'a> DescriptorDataflow<'a> {
                         continue;
                     }
                     ActivationAccess::Step(worker) => {
-                        let Some(worker_body) = self.machine(worker) else {
-                            return Ok(None);
-                        };
                         let Some(frame) = self
                             .cached_write_frame(worker)
                             .and_then(|writes| writes.as_ref().as_ref())
                         else {
                             return Ok(None);
                         };
-                        if !self.worker_frame_only_parameter_storage(worker_body, frame) {
+                        if !frame.is_empty() {
+                            let Some(worker_meta) = self.callee_write_frame_meta(worker) else {
+                                return Ok(None);
+                            };
+                            if !self.worker_frame_only_parameter_storage(&worker_meta, frame) {
+                                return Ok(None);
+                            }
+                        } else if !self.has_machine(worker) {
                             return Ok(None);
                         }
                         if !frame.is_empty() {
@@ -1277,25 +1293,33 @@ impl<'a> DescriptorDataflow<'a> {
             let Some(callee) = step else {
                 continue;
             };
-            let callee_body = self
-                .machine(callee)
-                .ok_or("write frame call has no callee")?;
             let Some(frame) = self
                 .cached_write_frame(callee)
                 .and_then(|writes| writes.as_ref().as_ref())
             else {
+                let callee_meta = self
+                    .callee_write_frame_meta(callee)
+                    .ok_or("write frame call has no callee")?;
                 if self.append_callee_parameter_write_ceiling(
                     machine,
                     before,
                     call,
-                    callee_body,
+                    &callee_meta,
                     &mut located,
                 ) {
                     continue;
                 }
                 return Ok(None);
             };
-            let callee = callee_body;
+            if frame.is_empty() {
+                if !self.has_machine(callee) {
+                    return Err("write frame call has no callee");
+                }
+                continue;
+            }
+            let callee_meta = self
+                .callee_write_frame_meta(callee)
+                .ok_or("write frame call has no callee")?;
             for written in frame {
                 let StorageWriteTarget::Storage(written) = written else {
                     let StorageWriteTarget::NativeAddress(formal) = written else {
@@ -1339,7 +1363,7 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                     continue;
                 };
-                let Some((parameter, _, formal_type)) = self.parameter(callee, written.root) else {
+                let Some((parameter, _, formal_type)) = callee_meta.parameter(written.root) else {
                     return Err("published write does not name a callee formal");
                 };
                 let Some(actual) = (match self.actual_slot_for_formal(
@@ -1351,7 +1375,11 @@ impl<'a> DescriptorDataflow<'a> {
                 ) {
                     Some(actual) => Some(actual),
                     None => self.coarsened_fixed_array_actual_slot(
-                        machine, callee, call, parameter, written,
+                        machine,
+                        formal_type,
+                        call,
+                        parameter,
+                        written,
                     )?,
                 }) else {
                     return Ok(None);
@@ -1436,9 +1464,9 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some((_, acyclic)) = self.local_write_frames.get(&identity) {
             return Ok(if *acyclic { usize::MAX } else { 0 });
         }
-        if !excluded
+        if self.call_inputs.is_none()
             && let Some(cached) = self
-                .shared
+                .summaries_for(identity)
                 .and_then(|shared| shared.precise_write_frame(identity))
         {
             self.local_write_frames.insert(identity, (cached, true));
@@ -1457,12 +1485,14 @@ impl<'a> DescriptorDataflow<'a> {
             };
             self.local_write_frames
                 .insert(identity, (Arc::clone(&writes), true));
-            if !excluded
-                && self.replaced_rows.is_none()
-                && self.call_inputs.is_none()
-                && let Some(shared) = self.shared
+            if self.call_inputs.is_none()
+                && let Some(shared) = self.summaries_for(identity)
             {
-                shared.publish_precise_write_frame(identity, writes);
+                shared.publish_precise_write_frame(
+                    identity,
+                    writes,
+                    super::super::module_summaries::CalleeWriteFrameMeta::from_machine(machine),
+                );
             }
             return Ok(usize::MAX);
         }
@@ -1473,7 +1503,7 @@ impl<'a> DescriptorDataflow<'a> {
             return Ok(
                 if excluded
                     || self
-                        .shared
+                        .summaries_for(identity)
                         .is_some_and(|shared| shared.precise_write_frame(identity).is_none())
                 {
                     0
@@ -1607,11 +1637,14 @@ impl<'a> DescriptorDataflow<'a> {
         // ancestor's sentinel and is identical to computing `identity` from
         // scratch, so it is safe to publish to `shared`.
         if min_cycle_depth >= my_depth {
-            if self.replaced_rows.is_none()
-                && self.call_inputs.is_none()
-                && let Some(shared) = self.shared
+            if self.call_inputs.is_none()
+                && let Some(shared) = self.summaries_for(identity)
             {
-                shared.publish_precise_write_frame(identity, writes);
+                shared.publish_precise_write_frame(
+                    identity,
+                    writes,
+                    super::super::module_summaries::CalleeWriteFrameMeta::from_machine(machine),
+                );
             }
             Ok(usize::MAX)
         } else {
@@ -1781,12 +1814,12 @@ impl<'a> DescriptorDataflow<'a> {
                 .and_then(|writes| writes.as_ref().as_ref())
                 && !frame.is_empty()
             {
-                let Some(callee_body) = self.machine(callee) else {
+                let Some(callee_meta) = self.callee_write_frame_meta(callee) else {
                     return false;
                 };
                 for target in frame {
                     if let StorageWriteTarget::Storage(written) = target
-                        && self.parameter(callee_body, written.root).is_none()
+                        && callee_meta.parameter(written.root).is_none()
                     {
                         return false;
                     }
@@ -1797,84 +1830,68 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     /// Returns `true` when `append_callee_parameter_write_ceiling` is guaranteed
-    /// to fail closed for an opaque `callee_body` at `call` based solely on
+    /// to fail closed for an opaque callee at `call` based solely on
     /// static parameter shapes and call-site metadata.
     fn callee_parameter_write_ceiling_blocked(
         &self,
-        callee_body: &DescriptorMachine,
+        callee: &super::super::module_summaries::CalleeWriteFrameMeta,
         call: &DescriptorInvocation,
     ) -> bool {
-        !callee_body.private_storage.typed_memory
-            || !callee_body.private_storage.no_native_write_reach
+        !callee.typed_memory
+            || !callee.no_native_write_reach
             || !call.native_address_arguments.is_empty()
-            || callee_body
-                .places
-                .iter()
-                .any(|place| match place.definition {
-                    DescriptorDefinition::Parameter {
-                        access: StructuralAccess::SharedBorrow,
-                        structural_type,
-                        ..
-                    } => {
-                        crate::shared_mutation_indexed(&self.type_index, structural_type, &[])
-                            == crate::SharedMutation::Unbounded
+            || callee.parameters.iter().any(|param| match param.access {
+                StructuralAccess::SharedBorrow => {
+                    crate::shared_mutation_indexed(&self.type_index, param.structural_type, &[])
+                        == crate::SharedMutation::Unbounded
+                }
+                StructuralAccess::Owned => {
+                    if plain_owned_shape_indexed(&self.type_index, param.structural_type) {
+                        return false;
                     }
-                    DescriptorDefinition::Parameter {
-                        access: StructuralAccess::Owned,
-                        structural_type,
-                        ..
-                    } => {
-                        if plain_owned_shape_indexed(&self.type_index, structural_type) {
-                            return false;
-                        }
-                        let Some(declaration) = self.type_index.find(structural_type) else {
-                            return true;
-                        };
-                        !matches!(
-                            &declaration.shape,
-                            StructuralTypeShape::ByteSequence(carrier)
-                                if carrier.is_borrowed()
-                        ) && !matches!(
-                            &declaration.shape,
-                            StructuralTypeShape::ElementView { element, access }
-                                if plain_owned_shape_indexed(&self.type_index, *element)
-                                    || (*access == Some(StructuralAccess::SharedBorrow)
-                                        && crate::shared_mutation_indexed(
-                                            &self.type_index,
-                                            *element,
-                                            &[],
-                                        ) == crate::SharedMutation::None)
-                        )
+                    let Some(declaration) = self.type_index.find(param.structural_type) else {
+                        return true;
+                    };
+                    !matches!(
+                        &declaration.shape,
+                        StructuralTypeShape::ByteSequence(carrier)
+                            if carrier.is_borrowed()
+                    ) && !matches!(
+                        &declaration.shape,
+                        StructuralTypeShape::ElementView { element, access }
+                            if plain_owned_shape_indexed(&self.type_index, *element)
+                                || (*access == Some(StructuralAccess::SharedBorrow)
+                                    && crate::shared_mutation_indexed(
+                                        &self.type_index,
+                                        *element,
+                                        &[],
+                                    ) == crate::SharedMutation::None)
+                    )
+                }
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
+                    if plain_owned_shape_indexed(&self.type_index, param.structural_type)
+                        || call
+                            .argument_contents
+                            .get(param.position)
+                            .and_then(Option::as_ref)
+                            .is_some()
+                    {
+                        return false;
                     }
-                    DescriptorDefinition::Parameter {
-                        position: formal_position,
-                        access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
-                        structural_type,
-                    } => {
-                        if plain_owned_shape_indexed(&self.type_index, structural_type)
-                            || call
-                                .argument_contents
-                                .get(formal_position)
-                                .and_then(Option::as_ref)
-                                .is_some()
-                        {
-                            return false;
-                        }
-                        let Some(declaration) = self.type_index.find(structural_type) else {
-                            return true;
-                        };
-                        !matches!(
-                            &declaration.shape,
-                            StructuralTypeShape::ByteSequence(carrier)
-                                if carrier.is_borrowed()
-                        ) && !matches!(
-                            &declaration.shape,
-                            StructuralTypeShape::ElementView { element, .. }
-                                if plain_owned_shape_indexed(&self.type_index, *element)
-                        )
-                    }
-                    _ => false,
-                })
+                    let Some(declaration) = self.type_index.find(param.structural_type) else {
+                        return true;
+                    };
+                    !matches!(
+                        &declaration.shape,
+                        StructuralTypeShape::ByteSequence(carrier)
+                            if carrier.is_borrowed()
+                    ) && !matches!(
+                        &declaration.shape,
+                        StructuralTypeShape::ElementView { element, .. }
+                            if plain_owned_shape_indexed(&self.type_index, *element)
+                    )
+                }
+            })
     }
 
     fn row_forces_opaque_write_frame(
@@ -1949,15 +1966,19 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 },
             };
-            let Some(callee_body) = self.machine(callee) else {
+            if !self.has_machine(callee) {
                 return false;
-            };
+            }
             if is_non_cleanup
                 && machine.activation_access(position, call.owner).is_none()
                 && self
                     .cached_write_frame(callee)
                     .is_some_and(|frame| frame.is_none())
-                && self.callee_parameter_write_ceiling_blocked(callee_body, call)
+                && self
+                    .callee_write_frame_meta(callee)
+                    .is_some_and(|callee_meta| {
+                        self.callee_parameter_write_ceiling_blocked(&callee_meta, call)
+                    })
             {
                 has_late_opaque = true;
             }
@@ -2105,39 +2126,27 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     fn callee_write_free_by_ceiling(&self, callee: MachineId, call: &DescriptorInvocation) -> bool {
-        let Some(callee_body) = self.machine(callee) else {
+        let Some(callee_meta) = self.callee_write_frame_meta(callee) else {
             return false;
         };
-        if !callee_body.private_storage.typed_memory
-            || !callee_body.private_storage.no_native_write_reach
+        if !callee_meta.typed_memory
+            || !callee_meta.no_native_write_reach
             || !call.native_address_arguments.is_empty()
         {
             return false;
         }
-        callee_body
-            .places
+        callee_meta
+            .parameters
             .iter()
-            .all(|place| match place.definition {
-                DescriptorDefinition::Parameter {
-                    access: StructuralAccess::SharedBorrow,
-                    structural_type,
-                    ..
-                } => {
-                    crate::shared_mutation_indexed(&self.type_index, structural_type, &[])
+            .all(|param| match param.access {
+                StructuralAccess::SharedBorrow => {
+                    crate::shared_mutation_indexed(&self.type_index, param.structural_type, &[])
                         == crate::SharedMutation::None
                 }
-                DescriptorDefinition::Parameter {
-                    access: StructuralAccess::Owned,
-                    structural_type,
-                    ..
-                } => plain_owned_shape_indexed(&self.type_index, structural_type),
-                DescriptorDefinition::Parameter {
-                    access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
-                    ..
-                } => false,
-                DescriptorDefinition::Arrival { .. }
-                | DescriptorDefinition::Local
-                | DescriptorDefinition::Literal => true,
+                StructuralAccess::Owned => {
+                    plain_owned_shape_indexed(&self.type_index, param.structural_type)
+                }
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => false,
             })
     }
 
@@ -2300,26 +2309,21 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                     continue;
                 }
-                let callee_body = self.machine(callee_id)?;
+                let callee_meta = self.callee_write_frame_meta(callee_id)?;
                 let Some(callee_frame) = cached.as_deref() else {
                     // Opaque callee: soundly bound its writes to writable plain-owned
                     // formals and shared-borrowed inline interior-mutable formals when
                     // it stays in typed memory with no native write reach or nested-reference owned inputs.
-                    if !callee_body.private_storage.typed_memory
-                        || !callee_body.private_storage.no_native_write_reach
+                    if !callee_meta.typed_memory
+                        || !callee_meta.no_native_write_reach
                         || !call.native_address_arguments.is_empty()
                     {
                         return None;
                     }
-                    for place in &callee_body.places {
-                        let DescriptorDefinition::Parameter {
-                            position: formal_position,
-                            access,
-                            structural_type,
-                        } = place.definition
-                        else {
-                            continue;
-                        };
+                    for param in callee_meta.parameters.iter() {
+                        let formal_position = param.position;
+                        let access = param.access;
+                        let structural_type = param.structural_type;
                         match access {
                             StructuralAccess::SharedBorrow => {
                                 match crate::shared_mutation_indexed(
@@ -2373,7 +2377,7 @@ impl<'a> DescriptorDataflow<'a> {
                     let StorageWriteTarget::Storage(written) = written else {
                         return None;
                     };
-                    let (parameter, _, formal_type) = self.parameter(callee_body, written.root)?;
+                    let (parameter, _, formal_type) = callee_meta.parameter(written.root)?;
                     let actual = match self.actual_slot_for_formal(
                         machine,
                         call,
@@ -2385,7 +2389,7 @@ impl<'a> DescriptorDataflow<'a> {
                         None => self
                             .coarsened_fixed_array_actual_slot(
                                 machine,
-                                callee_body,
+                                formal_type,
                                 call,
                                 parameter,
                                 written,
@@ -3317,16 +3321,20 @@ impl<'a> DescriptorDataflow<'a> {
                             continue;
                         }
                         ActivationAccess::Step(worker) => {
-                            let Some(worker_body) = self.machine(worker) else {
-                                return Ok(RawDirectWriteFrameDependency::opaque());
-                            };
                             let Some(frame) = self
                                 .cached_write_frame(worker)
                                 .and_then(|writes| writes.as_ref().as_ref())
                             else {
                                 return Ok(RawDirectWriteFrameDependency::opaque());
                             };
-                            if !self.worker_frame_only_parameter_storage(worker_body, frame) {
+                            if !frame.is_empty() {
+                                let Some(worker_meta) = self.callee_write_frame_meta(worker) else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if !self.worker_frame_only_parameter_storage(&worker_meta, frame) {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                }
+                            } else if !self.has_machine(worker) {
                                 return Ok(RawDirectWriteFrameDependency::opaque());
                             }
                             if !frame.is_empty() {
@@ -3449,8 +3457,14 @@ impl<'a> DescriptorDataflow<'a> {
                 else {
                     return Ok(RawDirectWriteFrameDependency::opaque());
                 };
-                let callee = self
-                    .machine(callee_id)
+                if frame.is_empty() {
+                    if !self.has_machine(callee_id) {
+                        return Err("write-frame dependency sibling call has no callee");
+                    }
+                    continue;
+                }
+                let callee_meta = self
+                    .callee_write_frame_meta(callee_id)
                     .ok_or("write-frame dependency sibling call has no callee")?;
                 for written in frame {
                     let StorageWriteTarget::Storage(written) = written else {
@@ -3509,7 +3523,7 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                         continue;
                     };
-                    let Some((parameter, _, formal_type)) = self.parameter(callee, written.root)
+                    let Some((parameter, _, formal_type)) = callee_meta.parameter(written.root)
                     else {
                         return Err("published write does not name a callee formal");
                     };
@@ -3522,7 +3536,11 @@ impl<'a> DescriptorDataflow<'a> {
                     ) {
                         Some(actual) => Some(actual),
                         None => self.coarsened_fixed_array_actual_slot(
-                            machine, callee, call, parameter, written,
+                            machine,
+                            formal_type,
+                            call,
+                            parameter,
+                            written,
                         )?,
                     }) else {
                         return Ok(RawDirectWriteFrameDependency::opaque());
