@@ -10,6 +10,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 
+use codecs/sections/section_catalog_test_support.omg as support;
 public data CallableAndContractTestBuffers {
     bytes: [u8; 4096];
     contracts: [|catalog|::CallableContractRow; 4];
@@ -25,79 +26,6 @@ public trait CallableAndContractCatalogTests {
         crashes? Trap;
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    match condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
-}
-
-machine check_write(
-    status: u8
-)
-    crashes? Trap
-{
-    require_true(status == |codec|::CODEC_OK);
-}
-
-machine write_digest_loop(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    fill_byte: u8,
-    byte_index: u64
-)
-    requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-    crashes? Trap
-{
-    match byte_index < 32u64 {
-        true -> {
-            check_write(|wire|::write_u8(writer, buffer, fill_byte));
-            write_digest_loop(writer, buffer, fill_byte, byte_index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-machine write_nonzero_digest(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    fill_byte: u8
-)
-    crashes? Trap
-{
-    write_digest_loop(writer, buffer, fill_byte, 0u64)
-}
-
-machine write_truth_proposition(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8]
-)
-    crashes? Trap
-{
-    // 1-row postorder table: tag 1 (Truth).
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-}
-
-machine write_u64_scalar_type(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8]
-)
-    crashes? Trap
-{
-    // ScalarType::Integer(Unsigned, 64).
-    check_write(|wire|::write_u8(writer, buffer, |places|::SCALAR_INTEGER));
-    check_write(|wire|::write_u8(writer, buffer, 2u8));
-    check_write(|wire|::write_u16(writer, buffer, 64u16));
-}
-
 machine write_scalar_value_term(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
@@ -106,10 +34,10 @@ machine write_scalar_value_term(
     crashes? Trap
 {
     // 1-row postorder ScalarTerm table: tag 1 (Value { id, u64 }).
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_id(writer, buffer, value_id));
-    write_u64_scalar_type(writer, buffer);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_id(writer, buffer, value_id);
+    |support|::put_u64_scalar_type(writer, buffer);
 }
 
 machine write_scalar_less_than_proposition(
@@ -121,85 +49,10 @@ machine write_scalar_less_than_proposition(
     crashes? Trap
 {
     // 1-row postorder Proposition table: tag 5 (LessThan(Value, Value)).
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 5u8));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 5u8);
     write_scalar_value_term(writer, buffer, left_value_id);
     write_scalar_value_term(writer, buffer, right_value_id);
-}
-
-machine write_minimal_machine_contract(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    contract_id: u64
-)
-    crashes? Trap
-{
-    // 1. id
-    check_write(|wire|::write_id(writer, buffer, contract_id));
-    // 2. declaration: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 3. selected_application: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 4. parameters: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 5. parameter_order: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 6. structural_parameters: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 7. result: Unit
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::MACHINE_RESULT_UNIT));
-    // 8. result_lifetimes: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 9. entry_claims: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 10. declared_service_reach: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 11. declared_synchronous_entries: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 12. declared_crash_routes: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 13. declared_suspension: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 14. declared_blocking: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 15..19. five booleans: false
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 20. closed_reach_application: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 21. published_service_ceiling: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 22. published_synchronous_entries: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 23. published_writes: None
-    check_write(|wire|::write_bool(writer, buffer, false));
-    // 24. termination: NoGuarantee (0)
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::TERMINATION_NO_GUARANTEE));
-    // 25. content_entry_claims: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 26. crash_routes: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 27. erased_scalar_formals: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 28. erased_proof_formals: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 29. membership_requires: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 30. membership_ensures: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 31. termination_premises: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 32. requires: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 33. source_checked_requires: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 34. ensures: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    // 35. outcome_specific_ensures: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
 }
 
 machine write_full_machine_contract(
@@ -210,341 +63,339 @@ machine write_full_machine_contract(
     crashes? Trap
 {
     // 1. id: Id (64-bit non-zero)
-    check_write(|wire|::write_id(writer, buffer, contract_id));
+    |support|::put_id(writer, buffer, contract_id);
 
     // 2. declaration: Some(CheckedMachineDeclaration) with specialization + capture + crypto_round
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 10u32)); // machine
-    check_write(|wire|::write_u32(writer, buffer, 11u32)); // state
-    check_write(|wire|::write_u32(writer, buffer, 12u32)); // semantic_declaration
-    check_write(|wire|::write_u32(writer, buffer, 2u32)); // parameter_types.len
-    check_write(|wire|::write_u32(writer, buffer, 100u32));
-    check_write(|wire|::write_u32(writer, buffer, 200u32));
-    check_write(|wire|::write_u32(writer, buffer, 13u32)); // callable
-    check_write(|wire|::write_u32(writer, buffer, 14u32)); // result_type
-    write_nonzero_digest(writer, buffer, 170u8); // contract digest
-    check_write(|wire|::write_bool(writer, buffer, true)); // published_may_suspend
-    check_write(|wire|::write_bool(writer, buffer, false)); // published_may_block
-    check_write(|wire|::write_u8(writer, buffer, 3u8)); // extensions: specialization (1) | crypto_round (2)
-    check_write(|wire|::write_u32(writer, buffer, 20u32)); // template
-    check_write(|wire|::write_u32(writer, buffer, 21u32)); // template_entry
-    check_write(|wire|::write_u32(writer, buffer, 22u32)); // template_callable
-    check_write(|wire|::write_u32(writer, buffer, 23u32)); // template_semantic_declaration
-    write_nonzero_digest(writer, buffer, 187u8); // specialization commitment
-    check_write(|wire|::write_bool(writer, buffer, true)); // has_capture
-    check_write(|wire|::write_u32(writer, buffer, 30u32)); // capture.template_identity
-    write_nonzero_digest(writer, buffer, 204u8); // capture.template_commitment
-    write_nonzero_digest(writer, buffer, 221u8); // capture.specialization_commitment
-    check_write(|wire|::write_u8(writer, buffer, 5u8)); // crypto_round: Sha256Rounds2
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 10u32); // machine
+    |support|::put_u32(writer, buffer, 11u32); // state
+    |support|::put_u32(writer, buffer, 12u32); // semantic_declaration
+    |support|::put_u32(writer, buffer, 2u32); // parameter_types.len
+    |support|::put_u32(writer, buffer, 100u32);
+    |support|::put_u32(writer, buffer, 200u32);
+    |support|::put_u32(writer, buffer, 13u32); // callable
+    |support|::put_u32(writer, buffer, 14u32); // result_type
+    |support|::put_filled_digest(writer, buffer, 170u8); // contract digest
+    |support|::put_bool(writer, buffer, true); // published_may_suspend
+    |support|::put_bool(writer, buffer, false); // published_may_block
+    |support|::put_u8(writer, buffer, 3u8); // extensions: specialization (1) | crypto_round (2)
+    |support|::put_u32(writer, buffer, 20u32); // template
+    |support|::put_u32(writer, buffer, 21u32); // template_entry
+    |support|::put_u32(writer, buffer, 22u32); // template_callable
+    |support|::put_u32(writer, buffer, 23u32); // template_semantic_declaration
+    |support|::put_filled_digest(writer, buffer, 187u8); // specialization commitment
+    |support|::put_bool(writer, buffer, true); // has_capture
+    |support|::put_u32(writer, buffer, 30u32); // capture.template_identity
+    |support|::put_filled_digest(writer, buffer, 204u8); // capture.template_commitment
+    |support|::put_filled_digest(writer, buffer, 221u8); // capture.specialization_commitment
+    |support|::put_u8(writer, buffer, 5u8); // crypto_round: Sha256Rounds2
 
     // 3. selected_application: Some(StaticRequirementDispatch)
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u64(writer, buffer, 9001u64)); // report_fingerprint
-    write_nonzero_digest(writer, buffer, 66u8); // commitment
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_u32(writer, buffer, 3u32));
-    check_write(|wire|::write_u32(writer, buffer, 4u32));
-    check_write(|wire|::write_u32(writer, buffer, 5u32));
-    check_write(|wire|::write_id(writer, buffer, 8589934593u64)); // 64-bit realization Id (> u32::MAX)
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u64(writer, buffer, 9001u64); // report_fingerprint
+    |support|::put_filled_digest(writer, buffer, 66u8); // commitment
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_u32(writer, buffer, 3u32);
+    |support|::put_u32(writer, buffer, 4u32);
+    |support|::put_u32(writer, buffer, 5u32);
+    |support|::put_id(writer, buffer, 8589934593u64); // 64-bit realization Id (> u32::MAX)
 
     // 4. parameters: 1 scalar ValueDeclaration
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 101u64));
-    write_u64_scalar_type(writer, buffer);
-    check_write(|wire|::write_u64(writer, buffer, 0u64)); // qualifications
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 101u64);
+    |support|::put_u64_scalar_type(writer, buffer);
+    |support|::put_u64(writer, buffer, 0u64); // qualifications
 
     // 5. parameter_order: [Scalar, Structural]
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::PARAMETER_KIND_SCALAR));
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::PARAMETER_KIND_STRUCTURAL));
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_u8(writer, buffer, |catalog|::PARAMETER_KIND_SCALAR);
+    |support|::put_u8(writer, buffer, |catalog|::PARAMETER_KIND_STRUCTURAL);
 
     // 6. structural_parameters: 1 StructuralParameter at position 0
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 501u64)); // place
-    check_write(|wire|::write_u32(writer, buffer, 0u32)); // dense position 0
-    check_write(|wire|::write_id(writer, buffer, 601u64)); // structural_type
-    check_write(|wire|::write_u8(writer, buffer, |tags|::MULTIPLICITY_AFFINE));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 501u64); // place
+    |support|::put_u32(writer, buffer, 0u32); // dense position 0
+    |support|::put_id(writer, buffer, 601u64); // structural_type
+    |support|::put_u8(writer, buffer, |tags|::MULTIPLICITY_AFFINE);
+    |support|::put_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW);
     // qualifications: [10, 20] (strictly increasing)
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_id(writer, buffer, 10u64));
-    check_write(|wire|::write_id(writer, buffer, 20u64));
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_id(writer, buffer, 10u64);
+    |support|::put_id(writer, buffer, 20u64);
     // projected_qualifications: 1 entry (path=[Field(7)], domain=30)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SEG_FIELD));
-    check_write(|wire|::write_u32(writer, buffer, 7u32));
-    check_write(|wire|::write_id(writer, buffer, 30u64));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |places|::SEG_FIELD);
+    |support|::put_u32(writer, buffer, 7u32);
+    |support|::put_id(writer, buffer, 30u64);
     // additional_input_qualifications: []
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
+    |support|::put_u32(writer, buffer, 0u32);
 
     // 7. result: Structural(FunctionResult) with UpgradedParameter + Invocation reference sources
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::MACHINE_RESULT_STRUCTURAL));
-    check_write(|wire|::write_id(writer, buffer, 701u64)); // place
-    check_write(|wire|::write_id(writer, buffer, 702u64)); // structural_type
-    check_write(|wire|::write_u8(writer, buffer, |tags|::MULTIPLICITY_AFFINE));
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // qualifications: [40]
-    check_write(|wire|::write_id(writer, buffer, 40u64));
-    check_write(|wire|::write_u32(writer, buffer, 0u32)); // projected_qualifications: []
+    |support|::put_u8(writer, buffer, |catalog|::MACHINE_RESULT_STRUCTURAL);
+    |support|::put_id(writer, buffer, 701u64); // place
+    |support|::put_id(writer, buffer, 702u64); // structural_type
+    |support|::put_u8(writer, buffer, |tags|::MULTIPLICITY_AFFINE);
+    |support|::put_u32(writer, buffer, 1u32); // qualifications: [40]
+    |support|::put_id(writer, buffer, 40u64);
+    |support|::put_u32(writer, buffer, 0u32); // projected_qualifications: []
     // reference_sources: 1 path ([]) with 2 sources (UpgradedParameter + Invocation)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32)); // path: []
-    check_write(|wire|::write_u32(writer, buffer, 2u32)); // 2 origin sources
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32); // path: []
+    |support|::put_u32(writer, buffer, 2u32); // 2 origin sources
     // Source 1: UpgradedParameter (tag 3) with SharedBorrow (2), Projected (1), path=[Referent]
-    check_write(|wire|::write_u8(writer, buffer, 3u8));
-    check_write(|wire|::write_id(writer, buffer, 501u64));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW));
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SEG_REFERENT));
+    |support|::put_u8(writer, buffer, 3u8);
+    |support|::put_id(writer, buffer, 501u64);
+    |support|::put_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW);
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |places|::SEG_REFERENT);
     // Source 2: Invocation (tag 2) with MutableBorrow (3), WithinRegion (2), path=[Element(9)]
-    check_write(|wire|::write_u8(writer, buffer, 2u8));
-    check_write(|wire|::write_id(writer, buffer, 703u64));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::ACCESS_MUTABLE_BORROW));
-    check_write(|wire|::write_u8(writer, buffer, 2u8));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SEG_ORIGIN_ELEMENT));
+    |support|::put_u8(writer, buffer, 2u8);
+    |support|::put_id(writer, buffer, 703u64);
+    |support|::put_u8(writer, buffer, |tags|::ACCESS_MUTABLE_BORROW);
+    |support|::put_u8(writer, buffer, 2u8);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |places|::SEG_ORIGIN_ELEMENT);
 
     // 8. result_lifetimes: Some([ResultLifetime { inputs: [Referent, Stored], results: [[Referent]] }])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 2u32)); // 2 inputs
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 2u32); // 2 inputs
     // Input 0: Referent
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW));
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u8(writer, buffer, |tags|::ACCESS_SHARED_BORROW);
     // Input 1: Stored with path [AllElements(10)]
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::ACCESS_MUTABLE_BORROW));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SEG_ALL_ELEMENTS));
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |tags|::ACCESS_MUTABLE_BORROW);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |places|::SEG_ALL_ELEMENTS);
     // Results: 1 path [Referent]
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SEG_REFERENT));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |places|::SEG_REFERENT);
 
     // 9. entry_claims: 1 Claim (claim=11, input=501, path=[])
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 11u64));
-    check_write(|wire|::write_id(writer, buffer, 501u64));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 11u64);
+    |support|::put_id(writer, buffer, 501u64);
+    |support|::put_u32(writer, buffer, 0u32);
 
     // 10. declared_service_reach: Some([2, 5])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_id(writer, buffer, 2u64));
-    check_write(|wire|::write_id(writer, buffer, 5u64));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_id(writer, buffer, 2u64);
+    |support|::put_id(writer, buffer, 5u64);
 
     // 11. declared_synchronous_entries: Some([2])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 2u64));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 2u64);
 
     // 12. declared_crash_routes: Some([Trap([Predicate(Truth)]), Abort([Truth])])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_CAUSE_TRAP));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_GUARD_PREDICATE));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_u8(writer, buffer, |tags|::CRASH_CAUSE_TRAP);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |tags|::CRASH_GUARD_PREDICATE);
     write_scalar_less_than_proposition(writer, buffer, 101u64, 102u64);
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_CAUSE_ABORT));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_GUARD_TRUTH));
+    |support|::put_u8(writer, buffer, |tags|::CRASH_CAUSE_ABORT);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |tags|::CRASH_GUARD_TRUTH);
 
     // 13. declared_suspension: Some(true)
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_bool(writer, buffer, true));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_bool(writer, buffer, true);
     // 14. declared_blocking: Some(false)
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_bool(writer, buffer, false));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_bool(writer, buffer, false);
     // 15..19. must_suspend=false, must_block=false, must_crash=false, published_may_suspend=true, published_may_block=false
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_bool(writer, buffer, false));
+    |support|::put_false_flags(writer, buffer, 3u64);
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_bool(writer, buffer, false);
 
     // 20. closed_reach_application: Some(ClosedReachApplication)
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 41u32)); // template_identity
-    write_nonzero_digest(writer, buffer, 11u8); // template_commitment
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 41u32); // template_identity
+    |support|::put_filled_digest(writer, buffer, 11u8); // template_commitment
     // operational terms
-    write_nonzero_digest(writer, buffer, 12u8); // template_base_commitment
+    |support|::put_filled_digest(writer, buffer, 12u8); // template_base_commitment
     // 5 Dependency terms: concrete=false, parameters=[]
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_bool(writer, buffer, false));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
+    |support|::put_bool(writer, buffer, false);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_bool(writer, buffer, false);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_bool(writer, buffer, false);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 0u32);
     // write_frame_dependency: Some(concrete=[], parameters=[Invoked(0)])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    write_nonzero_digest(writer, buffer, 13u8); // specialization_commitment
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // parameter_kinds: [3]
-    check_write(|wire|::write_u8(writer, buffer, 3u8));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_filled_digest(writer, buffer, 13u8); // specialization_commitment
+    |support|::put_u32(writer, buffer, 1u32); // parameter_kinds: [3]
+    |support|::put_u8(writer, buffer, 3u8);
     // telescope: [Type("T")]
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_string(writer, buffer, "T"));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_string(writer, buffer, "T");
     // capture: None
-    check_write(|wire|::write_bool(writer, buffer, false));
+    |support|::put_bool(writer, buffer, false);
     // reach_dependency: concrete=[2], parameters=[0]
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 2u64));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 2u64);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32);
     // calls: 1 call (Operation(88), binder=0, application=None)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_id(writer, buffer, 88u64));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_bool(writer, buffer, false));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_id(writer, buffer, 88u64);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_bool(writer, buffer, false);
     // forwarded_calls: 1 call (Edge(99), callee=77, bindings=[(0, 1)])
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_id(writer, buffer, 99u64));
-    check_write(|wire|::write_id(writer, buffer, 77u64));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_id(writer, buffer, 99u64);
+    |support|::put_id(writer, buffer, 77u64);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
     //  forwarded_boundary_calls: 1 call (Operation(101), boundary=78, bindings=[(0, 1)])
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_id(writer, buffer, 101u64));
-    check_write(|wire|::write_id(writer, buffer, 78u64));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_id(writer, buffer, 101u64);
+    |support|::put_id(writer, buffer, 78u64);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
 
     // 21. published_service_ceiling: [2, 5, 9]
-    check_write(|wire|::write_u32(writer, buffer, 3u32));
-    check_write(|wire|::write_id(writer, buffer, 2u64));
-    check_write(|wire|::write_id(writer, buffer, 5u64));
-    check_write(|wire|::write_id(writer, buffer, 9u64));
+    |support|::put_u32(writer, buffer, 3u32);
+    |support|::put_id(writer, buffer, 2u64);
+    |support|::put_id(writer, buffer, 5u64);
+    |support|::put_id(writer, buffer, 9u64);
 
     // 22. published_synchronous_entries: [2]
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 2u64));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 2u64);
 
     // 23. published_writes: Some([(0, [55])])
-    check_write(|wire|::write_bool(writer, buffer, true));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 55u64));
+    |support|::put_bool(writer, buffer, true);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 55u64);
 
     // 24. termination: Terminates (1)
-    check_write(|wire|::write_u8(writer, buffer, |catalog|::TERMINATION_TERMINATES));
+    |support|::put_u8(writer, buffer, |catalog|::TERMINATION_TERMINATES);
 
     // 25. content_entry_claims: 1 EntryClaim (claim=11)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 11u64));
-    check_write(|wire|::write_u8(writer, buffer, 1u8)); // PlaceVersion::Entry
-    check_write(|wire|::write_id(writer, buffer, 501u64)); // root
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // 1 segment: Field("items")
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_string(writer, buffer, "items"));
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // 1 ClaimProjection
-    check_write(|wire|::write_id(writer, buffer, 301u64)); // domain
-    check_write(|wire|::write_u64(writer, buffer, 12345u64)); // fingerprint
-    check_write(|wire|::write_u8(writer, buffer, 2u8)); // ContentAlgebraKind::Quantity
-    check_write(|wire|::write_string(writer, buffer, "u64"));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 11u64);
+    |support|::put_u8(writer, buffer, 1u8); // PlaceVersion::Entry
+    |support|::put_id(writer, buffer, 501u64); // root
+    |support|::put_u32(writer, buffer, 1u32); // 1 segment: Field("items")
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_string(writer, buffer, "items");
+    |support|::put_u32(writer, buffer, 1u32); // 1 ClaimProjection
+    |support|::put_id(writer, buffer, 301u64); // domain
+    |support|::put_u64(writer, buffer, 12345u64); // fingerprint
+    |support|::put_u8(writer, buffer, 2u8); // ContentAlgebraKind::Quantity
+    |support|::put_string(writer, buffer, "u64");
 
     // 26. crash_routes: [Trap([Truth])]
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_CAUSE_TRAP));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, |tags|::CRASH_GUARD_TRUTH));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |tags|::CRASH_CAUSE_TRAP);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, |tags|::CRASH_GUARD_TRUTH);
 
     // 27. erased_scalar_formals: 1 formal
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 801u64));
-    check_write(|wire|::write_u8(writer, buffer, |places|::SCALAR_BOOLEAN));
-    check_write(|wire|::write_u64(writer, buffer, 0u64));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 801u64);
+    |support|::put_u8(writer, buffer, |places|::SCALAR_BOOLEAN);
+    |support|::put_u64(writer, buffer, 0u64);
 
     // 28. erased_proof_formals: 2 formals (ValueParameter(0, id=1), GenericParameter(1, id=2))
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 2u8));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_u8(writer, buffer, 1u8);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 2u8);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 2u32);
 
     // 29. membership_requires: 1 Scalar membership
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8)); // Scalar
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 1u8); // Scalar
     write_scalar_value_term(writer, buffer, 101u64);
-    check_write(|wire|::write_id(writer, buffer, 401u64));
+    |support|::put_id(writer, buffer, 401u64);
 
     // 30. membership_ensures: 1 Structural membership (Current)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 2u8)); // Structural
-    check_write(|wire|::write_id(writer, buffer, 701u64));
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // path: [Referent(4)]
-    check_write(|wire|::write_u8(writer, buffer, 4u8));
-    check_write(|wire|::write_u8(writer, buffer, 2u8)); // PlaceVersion::Current
-    check_write(|wire|::write_id(writer, buffer, 402u64));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 2u8); // Structural
+    |support|::put_id(writer, buffer, 701u64);
+    |support|::put_u32(writer, buffer, 1u32); // path: [Referent(4)]
+    |support|::put_u8(writer, buffer, 4u8);
+    |support|::put_u8(writer, buffer, 2u8); // PlaceVersion::Current
+    |support|::put_id(writer, buffer, 402u64);
 
     // 31. termination_premises: 1 Structural membership (Entry)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 2u8));
-    check_write(|wire|::write_id(writer, buffer, 501u64));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u8(writer, buffer, 1u8)); // PlaceVersion::Entry
-    check_write(|wire|::write_id(writer, buffer, 403u64));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 2u8);
+    |support|::put_id(writer, buffer, 501u64);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u8(writer, buffer, 1u8); // PlaceVersion::Entry
+    |support|::put_id(writer, buffer, 403u64);
 
     // 32. requires: 1 compound Conjunction(Truth, LessThan)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 3u32)); // 3 postorder rows
-    check_write(|wire|::write_u8(writer, buffer, 1u8)); // row 0: Truth
-    check_write(|wire|::write_u8(writer, buffer, 5u8)); // row 1: LessThan
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 3u32); // 3 postorder rows
+    |support|::put_u8(writer, buffer, 1u8); // row 0: Truth
+    |support|::put_u8(writer, buffer, 5u8); // row 1: LessThan
     write_scalar_value_term(writer, buffer, 101u64);
     write_scalar_value_term(writer, buffer, 102u64);
-    check_write(|wire|::write_u8(writer, buffer, 7u8)); // row 2: Conjunction([0, 1])
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
+    |support|::put_u8(writer, buffer, 7u8); // row 2: Conjunction([0, 1])
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
 
     // 33. source_checked_requires: 1 CpuSupports(X86_64, Avx2=8)
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_u8(writer, buffer, 30u8));
-    check_write(|wire|::write_u8(writer, buffer, 0u8));
-    check_write(|wire|::write_u8(writer, buffer, 8u8));
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 30u8);
+    |support|::put_u8(writer, buffer, 0u8);
+    |support|::put_u8(writer, buffer, 8u8);
 
     // 34. ensures: 2 clauses with strictly increasing obligation IDs (10, 25)
-    check_write(|wire|::write_u32(writer, buffer, 2u32));
-    check_write(|wire|::write_id(writer, buffer, 10u64));
-    write_truth_proposition(writer, buffer);
-    check_write(|wire|::write_id(writer, buffer, 25u64));
+    |support|::put_u32(writer, buffer, 2u32);
+    |support|::put_id(writer, buffer, 10u64);
+    |support|::put_truth_proposition(writer, buffer);
+    |support|::put_id(writer, buffer, 25u64);
     write_scalar_less_than_proposition(writer, buffer, 101u64, 102u64);
 
     // 35. outcome_specific_ensures: 1 entry with optional Evidence
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_id(writer, buffer, 702u64)); // guard.result_type
-    check_write(|wire|::write_id(writer, buffer, 705u64)); // guard.result_case
-    check_write(|wire|::write_u32(writer, buffer, 0u32)); // position
-    check_write(|wire|::write_id(writer, buffer, 901u64)); // obligation
-    write_truth_proposition(writer, buffer);
-    check_write(|wire|::write_bool(writer, buffer, true)); // has evidence
-    check_write(|wire|::write_id(writer, buffer, 902u64)); // term
-    check_write(|wire|::write_string(writer, buffer, "proof_out"));
-    check_write(|wire|::write_u32(writer, buffer, 1u32)); // 1 argument_substitution
-    check_write(|wire|::write_u32(writer, buffer, 0u32));
-    check_write(|wire|::write_u32(writer, buffer, 1u32));
-    check_write(|wire|::write_bool(writer, buffer, false)); // no structural_path
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_id(writer, buffer, 702u64); // guard.result_type
+    |support|::put_id(writer, buffer, 705u64); // guard.result_case
+    |support|::put_u32(writer, buffer, 0u32); // position
+    |support|::put_id(writer, buffer, 901u64); // obligation
+    |support|::put_truth_proposition(writer, buffer);
+    |support|::put_bool(writer, buffer, true); // has evidence
+    |support|::put_id(writer, buffer, 902u64); // term
+    |support|::put_string(writer, buffer, "proof_out");
+    |support|::put_u32(writer, buffer, 1u32); // 1 argument_substitution
+    |support|::put_u32(writer, buffer, 0u32);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_bool(writer, buffer, false); // no structural_path
 }
 
 // =========================================================================
@@ -557,20 +408,20 @@ public machine test_scalar_parameter_positions_follow_the_contract()
 {
     mutable bytes: [u8; 1400];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_u8(@mutable writer, @mutable bytes[..], 0));
+    |support|::put_u8(@mutable writer, @mutable bytes[..], 0);
     mutable contract: |catalog|::MachineContractSummary;
     contract.parameters_start = writer.offset;
     contract.scalar_parameter_count = 65;
-    check_write(|wire|::write_u32(@mutable writer, @mutable bytes[..], 65));
+    |support|::put_u32(@mutable writer, @mutable bytes[..], 65);
     write_parameters(@mutable writer, @mutable bytes[..], 0);
     contract.parameter_order_start = writer.offset;
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 101) == 1);
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 164) == 64);
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 65);
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 166) == 0);
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 0) == 0);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 101) == 1);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 164) == 64);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 65);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 166) == 0);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 0) == 0);
     contract.parameter_order_start = writer.offset -| 1;
-    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 0);
+    |support|::require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 0);
 
     machine write_parameters(
         writer: @mutable |wire|::WireWriter,
@@ -584,12 +435,12 @@ public machine test_scalar_parameter_positions_follow_the_contract()
         match index == 65 {
             true -> {},
             false -> {
-                check_write(|wire|::write_id(writer, bytes, 101 + index));
+                |support|::put_id(writer, bytes, 101 + index);
                 match index == 0 {
-                    true -> check_write(|wire|::write_u8(writer, bytes, |places|::SCALAR_BOOLEAN)),
-                    false -> write_u64_scalar_type(writer, bytes)
+                    true -> |support|::put_u8(writer, bytes, |places|::SCALAR_BOOLEAN),
+                    false -> |support|::put_u64_scalar_type(writer, bytes)
                 };
-                check_write(|wire|::write_u64(writer, bytes, 0));
+                |support|::put_u64(writer, bytes, 0);
                 write_parameters(writer, bytes, index + 1)
             }
         };
@@ -608,14 +459,14 @@ public machine test_invocation_authorities_are_ordered()
     bytes[14] = 2;
     mutable row: |catalog|::EnvelopeSummary;
     mutable reader: |wire|::WireReader;
-    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_OK);
-    require_true(reader.offset == bytes.length && row.invocations_start == 8 && row.invocation_count == 2);
+    |support|::require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_OK);
+    |support|::require_true(reader.offset == bytes.length && row.invocations_start == 8 && row.invocation_count == 2);
     reader.offset = 0;
     bytes[14] = 1;
-    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    require_true(reader.offset == 0 && row.invocation_count == 0);
+    |support|::require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    |support|::require_true(reader.offset == 0 && row.invocation_count == 0);
     bytes[14] = 0;
-    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    |support|::require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 }
 
 public machine test_empty_and_envelope_callable_catalogs()
@@ -626,156 +477,140 @@ public machine test_empty_and_envelope_callable_catalogs()
     let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     // Empty callable catalog: 5 empty list counts = 20 zero bytes, starting at offset 2.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 255u8));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 254u8));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 255u8);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 254u8);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffers.bytes[..], 5u64);
     let empty_end: u64 = writer.offset;
-    require_true(empty_end == 22u64);
-    match empty_end <= buffers.bytes.length {
-        true -> {
-            let empty_result: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..empty_end],
-                2u64,
-                @mutable buffers.contracts[0..0],
-                @mutable buffers.descriptors[0..0],
-                @mutable buffers.machine_envelopes[0..0],
-                @mutable buffers.boundary_envelopes[0..0],
-                @mutable buffers.declaration_envelopes[0..0]
-            );
-            require_true(empty_result.status == |codec|::CODEC_OK);
-            require_true(empty_result.contract_count == 0u64 && empty_result.descriptor_count == 0u64);
-            require_true(empty_result.machine_envelope_count == 0u64 && empty_result.boundary_envelope_count == 0u64);
-            require_true(empty_result.declaration_envelope_count == 0u64 && empty_result.next == 22u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_true(empty_end == 22u64);
+    |support|::require_in_bounds(empty_end, buffers.bytes.length);
+    let empty_result: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..empty_end],
+        2u64,
+        @mutable buffers.contracts[0..0],
+        @mutable buffers.descriptors[0..0],
+        @mutable buffers.machine_envelopes[0..0],
+        @mutable buffers.boundary_envelopes[0..0],
+        @mutable buffers.declaration_envelopes[0..0]
+    );
+    |support|::require_true(empty_result.status == |codec|::CODEC_OK);
+    |support|::require_true(empty_result.contract_count == 0u64 && empty_result.descriptor_count == 0u64);
+    |support|::require_true(empty_result.machine_envelope_count == 0u64 && empty_result.boundary_envelope_count == 0u64);
+    |support|::require_true(empty_result.declaration_envelope_count == 0u64 && empty_result.next == 22u64);
 
     // Non-empty machine_envelopes (multi-service service_reach + Termination::NotGuaranteed(0)
     // as emitted for floor/generics_heavy), boundary_envelopes (None + Some w/ Terminates),
     // and declaration_envelopes (Parameter + Service + ProjectedParameter invocations).
     writer = |wire|::writer_new();
     // contracts: []
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // descriptors: []
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // machine_envelopes: 2 entries ([Some(machine=1001), None])
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32);
     // Entry 0: Some(NamedEnvelope { machine: 1001, service_reach: [1, 2, 4294967297], invocations: [Service(2)], suspends: false, blocks: false, NotGuaranteed(0) })
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1001u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 3u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 2u64));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 4294967297u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_SERVICE));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 2u64));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE));
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1001u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 3u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 4294967297u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_SERVICE);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE);
     // Entry 1: None
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
 
     // boundary_envelopes: 2 entries ([None, Some(boundary=2002 w/ Terminates + 1 premise)])
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 2002u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // service_reach: []
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 ProjectedParameter invocation
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PROJECTED_PARAMETER));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 3u32)); // 3 path segments
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_FIELD));
-    check_write(|wire|::write_string(@mutable writer, @mutable buffers.bytes[..], "handler"));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_FIXED_INDEX));
-    check_write(|wire|::write_u64(@mutable writer, @mutable buffers.bytes[..], 0u64));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_REFERENT));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true)); // suspends
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // blocks
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_TERMINATES));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 premise
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // parameter
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // path: []
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 3003u64)); // domain
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2002u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // service_reach: []
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 ProjectedParameter invocation
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PROJECTED_PARAMETER);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 3u32); // 3 path segments
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_FIELD);
+    |support|::put_string(@mutable writer, @mutable buffers.bytes[..], "handler");
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_FIXED_INDEX);
+    |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::INVOCATION_SEG_REFERENT);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true); // suspends
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false); // blocks
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_TERMINATES);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 premise
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // parameter
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // path: []
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 3003u64); // domain
 
     // declaration_envelopes: 1 entry (contract=7, service_reach=[1], Parameter(2), blocks=true, NotGuaranteed(0))
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 7u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PARAMETER));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 7u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PARAMETER);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE);
 
     let payload_end: u64 = writer.offset;
-    match payload_end > 0u64 && payload_end <= buffers.bytes.length {
-        true -> {
-            let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..payload_end],
-                0u64,
-                @mutable buffers.contracts[..],
-                @mutable buffers.descriptors[..],
-                @mutable buffers.machine_envelopes[..],
-                @mutable buffers.boundary_envelopes[..],
-                @mutable buffers.declaration_envelopes[..]
-            );
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.next == payload_end);
-            require_true(decoded.machine_envelope_count == 2u64);
-            require_true(buffers.machine_envelopes[0].present && buffers.machine_envelopes[0].owner_id == 1001u64);
-            require_true(buffers.machine_envelopes[0].envelope.service_reach_count == 3u64);
-            require_true(buffers.machine_envelopes[0].envelope.invocation_count == 1u64);
-            require_true(!buffers.machine_envelopes[0].envelope.terminates);
-            require_true(!buffers.machine_envelopes[1].present && buffers.machine_envelopes[1].owner_id == 0u64);
+    |support|::require_true(payload_end > 0u64 && payload_end <= buffers.bytes.length);
+    let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..payload_end],
+        0u64,
+        @mutable buffers.contracts[..],
+        @mutable buffers.descriptors[..],
+        @mutable buffers.machine_envelopes[..],
+        @mutable buffers.boundary_envelopes[..],
+        @mutable buffers.declaration_envelopes[..]
+    );
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.next == payload_end);
+    |support|::require_true(decoded.machine_envelope_count == 2u64);
+    |support|::require_true(buffers.machine_envelopes[0].present && buffers.machine_envelopes[0].owner_id == 1001u64);
+    |support|::require_true(buffers.machine_envelopes[0].envelope.service_reach_count == 3u64);
+    |support|::require_true(buffers.machine_envelopes[0].envelope.invocation_count == 1u64);
+    |support|::require_true(!buffers.machine_envelopes[0].envelope.terminates);
+    |support|::require_true(!buffers.machine_envelopes[1].present && buffers.machine_envelopes[1].owner_id == 0u64);
 
-            require_true(decoded.boundary_envelope_count == 2u64);
-            require_true(!buffers.boundary_envelopes[0].present);
-            require_true(buffers.boundary_envelopes[1].present && buffers.boundary_envelopes[1].owner_id == 2002u64);
-            require_true(buffers.boundary_envelopes[1].envelope.suspends && !buffers.boundary_envelopes[1].envelope.blocks);
-            require_true(buffers.boundary_envelopes[1].envelope.terminates && buffers.boundary_envelopes[1].envelope.termination_premise_count == 1u64);
+    |support|::require_true(decoded.boundary_envelope_count == 2u64);
+    |support|::require_true(!buffers.boundary_envelopes[0].present);
+    |support|::require_true(buffers.boundary_envelopes[1].present && buffers.boundary_envelopes[1].owner_id == 2002u64);
+    |support|::require_true(buffers.boundary_envelopes[1].envelope.suspends && !buffers.boundary_envelopes[1].envelope.blocks);
+    |support|::require_true(buffers.boundary_envelopes[1].envelope.terminates && buffers.boundary_envelopes[1].envelope.termination_premise_count == 1u64);
 
-            require_true(decoded.declaration_envelope_count == 1u64);
-            require_true(buffers.declaration_envelopes[0].contract_id == 7u64);
-            require_true(buffers.declaration_envelopes[0].envelope.blocks && !buffers.declaration_envelopes[0].envelope.terminates);
+    |support|::require_true(decoded.declaration_envelope_count == 1u64);
+    |support|::require_true(buffers.declaration_envelopes[0].contract_id == 7u64);
+    |support|::require_true(buffers.declaration_envelopes[0].envelope.blocks && !buffers.declaration_envelopes[0].envelope.terminates);
 
-            // Small output buffer for machine_envelopes must refuse with CODEC_ERR_COLLECTION_TOO_LONG, zero counts, original offset.
-            let small_buffer: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..payload_end],
-                0u64,
-                @mutable buffers.contracts[..],
-                @mutable buffers.descriptors[..],
-                @mutable buffers.machine_envelopes[0..1],
-                @mutable buffers.boundary_envelopes[..],
-                @mutable buffers.declaration_envelopes[..]
-            );
-            require_true(small_buffer.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
-            require_true(small_buffer.machine_envelope_count == 0u64 && small_buffer.next == 0u64);
+    // Small output buffer for machine_envelopes must refuse with CODEC_ERR_COLLECTION_TOO_LONG, zero counts, original offset.
+    let small_buffer: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..payload_end],
+        0u64,
+        @mutable buffers.contracts[..],
+        @mutable buffers.descriptors[..],
+        @mutable buffers.machine_envelopes[0..1],
+        @mutable buffers.boundary_envelopes[..],
+        @mutable buffers.declaration_envelopes[..]
+    );
+    |support|::require_true(small_buffer.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    |support|::require_true(small_buffer.machine_envelope_count == 0u64 && small_buffer.next == 0u64);
 
-            // Truncating final byte must refuse with CODEC_ERR_UNEXPECTED_END.
-            let truncated: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..payload_end - 1u64],
-                0u64,
-                @mutable buffers.contracts[..],
-                @mutable buffers.descriptors[..],
-                @mutable buffers.machine_envelopes[..],
-                @mutable buffers.boundary_envelopes[..],
-                @mutable buffers.declaration_envelopes[..]
-            );
-            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // Truncating final byte must refuse with CODEC_ERR_UNEXPECTED_END.
+    let truncated: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..payload_end - 1u64],
+        0u64,
+        @mutable buffers.contracts[..],
+        @mutable buffers.descriptors[..],
+        @mutable buffers.machine_envelopes[..],
+        @mutable buffers.boundary_envelopes[..],
+        @mutable buffers.declaration_envelopes[..]
+    );
+    |support|::require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next == 0u64);
 }
 
 // =========================================================================
@@ -791,165 +626,157 @@ public machine test_callable_catalog_contracts_and_descriptors()
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // 1. contracts: 1 complete CallableContract
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 5000000001u64)); // id (> u32::MAX)
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 12u32)); // identity
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true)); // requirement: Some(15)
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 15u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 5000000001u64); // id (> u32::MAX)
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 12u32); // identity
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true); // requirement: Some(15)
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 15u32);
     // scalar_parameters: 1
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
-    write_u64_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
-    check_write(|wire|::write_u64(@mutable writer, @mutable buffers.bytes[..], 0u64));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
+    |support|::put_u64_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
+    |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
     // parameter_order: [Scalar]
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::PARAMETER_KIND_SCALAR));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::PARAMETER_KIND_SCALAR);
     // structural_parameters: []
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // result: CallResult::Scalar(Boolean, qual=0)
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::CALL_RESULT_SCALAR));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN));
-    check_write(|wire|::write_u64(@mutable writer, @mutable buffers.bytes[..], 0u64));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::CALL_RESULT_SCALAR);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN);
+    |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
     // proof_result: MachineResult::Scalar(id=2, Boolean, qual=0)
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_SCALAR));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 2u64));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN));
-    check_write(|wire|::write_u64(@mutable writer, @mutable buffers.bytes[..], 0u64));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_SCALAR);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN);
+    |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
     // entry_claim_paths: 1 entry (root=0, path=[])
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // result_claim_paths: 1 entry ([])
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // result_reference_regions: 1 entry (path=[], Parameter(0), source_path=[], SharedBorrow)
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::REF_ORIGIN_PARAMETER));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::ACCESS_SHARED_BORROW));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::REF_ORIGIN_PARAMETER);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::ACCESS_SHARED_BORROW);
     // proof: embedded 35-field MachineContract
-    write_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 5000000001u64);
+    |support|::put_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 5000000001u64);
     // evidence_contract: 1 EvidenceLane
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 1u8)); // LaneKind::Requires
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // position
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 1u8); // LaneKind::Requires
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // position
     // declaration: EvidenceDeclaration
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 71u64));
-    check_write(|wire|::write_string(@mutable writer, @mutable buffers.bytes[..], "ordered"));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 binder: Const(type=4)
-    check_write(|wire|::write_string(@mutable writer, @mutable buffers.bytes[..], "N"));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 4u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // parameter_types
-    check_write(|wire|::write_string(@mutable writer, @mutable buffers.bytes[..], "u64"));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 1u8)); // FactOnly
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 71u64);
+    |support|::put_string(@mutable writer, @mutable buffers.bytes[..], "ordered");
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 binder: Const(type=4)
+    |support|::put_string(@mutable writer, @mutable buffers.bytes[..], "N");
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 4u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // parameter_types
+    |support|::put_string(@mutable writer, @mutable buffers.bytes[..], "u64");
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 1u8); // FactOnly
     // application: EvidenceApplication
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 72u64));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 71u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 binder argument (Const, identity=9)
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 0u8));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 9u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // arguments
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // no evidence_interface
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 72u64);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 71u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 binder argument (Const, identity=9)
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 0u8);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 9u32);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // arguments
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false); // no evidence_interface
     // term: EvidenceTermDeclaration
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 73u64));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 72u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 3u32)); // trait_identity
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // arguments
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // requirements
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 73u64);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 72u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 3u32); // trait_identity
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // arguments
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // requirements
     // argument_subjects: 1 Result subject
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // envelope
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // service_reach
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // invocations
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_TERMINATES));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // premises
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // service_reach
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // invocations
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_TERMINATES);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // premises
 
     // 2. descriptors: 1 Descriptor with a 2-row ProofEvidence table
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 801u64)); // id
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 5000000001u64)); // contract
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 802u64)); // machine
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 10u32)); // origin.application
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true)); // origin.conformance: Some(11)
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 11u32));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // origin.requirement: None
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // refinement_obligations: [901]
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 901u64));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 801u64); // id
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 5000000001u64); // contract
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 802u64); // machine
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 10u32); // origin.application
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true); // origin.conformance: Some(11)
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 11u32);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false); // origin.requirement: None
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // refinement_obligations: [901]
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 901u64);
     // refinement_evidence: 1 ProofEvidence (id=950, current marker, 2-row ProofNode: Primitive(Truth) -> IntegerOrderWeakening(row 0))
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 950u64));
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 950u64);
     let marker_offset: u64 = writer.offset;
-    check_write(|wire|::write_u16(@mutable writer, @mutable buffers.bytes[..], |proof_system|::CURRENT));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32)); // 2 proof rows
+    |support|::put_u16(@mutable writer, @mutable buffers.bytes[..], |proof_system|::CURRENT);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32); // 2 proof rows
     // Row 0: rule 2 (Primitive), judgment 0 (Truth), conclusion Truth
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 2u8));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 0u8));
-    write_truth_proposition(@mutable writer, @mutable buffers.bytes[..]);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 0u8);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffers.bytes[..]);
     // Row 1: rule 13 (IntegerOrderWeakening), conclusion Truth, premise handle 0
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 13u8));
-    write_truth_proposition(@mutable writer, @mutable buffers.bytes[..]);
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 13u8);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffers.bytes[..]);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
 
     // 3..5. empty envelope lists
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_zero_u32s(@mutable writer, @mutable buffers.bytes[..], 3u64);
 
     let payload_end: u64 = writer.offset;
-    match payload_end > 0u64 && payload_end <= buffers.bytes.length && marker_offset < buffers.bytes.length {
-        true -> {
-            let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..payload_end],
-                0u64,
-                @mutable buffers.contracts[..],
-                @mutable buffers.descriptors[..],
-                @mutable buffers.machine_envelopes[..],
-                @mutable buffers.boundary_envelopes[..],
-                @mutable buffers.declaration_envelopes[..]
-            );
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.next == payload_end);
-            require_true(decoded.contract_count == 1u64 && decoded.descriptor_count == 1u64);
-            require_true(buffers.contracts[0].contract_id == 5000000001u64 && buffers.contracts[0].identity == 12u32);
-            require_true(buffers.contracts[0].has_requirement && buffers.contracts[0].requirement == 15u32);
-            require_true(buffers.contracts[0].scalar_parameter_count == 1u64 && buffers.contracts[0].parameter_order_count == 1u64);
-            require_true(buffers.contracts[0].result_tag == |tags|::CALL_RESULT_SCALAR);
-            require_true(buffers.contracts[0].proof_result_tag == |catalog|::MACHINE_RESULT_SCALAR);
-            require_true(buffers.contracts[0].entry_claim_path_count == 1u64 && buffers.contracts[0].result_claim_path_count == 1u64);
-            require_true(buffers.contracts[0].result_reference_region_count == 1u64 && buffers.contracts[0].evidence_lane_count == 1u64);
-            require_true(buffers.contracts[0].proof_contract_start < buffers.contracts[0].proof_contract_end);
-            require_true(buffers.contracts[0].envelope.terminates);
+    |support|::require_true(payload_end > 0u64 && payload_end <= buffers.bytes.length && marker_offset < buffers.bytes.length);
+    let decoded: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..payload_end],
+        0u64,
+        @mutable buffers.contracts[..],
+        @mutable buffers.descriptors[..],
+        @mutable buffers.machine_envelopes[..],
+        @mutable buffers.boundary_envelopes[..],
+        @mutable buffers.declaration_envelopes[..]
+    );
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.next == payload_end);
+    |support|::require_true(decoded.contract_count == 1u64 && decoded.descriptor_count == 1u64);
+    |support|::require_true(buffers.contracts[0].contract_id == 5000000001u64 && buffers.contracts[0].identity == 12u32);
+    |support|::require_true(buffers.contracts[0].has_requirement && buffers.contracts[0].requirement == 15u32);
+    |support|::require_true(buffers.contracts[0].scalar_parameter_count == 1u64 && buffers.contracts[0].parameter_order_count == 1u64);
+    |support|::require_true(buffers.contracts[0].result_tag == |tags|::CALL_RESULT_SCALAR);
+    |support|::require_true(buffers.contracts[0].proof_result_tag == |catalog|::MACHINE_RESULT_SCALAR);
+    |support|::require_true(buffers.contracts[0].entry_claim_path_count == 1u64 && buffers.contracts[0].result_claim_path_count == 1u64);
+    |support|::require_true(buffers.contracts[0].result_reference_region_count == 1u64 && buffers.contracts[0].evidence_lane_count == 1u64);
+    |support|::require_true(buffers.contracts[0].proof_contract_start < buffers.contracts[0].proof_contract_end);
+    |support|::require_true(buffers.contracts[0].envelope.terminates);
 
-            require_true(buffers.descriptors[0].descriptor_id == 801u64 && buffers.descriptors[0].contract_id == 5000000001u64);
-            require_true(buffers.descriptors[0].machine_id == 802u64 && buffers.descriptors[0].origin_application == 10u32);
-            require_true(buffers.descriptors[0].has_origin_conformance && buffers.descriptors[0].origin_conformance == 11u32);
-            require_true(!buffers.descriptors[0].has_origin_requirement);
-            require_true(buffers.descriptors[0].refinement_obligation_count == 1u64 && buffers.descriptors[0].refinement_evidence_count == 1u64);
+    |support|::require_true(buffers.descriptors[0].descriptor_id == 801u64 && buffers.descriptors[0].contract_id == 5000000001u64);
+    |support|::require_true(buffers.descriptors[0].machine_id == 802u64 && buffers.descriptors[0].origin_application == 10u32);
+    |support|::require_true(buffers.descriptors[0].has_origin_conformance && buffers.descriptors[0].origin_conformance == 11u32);
+    |support|::require_true(!buffers.descriptors[0].has_origin_requirement);
+    |support|::require_true(buffers.descriptors[0].refinement_obligation_count == 1u64 && buffers.descriptors[0].refinement_evidence_count == 1u64);
 
-            // Negative: corrupt the proof marker -> CODEC_ERR_MALFORMED_STRUCTURAL.
-            buffers.bytes[marker_offset] = 10u8;
-            let bad_marker: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
-                @buffers.bytes[0..payload_end],
-                0u64,
-                @mutable buffers.contracts[..],
-                @mutable buffers.descriptors[..],
-                @mutable buffers.machine_envelopes[..],
-                @mutable buffers.boundary_envelopes[..],
-                @mutable buffers.declaration_envelopes[..]
-            );
-            require_true(bad_marker.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bad_marker.descriptor_count == 0u64 && bad_marker.next == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // Negative: corrupt the proof marker -> CODEC_ERR_MALFORMED_STRUCTURAL.
+    buffers.bytes[marker_offset] = 10u8;
+    let bad_marker: |catalog|::CallableCatalogResult = |catalog|::decode_callable_catalog(
+        @buffers.bytes[0..payload_end],
+        0u64,
+        @mutable buffers.contracts[..],
+        @mutable buffers.descriptors[..],
+        @mutable buffers.machine_envelopes[..],
+        @mutable buffers.boundary_envelopes[..],
+        @mutable buffers.declaration_envelopes[..]
+    );
+    |support|::require_true(bad_marker.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && bad_marker.descriptor_count == 0u64 && bad_marker.next == 0u64);
 }
 
 // =========================================================================
@@ -964,51 +791,45 @@ machine verify_full_single_machine_contract(
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_full_machine_contract(@mutable writer, @mutable buffers.bytes[..], 4294967300u64);
     let single_end: u64 = writer.offset;
-    match single_end > 0u64 && single_end <= buffers.bytes.length {
-        true -> {
-            mutable reader: |wire|::WireReader = |wire|::reader_new();
-            mutable summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
-            let single_status: u8 = |catalog|::decode_machine_contract(@mutable reader, @buffers.bytes[0..single_end], @mutable summary);
-            require_true(single_status == |codec|::CODEC_OK && reader.offset == single_end);
-            require_true(summary.start == 0u64 && summary.end == single_end && summary.contract_id == 4294967300u64);
-            require_true(summary.has_declaration && summary.declaration_machine == 10u32 && summary.declaration_parameter_count == 2u64);
-            require_true(summary.declaration_target == 20);
-            require_true(summary.declaration_has_specialization && summary.declaration_crypto_round == 5u8);
-            require_true(summary.has_selected_application && summary.selected_realization_id == 8589934593u64);
-            require_true(summary.scalar_parameter_count == 1u64 && summary.parameter_order_count == 2u64 && summary.structural_parameter_count == 1u64);
-            require_true(summary.result_tag == |catalog|::MACHINE_RESULT_STRUCTURAL && summary.result_structural_place_id == 701u64 && summary.result_structural_type_id == 702u64);
-            require_true(summary.has_result_lifetimes && summary.result_lifetime_count == 1u64 && summary.entry_claim_count == 1u64);
-            require_true(summary.has_declared_service_reach && summary.declared_service_reach_count == 2u64);
-            require_true(summary.has_declared_synchronous_entries && summary.declared_synchronous_entry_count == 1u64);
-            require_true(summary.has_declared_crash_routes && summary.declared_crash_route_count == 2u64);
-            require_true(summary.has_declared_suspension && summary.declared_suspension && summary.has_declared_blocking && !summary.declared_blocking);
-            require_true(summary.published_may_suspend && !summary.published_may_block && summary.has_closed_reach_application);
-            require_true(summary.published_service_ceiling_count == 3u64 && summary.published_synchronous_entry_count == 1u64);
-            mutable services: |wire|::WireReader = |wire|::WireReader { offset: summary.published_service_ceiling_start };
-            require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 3);
-            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
-            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 5);
-            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 9);
-            require_true(services.offset == summary.published_synchronous_entries_start);
-            require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 1);
-            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
-            require_true(summary.has_published_writes && summary.published_write_count == 1u64);
-            require_true(summary.termination == |catalog|::TERMINATION_TERMINATES && summary.content_entry_claim_count == 1u64);
-            require_true(summary.crash_route_count == 1u64 && summary.erased_scalar_formal_count == 1u64 && summary.erased_proof_formal_count == 2u64);
-            require_true(summary.membership_requires_count == 1u64 && summary.membership_ensures_count == 1u64 && summary.termination_premise_count == 1u64);
-            require_true(summary.requires_count == 1u64 && summary.source_checked_requires_count == 1u64);
-            require_true(summary.ensures_count == 2u64 && summary.outcome_specific_ensures_count == 1u64);
+    |support|::require_true(single_end > 0u64 && single_end <= buffers.bytes.length);
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
+    let single_status: u8 = |catalog|::decode_machine_contract(@mutable reader, @buffers.bytes[0..single_end], @mutable summary);
+    |support|::require_true(single_status == |codec|::CODEC_OK && reader.offset == single_end);
+    |support|::require_true(summary.start == 0u64 && summary.end == single_end && summary.contract_id == 4294967300u64);
+    |support|::require_true(summary.has_declaration && summary.declaration_machine == 10u32 && summary.declaration_parameter_count == 2u64);
+    |support|::require_true(summary.declaration_target == 20);
+    |support|::require_true(summary.declaration_has_specialization && summary.declaration_crypto_round == 5u8);
+    |support|::require_true(summary.has_selected_application && summary.selected_realization_id == 8589934593u64);
+    |support|::require_true(summary.scalar_parameter_count == 1u64 && summary.parameter_order_count == 2u64 && summary.structural_parameter_count == 1u64);
+    |support|::require_true(summary.result_tag == |catalog|::MACHINE_RESULT_STRUCTURAL && summary.result_structural_place_id == 701u64 && summary.result_structural_type_id == 702u64);
+    |support|::require_true(summary.has_result_lifetimes && summary.result_lifetime_count == 1u64 && summary.entry_claim_count == 1u64);
+    |support|::require_true(summary.has_declared_service_reach && summary.declared_service_reach_count == 2u64);
+    |support|::require_true(summary.has_declared_synchronous_entries && summary.declared_synchronous_entry_count == 1u64);
+    |support|::require_true(summary.has_declared_crash_routes && summary.declared_crash_route_count == 2u64);
+    |support|::require_true(summary.has_declared_suspension && summary.declared_suspension && summary.has_declared_blocking && !summary.declared_blocking);
+    |support|::require_true(summary.published_may_suspend && !summary.published_may_block && summary.has_closed_reach_application);
+    |support|::require_true(summary.published_service_ceiling_count == 3u64 && summary.published_synchronous_entry_count == 1u64);
+    mutable services: |wire|::WireReader = |wire|::WireReader { offset: summary.published_service_ceiling_start };
+    |support|::require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 3);
+    |support|::require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
+    |support|::require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 5);
+    |support|::require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 9);
+    |support|::require_true(services.offset == summary.published_synchronous_entries_start);
+    |support|::require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 1);
+    |support|::require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
+    |support|::require_true(summary.has_published_writes && summary.published_write_count == 1u64);
+    |support|::require_true(summary.termination == |catalog|::TERMINATION_TERMINATES && summary.content_entry_claim_count == 1u64);
+    |support|::require_true(summary.crash_route_count == 1u64 && summary.erased_scalar_formal_count == 1u64 && summary.erased_proof_formal_count == 2u64);
+    |support|::require_true(summary.membership_requires_count == 1u64 && summary.membership_ensures_count == 1u64 && summary.termination_premise_count == 1u64);
+    |support|::require_true(summary.requires_count == 1u64 && summary.source_checked_requires_count == 1u64);
+    |support|::require_true(summary.ensures_count == 2u64 && summary.outcome_specific_ensures_count == 1u64);
 
-            // Truncated single contract must roll back reader.offset to start.
-            mutable truncated_reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-            let truncated_status: u8 = |catalog|::decode_machine_contract(@mutable truncated_reader, @buffers.bytes[0..single_end - 1u64], @mutable summary);
-            require_true(truncated_status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_reader.offset == 0u64 && summary.contract_id == 0u64);
-            require_true(summary.published_service_ceiling_start == 0 && summary.published_synchronous_entries_start == 0);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // Truncated single contract must roll back reader.offset to start.
+    mutable truncated_reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    let truncated_status: u8 = |catalog|::decode_machine_contract(@mutable truncated_reader, @buffers.bytes[0..single_end - 1u64], @mutable summary);
+    |support|::require_true(truncated_status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_reader.offset == 0u64 && summary.contract_id == 0u64);
+    |support|::require_true(summary.published_service_ceiling_start == 0 && summary.published_synchronous_entries_start == 0);
 }
 
 machine verify_declaration_contracts_list(
@@ -1017,34 +838,28 @@ machine verify_declaration_contracts_list(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 171u8)); // prefix sentinel
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32)); // 2 contracts
-    write_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 100u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 171u8); // prefix sentinel
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32); // 2 contracts
+    |support|::put_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 100u64);
     write_full_machine_contract(@mutable writer, @mutable buffers.bytes[..], 4294967300u64);
     let list_end: u64 = writer.offset;
-    match list_end <= buffers.bytes.length {
-        true -> {
-            let list_result: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
-                @buffers.bytes[0..list_end],
-                1u64,
-                @mutable buffers.machine_contracts[..]
-            );
-            require_true(list_result.status == |codec|::CODEC_OK && list_result.contract_count == 2u64 && list_result.next == list_end);
-            require_true(buffers.machine_contracts[0].contract_id == 100u64 && buffers.machine_contracts[1].contract_id == 4294967300u64);
-            require_true(buffers.machine_contracts[0].end == buffers.machine_contracts[1].start);
+    |support|::require_in_bounds(list_end, buffers.bytes.length);
+    let list_result: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
+        @buffers.bytes[0..list_end],
+        1u64,
+        @mutable buffers.machine_contracts[..]
+    );
+    |support|::require_true(list_result.status == |codec|::CODEC_OK && list_result.contract_count == 2u64 && list_result.next == list_end);
+    |support|::require_true(buffers.machine_contracts[0].contract_id == 100u64 && buffers.machine_contracts[1].contract_id == 4294967300u64);
+    |support|::require_true(buffers.machine_contracts[0].end == buffers.machine_contracts[1].start);
 
-            // Small output buffer for declaration_contracts -> CODEC_ERR_COLLECTION_TOO_LONG, count=0, next=original offset.
-            let small_result: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
-                @buffers.bytes[0..list_end],
-                1u64,
-                @mutable buffers.machine_contracts[0..1]
-            );
-            require_true(small_result.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_result.contract_count == 0u64 && small_result.next == 1u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // Small output buffer for declaration_contracts -> CODEC_ERR_COLLECTION_TOO_LONG, count=0, next=original offset.
+    let small_result: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
+        @buffers.bytes[0..list_end],
+        1u64,
+        @mutable buffers.machine_contracts[0..1]
+    );
+    |support|::require_true(small_result.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_result.contract_count == 0u64 && small_result.next == 1u64);
 }
 
 public machine test_full_machine_contract_and_declaration_contracts()
@@ -1068,42 +883,36 @@ machine verify_negative_declaration_contract_ids(
 {
     // 1. Non-canonical declaration_contracts order (duplicate ContractId: [50, 50]).
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32));
-    write_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 50u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 2u32);
+    |support|::put_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 50u64);
     let second_id_offset: u64 = writer.offset;
-    write_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 50u64);
+    |support|::put_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 50u64);
     let dup_end: u64 = writer.offset;
-    match dup_end <= buffers.bytes.length && second_id_offset < buffers.bytes.length {
-        true -> {
-            let duplicate_ids: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
-                @buffers.bytes[0..dup_end],
-                0u64,
-                @mutable buffers.machine_contracts[..]
-            );
-            require_true(duplicate_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_ids.contract_count == 0u64 && duplicate_ids.next == 0u64);
+    |support|::require_true(dup_end <= buffers.bytes.length && second_id_offset < buffers.bytes.length);
+    let duplicate_ids: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
+        @buffers.bytes[0..dup_end],
+        0u64,
+        @mutable buffers.machine_contracts[..]
+    );
+    |support|::require_true(duplicate_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_ids.contract_count == 0u64 && duplicate_ids.next == 0u64);
 
-            // 2. Decreasing ContractId ([50, 49]) -> CODEC_ERR_NON_CANONICAL_ORDER.
-            buffers.bytes[second_id_offset] = 49u8;
-            let decreasing_ids: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
-                @buffers.bytes[0..dup_end],
-                0u64,
-                @mutable buffers.machine_contracts[..]
-            );
-            require_true(decreasing_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && decreasing_ids.contract_count == 0u64 && decreasing_ids.next == 0u64);
+    // 2. Decreasing ContractId ([50, 49]) -> CODEC_ERR_NON_CANONICAL_ORDER.
+    buffers.bytes[second_id_offset] = 49u8;
+    let decreasing_ids: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
+        @buffers.bytes[0..dup_end],
+        0u64,
+        @mutable buffers.machine_contracts[..]
+    );
+    |support|::require_true(decreasing_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && decreasing_ids.contract_count == 0u64 && decreasing_ids.next == 0u64);
 
-            // 3. Zero ContractId ([50, 0]) -> CODEC_ERR_ZERO_IDENTITY.
-            buffers.bytes[second_id_offset] = 0u8;
-            let zero_contract_id: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
-                @buffers.bytes[0..dup_end],
-                0u64,
-                @mutable buffers.machine_contracts[..]
-            );
-            require_true(zero_contract_id.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_contract_id.contract_count == 0u64 && zero_contract_id.next == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    // 3. Zero ContractId ([50, 0]) -> CODEC_ERR_ZERO_IDENTITY.
+    buffers.bytes[second_id_offset] = 0u8;
+    let zero_contract_id: |catalog|::DeclarationContractsResult = |catalog|::decode_declaration_contracts(
+        @buffers.bytes[0..dup_end],
+        0u64,
+        @mutable buffers.machine_contracts[..]
+    );
+    |support|::require_true(zero_contract_id.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_contract_id.contract_count == 0u64 && zero_contract_id.next == 0u64);
 }
 
 machine verify_negative_envelope_cases(
@@ -1113,27 +922,27 @@ machine verify_negative_envelope_cases(
 {
     // 4. Envelope negative cases: invalid presence bool, zero machine ID, invalid invocation tag, invalid suspends bool, invalid termination tag.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // contracts
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // descriptors
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // machine_envelopes: 1
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // contracts
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // descriptors
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // machine_envelopes: 1
     let presence_offset: u64 = writer.offset;
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], true));
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], true);
     let machine_id_offset: u64 = writer.offset;
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 9u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // service_reach: [3]
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 9u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // service_reach: [3]
     let service_id_offset: u64 = writer.offset;
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 3u64));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // invocations: [Parameter(0)]
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 3u64);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // invocations: [Parameter(0)]
     let invocation_tag_offset: u64 = writer.offset;
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PARAMETER));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::CALLABLE_INVOCATION_PARAMETER);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     let suspends_offset: u64 = writer.offset;
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false));
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false);
     let termination_offset: u64 = writer.offset;
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // boundary_envelopes
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // declaration_envelopes
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::TERMINATION_NO_GUARANTEE);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // boundary_envelopes
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // declaration_envelopes
     let envelope_end: u64 = writer.offset;
     match envelope_end <= buffers.bytes.length && presence_offset < buffers.bytes.length && machine_id_offset < buffers.bytes.length && service_id_offset < buffers.bytes.length
             && invocation_tag_offset < buffers.bytes.length && suspends_offset < buffers.bytes.length && termination_offset < buffers.bytes.length {
@@ -1149,7 +958,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(bad_termination.status == |codec|::CODEC_ERR_INVALID_TAG && bad_termination.machine_envelope_count == 0u64);
+            |support|::require_true(bad_termination.status == |codec|::CODEC_ERR_INVALID_TAG && bad_termination.machine_envelope_count == 0u64);
             buffers.bytes[termination_offset] = |catalog|::TERMINATION_NO_GUARANTEE;
 
             // Invalid suspends boolean (2) -> CODEC_ERR_INVALID_BOOLEAN.
@@ -1163,7 +972,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(bad_suspends.status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            |support|::require_true(bad_suspends.status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
             buffers.bytes[suspends_offset] = 0u8;
 
             // Invalid invocation tag (4) -> CODEC_ERR_INVALID_TAG.
@@ -1177,7 +986,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(bad_invocation.status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(bad_invocation.status == |codec|::CODEC_ERR_INVALID_TAG);
             buffers.bytes[invocation_tag_offset] = |catalog|::CALLABLE_INVOCATION_PARAMETER;
 
             // Zero service_reach ID -> CODEC_ERR_ZERO_IDENTITY.
@@ -1191,7 +1000,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(zero_service.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            |support|::require_true(zero_service.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
             buffers.bytes[service_id_offset] = 3u8;
 
             // Zero machine ID -> CODEC_ERR_ZERO_IDENTITY.
@@ -1205,7 +1014,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(zero_machine.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            |support|::require_true(zero_machine.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
             buffers.bytes[machine_id_offset] = 9u8;
 
             // Invalid Optional<NamedEnvelope> presence boolean (2) -> CODEC_ERR_INVALID_BOOLEAN.
@@ -1219,7 +1028,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(bad_presence.status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            |support|::require_true(bad_presence.status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
             buffers.bytes[presence_offset] = 1u8;
 
             // Restored payload decodes cleanly.
@@ -1232,7 +1041,7 @@ machine verify_negative_envelope_cases(
                 @mutable buffers.boundary_envelopes[..],
                 @mutable buffers.declaration_envelopes[..]
             );
-            require_true(restored.status == |codec|::CODEC_OK && restored.next == envelope_end);
+            |support|::require_true(restored.status == |codec|::CODEC_OK && restored.next == envelope_end);
         },
         false -> {
             crash Trap;
@@ -1247,39 +1056,31 @@ machine verify_forged_upgraded_parameter(
 {
     // 5. UpgradedParameter with MutableBorrow (forged upgrade) -> CODEC_ERR_NON_CANONICAL_ENCODING.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // declaration
-    check_write(|wire|::write_bool(@mutable writer, @mutable buffers.bytes[..], false)); // dispatch
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // params
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // order
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // structural_params
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false); // declaration
+    |support|::put_bool(@mutable writer, @mutable buffers.bytes[..], false); // dispatch
+    |support|::put_zero_u32s(@mutable writer, @mutable buffers.bytes[..], 3u64);
     // Structural result with forged UpgradedParameter + MutableBorrow
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_STRUCTURAL));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 3u64));
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 2u64));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::MULTIPLICITY_AFFINE));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // quals
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // proj quals
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 reference_source
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // path: []
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 1u32)); // 1 source
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 3u8)); // UpgradedParameter
-    check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::ACCESS_MUTABLE_BORROW));
-    check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 1u8));
-    check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32));
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_STRUCTURAL);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 3u64);
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::MULTIPLICITY_AFFINE);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // quals
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // proj quals
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 reference_source
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32); // path: []
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32); // 1 source
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 3u8); // UpgradedParameter
+    |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 1u64);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::ACCESS_MUTABLE_BORROW);
+    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     let forged_end: u64 = writer.offset;
-    match forged_end <= buffers.bytes.length {
-        true -> {
-            mutable forged_reader: |wire|::WireReader = |wire|::reader_new();
-            mutable forged_summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
-            let forged_status: u8 = |catalog|::decode_machine_contract(@mutable forged_reader, @buffers.bytes[0..forged_end], @mutable forged_summary);
-            require_true(forged_status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && forged_reader.offset == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_in_bounds(forged_end, buffers.bytes.length);
+    mutable forged_reader: |wire|::WireReader = |wire|::reader_new();
+    mutable forged_summary: |catalog|::MachineContractSummary = |catalog|::zero_machine_contract_summary();
+    let forged_status: u8 = |catalog|::decode_machine_contract(@mutable forged_reader, @buffers.bytes[0..forged_end], @mutable forged_summary);
+    |support|::require_true(forged_status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING && forged_reader.offset == 0u64);
 }
 
 public machine test_negative_refusals_and_canonical_order()
@@ -1297,9 +1098,9 @@ public machine test_proof_system_admits_only_the_current_marker()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
 {
-    require_true(|proof_system|::CURRENT == 12u16);
-    require_true(|proof_system|::accepts(|proof_system|::CURRENT));
-    require_true(!|proof_system|::accepts(0u16));
-    require_true(!|proof_system|::accepts(11u16));
-    require_true(!|proof_system|::accepts(13u16));
+    |support|::require_true(|proof_system|::CURRENT == 12u16);
+    |support|::require_true(|proof_system|::accepts(|proof_system|::CURRENT));
+    |support|::require_true(!|proof_system|::accepts(0u16));
+    |support|::require_true(!|proof_system|::accepts(11u16));
+    |support|::require_true(!|proof_system|::accepts(13u16));
 }

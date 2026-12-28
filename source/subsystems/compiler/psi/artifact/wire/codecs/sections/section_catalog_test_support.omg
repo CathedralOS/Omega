@@ -1,0 +1,422 @@
+// Shared test assertions, bounds guards, checked wire writers, and common
+// section-catalog fragment builders for tests under `codecs/sections/`.
+
+use codecs/sections/calling/callable_and_contract_catalog.omg as callable_catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+public machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine require_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+public machine require_in_bounds(
+    offset: u64,
+    limit: u64
+)
+    ensures offset <= limit
+    crashes? Trap
+{
+    require_true(offset <= limit);
+}
+
+public machine read_byte_checked(
+    buffer: @[u8],
+    byte_offset: u64
+) -> u8
+    crashes? Trap
+{
+    transition byte_offset < buffer.length {
+        true -> buffer[byte_offset],
+        false -> out_of_bounds()
+    }
+
+    machine out_of_bounds(
+    ) -> u8
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine write_byte_checked(
+    buffer: @mutable [u8],
+    byte_offset: u64,
+    value: u8
+)
+    crashes? Trap
+{
+    require_true(byte_offset < buffer.length);
+    buffer[byte_offset] = value;
+}
+
+public machine fill_range_byte(
+    target: @mutable [u8],
+    start_offset: u64,
+    value: u8,
+    remaining_bytes: u64
+)
+    requires start_offset <= target.length
+    requires remaining_bytes <= target.length - start_offset
+    terminates by remaining_bytes
+{
+    match remaining_bytes > 0u64 && start_offset < target.length && remaining_bytes <= target.length - start_offset {
+        true -> {
+            target [start_offset] = value;
+        },
+        false -> {}
+    };
+    transition remaining_bytes > 0u64 && start_offset < target.length && remaining_bytes <= target.length - start_offset {
+        true -> fill_range_byte(target, start_offset + 1u64, value, remaining_bytes - 1u64),
+        false -> {}
+    }
+}
+
+public machine fill_digest_array(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill_range_byte(@mutable digest[..], 0u64, fill_byte, 32u64);
+    digest
+}
+
+public machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u8(writer, buffer, value));
+}
+
+public machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: bool8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bool(writer, buffer, value));
+}
+
+public machine put_u16(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u16(writer, buffer, value));
+}
+
+public machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u32(writer, buffer, value));
+}
+
+public machine put_u64(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u64(writer, buffer, value));
+}
+
+public machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    identity: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, identity));
+}
+
+public machine put_optional_id(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    present: bool8,
+    identity: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_optional_id(writer, buffer, present, identity));
+}
+
+public machine put_len(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    length: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_len(writer, buffer, length));
+}
+
+public machine put_string(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_string(writer, buffer, text));
+}
+
+public machine put_raw_bytes(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bytes(writer, buffer, payload));
+}
+
+public machine put_length_prefixed_bytes(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    put_len(writer, buffer, payload.length);
+    put_raw_bytes(writer, buffer, payload);
+}
+
+public machine put_repeated_byte(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    fill_byte: u8,
+    remaining_bytes: u64
+)
+    terminates by remaining_bytes
+    crashes? Trap
+{
+    match remaining_bytes == 0u64 {
+        true -> {},
+        false -> {
+            put_u8(writer, buffer, fill_byte);
+        }
+    };
+    transition remaining_bytes == 0u64 {
+        true -> {},
+        false -> put_repeated_byte(writer, buffer, fill_byte, remaining_bytes - 1u64)
+    }
+}
+
+public machine put_zero_u32s(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining_count: u64
+)
+    terminates by remaining_count
+    crashes? Trap
+{
+    match remaining_count == 0u64 {
+        true -> {},
+        false -> {
+            put_u32(writer, buffer, 0u32);
+        }
+    };
+    transition remaining_count == 0u64 {
+        true -> {},
+        false -> put_zero_u32s(writer, buffer, remaining_count - 1u64)
+    }
+}
+
+public machine put_zero_lengths(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining_count: u64
+)
+    terminates by remaining_count
+    crashes? Trap
+{
+    match remaining_count == 0u64 {
+        true -> {},
+        false -> {
+            put_len(writer, buffer, 0u64);
+        }
+    };
+    transition remaining_count == 0u64 {
+        true -> {},
+        false -> put_zero_lengths(writer, buffer, remaining_count - 1u64)
+    }
+}
+
+public machine put_false_flags(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining_count: u64
+)
+    terminates by remaining_count
+    crashes? Trap
+{
+    match remaining_count == 0u64 {
+        true -> {},
+        false -> {
+            put_bool(writer, buffer, false);
+        }
+    };
+    transition remaining_count == 0u64 {
+        true -> {},
+        false -> put_false_flags(writer, buffer, remaining_count - 1u64)
+    }
+}
+
+public machine put_filled_digest(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    fill_byte: u8
+)
+    crashes? Trap
+{
+    put_repeated_byte(writer, buffer, fill_byte, 32u64);
+}
+
+public machine put_word_digest(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    first_word: u64
+)
+    crashes? Trap
+{
+    put_u64(writer, buffer, first_word);
+    put_u64(writer, buffer, 0u64);
+    put_u64(writer, buffer, 0u64);
+    put_u64(writer, buffer, 0u64);
+}
+
+public machine put_optional_word_digest(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    present: bool8,
+    first_word: u64
+)
+    crashes? Trap
+{
+    put_bool(writer, buffer, present);
+    transition present {
+        true -> put_word_digest(writer, buffer, first_word),
+        false -> {}
+    }
+}
+
+public machine put_optional_filled_digest(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    present: bool8,
+    fill_byte: u8
+)
+    crashes? Trap
+{
+    put_bool(writer, buffer, present);
+    transition present {
+        true -> put_filled_digest(writer, buffer, fill_byte),
+        false -> {}
+    }
+}
+
+// Writes a 1-row postorder proposition table containing `Truth` (tag 1).
+public machine put_truth_proposition(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, 1u32);
+    put_u8(writer, buffer, 1u8);
+}
+
+// Writes `ScalarType::Integer(Unsigned, 64)`.
+public machine put_u64_scalar_type(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u8(writer, buffer, |places|::SCALAR_INTEGER);
+    put_u8(writer, buffer, 2u8);
+    put_u16(writer, buffer, 64u16);
+}
+
+// Writes empty prelude sections 7..10c (`scalar_qualifications`, `quotients`,
+// `folded_constants`, `scalar_applications`, and empty `proof_scope`).
+public machine put_empty_prelude_tail(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 7. scalar_qualifications (8 lists) + 8. quotients (3 lists)
+    put_zero_u32s(writer, buffer, 11u64);
+    // 9. folded_constants: has_target=false, dependencies=[]
+    put_bool(writer, buffer, false);
+    put_u32(writer, buffer, 0u32);
+    // 10. scalar_applications (4 lists) + proof_scope declarations/headers/callables (3 lists)
+    put_zero_u32s(writer, buffer, 7u64);
+    // proof_scope: has_obligations=false, unscoped_recipe=false
+    put_false_flags(writer, buffer, 2u64);
+    // proof_plan (5 lists) + call_summaries + component_count + pending_evaluation_conditions
+    put_zero_u32s(writer, buffer, 8u64);
+}
+
+// Writes an empty 10-section prelude (`module_wire.rs` lines 184-193).
+public machine put_empty_prelude(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    // 1..6. theorem_parameters..identity_formations rows + empty evidence
+    put_zero_u32s(writer, buffer, 7u64);
+    put_empty_prelude_tail(writer, buffer);
+}
+
+// Writes a minimal 35-field `MachineContract` row with the given identity.
+public machine put_minimal_machine_contract(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    contract_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, buffer, contract_id); // 1. id
+    put_false_flags(writer, buffer, 2u64); // 2..3. declaration, selected_application
+    put_zero_u32s(writer, buffer, 3u64); // 4..6. parameters, parameter_order, structural_parameters
+    put_u8(writer, buffer, |callable_catalog|::MACHINE_RESULT_UNIT); // 7. result
+    put_bool(writer, buffer, false); // 8. result_lifetimes
+    put_u32(writer, buffer, 0u32); // 9. entry_claims
+    put_false_flags(writer, buffer, 11u64); // 10..20. declared/published booleans and optional reach
+    put_zero_u32s(writer, buffer, 2u64); // 21..22. published_service_ceiling, published_synchronous_entries
+    put_bool(writer, buffer, false); // 23. published_writes
+    put_u8(writer, buffer, |callable_catalog|::TERMINATION_NO_GUARANTEE); // 24. termination
+    put_zero_u32s(writer, buffer, 11u64); // 25..35. claims, crash_routes, formals, requires, ensures
+}
