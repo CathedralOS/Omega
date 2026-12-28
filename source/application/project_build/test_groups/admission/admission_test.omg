@@ -411,14 +411,43 @@ machine prepare_selected_in_block(
                 |preparation|::BatchAllocation::Failed -> false,
                 |preparation|::BatchAllocation::Ready { storage } -> {
                     mutable facts: |preparation|::PreparedBatch = move storage;
-                    let ready: bool8 = match {
-                        !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, additional, @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts, requests) in |preparation|::ModuleResult::Complete) ->
-                            false,
-                        !(|lowering|::lower_with_entry(source_slice, @workspace.parsed, binding, pool, additional, @bindings[..], pages, @facts, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
-                            false,
-                        _ -> {
-                            let entry: |preparation|::PreparedPage = |preparation|::page_at(@facts, 0);
-                            first_page.valid && entry.valid && |frontend|::load_application_entry(binding, @first_page, @entry, workspace) && |frontend|::check_workspace_lowered(workspace)
+                    let prepared_complete: bool8 = |preparation|::prepare_with_adapters(
+                        @workspace.parsed.roots,
+                        binding,
+                        additional,
+                        @bindings[..],
+                        pages,
+                        @mutable workspace.resolved,
+                        @mutable workspace.typed,
+                        @mutable workspace.prepared,
+                        @mutable facts,
+                        requests
+                    ) in |preparation|::ModuleResult::Complete;
+                    let ready: bool8 = match prepared_complete {
+                        false -> false,
+                        true -> {
+                            let lowered_complete: bool8 = |lowering|::lower_with_entry(
+                                source_slice,
+                                @workspace.parsed,
+                                binding,
+                                pool,
+                                additional,
+                                @bindings[..],
+                                pages,
+                                @facts,
+                                @mutable workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared,
+                                @mutable workspace.lowered
+                            ) in |lowering|::ModuleResult::Complete;
+                            match lowered_complete {
+                                false -> false,
+                                true -> {
+                                    let entry: |preparation|::PreparedPage = |preparation|::page_at(@facts, 0);
+                                    first_page.valid && entry.valid && |frontend|::load_application_entry(binding, @first_page, @entry, workspace)
+                                        && |frontend|::check_workspace_lowered(workspace)
+                                }
+                            }
                         }
                     };
                     |preparation|::release_batch(move facts);
