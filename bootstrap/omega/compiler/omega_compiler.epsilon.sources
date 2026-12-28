@@ -1,11 +1,11 @@
 EpsilonSourceClosureV2
-# packed 2941609 0faa3828d94feac752be2de04304bad4158a504ae1359bf4240766a6c85f5286
-member 64926 representations.epsilon
+# packed 2945096 4f586e54dc6fe48c3fe779d0743c45662bf304d80ece711d7f8171ff6ca765e1
+member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
 member 56762 source-to-tokens/scan.epsilon
-member 34113 parser/unit_set.epsilon
-member 734264 parser/parser.epsilon
+member 34181 parser/unit_set.epsilon
+member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
 member 27985 scalar_compilation.epsilon
@@ -21,7 +21,7 @@ member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
 member 58644 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
-member 86259 packages/units.epsilon
+member 86467 packages/units.epsilon
 member 24662 resolution/services/providers.epsilon
 member 32428 checking/storage/shared_slices.epsilon
 member 119443 packages/build/build.epsilon
@@ -68,8 +68,8 @@ member 971 packages/reachability/dependency_reach.epsilon
 member 16811 packages/reachability/demand.epsilon
 member 57660 packages/reachability/declaration_demand.epsilon
 member 11604 packages/build/optimizations.epsilon
-member 39846 checking/contracts/ordinary_traits.epsilon
-member 26807 checking/contracts/fixture_signatures.epsilon
+member 39798 checking/contracts/ordinary_traits.epsilon
+member 27251 checking/contracts/fixture_signatures.epsilon
 member 11687 packages/build/function_fields.epsilon
 member 56961 packages/lineage.epsilon
 member 5054 resolution/services/alpha_streams.epsilon

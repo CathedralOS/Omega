@@ -21,6 +21,7 @@ machine OmegaParser::parse_view(
     source: @[u8]
 ) {
     self.streaming = 0;
+    self.skip_dependency_asm = 0;
     self.sources.single(source.len);
     self.parse_set(source);
 }
@@ -324,6 +325,7 @@ machine OmegaParser::parse_demanded_designators(@mutable self, source: @[u8], pr
 
 machine OmegaParser::begin_unit_set(@mutable self, defer_free_bodies: i32) {
     self.defer_free_bodies = defer_free_bodies;
+    self.skip_dependency_asm = 0;
     self.streaming = 0;
     self.reset_syntax();
     self.build_type_pool_active = defer_free_bodies;

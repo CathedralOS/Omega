@@ -1299,10 +1299,13 @@ machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 
 // Index each immutable file once, preserving syntax and diagnostics together.
 machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8], unit: i32,
     preflight: OmegaUnitPreflight) {
+    let skip_asm: i32 = self.is_subject_unit(unit) == 0;
     let parser: OmegaParser = self.parser;
     parser.defer_free_bodies = 0;
+    parser.skip_dependency_asm = skip_asm;
     parser.body_row_limit = 65536;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
+    parser.skip_dependency_asm = 0;
     self.parser = parser;
 }
 
@@ -1313,9 +1316,11 @@ machine OmegaScalarCompiler::parse_construction_file_deferred(@mutable self, sou
     preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
     parser.defer_free_bodies = 2;
+    parser.skip_dependency_asm = 1;
     parser.body_row_limit = 65536;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     parser.defer_free_bodies = 0;
+    parser.skip_dependency_asm = 0;
     self.parser = parser;
 }
 
