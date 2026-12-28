@@ -70,261 +70,14 @@ fn mul_reg(rd: u32, rn: u32, rm: u32) -> u32 {
     0x9b00_7c00 | (rm << 16) | (rn << 5) | rd
 }
 
-#[test]
-fn pairs_adjacent_64bit_loads_and_stores_into_ldp_stp() {
-    let mut loads = [Some(ldr_x(0, 31, 16)), Some(ldr_x(1, 31, 24))];
-    assert!(optimize_aarch64_region(&mut loads));
-    assert_eq!(
-        loads,
-        [encode_ldp_stp(true, PairRegClass::X, 0, 1, 31, 16), None]
-    );
-
-    // Reversed offset order (`off+8` then `off`) still pairs with canonical `(rt_lo, rt_hi)`.
-    let mut rev_stores = [Some(str_x(2, 10, 40)), Some(str_x(3, 10, 32))];
-    assert!(optimize_aarch64_region(&mut rev_stores));
-    assert_eq!(
-        rev_stores,
-        [encode_ldp_stp(false, PairRegClass::X, 3, 2, 10, 32), None]
-    );
-}
-
-#[test]
-fn pairs_adjacent_128bit_simd_loads_and_stores() {
-    let mut q_loads = [Some(ldr_q(0, 1, 0)), Some(ldr_q(1, 1, 16))];
-    assert!(optimize_aarch64_region(&mut q_loads));
-    assert_eq!(
-        q_loads,
-        [encode_ldp_stp(true, PairRegClass::Q, 0, 1, 1, 0), None]
-    );
-
-    let mut q_stores = [Some(str_q(4, 2, 32)), Some(str_q(5, 2, 48))];
-    assert!(optimize_aarch64_region(&mut q_stores));
-    assert_eq!(
-        q_stores,
-        [encode_ldp_stp(false, PairRegClass::Q, 4, 5, 2, 32), None]
-    );
-}
-
-#[test]
-fn rejects_illegal_ldp_same_dest_and_clobbered_base_and_out_of_range() {
-    // Negative twin 1: `ldp x0, x0, [sp, #0]` is CONSTRAINED UNPREDICTABLE on AArch64.
-    let mut same_dest = [Some(ldr_x(0, 31, 0)), Some(ldr_x(0, 31, 8))];
-    assert!(!optimize_aarch64_region(&mut same_dest));
-
-    // Negative twin 2: first load overwrites base register `x1`, so second load uses new `x1`.
-    let mut clobber_base = [Some(ldr_x(1, 1, 0)), Some(ldr_x(2, 1, 8))];
-    assert!(!optimize_aarch64_region(&mut clobber_base));
-
-    // Negative twin 3: offset 512 exceeds signed 7-bit scaled range `[-512, 504]` for 64-bit ldp.
-    let mut out_of_range = [Some(ldr_x(0, 31, 512)), Some(ldr_x(1, 31, 520))];
-    assert!(!optimize_aarch64_region(&mut out_of_range));
-}
-
-#[test]
-fn aliasing_store_blocks_non_adjacent_ldp_pairing_but_disjoint_allows_it() {
-    // Negative twin: unknown-base store `[x5, #0]` may alias `[x1, #8]` -> must NOT pair.
-    let mut aliasing = [
-        Some(ldr_x(0, 1, 0)),
-        Some(str_x(9, 5, 0)),
-        Some(ldr_x(2, 1, 8)),
-    ];
-    assert!(!optimize_aarch64_region(&mut aliasing));
-
-    // Positive twin: same-base disjoint store `[x1, #64]` cannot alias `[x1, #8]` -> pairs!
-    let mut disjoint = [
-        Some(ldr_x(0, 1, 0)),
-        Some(str_x(9, 1, 64)),
-        Some(ldr_x(2, 1, 8)),
-    ];
-    assert!(optimize_aarch64_region(&mut disjoint));
-    assert_eq!(
-        disjoint,
-        [
-            encode_ldp_stp(true, PairRegClass::X, 0, 2, 1, 0),
-            Some(str_x(9, 1, 64)),
-            None
-        ]
-    );
-}
-
-#[test]
-fn folds_post_index_single_and_pair_loads_and_stores() {
-    // `ldr x0, [x1, #0]; add x1, x1, #8` -> `ldr x0, [x1], #8`
-    let mut seq = [Some(ldr_x(0, 1, 0)), Some(add_imm(1, 1, 8))];
-    assert!(optimize_aarch64_region(&mut seq));
-    assert_eq!(
-        seq,
-        [
-            encode_post_index_single(true, SingleRegClass::X, 0, 1, 8),
-            None
-        ]
-    );
-
-    // `str q2, [x3, #0]; sub x3, x3, #16` -> `str q2, [x3], #-16`
-    let mut q_seq = [Some(str_q(2, 3, 0)), Some(sub_imm(3, 3, 16))];
-    assert!(optimize_aarch64_region(&mut q_seq));
-    assert_eq!(
-        q_seq,
-        [
-            encode_post_index_single(false, SingleRegClass::Q, 2, 3, -16),
-            None
-        ]
-    );
-
-    // Pairing followed by post-index: `ldr x0, [x1, #0]; ldr x2, [x1, #8]; add x1, x1, #16`
-    // -> `ldp x0, x2, [x1], #16`!
-    let mut pair_post = [
-        Some(ldr_x(0, 1, 0)),
-        Some(ldr_x(2, 1, 8)),
-        Some(add_imm(1, 1, 16)),
-    ];
-    assert!(optimize_aarch64_region(&mut pair_post));
-    assert_eq!(
-        pair_post,
-        [
-            encode_post_index_pair(true, PairRegClass::X, 0, 2, 1, 16),
-            None,
-            None
-        ]
-    );
-}
-
-#[test]
-fn rejects_illegal_post_index_base_eq_rt_sp_intervening_use_and_range() {
-    // Negative twin 1: `base == rt` is CONSTRAINED UNPREDICTABLE on AArch64.
-    let mut base_eq_rt = [Some(ldr_x(1, 1, 0)), Some(add_imm(1, 1, 8))];
-    assert!(!optimize_aarch64_region(&mut base_eq_rt));
-
-    // Negative twin 2: never fold `sp` writeback.
-    let mut sp_base = [Some(ldr_x(0, 31, 0)), Some(add_imm(31, 31, 16))];
-    assert!(!optimize_aarch64_region(&mut sp_base));
-
-    // Negative twin 3: intervening instruction reads old `x1` -> must NOT hoist update.
-    let mut intervening_read = [
-        Some(ldr_x(0, 1, 0)),
-        Some(add_reg(4, 1, 5)),
-        Some(add_imm(1, 1, 8)),
-    ];
-    assert!(!optimize_aarch64_region(&mut intervening_read));
-
-    // Negative twin 4: `#imm = 256` exceeds signed 9-bit `[-256, 255]`.
-    let mut out_of_range = [Some(ldr_x(0, 1, 0)), Some(add_imm(1, 1, 256))];
-    assert!(!optimize_aarch64_region(&mut out_of_range));
-}
-
-#[test]
-fn list_scheduler_hides_load_and_mul_latency_with_independent_ops() {
-    // `ldr x0, [x1, #0]` (lat 4)
-    // `add x2, x0, x3`   (depends on x0 -> stalls 3 cycles if immediately after)
-    // `add x4, x5, x6`   (independent)
-    // `add x7, x8, x9`   (independent)
-    let words = [
-        ldr_x(0, 1, 0),
-        add_reg(2, 0, 3),
-        add_reg(4, 5, 6),
-        add_reg(7, 8, 9),
-    ];
-    let decoded: Vec<_> = words.iter().copied().map(decode_aarch64).collect();
-    let order = schedule_region(&decoded).expect("should separate load->use stall");
-    // Load stays first (longest critical path), independent adds interleave before `add x2, x0, x3`.
-    assert_eq!(order, vec![0, 2, 3, 1]);
-
-    // Mul latency (3 cycles): `mul x0, x1, x2; add x3, x0, x4; add x5, x6, x7`
-    let mul_words = [mul_reg(0, 1, 2), add_reg(3, 0, 4), add_reg(5, 6, 7)];
-    let mul_decoded: Vec<_> = mul_words.iter().copied().map(decode_aarch64).collect();
-    let mul_order = schedule_region(&mul_decoded).expect("should separate mul->use stall");
-    assert_eq!(mul_order, vec![0, 2, 1]);
-}
-
-#[test]
-fn list_scheduler_respects_war_waw_nzcv_flags_and_memory_aliasing() {
-    // NZCV flags: `subs x4, x5, x6` writes NZCV; `csel x7, x8, x9, eq` reads NZCV;
-    // a later `subs x10, x11, x12` writes NZCV and MUST NOT move between them!
-    let flag_words = [subs_reg(4, 5, 6), csel_eq(7, 8, 9), subs_reg(10, 11, 12)];
-    let decoded: Vec<_> = flag_words.iter().copied().map(decode_aarch64).collect();
-    assert_eq!(schedule_region(&decoded), None);
-
-    // WAR on x1: `ldr x0, [x1, #0]` reads x1; `add x2, x0, x3` uses x0; `add x1, x5, x6` writes x1.
-    // `add x1, x5, x6` may move AFTER `ldr` and BEFORE `add x2` (WAR from 0->2 is satisfied),
-    // wait: test WAR in opposite direction: `add x2, x1, x3; add x1, x5, x6` must keep 0 before 1.
-    let war_words = [
-        ldr_x(0, 10, 0),
-        add_reg(2, 0, 1), // reads x1
-        add_reg(1, 5, 6), // writes x1 -> WAR with 1!
-    ];
-    let war_decoded: Vec<_> = war_words.iter().copied().map(decode_aarch64).collect();
-    // Node 2 has WAR edge from node 1, so node 2 CANNOT jump ahead of node 1!
-    assert_eq!(schedule_region(&war_decoded), None);
-
-    // Conservative memory aliasing: `str x0, [x1, #0]; ldr x2, [x3, #0]; add x4, x2, x5`
-    // Unknown bases x1 vs x3 may alias -> `ldr [x3]` cannot hoist above `str [x1]`.
-    let mem_words = [str_x(0, 1, 0), ldr_x(2, 3, 0), add_reg(4, 2, 5)];
-    let mem_decoded: Vec<_> = mem_words.iter().copied().map(decode_aarch64).collect();
-    assert_eq!(schedule_region(&mem_decoded), None);
-}
-
-#[test]
-fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
-    // 0: mov rax, [rdi]       (48 8b 07) — Load, lat 4, writes rax
-    // 1: mov rdx, rax         (48 89 c2) — Move, lat 1, reads rax, writes rdx (no flags)
-    // 2: mov r8, r9           (4d 89 c8) — Independent move, lat 1
-    let insns: [&[u8]; 3] = [
-        &[0x48, 0x8b, 0x07],
-        &[0x48, 0x89, 0xc2],
-        &[0x4d, 0x89, 0xc8],
-    ];
-    let decoded: Vec<_> = insns.iter().map(|b| decode_x86_64(b)).collect();
-    let order =
-        schedule_region(&decoded).expect("should hoist independent mov between load and use");
-    assert_eq!(order, vec![0, 2, 1]);
-
-    // Flag-setting ALU ops stay ordered by WAW on RFLAGS:
-    // 0: add rax, rbx (48 01 d8)
-    // 1: add rcx, rdx (48 01 d1)
-    // 2: add r8, r9   (4d 01 c8)
-    let flag_insns: [&[u8]; 3] = [
-        &[0x48, 0x01, 0xd8],
-        &[0x48, 0x01, 0xd1],
-        &[0x4d, 0x01, 0xc8],
-    ];
-    let flag_decoded: Vec<_> = flag_insns.iter().map(|b| decode_x86_64(b)).collect();
-    assert_eq!(schedule_region(&flag_decoded), None);
-}
-
-#[test]
-fn list_scheduler_serializes_barriers_including_preceding_zero_reg_ops() {
-    use super::aarch64::decode::DecodedInsn;
-
-    // Positive twin: independent `add` hoists ahead of load->use stall.
-    let load = decode_aarch64(ldr_x(0, 1, 0));
-    let dep_add = decode_aarch64(add_reg(2, 0, 3));
-    let indep_add = decode_aarch64(add_reg(4, 5, 6));
-    assert_eq!(
-        schedule_region(&[load, dep_add, indep_add]),
-        Some(vec![0, 2, 1])
-    );
-
-    // Negative twin 1: a barrier between load and independent add must not be crossed.
-    assert_eq!(
-        schedule_region(&[load, DecodedInsn::BARRIER, indep_add]),
-        None
-    );
-
-    // Negative twin 2: a zero-register pure instruction (e.g., NOP) before a barrier
-    // must stay before the barrier even when the suffix after the barrier has higher
-    // critical-path height.
-    let nop = DecodedInsn::pure(0, 0, 1);
-    assert_eq!(schedule_region(&[nop, DecodedInsn::BARRIER, load]), None);
-}
-
 pub(super) fn make_row(
-    id: u32,
+    instruction_id: u32,
     offset: u64,
     bytes: Vec<u8>,
     control: FunctionFragmentControlProvenance,
 ) -> FunctionFragmentInstructionSpan {
     FunctionFragmentInstructionSpan {
-        instruction: SelectedInstructionId(id),
+        instruction: SelectedInstructionId(instruction_id),
         alternative: MachineAlternativeKey {
             family: MachineAlternativeFamily::Load64,
             variant: 0,
@@ -340,84 +93,544 @@ pub(super) fn make_row(
     }
 }
 
+pub(super) fn make_x86_single_block_fragment(instructions_bytes: &[&[u8]]) -> FunctionFragment {
+    let mut builder = FragmentBuilder::new(1);
+    builder.block(0, |block| {
+        block.insns(instructions_bytes);
+    });
+    builder.finish()
+}
+
+pub(super) struct FragmentBuilder {
+    machine: MachineId,
+    bytes: Vec<u8>,
+    blocks: Vec<FunctionFragmentBlockSpan>,
+    next_instruction_id: u32,
+}
+
+pub(super) struct BlockRowBuilder<'builder> {
+    block_id: SelectedBlockId,
+    bytes: &'builder mut Vec<u8>,
+    instructions: Vec<FunctionFragmentInstructionSpan>,
+    next_instruction_id: &'builder mut u32,
+}
+
+impl FragmentBuilder {
+    pub(super) fn new(machine_raw: u64) -> Self {
+        Self {
+            machine: MachineId::new(machine_raw).unwrap(),
+            bytes: Vec::new(),
+            blocks: Vec::new(),
+            next_instruction_id: 0,
+        }
+    }
+
+    pub(super) fn block(
+        &mut self,
+        block_raw: u32,
+        populate: impl FnOnce(&mut BlockRowBuilder<'_>),
+    ) -> &mut Self {
+        let block_id = SelectedBlockId(block_raw);
+        let block_start = self.bytes.len() as u64;
+        let mut row_builder = BlockRowBuilder {
+            block_id,
+            bytes: &mut self.bytes,
+            instructions: Vec::new(),
+            next_instruction_id: &mut self.next_instruction_id,
+        };
+        populate(&mut row_builder);
+        let instructions = row_builder.instructions;
+        let byte_count = self.bytes.len() as u64 - block_start;
+        self.blocks.push(FunctionFragmentBlockSpan {
+            block: block_id,
+            offset: block_start,
+            byte_count,
+            instructions,
+        });
+        self
+    }
+
+    pub(super) fn finish(self) -> FunctionFragment {
+        let byte_count = self.bytes.len() as u64;
+        FunctionFragment {
+            machine: self.machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            byte_count,
+            bytes: self.bytes,
+            blocks: self.blocks,
+        }
+    }
+}
+
+impl BlockRowBuilder<'_> {
+    pub(super) fn push_raw(
+        &mut self,
+        bytes: &[u8],
+        family: MachineAlternativeFamily,
+        control: FunctionFragmentControlProvenance,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        let offset = self.bytes.len() as u64;
+        let instruction_id = *self.next_instruction_id;
+        *self.next_instruction_id += 1;
+        self.bytes.extend_from_slice(bytes);
+        let mut row = make_row(instruction_id, offset, bytes.to_vec(), control);
+        row.alternative.family = family;
+        self.instructions.push(row);
+        self.instructions.last_mut().unwrap()
+    }
+
+    pub(super) fn insn(&mut self, bytes: &[u8]) -> &mut FunctionFragmentInstructionSpan {
+        self.push_raw(
+            bytes,
+            MachineAlternativeFamily::Load64,
+            FunctionFragmentControlProvenance::None,
+        )
+    }
+
+    pub(super) fn insns(&mut self, rows: &[&[u8]]) -> &mut Self {
+        for &bytes in rows {
+            self.insn(bytes);
+        }
+        self
+    }
+
+    pub(super) fn family(
+        &mut self,
+        bytes: &[u8],
+        family: MachineAlternativeFamily,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        self.push_raw(bytes, family, FunctionFragmentControlProvenance::None)
+    }
+
+    pub(super) fn control(
+        &mut self,
+        bytes: &[u8],
+        control: FunctionFragmentControlProvenance,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        self.push_raw(bytes, MachineAlternativeFamily::Load64, control)
+    }
+
+    pub(super) fn internal_call(
+        &mut self,
+        bytes: &[u8],
+        callee_machine: u64,
+        operation_raw: u64,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        self.control(
+            bytes,
+            FunctionFragmentControlProvenance::InternalCall {
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    MachineId::new(callee_machine).unwrap(),
+                ),
+                owner: target_vocabulary::CallSiteOwner::Operation(
+                    semantic_vocabulary::OperationId::new(operation_raw).unwrap(),
+                ),
+            },
+        )
+    }
+
+    pub(super) fn ret(
+        &mut self,
+        bytes: &[u8],
+        edge_raw: u64,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        self.control(
+            bytes,
+            FunctionFragmentControlProvenance::Return {
+                psi_return_edge: EdgeId::new(edge_raw).unwrap(),
+            },
+        )
+    }
+
+    pub(super) fn cond_branch(
+        &mut self,
+        bytes: &[u8],
+        predicate: machine_code::FunctionFragmentConditionalBranchPredicate,
+        taken_block: u32,
+        fallthrough_block: u32,
+    ) -> &mut FunctionFragmentInstructionSpan {
+        let source_block = self.block_id;
+        let row = self.insn(bytes);
+        row.branch = Some(std::sync::Arc::new(
+            machine_code::FunctionFragmentBranchEvidence::Conditional(
+                machine_code::FunctionFragmentConditionalBranchEvidence {
+                    predicate,
+                    source_block,
+                    when_taken_edge: None,
+                    when_taken_block: SelectedBlockId(taken_block),
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: None,
+                    when_fallthrough_block: SelectedBlockId(fallthrough_block),
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_register_reads: std::sync::Arc::from([]),
+                    decoded_effects: std::sync::Arc::new(
+                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                            Vec::new(),
+                            Vec::new(),
+                        ),
+                    ),
+                },
+            ),
+        ));
+        row
+    }
+}
+
+pub(super) fn cond_branch_row(
+    instruction_id: u32,
+    offset: u64,
+    bytes: &[u8],
+    predicate: machine_code::FunctionFragmentConditionalBranchPredicate,
+    source_block: u32,
+    taken_block: u32,
+    fallthrough_block: u32,
+) -> FunctionFragmentInstructionSpan {
+    let mut row = make_row(
+        instruction_id,
+        offset,
+        bytes.to_vec(),
+        FunctionFragmentControlProvenance::None,
+    );
+    row.branch = Some(std::sync::Arc::new(
+        machine_code::FunctionFragmentBranchEvidence::Conditional(
+            machine_code::FunctionFragmentConditionalBranchEvidence {
+                predicate,
+                source_block: SelectedBlockId(source_block),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(taken_block),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(fallthrough_block),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                ),
+            },
+        ),
+    ));
+    row
+}
+
+pub(super) fn opt_x86(fragment: &mut FunctionFragment) {
+    optimize_function_fragment(fragment, &mut [], Architecture::X86_64, None, None).unwrap();
+}
+
+pub(super) fn opt_aarch64(fragment: &mut FunctionFragment) {
+    optimize_function_fragment(fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+}
+
+pub(super) fn opt_with_frame(
+    fragment: &mut FunctionFragment,
+    architecture: Architecture,
+    frame: Option<&machine_code::FunctionTargetFrameLayout>,
+) {
+    optimize_function_fragment(fragment, &mut [], architecture, None, frame).unwrap();
+}
+
+pub(super) fn replay_x86(fragment: &FunctionFragment) -> Vec<u8> {
+    replay_optimized_source(fragment, Architecture::X86_64, None, None)
+        .unwrap()
+        .bytes
+}
+
+pub(super) fn opt_x86_rows(instructions: &[&[u8]]) -> FunctionFragment {
+    let mut fragment = make_x86_single_block_fragment(instructions);
+    opt_x86(&mut fragment);
+    fragment
+}
+
+pub(super) fn opt_x86_rows_with_replay(instructions: &[&[u8]]) -> FunctionFragment {
+    let original = make_x86_single_block_fragment(instructions);
+    let mut optimized = original.clone();
+    opt_x86(&mut optimized);
+    assert_eq!(optimized.bytes, replay_x86(&original));
+    optimized
+}
+
+#[track_caller]
+pub(super) fn assert_x86_opt_eq(instructions: &[&[u8]], expected: &[u8]) {
+    assert_eq!(opt_x86_rows(instructions).bytes, expected);
+}
+
+#[track_caller]
+pub(super) fn assert_x86_opt_replay(instructions: &[&[u8]], expected: &[u8]) {
+    assert_eq!(opt_x86_rows_with_replay(instructions).bytes, expected);
+}
+
+#[track_caller]
+pub(super) fn assert_x86_unchanged(instructions: &[&[u8]]) {
+    let expected = instructions.concat();
+    assert_eq!(opt_x86_rows(instructions).bytes, expected);
+}
+
+pub(super) fn opt_x86_region_rows(
+    instructions: &[&[u8]],
+    flags_dead: bool,
+    live_out: u16,
+) -> Vec<Vec<u8>> {
+    let mut fragment = make_x86_single_block_fragment(instructions);
+    let rows = &mut fragment.blocks[0].instructions;
+    super::x86::peephole::optimize_x86_64_region(rows, flags_dead, live_out);
+    rows.iter().map(|row| row.bytes.to_vec()).collect()
+}
+
+pub(super) fn opt_x86_region_concat(
+    instructions: &[&[u8]],
+    flags_dead: bool,
+    live_out: u16,
+) -> Vec<u8> {
+    opt_x86_region_rows(instructions, flags_dead, live_out).concat()
+}
+
+fn local_slot(
+    id: selected_instructions::LocalStorageSlotId,
+    offset: u64,
+    size: u32,
+) -> machine_code::LocalStorageFrameSlot {
+    machine_code::LocalStorageFrameSlot {
+        id,
+        frame_offset_bytes: offset,
+        size_bytes: size,
+        alignment_bytes: 8,
+    }
+}
+
+#[track_caller]
+fn assert_aarch64_region_opt(words: &[u32], expected: &[Option<u32>]) {
+    let mut slots: Vec<Option<u32>> = words.iter().copied().map(Some).collect();
+    assert!(optimize_aarch64_region(&mut slots));
+    assert_eq!(slots, expected);
+}
+
+#[track_caller]
+fn assert_aarch64_region_unchanged(words: &[u32]) {
+    let mut slots: Vec<Option<u32>> = words.iter().copied().map(Some).collect();
+    assert!(!optimize_aarch64_region(&mut slots));
+}
+
+fn schedule_aarch64(words: &[u32]) -> Option<Vec<usize>> {
+    let decoded: Vec<_> = words.iter().copied().map(decode_aarch64).collect();
+    schedule_region(&decoded)
+}
+
+#[test]
+fn pairs_adjacent_64bit_loads_and_stores_into_ldp_stp() {
+    assert_aarch64_region_opt(
+        &[ldr_x(0, 31, 16), ldr_x(1, 31, 24)],
+        &[encode_ldp_stp(true, PairRegClass::X, 0, 1, 31, 16), None],
+    );
+    // Reversed offset order (`off+8` then `off`) still pairs with canonical `(rt_lo, rt_hi)`.
+    assert_aarch64_region_opt(
+        &[str_x(2, 10, 40), str_x(3, 10, 32)],
+        &[encode_ldp_stp(false, PairRegClass::X, 3, 2, 10, 32), None],
+    );
+}
+
+#[test]
+fn pairs_adjacent_128bit_simd_loads_and_stores() {
+    assert_aarch64_region_opt(
+        &[ldr_q(0, 1, 0), ldr_q(1, 1, 16)],
+        &[encode_ldp_stp(true, PairRegClass::Q, 0, 1, 1, 0), None],
+    );
+    assert_aarch64_region_opt(
+        &[str_q(4, 2, 32), str_q(5, 2, 48)],
+        &[encode_ldp_stp(false, PairRegClass::Q, 4, 5, 2, 32), None],
+    );
+}
+
+#[test]
+fn rejects_illegal_ldp_same_dest_and_clobbered_base_and_out_of_range() {
+    // Same dest (CONSTRAINED UNPREDICTABLE), clobbered base, and offset 512 out of [-512, 504].
+    for rejected in [
+        [ldr_x(0, 31, 0), ldr_x(0, 31, 8)],
+        [ldr_x(1, 1, 0), ldr_x(2, 1, 8)],
+        [ldr_x(0, 31, 512), ldr_x(1, 31, 520)],
+    ] {
+        assert_aarch64_region_unchanged(&rejected);
+    }
+}
+
+#[test]
+fn aliasing_store_blocks_non_adjacent_ldp_pairing_but_disjoint_allows_it() {
+    assert_aarch64_region_unchanged(&[ldr_x(0, 1, 0), str_x(9, 5, 0), ldr_x(2, 1, 8)]);
+    assert_aarch64_region_opt(
+        &[ldr_x(0, 1, 0), str_x(9, 1, 64), ldr_x(2, 1, 8)],
+        &[
+            encode_ldp_stp(true, PairRegClass::X, 0, 2, 1, 0),
+            Some(str_x(9, 1, 64)),
+            None,
+        ],
+    );
+}
+
+#[test]
+fn folds_post_index_single_and_pair_loads_and_stores() {
+    assert_aarch64_region_opt(
+        &[ldr_x(0, 1, 0), add_imm(1, 1, 8)],
+        &[
+            encode_post_index_single(true, SingleRegClass::X, 0, 1, 8),
+            None,
+        ],
+    );
+    assert_aarch64_region_opt(
+        &[str_q(2, 3, 0), sub_imm(3, 3, 16)],
+        &[
+            encode_post_index_single(false, SingleRegClass::Q, 2, 3, -16),
+            None,
+        ],
+    );
+    assert_aarch64_region_opt(
+        &[ldr_x(0, 1, 0), ldr_x(2, 1, 8), add_imm(1, 1, 16)],
+        &[
+            encode_post_index_pair(true, PairRegClass::X, 0, 2, 1, 16),
+            None,
+            None,
+        ],
+    );
+}
+
+#[test]
+fn rejects_illegal_post_index_base_eq_rt_sp_intervening_use_and_range() {
+    assert_aarch64_region_unchanged(&[ldr_x(1, 1, 0), add_imm(1, 1, 8)]);
+    assert_aarch64_region_unchanged(&[ldr_x(0, 31, 0), add_imm(31, 31, 16)]);
+    assert_aarch64_region_unchanged(&[ldr_x(0, 1, 0), add_reg(4, 1, 5), add_imm(1, 1, 8)]);
+    assert_aarch64_region_unchanged(&[ldr_x(0, 1, 0), add_imm(1, 1, 256)]);
+}
+
+#[test]
+fn list_scheduler_hides_load_and_mul_latency_with_independent_ops() {
+    assert_eq!(
+        schedule_aarch64(&[
+            ldr_x(0, 1, 0),
+            add_reg(2, 0, 3),
+            add_reg(4, 5, 6),
+            add_reg(7, 8, 9),
+        ]),
+        Some(vec![0, 2, 3, 1])
+    );
+    assert_eq!(
+        schedule_aarch64(&[mul_reg(0, 1, 2), add_reg(3, 0, 4), add_reg(5, 6, 7)]),
+        Some(vec![0, 2, 1])
+    );
+}
+
+#[test]
+fn list_scheduler_respects_war_waw_nzcv_flags_and_memory_aliasing() {
+    for unreorderable in [
+        [subs_reg(4, 5, 6), csel_eq(7, 8, 9), subs_reg(10, 11, 12)],
+        [ldr_x(0, 10, 0), add_reg(2, 0, 1), add_reg(1, 5, 6)],
+        [str_x(0, 1, 0), ldr_x(2, 3, 0), add_reg(4, 2, 5)],
+    ] {
+        assert_eq!(schedule_aarch64(&unreorderable), None);
+    }
+}
+
+#[test]
+fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
+    let decoded: Vec<_> = [
+        &[0x48, 0x8b, 0x07][..],
+        &[0x48, 0x89, 0xc2],
+        &[0x4d, 0x89, 0xc8],
+    ]
+    .into_iter()
+    .map(decode_x86_64)
+    .collect();
+    assert_eq!(schedule_region(&decoded), Some(vec![0, 2, 1]));
+
+    let flag_decoded: Vec<_> = [
+        &[0x48, 0x01, 0xd8][..],
+        &[0x48, 0x01, 0xd1],
+        &[0x4d, 0x01, 0xc8],
+    ]
+    .into_iter()
+    .map(decode_x86_64)
+    .collect();
+    assert_eq!(schedule_region(&flag_decoded), None);
+}
+
+#[test]
+fn list_scheduler_serializes_barriers_including_preceding_zero_reg_ops() {
+    use super::aarch64::decode::DecodedInsn;
+
+    let load = decode_aarch64(ldr_x(0, 1, 0));
+    let dep_add = decode_aarch64(add_reg(2, 0, 3));
+    let indep_add = decode_aarch64(add_reg(4, 5, 6));
+    assert_eq!(
+        schedule_region(&[load, dep_add, indep_add]),
+        Some(vec![0, 2, 1])
+    );
+    assert_eq!(
+        schedule_region(&[load, DecodedInsn::BARRIER, indep_add]),
+        None
+    );
+    assert_eq!(
+        schedule_region(&[DecodedInsn::pure(0, 0, 1), DecodedInsn::BARRIER, load]),
+        None
+    );
+}
+
 #[test]
 fn x86_64_optimize_function_fragment_pins_trailing_flag_setter_before_branch() {
-    // Without pinning, cmp can fill the delay between the load and its use.
-    let code: [&[u8]; 4] = [
+    assert_x86_unchanged(&[
         &[0x48, 0x8b, 0x03],
         &[0x48, 0x89, 0xc1],
         &[0x48, 0x39, 0xf2],
         &[0x75, 0x00],
-    ];
-    let bytes = code.concat();
-    let mut fragment = make_x86_single_block_fragment(&code);
-    opt_x86(&mut fragment);
-    assert_eq!(fragment.bytes, bytes);
+    ]);
 }
 
 #[test]
 fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets() {
-    let prologue = [0xd100_43ff_u32.to_le_bytes()].concat(); // sub sp, sp, #16
-    let epilogue = [0x9100_43ff_u32.to_le_bytes()].concat(); // add sp, sp, #16
-    let ret = 0xd65f_03c0_u32.to_le_bytes().to_vec();
-
-    let row_bytes = [
-        ldr_x(0, 1, 0).to_le_bytes().to_vec(),
-        ldr_x(2, 1, 8).to_le_bytes().to_vec(),
-        add_reg(3, 0, 2).to_le_bytes().to_vec(),
-        add_reg(4, 5, 6).to_le_bytes().to_vec(),
-        ret.clone(),
+    let prologue = 0xd100_43ff_u32.to_le_bytes(); // sub sp, sp, #16
+    let epilogue = 0x9100_43ff_u32.to_le_bytes(); // add sp, sp, #16
+    let ret = 0xd65f_03c0_u32.to_le_bytes();
+    let body = [
+        ldr_x(0, 1, 0).to_le_bytes(),
+        ldr_x(2, 1, 8).to_le_bytes(),
+        add_reg(3, 0, 2).to_le_bytes(),
+        add_reg(4, 5, 6).to_le_bytes(),
     ];
 
-    let ret_control = FunctionFragmentControlProvenance::Return {
-        psi_return_edge: EdgeId::new(1).unwrap(),
-    };
-
-    // Unframed source fragment
-    let mut unframed_bytes = Vec::new();
-    let mut unframed_rows = Vec::new();
-    for (row_byte_index, bytes) in row_bytes.iter().enumerate() {
-        let off = unframed_bytes.len() as u64;
-        unframed_bytes.extend_from_slice(bytes);
-        let ctrl = if row_byte_index == 4 {
-            ret_control.clone()
-        } else {
-            FunctionFragmentControlProvenance::None
-        };
-        unframed_rows.push(make_row(row_byte_index as u32, off, bytes.clone(), ctrl));
-    }
-    let unframed = FunctionFragment {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: TerminalPsiProvenance::default(),
-        byte_count: unframed_bytes.len() as u64,
-        bytes: unframed_bytes,
-        blocks: vec![FunctionFragmentBlockSpan {
-            block: SelectedBlockId(0),
-            offset: 0,
-            byte_count: 20,
-            instructions: unframed_rows,
-        }],
-    };
-
-    // Framed fragment (prologue before block, epilogue before ret)
-    let mut framed_bytes = prologue.clone();
-    let mut framed_rows = Vec::new();
-    let mut epilogue_offset = 0;
-    for (row_byte_index, bytes) in row_bytes.iter().enumerate() {
-        if row_byte_index == 4 {
-            epilogue_offset = framed_bytes.len() as u64;
-            framed_bytes.extend_from_slice(&epilogue);
+    let mut unframed_builder = FragmentBuilder::new(1);
+    unframed_builder.block(0, |block| {
+        for word in &body {
+            block.insn(word);
         }
-        let off = framed_bytes.len() as u64;
-        framed_bytes.extend_from_slice(bytes);
-        let ctrl = if row_byte_index == 4 {
-            ret_control.clone()
-        } else {
-            FunctionFragmentControlProvenance::None
-        };
-        framed_rows.push(make_row(row_byte_index as u32, off, bytes.clone(), ctrl));
+        block.ret(&ret, 1);
+    });
+    let unframed = unframed_builder.finish();
+
+    let mut framed_bytes = prologue.to_vec();
+    let mut framed_rows = Vec::new();
+    for (row_index, word) in body.iter().enumerate() {
+        let offset = framed_bytes.len() as u64;
+        framed_bytes.extend_from_slice(word);
+        framed_rows.push(make_row(
+            row_index as u32,
+            offset,
+            word.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ));
     }
+    let epilogue_offset = framed_bytes.len() as u64;
+    framed_bytes.extend_from_slice(&epilogue);
+    let ret_offset = framed_bytes.len() as u64;
+    framed_bytes.extend_from_slice(&ret);
+    framed_rows.push(make_row(
+        4,
+        ret_offset,
+        ret.to_vec(),
+        FunctionFragmentControlProvenance::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    ));
     let mut framed = FunctionFragment {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
@@ -449,39 +662,26 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
     .unwrap();
     let replayed = replay_optimized_source(&unframed, Architecture::Aarch64, None, None).unwrap();
 
-    // 4 bytes saved by pairing `ldr x0` + `ldr x2` into `ldp x0, x2`!
     assert_eq!(framed.byte_count, 24);
     assert_eq!(replayed.byte_count, 16);
-    // Epilogue shifted down by 4 bytes (from 20 to 16).
     assert_eq!(epilogues[0].function_offset, 16);
     assert_eq!(&framed.bytes[..4], prologue.as_slice());
     assert_eq!(&framed.bytes[16..20], epilogue.as_slice());
     assert_eq!(&framed.bytes[20..24], ret.as_slice());
-
-    // Pairing compacts the block and keeps the independent adds in source order.
-    assert_eq!(framed.blocks[0].instructions.len(), 5);
+    let rows = &framed.blocks[0].instructions;
+    assert_eq!(rows.len(), 5);
     assert_eq!(
-        framed.blocks[0].instructions[0].bytes,
+        rows[0].bytes,
         encode_ldp_stp(true, PairRegClass::X, 0, 2, 1, 0)
             .unwrap()
             .to_le_bytes()
     );
-    assert!(framed.blocks[0].instructions[1].bytes.is_empty());
-    assert_eq!(
-        framed.blocks[0].instructions[2].bytes,
-        add_reg(3, 0, 2).to_le_bytes()
-    );
-    assert_eq!(
-        framed.blocks[0].instructions[3].bytes,
-        add_reg(4, 5, 6).to_le_bytes()
-    );
-    for (f_row, r_row) in framed.blocks[0]
-        .instructions
-        .iter()
-        .zip(&replayed.blocks[0].instructions)
-    {
-        assert_eq!(f_row.instruction, r_row.instruction);
-        assert_eq!(f_row.bytes, r_row.bytes);
+    assert!(rows[1].bytes.is_empty());
+    assert_eq!(rows[2].bytes, add_reg(3, 0, 2).to_le_bytes());
+    assert_eq!(rows[3].bytes, add_reg(4, 5, 6).to_le_bytes());
+    for (framed_row, replayed_row) in rows.iter().zip(&replayed.blocks[0].instructions) {
+        assert_eq!(framed_row.instruction, replayed_row.instruction);
+        assert_eq!(framed_row.bytes, replayed_row.bytes);
     }
 }
 
@@ -490,153 +690,92 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
     use semantic_vocabulary::{BoundaryMachineId, InvocationSite, OperationId};
 
     let call_op = OperationId::new(8).unwrap();
-    // Win64-shaped sequence before a foreign call:
-    //   0: mov r8, [rbx]          (4-cycle load)
-    //   1: lea rax, [rsp + 32]    (foreign stack-arg address, op 8)
-    //   2: mov [rax], r8d         (foreign stack-arg store, op 8)
-    //   3: mov r9d, 0x12345678    (independent imm32 mov that scheduler would
-    //                              otherwise move between 1 and 2 to hide load latency)
-    //   4: call rel32             (NormalizedForeignCall, op 8)
-    let code: [&[u8]; 5] = [
-        &[0x4c, 0x8b, 0x03],                   // mov r8, [rbx]
-        &[0x48, 0x8d, 0x44, 0x24, 0x20],       // lea rax, [rsp + 0x20]
-        &[0x44, 0x89, 0x00],                   // mov [rax], r8d
-        &[0x41, 0xb9, 0x78, 0x56, 0x34, 0x12], // mov r9d, 0x12345678
-        &[0xe8, 0x00, 0x00, 0x00, 0x00],       // call rel32
-    ];
-    let bytes = code.concat();
-    let mut offset = 0u64;
-    let mut instructions = Vec::with_capacity(code.len());
-    for (id, insn_bytes) in code.iter().enumerate() {
-        let control = if id == 4 {
-            FunctionFragmentControlProvenance::NormalizedForeignCall {
-                invocation_site: InvocationSite::Operation(call_op),
-                boundary: BoundaryMachineId::new(1).unwrap(),
-                ordinal: 0,
-            }
-        } else {
-            FunctionFragmentControlProvenance::None
-        };
-        let mut row = make_row(id as u32, offset, insn_bytes.to_vec(), control);
-        if matches!(id, 1 | 2 | 4) {
-            row.provenance.operations.push(call_op);
-        }
-        offset += insn_bytes.len() as u64;
-        instructions.push(row);
-    }
-    let mut fragment = FunctionFragment {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: Default::default(),
-        byte_count: offset,
-        bytes: bytes.clone(),
-        blocks: vec![FunctionFragmentBlockSpan {
-            block: SelectedBlockId(0),
-            offset: 0,
-            byte_count: offset,
-            instructions,
-        }],
-    };
-    let original_unframed = fragment.clone();
+    let mut builder = FragmentBuilder::new(1);
+    builder.block(0, |block| {
+        block.insn(&[0x4c, 0x8b, 0x03]); // mov r8, [rbx]
+        block
+            .insn(&[0x48, 0x8d, 0x44, 0x24, 0x20])
+            .provenance
+            .operations
+            .push(call_op);
+        block
+            .insn(&[0x44, 0x89, 0x00])
+            .provenance
+            .operations
+            .push(call_op);
+        block.insn(&[0x41, 0xb9, 0x78, 0x56, 0x34, 0x12]);
+        block
+            .control(
+                &[0xe8, 0x00, 0x00, 0x00, 0x00],
+                FunctionFragmentControlProvenance::NormalizedForeignCall {
+                    invocation_site: InvocationSite::Operation(call_op),
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    ordinal: 0,
+                },
+            )
+            .provenance
+            .operations
+            .push(call_op);
+    });
+    let original = builder.finish();
+    let mut fragment = original.clone();
     opt_x86(&mut fragment);
-    let replayed =
-        replay_optimized_source(&original_unframed, Architecture::X86_64, None, None).unwrap();
 
-    // Rows 1 (`lea`) and 2 (`mov [rax], r8d`) must stay strictly adjacent and
-    // contiguous so `place_foreign_call` finds an exact contiguous span.
     let rows = &fragment.blocks[0].instructions;
     let lea_pos = rows
         .iter()
-        .position(|r| r.instruction == SelectedInstructionId(1))
+        .position(|row| row.instruction == SelectedInstructionId(1))
         .unwrap();
     let store_pos = rows
         .iter()
-        .position(|r| r.instruction == SelectedInstructionId(2))
+        .position(|row| row.instruction == SelectedInstructionId(2))
         .unwrap();
     assert_eq!(store_pos, lea_pos + 1);
     assert_eq!(
         rows[lea_pos].offset + rows[lea_pos].bytes.len() as u64,
         rows[store_pos].offset
     );
-    assert_eq!(fragment.bytes, replayed.bytes);
+    assert_eq!(fragment.bytes, replay_x86(&original));
 }
 
 #[test]
 fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
-    let make_frag = make_x86_single_block_fragment;
-
-    // 1. `and r12, 1; test r12, r12` -> elides `test r12, r12`.
-    let mut f1 = make_frag(&[&[0x49, 0x83, 0xe4, 0x01], &[0x4d, 0x85, 0xe4]]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert_eq!(f1.bytes, vec![0x49, 0x83, 0xe4, 0x01]);
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
-
-    // 2. `mov eax, 0; add rcx, 1` -> `xor eax, eax; add rcx, 1` (flags dead).
-    let mut f2 = make_frag(&[&[0xb8, 0, 0, 0, 0], &[0x48, 0x83, 0xc1, 0x01]]);
-    opt_x86(&mut f2);
-    assert_eq!(f2.bytes, vec![0x31, 0xc0, 0x48, 0x83, 0xc1, 0x01]);
-
-    // 3. `mov eax, 0` at end of region (flags may be live into branch) -> unchanged.
-    let mut f3 = make_frag(&[&[0xb8, 0, 0, 0, 0]]);
-    opt_x86(&mut f3);
-    assert_eq!(f3.bytes, vec![0xb8, 0, 0, 0, 0]);
-
-    // 4. `sete r8b; movzbl r8b, r8d; test r8, r8; sete r8b; movzbl r8b, r8d; add rax, 1`
-    //    -> `setne r8b; movzbl r8b, r8d; add rax, 1`.
-    let mut f4 = make_frag(&[
-        &[0x41, 0x0f, 0x94, 0xc0],
-        &[0x45, 0x0f, 0xb6, 0xc0],
-        &[0x4d, 0x85, 0xc0],
-        &[0x41, 0x0f, 0x94, 0xc0],
-        &[0x45, 0x0f, 0xb6, 0xc0],
-        &[0x48, 0x83, 0xc0, 0x01],
-    ]);
-    opt_x86(&mut f4);
-    assert_eq!(
-        f4.bytes,
-        vec![
-            0x41, 0x0f, 0x95, 0xc0, 0x45, 0x0f, 0xb6, 0xc0, 0x48, 0x83, 0xc0, 0x01
-        ]
+    assert_x86_opt_replay(
+        &[&[0x49, 0x83, 0xe4, 0x01], &[0x4d, 0x85, 0xe4]],
+        &[0x49, 0x83, 0xe4, 0x01],
+    );
+    assert_x86_opt_eq(
+        &[&[0xb8, 0, 0, 0, 0], &[0x48, 0x83, 0xc1, 0x01]],
+        &[0x31, 0xc0, 0x48, 0x83, 0xc1, 0x01],
+    );
+    assert_x86_unchanged(&[&[0xb8, 0, 0, 0, 0]]);
+    assert_x86_opt_eq(
+        &[
+            &[0x41, 0x0f, 0x94, 0xc0],
+            &[0x45, 0x0f, 0xb6, 0xc0],
+            &[0x4d, 0x85, 0xc0],
+            &[0x41, 0x0f, 0x94, 0xc0],
+            &[0x45, 0x0f, 0xb6, 0xc0],
+            &[0x48, 0x83, 0xc0, 0x01],
+        ],
+        &[
+            0x41, 0x0f, 0x95, 0xc0, 0x45, 0x0f, 0xb6, 0xc0, 0x48, 0x83, 0xc0, 0x01,
+        ],
     );
 }
 
 #[test]
 fn x86_64_spill_reload_elides_redundant_loads_and_forwards_stores() {
-    let make_frag = make_x86_single_block_fragment;
-
-    // `mov 0x10(%rsp), %rcx` = [0x48, 0x8b, 0x4c, 0x24, 0x10]
-    // `mov %rcx, 0x10(%rsp)` = [0x48, 0x89, 0x4c, 0x24, 0x10]
-    // `mov 0x10(%rsp), %rax` = [0x48, 0x8b, 0x44, 0x24, 0x10]
-    // `mov %rcx, %rax`       = [0x48, 0x89, 0xc8]
-    // `add $1, %rcx`         = [0x48, 0x83, 0xc1, 0x01]
     let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x10];
     let st_rcx: &[u8] = &[0x48, 0x89, 0x4c, 0x24, 0x10];
     let ld_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x10];
     let mov_rcx_rax: &[u8] = &[0x48, 0x89, 0xc8];
     let add_rcx: &[u8] = &[0x48, 0x83, 0xc1, 0x01];
 
-    // (a) Repeated reload into same register is deleted.
-    let mut f_same = make_frag(&[ld_rcx, ld_rcx]);
-    let f_same_orig = f_same.clone();
-    opt_x86(&mut f_same);
-    assert_eq!(f_same.bytes, ld_rcx);
-    assert_eq!(f_same.bytes, replay_x86(&f_same_orig));
-
-    // (b) Store-to-load reload into same register is deleted.
-    let mut f_st_same = make_frag(&[st_rcx, ld_rcx]);
-    opt_x86(&mut f_st_same);
-    assert_eq!(f_st_same.bytes, st_rcx);
-
-    // (c) Store-to-load into different register becomes 3-byte `mov %rcx, %rax`.
-    let mut f_st_diff = make_frag(&[st_rcx, ld_rax]);
-    opt_x86(&mut f_st_diff);
-    assert_eq!(f_st_diff.bytes, [st_rcx, mov_rcx_rax].concat());
-
-    // (d) Register clobber invalidates cached slot; reload is preserved.
-    let mut f_clobber = make_frag(&[ld_rcx, add_rcx, ld_rcx]);
-    opt_x86(&mut f_clobber);
-    assert_eq!(f_clobber.bytes, [ld_rcx, add_rcx, ld_rcx].concat());
+    assert_x86_opt_replay(&[ld_rcx, ld_rcx], ld_rcx);
+    assert_x86_opt_eq(&[st_rcx, ld_rcx], st_rcx);
+    assert_x86_opt_eq(&[st_rcx, ld_rax], &[st_rcx, mov_rcx_rax].concat());
+    assert_x86_unchanged(&[ld_rcx, add_rcx, ld_rcx]);
 }
 
 fn split_last_block(fragment: &mut FunctionFragment, split: usize) {
@@ -714,7 +853,7 @@ fn aarch64_forwards_a_folded_sp_store_into_the_successor() {
     let mut fragment =
         make_x86_single_block_fragment(&[&address, &indirect, &kill_address, &reload]);
     split_last_block(&mut fragment, 3);
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    opt_aarch64(&mut fragment);
     assert_eq!(
         fragment.blocks[0].instructions[1].bytes,
         str_x(0, 31, 32).to_le_bytes()
@@ -730,15 +869,14 @@ fn indexed_stack_stores_invalidate_private_spills() {
         &[0x4c, 0x89, 0x04, 0x14][..],   // mov [rsp+rdx], r8
         &[0xc5, 0xfc, 0x11, 0x04, 0x14], // vmovups [rsp+rdx], ymm0
     ] {
-        let mut fragment = make_x86_single_block_fragment(&[store, indexed, reload]);
-        opt_x86(&mut fragment);
+        let fragment = opt_x86_rows(&[store, indexed, reload]);
         assert_eq!(fragment.blocks[0].instructions[2].bytes, *reload);
     }
     let store = str_x(0, 31, 32).to_le_bytes();
     let indexed = 0xf821_6be2_u32.to_le_bytes(); // str x2, [sp, x1]
     let reload = ldr_x(0, 31, 32).to_le_bytes();
     let mut fragment = make_x86_single_block_fragment(&[&store, &indexed, &reload]);
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    opt_aarch64(&mut fragment);
     assert_eq!(fragment.blocks[0].instructions[2].bytes, reload);
 }
 
@@ -795,14 +933,13 @@ fn private_slot_frame(
 ) -> machine_code::FunctionTargetFrameLayout {
     let mut frame = test_frame(
         machine,
-        vec![machine_code::LocalStorageFrameSlot {
-            id: selected_instructions::LocalStorageSlotId::Spill {
+        vec![local_slot(
+            selected_instructions::LocalStorageSlotId::Spill {
                 register: selected_instructions::VirtualRegisterId(0),
             },
-            frame_offset_bytes: offset,
-            size_bytes: size,
-            alignment_bytes: 8,
-        }],
+            offset,
+            size,
+        )],
     );
     frame.set_allocated_facts(Box::new([true]), Box::new([]));
     frame
@@ -854,37 +991,19 @@ fn overwritten_spills_require_exact_coverage_and_no_observer() {
     let overwrite = &[0x48, 0x89, 0x54, 0x24, 0x20];
     let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
     let frame = private_slot_frame(fragment.machine, 32, 8);
-    optimize_function_fragment(
-        &mut fragment,
-        &mut [],
-        Architecture::X86_64,
-        None,
-        Some(&frame),
-    )
-    .unwrap();
+    opt_with_frame(&mut fragment, Architecture::X86_64, Some(&frame));
     assert_eq!(fragment.bytes, overwrite.as_slice());
+
     let partial = &[0x89, 0x54, 0x24, 0x20];
     let mut fragment = make_x86_single_block_fragment(&[store, partial]);
-    optimize_function_fragment(
-        &mut fragment,
-        &mut [],
-        Architecture::X86_64,
-        None,
-        Some(&frame),
-    )
-    .unwrap();
+    opt_with_frame(&mut fragment, Architecture::X86_64, Some(&frame));
     assert_eq!(fragment.bytes.len(), store.len() + partial.len());
+
     let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
     fragment.blocks[0].instructions[1].alternative.family = MachineAlternativeFamily::MemoryFence;
-    optimize_function_fragment(
-        &mut fragment,
-        &mut [],
-        Architecture::X86_64,
-        None,
-        Some(&frame),
-    )
-    .unwrap();
+    opt_with_frame(&mut fragment, Architecture::X86_64, Some(&frame));
     assert_eq!(fragment.bytes, [store.as_slice(), overwrite].concat());
+
     let address = &[0x48, 0x8d, 0x4c, 0x24, 0x20];
     let mut escaped = make_x86_single_block_fragment(&[address, store, overwrite]);
     escaped.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::FrameAddress;
@@ -898,100 +1017,34 @@ fn overwritten_spills_require_exact_coverage_and_no_observer() {
     let first = str_x(0, 31, 32).to_le_bytes();
     let last = str_x(2, 31, 32).to_le_bytes();
     let mut fragment = make_x86_single_block_fragment(&[&first, &[], &last]);
-    optimize_function_fragment(
-        &mut fragment,
-        &mut [],
-        Architecture::Aarch64,
-        None,
-        Some(&frame),
-    )
-    .unwrap();
+    opt_with_frame(&mut fragment, Architecture::Aarch64, Some(&frame));
     assert_eq!(fragment.bytes, last);
 }
 
 #[test]
 fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
-    use selected_instructions::SelectedCallTarget;
-    use target_vocabulary::CallSiteOwner;
-
-    let call_control = FunctionFragmentControlProvenance::InternalCall {
-        target: SelectedCallTarget::Machine(MachineId::new(9).unwrap()),
-        owner: CallSiteOwner::Operation(semantic_vocabulary::OperationId::new(1).unwrap()),
-    };
-
-    // `mov 0x10(%rsp), %rbx` (callee-saved) = [0x48, 0x8b, 0x5c, 0x24, 0x10]
-    // `mov 0x18(%rsp), %rcx` (caller-saved) = [0x48, 0x8b, 0x4c, 0x24, 0x18]
-    // `call rel32`                          = [0xe8, 0, 0, 0, 0]
+    // `mov 0x10(%rsp), %rbx` (callee-saved), `mov 0x18(%rsp), %rcx` (caller-saved), `call rel32`
     let ld_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10];
     let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x18];
     let call_bytes: &[u8] = &[0xe8, 0, 0, 0, 0];
 
     let build = |with_escape: bool| {
-        let mut rows = Vec::new();
-        let mut bytes = Vec::new();
-        let mut offset = 0u64;
-        let mut push_row = |id: u32,
-                            b: &[u8],
-                            control: FunctionFragmentControlProvenance,
-                            family: MachineAlternativeFamily| {
-            let mut row = make_row(id, offset, b.to_vec(), control);
-            row.alternative.family = family;
-            offset += b.len() as u64;
-            bytes.extend_from_slice(b);
-            rows.push(row);
-        };
-        if with_escape {
-            // `lea 0x10(%rsp), %rdi` = [0x48, 0x8d, 0x7c, 0x24, 0x10]
-            push_row(
-                0,
-                &[0x48, 0x8d, 0x7c, 0x24, 0x10],
-                FunctionFragmentControlProvenance::None,
-                MachineAlternativeFamily::FrameAddress,
-            );
-        }
-        push_row(
-            1,
-            ld_rbx,
-            FunctionFragmentControlProvenance::None,
-            MachineAlternativeFamily::Load64Frame,
-        );
-        push_row(
-            2,
-            ld_rcx,
-            FunctionFragmentControlProvenance::None,
-            MachineAlternativeFamily::Load64Frame,
-        );
-        push_row(
-            3,
-            call_bytes,
-            call_control.clone(),
-            MachineAlternativeFamily::CopyI64,
-        );
-        push_row(
-            4,
-            ld_rbx,
-            FunctionFragmentControlProvenance::None,
-            MachineAlternativeFamily::Load64Frame,
-        );
-        push_row(
-            5,
-            ld_rcx,
-            FunctionFragmentControlProvenance::None,
-            MachineAlternativeFamily::Load64Frame,
-        );
-        FunctionFragment {
-            machine: MachineId::new(2).unwrap(),
-            attachment: None,
-            provenance: Default::default(),
-            byte_count: offset,
-            bytes,
-            blocks: vec![FunctionFragmentBlockSpan {
-                block: SelectedBlockId(0),
-                offset: 0,
-                byte_count: offset,
-                instructions: rows,
-            }],
-        }
+        let mut builder = FragmentBuilder::new(2);
+        builder.block(0, |block| {
+            if with_escape {
+                block.family(
+                    &[0x48, 0x8d, 0x7c, 0x24, 0x10],
+                    MachineAlternativeFamily::FrameAddress,
+                );
+            }
+            block.family(ld_rbx, MachineAlternativeFamily::Load64Frame);
+            block.family(ld_rcx, MachineAlternativeFamily::Load64Frame);
+            block.internal_call(call_bytes, 9, 1).alternative.family =
+                MachineAlternativeFamily::CopyI64;
+            block.family(ld_rbx, MachineAlternativeFamily::Load64Frame);
+            block.family(ld_rcx, MachineAlternativeFamily::Load64Frame);
+        });
+        builder.finish()
     };
 
     // Without stack escape: callee-saved `%rbx` reload after call is deleted,
@@ -999,14 +1052,7 @@ fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
     let mut no_escape = build(false);
     let mut frame = private_slot_frame(no_escape.machine, 16, 16);
     frame.contains_call = true;
-    optimize_function_fragment(
-        &mut no_escape,
-        &mut [],
-        Architecture::X86_64,
-        None,
-        Some(&frame),
-    )
-    .unwrap();
+    opt_with_frame(&mut no_escape, Architecture::X86_64, Some(&frame));
     assert!(no_escape.blocks[0].instructions[3].bytes.is_empty());
     assert_eq!(no_escape.blocks[0].instructions[4].bytes, ld_rcx);
 
@@ -1020,134 +1066,43 @@ fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
 
 #[test]
 fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
-    use machine_code::{
-        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-        FunctionFragmentConditionalBranchPredicate,
-    };
+    use machine_code::FunctionFragmentConditionalBranchPredicate;
 
-    // Block 0: mov 0x10(%rsp), %rcx; cmp $5, %rcx; je B2 (fallthrough B1)
-    // Block 1: mov 0x10(%rsp), %rcx (REDUNDANT -> deleted!); cmp $7, %rcx; je B2 (fallthrough B2)
-    // Block 2: ret
     let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x10];
     let cmp5: &[u8] = &[0x48, 0x83, 0xf9, 0x05];
     let cmp7: &[u8] = &[0x48, 0x83, 0xf9, 0x07];
     let je_stub: &[u8] = &[0x74, 0x00];
     let ret: &[u8] = &[0xc3];
 
-    let make_cond_branch = |id: u32, offset: u64, src: u32, taken: u32, fall: u32| {
-        let mut row = make_row(
-            id,
-            offset,
-            je_stub.to_vec(),
-            FunctionFragmentControlProvenance::None,
-        );
-        row.branch = Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                    source_block: SelectedBlockId(src),
-                    when_taken_edge: None,
-                    when_taken_block: SelectedBlockId(taken),
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: None,
-                    when_fallthrough_block: SelectedBlockId(fall),
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_effects: std::sync::Arc::new(
-                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                            vec![],
-                            vec![],
-                        ),
-                    ),
-                    decoded_register_reads: std::sync::Arc::from([]),
-                },
-            ),
-        ));
-        row
-    };
-
-    let mut offset = 0u64;
-    let mut bytes = Vec::new();
-    let push_plain = |rows: &mut Vec<FunctionFragmentInstructionSpan>,
-                      offset: &mut u64,
-                      bytes: &mut Vec<u8>,
-                      id: u32,
-                      b: &[u8]| {
-        rows.push(make_row(
-            id,
-            *offset,
-            b.to_vec(),
-            FunctionFragmentControlProvenance::None,
-        ));
-        *offset += b.len() as u64;
-        bytes.extend_from_slice(b);
-    };
-
-    let b0_start = offset;
-    let mut b0_rows = Vec::new();
-    push_plain(&mut b0_rows, &mut offset, &mut bytes, 0, ld_rcx);
-    push_plain(&mut b0_rows, &mut offset, &mut bytes, 1, cmp5);
-    b0_rows.push(make_cond_branch(2, offset, 0, 2, 1));
-    offset += je_stub.len() as u64;
-    bytes.extend_from_slice(je_stub);
-    let b0_len = offset - b0_start;
-
-    let b1_start = offset;
-    let mut b1_rows = Vec::new();
-    push_plain(&mut b1_rows, &mut offset, &mut bytes, 3, ld_rcx);
-    push_plain(&mut b1_rows, &mut offset, &mut bytes, 4, cmp7);
-    b1_rows.push(make_cond_branch(5, offset, 1, 2, 2));
-    offset += je_stub.len() as u64;
-    bytes.extend_from_slice(je_stub);
-    let b1_len = offset - b1_start;
-
-    let b2_start = offset;
-    let b2_rows = vec![make_row(
-        6,
-        offset,
-        ret.to_vec(),
-        FunctionFragmentControlProvenance::Return {
-            psi_return_edge: EdgeId::new(1).unwrap(),
-        },
-    )];
-    offset += ret.len() as u64;
-    bytes.extend_from_slice(ret);
-    let b2_len = offset - b2_start;
-
-    let mut fragment = FunctionFragment {
-        machine: MachineId::new(3).unwrap(),
-        attachment: None,
-        provenance: Default::default(),
-        byte_count: offset,
-        bytes,
-        blocks: vec![
-            FunctionFragmentBlockSpan {
-                block: SelectedBlockId(0),
-                offset: b0_start,
-                byte_count: b0_len,
-                instructions: b0_rows,
-            },
-            FunctionFragmentBlockSpan {
-                block: SelectedBlockId(1),
-                offset: b1_start,
-                byte_count: b1_len,
-                instructions: b1_rows,
-            },
-            FunctionFragmentBlockSpan {
-                block: SelectedBlockId(2),
-                offset: b2_start,
-                byte_count: b2_len,
-                instructions: b2_rows,
-            },
-        ],
-    };
-
-    let orig = fragment.clone();
+    let mut builder = FragmentBuilder::new(3);
+    builder
+        .block(0, |block| {
+            block.insns(&[ld_rcx, cmp5]);
+            block.cond_branch(
+                je_stub,
+                FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                2,
+                1,
+            );
+        })
+        .block(1, |block| {
+            block.insns(&[ld_rcx, cmp7]);
+            block.cond_branch(
+                je_stub,
+                FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                2,
+                2,
+            );
+        })
+        .block(2, |block| {
+            block.ret(ret, 1);
+        });
+    let original = builder.finish();
+    let mut fragment = original.clone();
     opt_x86(&mut fragment);
-    // Block 1's redundant `mov 0x10(%rsp), %rcx` was deleted!
     assert!(fragment.blocks[1].instructions[0].bytes.is_empty());
     assert_eq!(fragment.blocks[0].instructions[0].bytes, ld_rcx);
-    assert_eq!(fragment.bytes, replay_x86(&orig));
+    assert_eq!(fragment.bytes, replay_x86(&original));
 
     // The taken path stored RDI, while fallthrough stored RAX. Even
     // after eliminating the dead LEA the adjacent reload is required.
@@ -1157,7 +1112,15 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
     let reload = &[0x48, 0x8b, 0x44, 0x24, 0x10];
     let mut join =
         make_x86_single_block_fragment(&[store_rdi, je_stub, store_rax, address, reload, ret]);
-    join.blocks[0].instructions[1] = make_cond_branch(1, 5, 0, 2, 1);
+    join.blocks[0].instructions[1] = cond_branch_row(
+        1,
+        5,
+        je_stub,
+        FunctionFragmentConditionalBranchPredicate::ZeroV1,
+        0,
+        2,
+        1,
+    );
     split_last_block(&mut join, 2);
     split_last_block(&mut join, 2);
     opt_x86(&mut join);
@@ -1167,9 +1130,6 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
 
 #[test]
 fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
-    // `ldr x0, [sp, #16]` = 0xf940_0be0
-    // `ldr x2, [sp, #16]` = 0xf940_0be2
-    // `mov x2, x0` (`orr x2, xzr, x0`) = 0xaa00_03e2
     let ldr_x0 = 0xf940_0be0_u32.to_le_bytes();
     let ldr_x2 = 0xf940_0be2_u32.to_le_bytes();
     let mov_x2_x0 = 0xaa00_03e2_u32.to_le_bytes();
@@ -1177,251 +1137,129 @@ fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
     let mut fragment = make_x86_single_block_fragment(&[&ldr_x0, &ldr_x0, &ldr_x2]);
     fragment.machine = MachineId::new(4).unwrap();
 
-    let orig = fragment.clone();
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    let original = fragment.clone();
+    opt_aarch64(&mut fragment);
     assert_eq!(fragment.blocks[0].instructions[0].bytes, ldr_x0);
     assert!(fragment.blocks[0].instructions[1].bytes.is_empty());
     assert_eq!(fragment.blocks[0].instructions[2].bytes, mov_x2_x0);
     assert_eq!(
         fragment.bytes,
-        replay_optimized_source(&orig, Architecture::Aarch64, None, None)
+        replay_optimized_source(&original, Architecture::Aarch64, None, None)
             .unwrap()
             .bytes
     );
 }
 
-fn opt_x86(fragment: &mut FunctionFragment) {
-    optimize_function_fragment(fragment, &mut [], Architecture::X86_64, None, None).unwrap();
-}
-
-fn replay_x86(fragment: &FunctionFragment) -> Vec<u8> {
-    replay_optimized_source(fragment, Architecture::X86_64, None, None)
-        .unwrap()
-        .bytes
-}
-
-pub(super) fn make_x86_single_block_fragment(insns: &[&[u8]]) -> FunctionFragment {
-    let mut bytes = Vec::new();
-    let mut instructions = Vec::new();
-    let mut offset = 0u64;
-    for (instruction_index, instruction) in insns.iter().enumerate() {
-        bytes.extend_from_slice(instruction);
-        instructions.push(make_row(
-            instruction_index as u32,
-            offset,
-            instruction.to_vec(),
-            FunctionFragmentControlProvenance::None,
-        ));
-        offset += instruction.len() as u64;
-    }
-    FunctionFragment {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: Default::default(),
-        byte_count: offset,
-        bytes,
-        blocks: vec![FunctionFragmentBlockSpan {
-            block: SelectedBlockId(0),
-            offset: 0,
-            byte_count: offset,
-            instructions,
-        }],
-    }
-}
-
 #[test]
 fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
     // 1. Two back-to-back `lea disp(%rdi), %rax; vmovups %ymm0, (%rax)` followed by `xor %eax, %eax`
-    //    -> both `lea`s eliminated, `vmovups %ymm0, 0x20(%rdi)` and `vmovups %ymm0, 0x40(%rdi)`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
-        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
-        &[0x48, 0x8d, 0x47, 0x40], // lea 0x40(%rdi), %rax
-        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
-        &[0x31, 0xc0],             // xor %eax, %eax (kills %rax)
-    ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert_eq!(
-        f1.bytes,
-        vec![
-            0xc5, 0xfc, 0x11, 0x47, 0x20, // vmovups %ymm0, 0x20(%rdi)
-            0xc5, 0xfc, 0x11, 0x47, 0x40, // vmovups %ymm0, 0x40(%rdi)
-            0x31, 0xc0, // xor %eax, %eax
-        ]
+    assert_x86_opt_replay(
+        &[
+            &[0x48, 0x8d, 0x47, 0x20],
+            &[0xc5, 0xfc, 0x11, 0x00],
+            &[0x48, 0x8d, 0x47, 0x40],
+            &[0xc5, 0xfc, 0x11, 0x00],
+            &[0x31, 0xc0],
+        ],
+        &[
+            0xc5, 0xfc, 0x11, 0x47, 0x20, 0xc5, 0xfc, 0x11, 0x47, 0x40, 0x31, 0xc0,
+        ],
     );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
 
-    // 2. 2-byte VEX (`0xC5`) -> 3-byte VEX (`0xC4`) promotion when base is `r9` (`r8..r15`)
-    //    plus `r13` (`mod=1 disp8=0`) temp with `r8 + r12*2` SIB, plus `r12` (`sib=0x24`) temp
-    //    with `0x30(%rsp)`.
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x49, 0x8d, 0x81, 0xb0, 0x05, 0x00, 0x00], // lea 0x5b0(%r9), %rax
-        &[0xc5, 0xfc, 0x10, 0x20],                   // vmovups (%rax), %ymm4 (2-byte VEX)
-        &[0x31, 0xc0],                               // xor %eax, %eax (kills %rax)
-        &[0x4f, 0x8d, 0x2c, 0x60],                   // lea (%r8, %r12, 2), %r13
-        &[0xc4, 0xc1, 0x79, 0x6e, 0x65, 0x00],       // vmovd 0(%r13), %xmm4
-        &[0x45, 0x31, 0xed],                         // xor %r13d, %r13d (kills %r13)
-        &[0x4c, 0x8d, 0x64, 0x24, 0x30],             // lea 0x30(%rsp), %r12
-        &[0xc4, 0xc1, 0x7a, 0x7e, 0x04, 0x24],       // vmovq (%r12), %xmm0
-        &[0x45, 0x31, 0xe4],                         // xor %r12d, %r12d (kills %r12)
-    ]);
-    opt_x86(&mut f2);
-    assert_eq!(
-        f2.bytes,
-        vec![
-            0xc4, 0xc1, 0x7c, 0x10, 0xa1, 0xb0, 0x05, 0x00, 0x00, // vmovups 0x5b0(%r9), %ymm4
-            0x31, 0xc0, // xor %eax, %eax
-            0xc4, 0x81, 0x79, 0x6e, 0x24, 0x60, // vmovd (%r8, %r12, 2), %xmm4
-            0x45, 0x31, 0xed, // xor %r13d, %r13d
-            0xc5, 0xfa, 0x7e, 0x44, 0x24,
-            0x30, // vmovq 0x30(%rsp), %xmm0 (demoted to 2-byte VEX!)
-            0x45, 0x31, 0xe4, // xor %r12d, %r12d
-        ]
+    // 2. 2-byte VEX -> 3-byte VEX promotion (`r9`), `r13` temp with SIB, and `r12` temp with `0x30(%rsp)`.
+    assert_x86_opt_eq(
+        &[
+            &[0x49, 0x8d, 0x81, 0xb0, 0x05, 0x00, 0x00],
+            &[0xc5, 0xfc, 0x10, 0x20],
+            &[0x31, 0xc0],
+            &[0x4f, 0x8d, 0x2c, 0x60],
+            &[0xc4, 0xc1, 0x79, 0x6e, 0x65, 0x00],
+            &[0x45, 0x31, 0xed],
+            &[0x4c, 0x8d, 0x64, 0x24, 0x30],
+            &[0xc4, 0xc1, 0x7a, 0x7e, 0x04, 0x24],
+            &[0x45, 0x31, 0xe4],
+        ],
+        &[
+            0xc4, 0xc1, 0x7c, 0x10, 0xa1, 0xb0, 0x05, 0x00, 0x00, 0x31, 0xc0, 0xc4, 0x81, 0x79,
+            0x6e, 0x24, 0x60, 0x45, 0x31, 0xed, 0xc5, 0xfa, 0x7e, 0x44, 0x24, 0x30, 0x45, 0x31,
+            0xe4,
+        ],
     );
 
     // 3. Scalar load overwriting `%tmp` itself folds even at end of region (`%r8` is dead).
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x4c, 0x8d, 0x04, 0x38], // lea (%rax, %rdi, 1), %r8
-        &[0x4d, 0x8b, 0x00],       // mov (%r8), %r8
-    ]);
-    opt_x86(&mut f3);
-    assert_eq!(f3.bytes, vec![0x4c, 0x8b, 0x04, 0x38]); // mov (%rax, %rdi, 1), %r8
+    assert_x86_opt_eq(
+        &[&[0x4c, 0x8d, 0x04, 0x38], &[0x4d, 0x8b, 0x00]],
+        &[0x4c, 0x8b, 0x04, 0x38],
+    );
 
-    // 4. Negative: `%tmp` live at end of region (store does not kill `%rax`) -> unchanged.
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
-        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
+    // 4-6. Negative: live `%rax`, RIP-relative `lea`, and store reading `%rax` as value stay unchanged.
+    assert_x86_unchanged(&[&[0x48, 0x8d, 0x47, 0x20], &[0xc5, 0xfc, 0x11, 0x00]]);
+    assert_x86_unchanged(&[
+        &[0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00],
+        &[0x48, 0x8b, 0x00],
     ]);
-    let f4_before = f4.bytes.clone();
-    opt_x86(&mut f4);
-    assert_eq!(f4.bytes, f4_before);
-
-    // 5. Negative: RIP-relative `lea 0x10(%rip), %rax; mov (%rax), %rax` -> unchanged.
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00], // lea 0x10(%rip), %rax
-        &[0x48, 0x8b, 0x00],                         // mov (%rax), %rax
+    assert_x86_unchanged(&[
+        &[0x48, 0x8d, 0x47, 0x20],
+        &[0x48, 0x89, 0x00],
+        &[0x31, 0xc0],
     ]);
-    let f5_before = f5.bytes.clone();
-    opt_x86(&mut f5);
-    assert_eq!(f5.bytes, f5_before);
-
-    // 6. Negative: `mov %rax, (%rax)` (store reads `%rax` as value) -> unchanged.
-    let mut f6 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
-        &[0x48, 0x89, 0x00],       // mov %rax, (%rax)
-        &[0x31, 0xc0],             // xor %eax, %eax
-    ]);
-    let f6_before = f6.bytes.clone();
-    opt_x86(&mut f6);
-    assert_eq!(f6.bytes, f6_before);
 }
 
 #[test]
 fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
-    // 1. 3-instruction chain (Rule A + Rule B):
-    //    `lea 0x730(%r9), %rax; vmovups (%rax), %ymm4; vpmaddwd %ymm4, %ymm1, %ymm4; xor %eax, %eax`
-    //    -> `vpmaddwd 0x730(%r9), %ymm1, %ymm4; xor %eax, %eax`
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x49, 0x8d, 0x81, 0x30, 0x07, 0x00, 0x00], // lea 0x730(%r9), %rax
-        &[0xc5, 0xfc, 0x10, 0x20],                   // vmovups (%rax), %ymm4
-        &[0xc5, 0xf5, 0xf5, 0xe4],                   // vpmaddwd %ymm4, %ymm1, %ymm4
-        &[0x31, 0xc0],                               // xor %eax, %eax
-    ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert_eq!(
-        f1.bytes,
-        vec![
-            0xc4, 0xc1, 0x75, 0xf5, 0xa1, 0x30, 0x07, 0x00,
-            0x00, // vpmaddwd 0x730(%r9), %ymm1, %ymm4
-            0x31, 0xc0, // xor %eax, %eax
-        ]
+    // 1. 3-instruction chain (Rule A + Rule B)
+    assert_x86_opt_replay(
+        &[
+            &[0x49, 0x8d, 0x81, 0x30, 0x07, 0x00, 0x00],
+            &[0xc5, 0xfc, 0x10, 0x20],
+            &[0xc5, 0xf5, 0xf5, 0xe4],
+            &[0x31, 0xc0],
+        ],
+        &[
+            0xc4, 0xc1, 0x75, 0xf5, 0xa1, 0x30, 0x07, 0x00, 0x00, 0x31, 0xc0,
+        ],
     );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
 
-    // 2. Commutative operand swap: `vmovdqu (%rdi), %ymm2; vpaddw %ymm3, %ymm2, %ymm2`
-    //    (`vvvv == ymm2`, `rm == ymm3`) -> `vpaddw (%rdi), %ymm3, %ymm2`
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0xc5, 0xfe, 0x6f, 0x17], // vmovdqu (%rdi), %ymm2
-        &[0xc5, 0xed, 0xfd, 0xd3], // vpaddw %ymm3, %ymm2, %ymm2 (vvvv=2, rm=3, reg=2)
-    ]);
-    opt_x86(&mut f2);
-    assert_eq!(f2.bytes, vec![0xc5, 0xe5, 0xfd, 0x17]); // vpaddw (%rdi), %ymm3, %ymm2 (vvvv=3, rm=(%rdi), reg=2)
+    // 2. Commutative operand swap (`vpaddw`)
+    assert_x86_opt_eq(
+        &[&[0xc5, 0xfe, 0x6f, 0x17], &[0xc5, 0xed, 0xfd, 0xd3]],
+        &[0xc5, 0xe5, 0xfd, 0x17],
+    );
 
-    // 3. Non-commutative `vpsubw`: does NOT swap when `vvvv == tmp` (`vpsubw %ymm3, %ymm2, %ymm2`).
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0xc5, 0xfe, 0x6f, 0x17], // vmovdqu (%rdi), %ymm2
-        &[0xc5, 0xed, 0xf9, 0xd3], // vpsubw %ymm3, %ymm2, %ymm2
-    ]);
-    let f3_before = f3.bytes.clone();
-    opt_x86(&mut f3);
-    assert_eq!(f3.bytes, f3_before);
-
-    // 4. Negative: width mismatch (128-bit load into 256-bit ALU) -> unchanged.
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0xc5, 0xfa, 0x6f, 0x17], // vmovdqu (%rdi), %xmm2 (L=0)
-        &[0xc5, 0xe5, 0xfd, 0xd2], // vpaddw %ymm2, %ymm3, %ymm2 (L=1)
-    ]);
-    let f4_before = f4.bytes.clone();
-    opt_x86(&mut f4);
-    assert_eq!(f4.bytes, f4_before);
-
-    // 5. Negative: `%ymm4` live at end (`dst == ymm5 != ymm4`) -> unchanged.
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0xc5, 0xfc, 0x10, 0x27], // vmovups (%rdi), %ymm4
-        &[0xc5, 0xf5, 0xf5, 0xec], // vpmaddwd %ymm4, %ymm1, %ymm5
-    ]);
-    let f5_before = f5.bytes.clone();
-    opt_x86(&mut f5);
-    assert_eq!(f5.bytes, f5_before);
+    // 3-5. Negatives: non-commutative `vpsubw`, 128-vs-256 width mismatch, live `%ymm4`.
+    assert_x86_unchanged(&[&[0xc5, 0xfe, 0x6f, 0x17], &[0xc5, 0xed, 0xf9, 0xd3]]);
+    assert_x86_unchanged(&[&[0xc5, 0xfa, 0x6f, 0x17], &[0xc5, 0xe5, 0xfd, 0xd2]]);
+    assert_x86_unchanged(&[&[0xc5, 0xfc, 0x10, 0x27], &[0xc5, 0xf5, 0xf5, 0xec]]);
 }
 
 #[test]
 fn x86_dword_forwarding_preserves_zero_extension_and_invalidates_overlaps() {
     let store: &[u8] = &[0x44, 0x89, 0x54, 0x24, 0xf0]; // [rsp-16] <- r10d
     let reload: &[u8] = &[0x8b, 0x44, 0x24, 0xf0];
-    let optimize = |instructions: &[&[u8]]| {
-        let mut fragment = make_x86_single_block_fragment(instructions);
-        opt_x86(&mut fragment);
-        fragment.bytes
-    };
-    assert_eq!(
-        optimize(&[store, reload]),
-        [store, &[0x44, 0x89, 0xd0]].concat()
-    );
+    assert_x86_opt_eq(&[store, reload], &[store, &[0x44, 0x89, 0xd0]].concat());
     let self_reload = &[0x44, 0x8b, 0x54, 0x24, 0xf0];
-    assert_eq!(
-        optimize(&[store, self_reload]),
-        [store, &[0x45, 0x89, 0xd2]].concat()
+    assert_x86_opt_eq(
+        &[store, self_reload],
+        &[store, &[0x45, 0x89, 0xd2]].concat(),
     );
     for conflict in [
         &[0x89, 0x4c, 0x24, 0xf2][..], // overlapping store
         &[0x49, 0x83, 0xc2, 1],        // r10 changed
     ] {
-        let instructions = [store, conflict, reload];
-        assert_eq!(optimize(&instructions), instructions.concat());
+        assert_x86_unchanged(&[store, conflict, reload]);
     }
     for different in [
         &[0x48, 0x8b, 0x44, 0x24, 0xf0][..], // wider
         &[0x41, 0x8b, 0x44, 0x24, 0xf0],     // r12 base
         &[0x42, 0x8b, 0x44, 0x24, 0xf0],     // r12 index
     ] {
-        assert_eq!(optimize(&[store, different]), [store, different].concat());
+        assert_x86_unchanged(&[store, different]);
     }
 }
 
 #[test]
 fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
-    use super::x86::peephole::optimize_x86_64_region;
-    let optimize = |instructions: &[&[u8]], live| {
-        let mut fragment = make_x86_single_block_fragment(instructions);
-        let rows = &mut fragment.blocks[0].instructions;
-        optimize_x86_64_region(rows, false, live);
-        rows.iter()
-            .flat_map(|row| row.bytes.iter().copied())
-            .collect::<Vec<_>>()
-    };
+    let optimize = |instructions: &[&[u8]], live| opt_x86_region_concat(instructions, false, live);
     let dead_temp = u16::MAX ^ (1 << 9);
     let load: &[u8] = &[0x4f, 0x8b, 0x4c, 0x93, 0x20]; // r9 <- [r11+r10*4+32]
     let shift: &[u8] = &[0x48, 0xc1, 0xe8, 3];
@@ -1472,16 +1310,15 @@ fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
         );
     }
     for pair in [
-        &[0x4c, 0x89, 0xc8, 0x48, 0x29, 0xd0][..], // subtraction in the wrong order
-        &[0x4d, 0x89, 0xcb, 0x49, 0x01, 0xd3],     // overwrites the address
-        &[0x4c, 0x89, 0xc8, 0x48, 0x01, 0xd0, 0x90], // extra instruction
+        &[0x4c, 0x89, 0xc8, 0x48, 0x29, 0xd0][..],
+        &[0x4d, 0x89, 0xcb, 0x49, 0x01, 0xd3],
+        &[0x4c, 0x89, 0xc8, 0x48, 0x01, 0xd0, 0x90],
     ] {
         assert_eq!(optimize(&[load, pair], dead_temp), [load, pair].concat());
     }
     let copy: &[u8] = &[0x4c, 0x89, 0xc8];
     let reverse: &[u8] = &[0x49, 0x89, 0xc1];
     assert_eq!(optimize(&[copy, reverse], u16::MAX), copy);
-    // mov rax, r9; imul rdx, rax -> imul rdx, r9
     assert_eq!(
         optimize(&[copy, &[0x48, 0x0f, 0xaf, 0xd0]], u16::MAX ^ 1),
         [0x49, 0x0f, 0xaf, 0xd1]
@@ -1494,30 +1331,22 @@ fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
 
 #[test]
 fn x86_peephole_folds_dead_reloads_into_immediate_comparisons() {
-    // Reload r9 from [rsp+24], then compare against a sign-extended -1.
     let reload: &[u8] = &[0x4c, 0x8b, 0x4c, 0x24, 0x18];
     let compare: &[u8] = &[0x49, 0x83, 0xf9, 0xff];
     let overwrite: &[u8] = &[0x45, 0x31, 0xc9];
-    let mut fragment = make_x86_single_block_fragment(&[reload, compare, overwrite]);
-    let original = fragment.clone();
-    opt_x86(&mut fragment);
-    assert_eq!(
-        fragment.bytes,
-        [0x48, 0x83, 0x7c, 0x24, 0x18, 0xff, 0x45, 0x31, 0xc9]
+    assert_x86_opt_replay(
+        &[reload, compare, overwrite],
+        &[0x48, 0x83, 0x7c, 0x24, 0x18, 0xff, 0x45, 0x31, 0xc9],
     );
-    assert_eq!(fragment.bytes, replay_x86(&original));
 
-    // A 32-bit load with an extended base and index needs REX.XB but no REX.W/R.
     for (opcode, register_form, memory_form) in [(0x81, 0xf9, 0x7c), (0xf7, 0xc1, 0x44)] {
-        let mut fragment = make_x86_single_block_fragment(&[
-            &[0x47, 0x8b, 0x4c, 0x93, 0x20], // mov r9d, [r11+r10*4+32]
-            &[0x41, opcode, register_form, 1, 2, 3, 4],
-            overwrite,
-        ]);
-        opt_x86(&mut fragment);
-        assert_eq!(
-            fragment.bytes,
-            [
+        assert_x86_opt_eq(
+            &[
+                &[0x47, 0x8b, 0x4c, 0x93, 0x20],
+                &[0x41, opcode, register_form, 1, 2, 3, 4],
+                overwrite,
+            ],
+            &[
                 0x43,
                 opcode,
                 memory_form,
@@ -1529,100 +1358,57 @@ fn x86_peephole_folds_dead_reloads_into_immediate_comparisons() {
                 4,
                 0x45,
                 0x31,
-                0xc9
-            ]
+                0xc9,
+            ],
         );
     }
 
-    // A live destination, narrower comparison, or read-modify-write operation
-    // cannot be substituted with the same memory form.
     for instructions in [
         &[reload, compare][..],
         &[reload, &[0x41, 0x83, 0xf9, 1], overwrite][..],
         &[reload, &[0x49, 0x83, 0xc1, 1], overwrite][..],
     ] {
-        let mut fragment = make_x86_single_block_fragment(instructions);
-        let original = fragment.bytes.clone();
-        opt_x86(&mut fragment);
-        assert_eq!(fragment.bytes, original);
+        assert_x86_unchanged(instructions);
     }
 }
 
 #[test]
 fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
-    // 1. `mov 0x18(%rsp), %rcx; cmp %rcx, %rax; xor %ecx, %ecx`
-    //    (`0x39 c8` = `cmp rcx, rax` -> `rax - rcx`) -> `cmp 0x18(%rsp), %rax` (`0x3b 44 24 18`).
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
-        &[0x48, 0x39, 0xc8],             // cmp %rcx, %rax (rax - rcx)
-        &[0x31, 0xc9],                   // xor %ecx, %ecx (kills %rcx)
-    ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert_eq!(
-        f1.bytes,
-        vec![
-            0x48, 0x3b, 0x44, 0x24, 0x18, // cmp 0x18(%rsp), %rax
-            0x31, 0xc9, // xor %ecx, %ecx
-        ]
+    assert_x86_opt_replay(
+        &[
+            &[0x48, 0x8b, 0x4c, 0x24, 0x18],
+            &[0x48, 0x39, 0xc8],
+            &[0x31, 0xc9],
+        ],
+        &[0x48, 0x3b, 0x44, 0x24, 0x18, 0x31, 0xc9],
     );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
-
-    // 2. Reversed `cmp`: `mov 0x18(%rsp), %rcx; cmp %rax, %rcx; xor %ecx, %ecx`
-    //    (`0x39 c1` = `rcx - rax`) -> `cmp %rax, 0x18(%rsp)` (`0x39 44 24 18`).
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
-        &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx (rcx - rax)
-        &[0x31, 0xc9],                   // xor %ecx, %ecx
-    ]);
-    opt_x86(&mut f2);
-    assert_eq!(
-        f2.bytes,
-        vec![
-            0x48, 0x39, 0x44, 0x24, 0x18, // cmp %rax, 0x18(%rsp)
-            0x31, 0xc9,
-        ]
+    assert_x86_opt_eq(
+        &[
+            &[0x48, 0x8b, 0x4c, 0x24, 0x18],
+            &[0x48, 0x39, 0xc1],
+            &[0x31, 0xc9],
+        ],
+        &[0x48, 0x39, 0x44, 0x24, 0x18, 0x31, 0xc9],
     );
-
-    // 3. `mov 0x20(%rsp), %rdx; sub %rdx, %r10; xor %edx, %edx` -> `sub 0x20(%rsp), %r10`.
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x54, 0x24, 0x20], // mov 0x20(%rsp), %rdx
-        &[0x49, 0x29, 0xd2],             // sub %rdx, %r10 (r10 -= rdx)
-        &[0x31, 0xd2],                   // xor %edx, %edx
-    ]);
-    opt_x86(&mut f3);
-    assert_eq!(
-        f3.bytes,
-        vec![
-            0x4c, 0x2b, 0x54, 0x24, 0x20, // sub 0x20(%rsp), %r10
-            0x31, 0xd2,
-        ]
+    assert_x86_opt_eq(
+        &[
+            &[0x48, 0x8b, 0x54, 0x24, 0x20],
+            &[0x49, 0x29, 0xd2],
+            &[0x31, 0xd2],
+        ],
+        &[0x4c, 0x2b, 0x54, 0x24, 0x20, 0x31, 0xd2],
     );
-
-    // 4. Negative: width mismatch (32-bit `mov 0x18(%rsp), %ecx` + 64-bit `add %rcx, %rax`) -> unchanged.
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %ecx
-        &[0x48, 0x01, 0xc8],       // add %rcx, %rax
-        &[0x31, 0xc9],             // xor %ecx, %ecx
+    assert_x86_unchanged(&[
+        &[0x8b, 0x4c, 0x24, 0x18],
+        &[0x48, 0x01, 0xc8],
+        &[0x31, 0xc9],
     ]);
-    let f4_before = f4.bytes.clone();
-    opt_x86(&mut f4);
-    assert_eq!(f4.bytes, f4_before);
-
-    // 5. Negative: `%rcx` live after `cmp` -> unchanged.
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
-        &[0x48, 0x39, 0xc8],             // cmp %rcx, %rax
-    ]);
-    let f5_before = f5.bytes.clone();
-    opt_x86(&mut f5);
-    assert_eq!(f5.bytes, f5_before);
+    assert_x86_unchanged(&[&[0x48, 0x8b, 0x4c, 0x24, 0x18], &[0x48, 0x39, 0xc8]]);
 }
 
 #[test]
 fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_while_escaped_local_invalidates()
  {
-    use machine_code::LocalStorageFrameSlot;
     use selected_instructions::LocalStorageSlotId;
     use semantic_vocabulary::{OperationId, PlaceId};
 
@@ -1637,83 +1423,40 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
     let mut layout = test_frame(
         MachineId::new(1).unwrap(),
         vec![
-            LocalStorageFrameSlot {
-                id: spill_slot_id,
-                frame_offset_bytes: 0x10,
-                size_bytes: 8,
-                alignment_bytes: 8,
-            },
-            LocalStorageFrameSlot {
-                id: escaped_slot_id,
-                frame_offset_bytes: 0x20,
-                size_bytes: 8,
-                alignment_bytes: 8,
-            },
+            local_slot(spill_slot_id, 0x10, 8),
+            local_slot(escaped_slot_id, 0x20, 8),
         ],
     );
     layout.stable_address_loans.push(escaped_slot_id);
     // The stable loan must override even an inconsistent grant.
     layout.set_allocated_facts(Box::new([true, true]), Box::new([]));
 
-    let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20]; // lea 0x20(%rsp), %rsi
-    let load_spill_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
-    let load_escaped_r12: &[u8] = &[0x4c, 0x8b, 0x64, 0x24, 0x20]; // mov 0x20(%rsp), %r12
-    let store_non_sp: &[u8] = &[0x48, 0x89, 0x07]; // mov %rax, (%rdi)
-    let vex_alu: &[u8] = &[0xc5, 0xf5, 0xf5, 0xe4]; // vpmaddwd %ymm4, %ymm1, %ymm4
-    let vex_store_non_sp: &[u8] = &[0xc5, 0xfc, 0x11, 0x07]; // vmovups %ymm0, (%rdi)
+    let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20];
+    let load_spill_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10];
+    let load_escaped_r12: &[u8] = &[0x4c, 0x8b, 0x64, 0x24, 0x20];
+    let store_non_sp: &[u8] = &[0x48, 0x89, 0x07];
+    let vex_alu: &[u8] = &[0xc5, 0xf5, 0xf5, 0xe4];
+    let vex_store_non_sp: &[u8] = &[0xc5, 0xfc, 0x11, 0x07];
 
-    let make_row_fam = |id: u32, offset: u64, bytes: &[u8], family: MachineAlternativeFamily| {
-        let mut row = make_row(
-            id,
-            offset,
-            bytes.to_vec(),
-            FunctionFragmentControlProvenance::None,
-        );
-        row.alternative.family = family;
-        row
-    };
-    let instructions: &[(&[u8], MachineAlternativeFamily)] = &[
-        (lea_escaped, MachineAlternativeFamily::FrameAddress),
-        (load_spill_rbx, MachineAlternativeFamily::Load64Frame),
-        (load_escaped_r12, MachineAlternativeFamily::Load64Frame),
-        (store_non_sp, MachineAlternativeFamily::Store64),
-        (vex_alu, MachineAlternativeFamily::Load64Frame),
-        (vex_store_non_sp, MachineAlternativeFamily::Load64Frame),
-        (load_spill_rbx, MachineAlternativeFamily::Load64Frame), // redundant! spill slot is non-escaping
-        (load_escaped_r12, MachineAlternativeFamily::Load64Frame), // must stay! escaped local may alias store_non_sp
-    ];
-    let mut bytes = Vec::new();
-    let mut rows = Vec::new();
-    let mut offset = 0u64;
-    for (idx, &(b, fam)) in instructions.iter().enumerate() {
-        bytes.extend_from_slice(b);
-        rows.push(make_row_fam(idx as u32, offset, b, fam));
-        offset += b.len() as u64;
-    }
-    let mut fragment = FunctionFragment {
-        machine: MachineId::new(1).unwrap(),
-        attachment: None,
-        provenance: Default::default(),
-        byte_count: offset,
-        bytes,
-        blocks: vec![FunctionFragmentBlockSpan {
-            block: SelectedBlockId(0),
-            offset: 0,
-            byte_count: offset,
-            instructions: rows,
-        }],
-    };
-    let orig = fragment.clone();
-    optimize_function_fragment(
-        &mut fragment,
-        &mut [],
-        Architecture::X86_64,
-        None,
-        Some(&layout),
-    )
-    .unwrap();
+    let mut builder = FragmentBuilder::new(1);
+    builder.block(0, |block| {
+        for &(bytes, family) in &[
+            (lea_escaped, MachineAlternativeFamily::FrameAddress),
+            (load_spill_rbx, MachineAlternativeFamily::Load64Frame),
+            (load_escaped_r12, MachineAlternativeFamily::Load64Frame),
+            (store_non_sp, MachineAlternativeFamily::Store64),
+            (vex_alu, MachineAlternativeFamily::Load64Frame),
+            (vex_store_non_sp, MachineAlternativeFamily::Load64Frame),
+            (load_spill_rbx, MachineAlternativeFamily::Load64Frame),
+            (load_escaped_r12, MachineAlternativeFamily::Load64Frame),
+        ] {
+            block.family(bytes, family);
+        }
+    });
+    let original = builder.finish();
+    let mut fragment = original.clone();
+    opt_with_frame(&mut fragment, Architecture::X86_64, Some(&layout));
 
-    // Non-escaping spill reload at index 6 is eliminated, while escaped local reload at index 7 survives.
     assert!(
         fragment.blocks[0].instructions[6].bytes.is_empty(),
         "expected redundant reload of non-escaping spill slot to be eliminated"
@@ -1724,7 +1467,7 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
     );
     assert_eq!(
         fragment.bytes,
-        replay_optimized_source(&orig, Architecture::X86_64, None, Some(&layout))
+        replay_optimized_source(&original, Architecture::X86_64, None, Some(&layout))
             .unwrap()
             .bytes
     );
@@ -1732,111 +1475,40 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
 
 #[test]
 fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_branch() {
-    use machine_code::{
-        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-        FunctionFragmentConditionalBranchPredicate,
-    };
+    use machine_code::FunctionFragmentConditionalBranchPredicate;
 
     let build_branch = |b0_insns: &[&[u8]], b1_insns: &[&[u8]], b2_insns: &[&[u8]], join: bool| {
-        let mut bytes = Vec::new();
-        let mut offset = 0u64;
-        let mut next_id = 0u32;
-
-        let mut make_block = |bid: u32,
-                              insns: &[&[u8]],
-                              branch: Option<FunctionFragmentBranchEvidence>,
-                              ends_with_ret: bool| {
-            let block_start = offset;
-            let mut rows = Vec::new();
-            for &b in insns {
-                bytes.extend_from_slice(b);
-                rows.push(make_row(
-                    next_id,
-                    offset,
-                    b.to_vec(),
-                    FunctionFragmentControlProvenance::None,
-                ));
-                offset += b.len() as u64;
-                next_id += 1;
-            }
-            if let Some(br) = branch {
-                let jb: &[u8] = &[0x0f, 0x82, 0, 0, 0, 0];
-                bytes.extend_from_slice(jb);
-                let mut row = make_row(
-                    next_id,
-                    offset,
-                    jb.to_vec(),
-                    FunctionFragmentControlProvenance::None,
-                );
-                row.branch = Some(std::sync::Arc::new(br));
-                rows.push(row);
-                offset += jb.len() as u64;
-                next_id += 1;
-            }
-            if ends_with_ret {
-                let ret: &[u8] = &[0xc3];
-                bytes.extend_from_slice(ret);
-                rows.push(make_row(
-                    next_id,
-                    offset,
-                    ret.to_vec(),
-                    FunctionFragmentControlProvenance::Return {
-                        psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-                    },
-                ));
-                offset += ret.len() as u64;
-                next_id += 1;
-            }
-            FunctionFragmentBlockSpan {
-                block: SelectedBlockId(bid),
-                offset: block_start,
-                byte_count: offset - block_start,
-                instructions: rows,
-            }
-        };
-
-        let cond_br = FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                source_block: SelectedBlockId(0),
-                when_taken_edge: None,
-                when_taken_block: SelectedBlockId(1),
-                when_taken_offset: 0,
-                when_fallthrough_edge: None,
-                when_fallthrough_block: SelectedBlockId(2),
-                when_fallthrough_offset: 0,
-                byte_displacement: 0,
-                decoded_register_reads: std::sync::Arc::from([]),
-                decoded_effects: std::sync::Arc::new(
-                    selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                ),
-            },
-        );
-        let entry = make_block(0, b0_insns, Some(cond_br), false);
-        let blocks = if join {
-            vec![
-                entry,
-                make_block(2, b2_insns, None, false),
-                make_block(1, b1_insns, None, true),
-            ]
+        let mut builder = FragmentBuilder::new(1);
+        builder.block(0, |block| {
+            block.insns(b0_insns);
+            block.cond_branch(
+                &[0x0f, 0x82, 0, 0, 0, 0],
+                FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                1,
+                2,
+            );
+        });
+        if join {
+            builder
+                .block(2, |block| {
+                    block.insns(b2_insns);
+                })
+                .block(1, |block| {
+                    block.insns(b1_insns);
+                    block.ret(&[0xc3], 1);
+                });
         } else {
-            vec![
-                entry,
-                make_block(1, b1_insns, None, true),
-                make_block(2, b2_insns, None, true),
-            ]
-        };
-        FunctionFragment {
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: Default::default(),
-            byte_count: offset,
-            bytes,
-            blocks,
+            builder
+                .block(1, |block| {
+                    block.insns(b1_insns);
+                    block.ret(&[0xc3], 1);
+                })
+                .block(2, |block| {
+                    block.insns(b2_insns);
+                    block.ret(&[0xc3], 1);
+                });
         }
+        builder.finish()
     };
 
     // The branch can bypass the reload and enter the ADD directly.
@@ -1850,8 +1522,6 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
     let build_cfg = |entry: &[&[u8]], taken: &[&[u8]], fallthrough: &[&[u8]]| {
         build_branch(entry, taken, fallthrough, false)
     };
-    // A branch consumes but does not kill flags. Check both outgoing
-    // paths independently, including a read of carry after a safe JE.
     let kill: &[u8] = &[0x31, 0xc9];
     let carry: &[u8] = &[0x0f, 0x92, 0xc1];
     for (condition, taken, fallthrough, removed) in [
@@ -1875,317 +1545,221 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
         );
     }
 
-    // 1. Positive (Rule C): `%rax` is overwritten in BOTH Block 1 (`xor %eax, %eax`)
-    //    and Block 2 (`mov 0x20(%rsp), %rax`), so `mov 0x18(%rsp), %rax; cmp %rax, %rcx; jb`
-    //    folds to `cmp 0x18(%rsp), %rcx; jb`.
-    let mut f_pos = build_cfg(
-        &[
-            &[0x48, 0x8b, 0x44, 0x24, 0x18], // mov 0x18(%rsp), %rax
-            &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx (rcx - rax)
-        ],
-        &[&[0x31, 0xc0]],                   // xor %eax, %eax
-        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]], // mov 0x20(%rsp), %rax
+    // 1. Positive (Rule C): `%rax` overwritten in both successors.
+    let mut positive_rule_c = build_cfg(
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x18], &[0x48, 0x39, 0xc1]],
+        &[&[0x31, 0xc0]],
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]],
     );
-    let f_pos_orig = f_pos.clone();
-    opt_x86(&mut f_pos);
-    assert!(f_pos.blocks[0].instructions[0].bytes.is_empty());
+    let positive_rule_c_orig = positive_rule_c.clone();
+    opt_x86(&mut positive_rule_c);
+    assert!(positive_rule_c.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f_pos.blocks[0].instructions[1].bytes,
-        vec![0x48, 0x3b, 0x4c, 0x24, 0x18] // cmp 0x18(%rsp), %rcx
+        positive_rule_c.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x3b, 0x4c, 0x24, 0x18]
     );
-    assert_eq!(f_pos.bytes, replay_x86(&f_pos_orig));
+    assert_eq!(positive_rule_c.bytes, replay_x86(&positive_rule_c_orig));
 
-    // 2. Positive (Rule A): `lea 0x20(%rdi), %rax; vmovups %ymm0, (%rax); jb`
-    //    folds to `vmovups %ymm0, 0x20(%rdi); jb` when `%rax` is dead in both successors.
-    let mut f_lea = build_cfg(
-        &[
-            &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
-            &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
-        ],
-        &[&[0x31, 0xc0]], // xor %eax, %eax
-        &[&[0x31, 0xc0]], // xor %eax, %eax
+    // 2. Positive (Rule A): `%rax` dead in both successors.
+    let mut positive_rule_a = build_cfg(
+        &[&[0x48, 0x8d, 0x47, 0x20], &[0xc5, 0xfc, 0x11, 0x00]],
+        &[&[0x31, 0xc0]],
+        &[&[0x31, 0xc0]],
     );
-    opt_x86(&mut f_lea);
-    assert!(f_lea.blocks[0].instructions[0].bytes.is_empty());
+    opt_x86(&mut positive_rule_a);
+    assert!(positive_rule_a.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f_lea.blocks[0].instructions[1].bytes,
-        vec![0xc5, 0xfc, 0x11, 0x47, 0x20] // vmovups %ymm0, 0x20(%rdi)
+        positive_rule_a.blocks[0].instructions[1].bytes,
+        vec![0xc5, 0xfc, 0x11, 0x47, 0x20]
     );
 
-    // 3. Negative: `%rax` is READ in Block 1 (`add %rax, %rdx`), so Block 0 MUST NOT fold!
-    let mut f_neg = build_cfg(
-        &[
-            &[0x48, 0x8b, 0x44, 0x24, 0x18], // mov 0x18(%rsp), %rax
-            &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx
-        ],
-        &[&[0x48, 0x01, 0xc2]],             // add %rax, %rdx (reads %rax!)
-        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]], // mov 0x20(%rsp), %rax
+    // 3. Negative: `%rax` read in taken successor -> Block 0 must not fold.
+    let mut negative = build_cfg(
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x18], &[0x48, 0x39, 0xc1]],
+        &[&[0x48, 0x01, 0xc2]],
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]],
     );
-    let b0_before: Vec<Vec<u8>> = f_neg.blocks[0]
+    let block0_before: Vec<Vec<u8>> = negative.blocks[0]
         .instructions
         .iter()
-        .map(|r| r.bytes.to_vec())
+        .map(|row| row.bytes.to_vec())
         .collect();
-    opt_x86(&mut f_neg);
-    let b0_after: Vec<Vec<u8>> = f_neg.blocks[0]
+    opt_x86(&mut negative);
+    let block0_after: Vec<Vec<u8>> = negative.blocks[0]
         .instructions
         .iter()
-        .map(|r| r.bytes.to_vec())
+        .map(|row| row.bytes.to_vec())
         .collect();
     assert_eq!(
-        b0_after, b0_before,
+        block0_after, block0_before,
         "expected Rule C not to fold when %rax is live in taken successor"
     );
 }
 
 #[test]
 fn x86_peephole_elides_dead_mov_r32_self_after_zero_extending_32bit_write() {
-    // 1. Positive: `movzbl (%rdi), %eax; mov %eax, %eax` -> `movzbl (%rdi), %eax`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x0f, 0xb6, 0x07], // movzbl (%rdi), %eax
-        &[0x89, 0xc0],       // mov %eax, %eax (dead!)
-    ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert_eq!(f1.bytes, vec![0x0f, 0xb6, 0x07]);
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
-
-    // 2. Positive: `addl %r9d, %r8d; mov %r8d, %r8d` -> `addl %r9d, %r8d`.
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x45, 0x01, 0xc8], // addl %r9d, %r8d
-        &[0x45, 0x89, 0xc0], // mov %r8d, %r8d (dead!)
-    ]);
-    opt_x86(&mut f2);
-    assert_eq!(f2.bytes, vec![0x45, 0x01, 0xc8]);
-
-    // 3. Negative: 64-bit `addq %rcx, %rax; mov %eax, %eax` -> MUST KEEP `mov %eax, %eax` (truncates upper 32 bits!).
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x48, 0x01, 0xc8], // addq %rcx, %rax
-        &[0x89, 0xc0],       // mov %eax, %eax (NOT dead!)
-    ]);
-    let f3_before = f3.bytes.clone();
-    opt_x86(&mut f3);
-    assert_eq!(f3.bytes, f3_before);
-
-    // 4. Negative: `movsbl (%rdi), %eax; mov %eax, %eax` -> MUST KEEP `mov %eax, %eax` (`movsbl` sign-extends to 32 bits? Wait: `movsbl` to `eax` DOES zero-extend bits 32..63, whereas `movsbq` sign-extends bits 32..63! We conservatively reject `movsbl`/`movsbq`!).
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x48, 0x0f, 0xbe, 0x07], // movsbq (%rdi), %rax
-        &[0x89, 0xc0],             // mov %eax, %eax (NOT dead!)
-    ]);
-    let f4_before = f4.bytes.clone();
-    opt_x86(&mut f4);
-    assert_eq!(f4.bytes, f4_before);
+    assert_x86_opt_replay(&[&[0x0f, 0xb6, 0x07], &[0x89, 0xc0]], &[0x0f, 0xb6, 0x07]);
+    assert_x86_opt_eq(
+        &[&[0x45, 0x01, 0xc8], &[0x45, 0x89, 0xc0]],
+        &[0x45, 0x01, 0xc8],
+    );
+    assert_x86_unchanged(&[&[0x48, 0x01, 0xc8], &[0x89, 0xc0]]);
+    assert_x86_unchanged(&[&[0x48, 0x0f, 0xbe, 0x07], &[0x89, 0xc0]]);
 }
 
 #[test]
 fn x86_peephole_elides_redundant_cmp_across_flag_preserving_insns() {
-    // 1. Positive (CABAC pattern): `cmp $0x16, %r9` repeated across `cmovae`/`lea`
-    //    which neither modify RFLAGS nor write `%r9`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9
-        &[0x49, 0x0f, 0x43, 0xf8], // cmovae %r8, %rdi
-        &[0x4d, 0x8d, 0x41, 0x20], // lea 0x20(%r9), %r8
-        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (redundant!)
-        &[0x4d, 0x0f, 0x43, 0xc1], // cmovae %r9, %r8
-        &[0x48, 0x8d, 0x6b, 0x04], // lea 0x4(%rbx), %rbp
-        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (redundant!)
-        &[0x48, 0x0f, 0x42, 0xdd], // cmovb %rbp, %rbx
+    let cabac = opt_x86_rows_with_replay(&[
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0x49, 0x0f, 0x43, 0xf8],
+        &[0x4d, 0x8d, 0x41, 0x20],
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0x4d, 0x0f, 0x43, 0xc1],
+        &[0x48, 0x8d, 0x6b, 0x04],
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0x48, 0x0f, 0x42, 0xdd],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
     assert_eq!(
-        f1.blocks[0].instructions[0].bytes,
+        cabac.blocks[0].instructions[0].bytes,
         vec![0x49, 0x83, 0xf9, 0x16]
     );
-    assert!(f1.blocks[0].instructions[3].bytes.is_empty());
-    assert!(f1.blocks[0].instructions[6].bytes.is_empty());
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
+    assert!(cabac.blocks[0].instructions[3].bytes.is_empty());
+    assert!(cabac.blocks[0].instructions[6].bytes.is_empty());
 
-    // 2. Negative: `%r9` IS modified by `lea 0x20(%r9), %r9` in between -> second `cmp` MUST stay!
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9
-        &[0x49, 0x0f, 0x43, 0xf8], // cmovae %r8, %rdi
-        &[0x4d, 0x8d, 0x49, 0x20], // lea 0x20(%r9), %r9 (modifies %r9!)
-        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (NOT redundant!)
-        &[0x4d, 0x0f, 0x43, 0xc1], // cmovae %r9, %r8
+    let modified = opt_x86_rows(&[
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0x49, 0x0f, 0x43, 0xf8],
+        &[0x4d, 0x8d, 0x49, 0x20],
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0x4d, 0x0f, 0x43, 0xc1],
     ]);
-    opt_x86(&mut f2);
     assert_eq!(
-        f2.blocks[0].instructions[3].bytes,
+        modified.blocks[0].instructions[3].bytes,
         vec![0x49, 0x83, 0xf9, 0x16],
         "expected cmp to remain when operand register was modified"
     );
 
-    // 3. Positive: `and`/`or`/`xor` followed by a flag-preserving `lea` then `test dst, dst`
-    //    elides `test dst, dst`.
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x49, 0x83, 0xe1, 0x01], // and $0x1, %r9
-        &[0x48, 0x8d, 0x47, 0x08], // lea 0x8(%rdi), %rax
-        &[0x4d, 0x85, 0xc9],       // test %r9, %r9 (redundant!)
+    let after_and = opt_x86_rows(&[
+        &[0x49, 0x83, 0xe1, 0x01],
+        &[0x48, 0x8d, 0x47, 0x08],
+        &[0x4d, 0x85, 0xc9],
     ]);
-    opt_x86(&mut f3);
-    assert!(f3.blocks[0].instructions[2].bytes.is_empty());
+    assert!(after_and.blocks[0].instructions[2].bytes.is_empty());
 }
 
 #[test]
 fn x86_folds_same_width_loads_into_integer_multiply() {
-    use super::x86::peephole::optimize_x86_64_region;
     let fold = |load: &[u8], multiply: &[u8], live: u16| {
-        let mut fragment = make_x86_single_block_fragment(&[load, multiply]);
-        let rows = &mut fragment.blocks[0].instructions;
-        optimize_x86_64_region(rows, false, live);
-        (rows[0].bytes.clone(), rows[1].bytes.clone())
+        let rows = opt_x86_region_rows(&[load, multiply], false, live);
+        (rows[0].clone(), rows[1].clone())
     };
-    // r14 = [rsp+32], r13 *= r14. The result and flags stay live.
     let load = &[0x4c, 0x8b, 0x74, 0x24, 0x20];
     let multiply = &[0x4d, 0x0f, 0xaf, 0xee];
     assert_eq!(
         fold(load, multiply, 1 << 13),
-        (
-            machine_code::InstructionBytes::empty(),
-            [0x4c, 0x0f, 0xaf, 0x6c, 0x24, 0x20].into()
-        )
+        (Vec::new(), vec![0x4c, 0x0f, 0xaf, 0x6c, 0x24, 0x20])
     );
-    // Immediate IMUL replaces its input, even if the result is live.
     assert_eq!(
         fold(load, &[0x4d, 0x6b, 0xf6, 0xed], 1 << 14),
-        (
-            machine_code::InstructionBytes::empty(),
-            [0x4c, 0x6b, 0x74, 0x24, 0x20, 0xed].into()
-        )
+        (Vec::new(), vec![0x4c, 0x6b, 0x74, 0x24, 0x20, 0xed])
     );
-    // Keep both extended address registers and the full 32-bit immediate.
     assert_eq!(
         fold(&[0x43, 0x8b, 0x04, 0x88], &[0x69, 0xd0, 1, 2, 3, 4], 1 << 2),
-        (
-            machine_code::InstructionBytes::empty(),
-            [0x43, 0x69, 0x14, 0x88, 1, 2, 3, 4].into()
-        )
+        (Vec::new(), vec![0x43, 0x69, 0x14, 0x88, 1, 2, 3, 4])
     );
     for (instruction, live) in [
-        (multiply.as_slice(), u16::MAX), // loaded value also escapes
-        (&[0x4d, 0x0f, 0xaf, 0xf6], 0),  // square reads the destination
-        (&[0x45, 0x0f, 0xaf, 0xee], 0),  // different operand widths
-        (&[0x4d, 0x0f, 0xaf, 0xf5], 0),  // load feeds the left operand
+        (multiply.as_slice(), u16::MAX),
+        (&[0x4d, 0x0f, 0xaf, 0xf6], 0),
+        (&[0x45, 0x0f, 0xaf, 0xee], 0),
+        (&[0x4d, 0x0f, 0xaf, 0xf5], 0),
     ] {
         assert_eq!(
             fold(load, instruction, live),
-            (load.as_slice().into(), instruction.into())
+            (load.to_vec(), instruction.to_vec())
         );
     }
 }
 
 #[test]
 fn x86_peephole_folds_mov_and_test_into_single_test() {
-    // 1. Positive (`sig_step` pattern): `mov %r9, %r13; and $0x1, %r13; test %r13, %r13`
-    //    followed by overwriting `%r13` -> single `testb $0x1, %r9b` (`41 f6 c1 01`).
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x4d, 0x89, 0xcd],       // mov %r9, %r13
-        &[0x49, 0x83, 0xe5, 0x01], // and $0x1, %r13
-        &[0x4d, 0x85, 0xed],       // test %r13, %r13
-        &[0x41, 0x0f, 0x45, 0xc0], // cmovne %r8d, %eax (reads flags, does not read %r13)
-        &[0x45, 0x31, 0xed],       // xor %r13d, %r13d (kills %r13)
+    let bit_test = opt_x86_rows_with_replay(&[
+        &[0x4d, 0x89, 0xcd],
+        &[0x49, 0x83, 0xe5, 0x01],
+        &[0x4d, 0x85, 0xed],
+        &[0x41, 0x0f, 0x45, 0xc0],
+        &[0x45, 0x31, 0xed],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert!(bit_test.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f1.blocks[0].instructions[1].bytes,
+        bit_test.blocks[0].instructions[1].bytes,
         vec![0x41, 0xf6, 0xc1, 0x01]
     );
-    assert!(f1.blocks[0].instructions[2].bytes.is_empty());
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
+    assert!(bit_test.blocks[0].instructions[2].bytes.is_empty());
 
-    // 2. Positive (wide imm > 0x7f): `mov %rdi, %rax; and $0x100, %rax` with `%rax` dead
-    //    -> `testq $0x100, %rdi` (`48 f7 c7 00 01 00 00`).
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8],                         // mov %rdi, %rax
-        &[0x48, 0x81, 0xe0, 0x00, 0x01, 0x00, 0x00], // and $0x100, %rax
-        &[0x48, 0x0f, 0x45, 0xca],                   // cmovne %rdx, %rcx
-        &[0x31, 0xc0],                               // xor %eax, %eax (kills %rax)
+    let wide_imm = opt_x86_rows(&[
+        &[0x48, 0x89, 0xf8],
+        &[0x48, 0x81, 0xe0, 0x00, 0x01, 0x00, 0x00],
+        &[0x48, 0x0f, 0x45, 0xca],
+        &[0x31, 0xc0],
     ]);
-    opt_x86(&mut f2);
-    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
+    assert!(wide_imm.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f2.blocks[0].instructions[1].bytes,
+        wide_imm.blocks[0].instructions[1].bytes,
         vec![0x48, 0xf7, 0xc7, 0x00, 0x01, 0x00, 0x00]
     );
 
-    // 3. Negative: `%r13` IS read afterward -> `mov` and `and` MUST stay (only `test` elided).
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x4d, 0x89, 0xcd],       // mov %r9, %r13
-        &[0x49, 0x83, 0xe5, 0x01], // and $0x1, %r13
-        &[0x4d, 0x85, 0xed],       // test %r13, %r13
-        &[0x4c, 0x01, 0xe8],       // add %r13, %rax (reads %r13!)
+    let live_dest = opt_x86_rows(&[
+        &[0x4d, 0x89, 0xcd],
+        &[0x49, 0x83, 0xe5, 0x01],
+        &[0x4d, 0x85, 0xed],
+        &[0x4c, 0x01, 0xe8],
     ]);
-    opt_x86(&mut f3);
-    assert_eq!(f3.blocks[0].instructions[0].bytes, vec![0x4d, 0x89, 0xcd]);
     assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
+        live_dest.blocks[0].instructions[0].bytes,
+        vec![0x4d, 0x89, 0xcd]
+    );
+    assert_eq!(
+        live_dest.blocks[0].instructions[1].bytes,
         vec![0x49, 0x83, 0xe5, 0x01]
     );
-    assert!(f3.blocks[0].instructions[2].bytes.is_empty());
+    assert!(live_dest.blocks[0].instructions[2].bytes.is_empty());
 }
 
 #[test]
 fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_live_flags() {
-    // 1. Positive: `mov $0, %eax` before `vzeroupper` + Return -> `xor %eax, %eax`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0xb8, 0x00, 0x00, 0x00, 0x00], // mov $0, %eax
-        &[0xc5, 0xf8, 0x77],             // vzeroupper
-    ]);
-    // Append a Return row so `RFLAGS` is dead at exit.
-    let ret_off = f1.byte_count;
-    f1.bytes.push(0xc3);
-    f1.byte_count += 1;
-    f1.blocks[0]
-        .instructions
-        .push(FunctionFragmentInstructionSpan {
-            instruction: SelectedInstructionId(99),
-            alternative: MachineAlternativeKey {
-                family: MachineAlternativeFamily::CopyI64,
-                variant: 0,
-            },
-            provenance: Default::default(),
-            control: FunctionFragmentControlProvenance::Return {
-                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            },
-            branch: None,
-            internal_machine_fixup: None,
-            normalized_foreign_call_fixup: None,
-            image_address_fixup: None,
-            offset: ret_off,
-            bytes: (vec![0xc3]).into(),
-        });
-    opt_x86(&mut f1);
-    assert_eq!(f1.blocks[0].instructions[0].bytes, vec![0x31, 0xc0]);
+    let mut builder = FragmentBuilder::new(1);
+    builder.block(0, |block| {
+        block.insns(&[&[0xb8, 0x00, 0x00, 0x00, 0x00], &[0xc5, 0xf8, 0x77]]);
+        block.ret(&[0xc3], 1).alternative.family = MachineAlternativeFamily::CopyI64;
+    });
+    let mut before_return = builder.finish();
+    opt_x86(&mut before_return);
+    assert_eq!(
+        before_return.blocks[0].instructions[0].bytes,
+        vec![0x31, 0xc0]
+    );
 
-    // 2. Positive: `mov $0, %edx` before VEX `vpxor %ymm0, %ymm0, %ymm0` + `add $1, %rcx`
-    //    -> `xor %edx, %edx` (`31 d2`).
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0xba, 0x00, 0x00, 0x00, 0x00], // mov $0, %edx
-        &[0xc5, 0xfd, 0xef, 0xc0],       // vpxor %ymm0, %ymm0, %ymm0
-        &[0x48, 0x83, 0xc1, 0x01],       // add $1, %rcx (kills RFLAGS)
+    let before_add = opt_x86_rows(&[
+        &[0xba, 0x00, 0x00, 0x00, 0x00],
+        &[0xc5, 0xfd, 0xef, 0xc0],
+        &[0x48, 0x83, 0xc1, 0x01],
     ]);
-    opt_x86(&mut f2);
-    assert_eq!(f2.blocks[0].instructions[0].bytes, vec![0x31, 0xd2]);
+    assert_eq!(before_add.blocks[0].instructions[0].bytes, vec![0x31, 0xd2]);
 
-    // 3. Negative: `mov $0, %eax` between `cmp` and `cmovb` -> MUST stay `mov $0, %eax`!
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x49, 0x83, 0xf9, 0x16],       // cmp $0x16, %r9
-        &[0xb8, 0x00, 0x00, 0x00, 0x00], // mov $0, %eax (RFLAGS live!)
-        &[0x48, 0x0f, 0x42, 0xdd],       // cmovb %rbp, %rbx
+    let live_flags = opt_x86_rows(&[
+        &[0x49, 0x83, 0xf9, 0x16],
+        &[0xb8, 0x00, 0x00, 0x00, 0x00],
+        &[0x48, 0x0f, 0x42, 0xdd],
     ]);
-    opt_x86(&mut f3);
     assert!(
-        f3.blocks[0]
+        live_flags.blocks[0]
             .instructions
             .iter()
             .any(|row| row.bytes == vec![0xb8, 0x00, 0x00, 0x00, 0x00]),
         "expected mov $0 to stay when RFLAGS is live for cmovb"
     );
     assert!(
-        f3.blocks[0]
+        live_flags.blocks[0]
             .instructions
             .iter()
             .all(|row| row.bytes != vec![0x31, 0xc0]),
@@ -2195,262 +1769,163 @@ fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_liv
 
 #[test]
 fn x86_peephole_elides_duplicate_mov_imm_dead_writes_and_folds_gpr_copies() {
-    // 1. Duplicate `mov $imm`: `mov $4, %r9d; mov %r9, (%rdi); test %r8, %r8; mov $4, %r9d; cmovne %rax, %r9`
-    //    elides the second `mov $4, %r9d` (while keeping the first since `%r9` is stored).
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00], // mov $0x4, %r9d
-        &[0x4c, 0x89, 0x0f],                   // mov %r9, (%rdi)
-        &[0x4d, 0x85, 0xc0],                   // test %r8, %r8
-        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00], // mov $0x4, %r9d (duplicate!)
-        &[0x4c, 0x0f, 0x45, 0xc8],             // cmovne %rax, %r9
+    let dup = opt_x86_rows_with_replay(&[
+        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00],
+        &[0x4c, 0x89, 0x0f],
+        &[0x4d, 0x85, 0xc0],
+        &[0x41, 0xb9, 0x04, 0x00, 0x00, 0x00],
+        &[0x4c, 0x0f, 0x45, 0xc8],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
     assert_eq!(
-        f1.blocks[0].instructions[0].bytes,
+        dup.blocks[0].instructions[0].bytes,
         vec![0x41, 0xb9, 0x04, 0x00, 0x00, 0x00]
     );
-    assert!(f1.blocks[0].instructions[3].bytes.is_empty());
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
+    assert!(dup.blocks[0].instructions[3].bytes.is_empty());
 
-    // 2. Dead pure write: `mov $0x7, %eax; mov $0x9, %eax` -> elides `mov $0x7, %eax`.
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0xb8, 0x07, 0x00, 0x00, 0x00], // mov $7, %eax (dead!)
-        &[0xb8, 0x09, 0x00, 0x00, 0x00], // mov $9, %eax
+    let dead = opt_x86_rows(&[
+        &[0xb8, 0x07, 0x00, 0x00, 0x00],
+        &[0xb8, 0x09, 0x00, 0x00, 0x00],
     ]);
-    opt_x86(&mut f2);
-    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
+    assert!(dead.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f2.blocks[0].instructions[1].bytes,
+        dead.blocks[0].instructions[1].bytes,
         vec![0xb8, 0x09, 0x00, 0x00, 0x00]
     );
 
-    // 3. Forward copy folding: `mov %rdi, %rax; mov %rax, 0x10(%rsp); xor %eax, %eax`
-    //    -> `mov %rdi, 0x10(%rsp); xor %eax, %eax`.
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8],             // mov %rdi, %rax
-        &[0x48, 0x89, 0x44, 0x24, 0x10], // mov %rax, 0x10(%rsp)
-        &[0x31, 0xc0],                   // xor %eax, %eax (kills %rax)
+    let store_copy = opt_x86_rows(&[
+        &[0x48, 0x89, 0xf8],
+        &[0x48, 0x89, 0x44, 0x24, 0x10],
+        &[0x31, 0xc0],
     ]);
-    opt_x86(&mut f3);
-    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert!(store_copy.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
-        vec![0x48, 0x89, 0x7c, 0x24, 0x10] // mov %rdi, 0x10(%rsp)
+        store_copy.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x89, 0x7c, 0x24, 0x10]
     );
 
-    // 4. Forward copy folding into ALU: `mov %r9, %rax; add %rax, %rcx; mov $1, %eax`
-    //    -> `add %r9, %rcx; mov $1, %eax`.
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x4c, 0x89, 0xc8],             // mov %r9, %rax
-        &[0x48, 0x01, 0xc1],             // add %rax, %rcx
-        &[0xb8, 0x01, 0x00, 0x00, 0x00], // mov $1, %eax (kills %rax)
+    let alu_copy = opt_x86_rows(&[
+        &[0x4c, 0x89, 0xc8],
+        &[0x48, 0x01, 0xc1],
+        &[0xb8, 0x01, 0x00, 0x00, 0x00],
     ]);
-    opt_x86(&mut f4);
-    assert!(f4.blocks[0].instructions[0].bytes.is_empty());
-    assert_eq!(f4.blocks[0].instructions[1].bytes, vec![0x4c, 0x01, 0xc9]); // add %r9, %rcx
+    assert!(alu_copy.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        alu_copy.blocks[0].instructions[1].bytes,
+        vec![0x4c, 0x01, 0xc9]
+    );
 
-    // 5. Negative: `mov %r9, %rax; add %rax, %rcx` when `%rax` is live at block exit
-    //    -> MUST NOT fold away `mov %r9, %rax`.
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0x4c, 0x89, 0xc8], // mov %r9, %rax
-        &[0x48, 0x01, 0xc1], // add %rax, %rcx
-    ]);
-    let f5_before = f5.bytes.clone();
-    opt_x86(&mut f5);
-    assert_eq!(f5.bytes, f5_before);
+    assert_x86_unchanged(&[&[0x4c, 0x89, 0xc8], &[0x48, 0x01, 0xc1]]);
 }
 
 #[test]
 fn x86_peephole_folds_mov_plus_alu_into_three_address_lea_when_flags_dead() {
-    // 1. `mov %rdi, %rax; shl $1, %rax; xor %ecx, %ecx` (xor kills RFLAGS)
-    //    -> `lea (%rdi, %rdi, 1), %rax; xor %ecx, %ecx`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
-        &[0x48, 0xc1, 0xe0, 0x01], // shl $1, %rax
-        &[0x31, 0xc9],             // xor %ecx, %ecx (kills RFLAGS)
+    let shl1 = opt_x86_rows_with_replay(&[
+        &[0x48, 0x89, 0xf8],
+        &[0x48, 0xc1, 0xe0, 0x01],
+        &[0x31, 0xc9],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert!(shl1.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f1.blocks[0].instructions[1].bytes,
-        vec![0x48, 0x8d, 0x04, 0x3f] // lea (%rdi, %rdi, 1), %rax
-    );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
-
-    // 2. `mov %r12, %r9; shl $2, %r9; xor %ecx, %ecx`
-    //    -> `lea 0x0(,%r12,4), %r9; xor %ecx, %ecx`.
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x4d, 0x89, 0xe1],       // mov %r12, %r9
-        &[0x49, 0xc1, 0xe1, 0x02], // shl $2, %r9
-        &[0x31, 0xc9],             // xor %ecx, %ecx
-    ]);
-    opt_x86(&mut f2);
-    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
-    assert_eq!(
-        f2.blocks[0].instructions[1].bytes,
-        vec![0x4e, 0x8d, 0x0c, 0xa5, 0x00, 0x00, 0x00, 0x00] // lea 0x0(,%r12,4), %r9
+        shl1.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x8d, 0x04, 0x3f]
     );
 
-    // 3. `mov %rbp, %r8; add %r13, %r8; xor %ecx, %ecx` (base=rbp -> mod=1 disp8=0)
-    //    -> `lea 0x0(%rbp, %r13, 1), %r8; xor %ecx, %ecx`.
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x49, 0x89, 0xe8], // mov %rbp, %r8
-        &[0x4d, 0x01, 0xe8], // add %r13, %r8
-        &[0x31, 0xc9],       // xor %ecx, %ecx
-    ]);
-    opt_x86(&mut f3);
-    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
-    assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
-        vec![0x4e, 0x8d, 0x44, 0x2d, 0x00] // lea 0x0(%rbp, %r13, 1), %r8
-    );
+    for (sequence, expected_lea) in [
+        (
+            [
+                &[0x4d, 0x89, 0xe1][..],
+                &[0x49, 0xc1, 0xe1, 0x02],
+                &[0x31, 0xc9],
+            ],
+            &[0x4e, 0x8d, 0x0c, 0xa5, 0x00, 0x00, 0x00, 0x00][..],
+        ),
+        (
+            [&[0x49, 0x89, 0xe8], &[0x4d, 0x01, 0xe8], &[0x31, 0xc9]],
+            &[0x4e, 0x8d, 0x44, 0x2d, 0x00],
+        ),
+        (
+            [
+                &[0x48, 0x89, 0xe0],
+                &[0x48, 0x83, 0xe8, 0x10],
+                &[0x31, 0xc9],
+            ],
+            &[0x48, 0x8d, 0x44, 0x24, 0xf0],
+        ),
+    ] {
+        let optimized = opt_x86_rows(&sequence);
+        assert!(optimized.blocks[0].instructions[0].bytes.is_empty());
+        assert_eq!(optimized.blocks[0].instructions[1].bytes, expected_lea);
+    }
 
-    // 4. Chain with Pass 2 (Rule A):
-    //    `mov %rdi, %rax; add $0x20, %rax; vmovups (%rax), %ymm0; xor %eax, %eax`
-    //    -> Pass 1d makes `lea 0x20(%rdi), %rax` -> Pass 2 folds into `vmovups 0x20(%rdi), %ymm0`!
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
-        &[0x48, 0x83, 0xc0, 0x20], // add $0x20, %rax
-        &[0xc5, 0xfc, 0x10, 0x00], // vmovups (%rax), %ymm0
-        &[0x31, 0xc0],             // xor %eax, %eax (kills %rax and RFLAGS)
-    ]);
-    opt_x86(&mut f4);
-    assert_eq!(
-        f4.bytes,
-        vec![
-            0xc5, 0xfc, 0x10, 0x47, 0x20, // vmovups 0x20(%rdi), %ymm0
-            0x31, 0xc0, // xor %eax, %eax
-        ]
+    assert_x86_opt_eq(
+        &[
+            &[0x48, 0x89, 0xf8],
+            &[0x48, 0x83, 0xc0, 0x20],
+            &[0xc5, 0xfc, 0x10, 0x00],
+            &[0x31, 0xc0],
+        ],
+        &[0xc5, 0xfc, 0x10, 0x47, 0x20, 0x31, 0xc0],
     );
-
-    // 5. `mov %rsp, %rax; sub $0x10, %rax; xor %ecx, %ecx` -> `lea -0x10(%rsp), %rax`.
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xe0],       // mov %rsp, %rax
-        &[0x48, 0x83, 0xe8, 0x10], // sub $0x10, %rax
-        &[0x31, 0xc9],             // xor %ecx, %ecx
-    ]);
-    opt_x86(&mut f5);
-    assert!(f5.blocks[0].instructions[0].bytes.is_empty());
-    assert_eq!(
-        f5.blocks[0].instructions[1].bytes,
-        vec![0x48, 0x8d, 0x44, 0x24, 0xf0] // lea -0x10(%rsp), %rax
-    );
-
-    // 6. Negative: RFLAGS live after `add` (region ends without killing flags) -> unchanged!
-    let mut f6 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8],       // mov %rdi, %rax
-        &[0x48, 0x83, 0xc0, 0x20], // add $0x20, %rax
-    ]);
-    let f6_before = f6.bytes.clone();
-    opt_x86(&mut f6);
-    assert_eq!(f6.bytes, f6_before);
+    assert_x86_unchanged(&[&[0x48, 0x89, 0xf8], &[0x48, 0x83, 0xc0, 0x20]]);
 }
 
 #[test]
 fn x86_peephole_folds_mov_into_mem_addressing_and_preserves_self_test() {
-    // 1. VEX memory op base replacement with 2-byte -> 3-byte VEX promotion:
-    //    `mov %r9, %rax; vmovups 0x20(%rax), %ymm0; xor %eax, %eax`
-    //    -> `vmovups 0x20(%r9), %ymm0; xor %eax, %eax`.
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x4c, 0x89, 0xc8],             // mov %r9, %rax
-        &[0xc5, 0xfc, 0x10, 0x40, 0x20], // vmovups 0x20(%rax), %ymm0
-        &[0x31, 0xc0],                   // xor %eax, %eax (kills %rax)
+    let vex_base = opt_x86_rows_with_replay(&[
+        &[0x4c, 0x89, 0xc8],
+        &[0xc5, 0xfc, 0x10, 0x40, 0x20],
+        &[0x31, 0xc0],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert!(vex_base.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f1.blocks[0].instructions[1].bytes,
-        vec![0xc4, 0xc1, 0x7c, 0x10, 0x41, 0x20] // vmovups 0x20(%r9), %ymm0
+        vex_base.blocks[0].instructions[1].bytes,
+        vec![0xc4, 0xc1, 0x7c, 0x10, 0x41, 0x20]
     );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
 
-    // 2. Self-overwriting scalar load at end of region + `%rbp` (`mod=1 disp8=0`):
-    //    `mov %rbp, %rax; mov (%rax), %rax` -> `mov 0(%rbp), %rax`.
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xe8], // mov %rbp, %rax
-        &[0x48, 0x8b, 0x00], // mov (%rax), %rax
-    ]);
-    opt_x86(&mut f2);
-    assert_eq!(f2.bytes, vec![0x48, 0x8b, 0x45, 0x00]); // mov 0(%rbp), %rax
+    assert_x86_opt_eq(
+        &[&[0x48, 0x89, 0xe8], &[0x48, 0x8b, 0x00]],
+        &[0x48, 0x8b, 0x45, 0x00],
+    );
 
-    // 3. `mov 0x18(%rsp), %rcx; test %rcx, %rcx; xor %ecx, %ecx`
-    // Both TEST inputs are the temporary. Keep the original instruction pair.
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
-        &[0x48, 0x85, 0xc9],             // test %rcx, %rcx
-        &[0x31, 0xc9],                   // xor %ecx, %ecx (kills %rcx)
-    ]);
-    let f3_orig = f3.clone();
-    opt_x86(&mut f3);
-    assert_eq!(f3.bytes, f3_orig.bytes);
-    assert_eq!(f3.bytes, replay_x86(&f3_orig));
+    let self_test: &[&[u8]] = &[
+        &[0x48, 0x8b, 0x4c, 0x24, 0x18],
+        &[0x48, 0x85, 0xc9],
+        &[0x31, 0xc9],
+    ];
+    assert_x86_opt_replay(self_test, &self_test.concat());
 
-    // 4. Negative: `mov %rdi, %rax; add (%rax), %rax; xor %eax, %eax`
-    //    (`add` reads `%rax` as accumulator as well as address -> MUST NOT fold!).
-    let mut f4 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xf8], // mov %rdi, %rax
-        &[0x48, 0x03, 0x00], // add (%rax), %rax
-        &[0x31, 0xc0],       // xor %eax, %eax
+    assert_x86_unchanged(&[&[0x48, 0x89, 0xf8], &[0x48, 0x03, 0x00], &[0x31, 0xc0]]);
+    assert_x86_unchanged(&[
+        &[0x48, 0x89, 0xe0],
+        &[0x48, 0x8b, 0x0c, 0x47],
+        &[0x31, 0xc0],
     ]);
-    let f4_before = f4.bytes.clone();
-    opt_x86(&mut f4);
-    assert_eq!(f4.bytes, f4_before);
-
-    // 5. Negative: `%rsp` cannot be substituted into a SIB index (`(%rdi, %rax, 2)`).
-    let mut f5 = make_x86_single_block_fragment(&[
-        &[0x48, 0x89, 0xe0],       // mov %rsp, %rax
-        &[0x48, 0x8b, 0x0c, 0x47], // mov (%rdi, %rax, 2), %rcx
-        &[0x31, 0xc0],             // xor %eax, %eax
-    ]);
-    let f5_before = f5.bytes.clone();
-    opt_x86(&mut f5);
-    assert_eq!(f5.bytes, f5_before);
 }
 
 #[test]
 fn x86_peephole_elides_dead_rsp_loads_and_folds_vex_load_across_vpack_vperm() {
-    // 1. Dead stack-frame GPR loads (`mov 0x48(%rsp), %rax; mov 0x50(%rsp), %rax`):
-    //    first load is dead and eliminated!
-    let mut f1 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x44, 0x24, 0x48], // mov 0x48(%rsp), %rax (DEAD!)
-        &[0x48, 0x8b, 0x44, 0x24, 0x50], // mov 0x50(%rsp), %rax
+    let dead_rsp = opt_x86_rows_with_replay(&[
+        &[0x48, 0x8b, 0x44, 0x24, 0x48],
+        &[0x48, 0x8b, 0x44, 0x24, 0x50],
     ]);
-    let f1_orig = f1.clone();
-    opt_x86(&mut f1);
-    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert!(dead_rsp.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f1.blocks[0].instructions[1].bytes,
+        dead_rsp.blocks[0].instructions[1].bytes,
         vec![0x48, 0x8b, 0x44, 0x24, 0x50]
     );
-    assert_eq!(f1.bytes, replay_x86(&f1_orig));
 
-    // 2. Non-stack load (`mov 0x48(%rdi), %rax; mov 0x50(%rdi), %rax`) MUST NOT be deleted
-    //    (arbitrary pointer loads may trap).
-    let mut f2 = make_x86_single_block_fragment(&[
-        &[0x48, 0x8b, 0x47, 0x48], // mov 0x48(%rdi), %rax
-        &[0x48, 0x8b, 0x47, 0x50], // mov 0x50(%rdi), %rax
-    ]);
-    let f2_before = f2.bytes.clone();
-    opt_x86(&mut f2);
-    assert_eq!(f2.bytes, f2_before);
+    assert_x86_unchanged(&[&[0x48, 0x8b, 0x47, 0x48], &[0x48, 0x8b, 0x47, 0x50]]);
 
-    // 3. Rule B folds `vmovups 0x20(%r9), %ymm15; vpmaddwd %ymm15, %ymm9, %ymm9` even when
-    //    `dst (%ymm9) != load.dst (%ymm15)` and `vpackssdw` sits between it and the overwrite
-    //    of `%ymm15` (`vmovups 0x40(%r9), %ymm15`).
-    let mut f3 = make_x86_single_block_fragment(&[
-        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x20], // vmovups 0x20(%r9), %ymm15
-        &[0xc4, 0x41, 0x35, 0xf5, 0xcf],       // vpmaddwd %ymm15, %ymm9, %ymm9
-        &[0xc5, 0xf5, 0x6b, 0xc2], // vpackssdw %ymm2, %ymm1, %ymm0 (does not read ymm15)
-        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x40], // vmovups 0x40(%r9), %ymm15 (kills ymm15!)
+    let vex_fold = opt_x86_rows(&[
+        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x20],
+        &[0xc4, 0x41, 0x35, 0xf5, 0xcf],
+        &[0xc5, 0xf5, 0x6b, 0xc2],
+        &[0xc4, 0x41, 0x7c, 0x10, 0x79, 0x40],
     ]);
-    opt_x86(&mut f3);
-    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert!(vex_fold.blocks[0].instructions[0].bytes.is_empty());
     assert_eq!(
-        f3.blocks[0].instructions[1].bytes,
-        vec![0xc4, 0x41, 0x35, 0xf5, 0x49, 0x20] // vpmaddwd 0x20(%r9), %ymm9, %ymm9
+        vex_fold.blocks[0].instructions[1].bytes,
+        vec![0xc4, 0x41, 0x35, 0xf5, 0x49, 0x20]
     );
 }
 

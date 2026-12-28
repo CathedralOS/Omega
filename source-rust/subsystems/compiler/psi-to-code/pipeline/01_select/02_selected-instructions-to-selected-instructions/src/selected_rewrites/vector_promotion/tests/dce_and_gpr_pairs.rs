@@ -4,316 +4,282 @@
 
 use super::super::fixtures::*;
 use super::*;
+use selected_instructions::{
+    SelectedInstructionKind as Kind, SelectedInstructionProvenanceData, SelectedSuccessor,
+};
+use semantic_vocabulary::OperationId;
+
+fn run_empty_dce(function: &mut SelectedFunction) {
+    super::cleanup::dce_and_copy_prop(
+        function,
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
+        |_| false,
+        |_| false,
+    );
+}
+
+fn run_dce_without_store_forwarding(function: &mut SelectedFunction) {
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(
+            function,
+        );
+    crate::selected_rewrites::vector_promotion::cleanup::DceScratch::default().run(
+        function,
+        crate::selected_rewrites::vector_promotion::cleanup::DceInputs {
+            slot_sizes: &super::SlotMap::new(),
+            non_escaping_slots: &super::FlatSet::new(),
+            structural_edge_read_slots: &super::FlatMap::new(),
+            allow_store_forwarding: false,
+            run_dse: true,
+        },
+        &|register| multi_def.contains(&register),
+        &|_| false,
+    );
+}
+
+fn build_normalized_foreign_call(
+    instruction: u32,
+    foreign_operation: OperationId,
+    boundary_entry_plan: calling_conventions::BoundaryEntryPlan,
+    locator: target::NormalizedForeignLocator,
+    requirement_identity: &str,
+    scalar_arguments: Vec<target_vocabulary::TargetUnitScalarCallArgument>,
+    result: target_vocabulary::TargetBoundaryResult,
+) -> selected_instructions::SelectedNormalizedForeignCall {
+    selected_instructions::SelectedNormalizedForeignCall {
+        transport: Default::default(),
+        instruction: SelectedInstructionId(instruction),
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_operation),
+        call: target_vocabulary::LegalizedNormalizedForeignCall {
+            suspension_crossing: None,
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            provider_execution: target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                1,
+                2,
+                3,
+                4,
+            )
+            .unwrap()
+            .into(),
+            binding: target_vocabulary::NormalizedForeignCallBinding {
+                boundary_entry_plan,
+                mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                    stack: target_vocabulary::NativeBindingStack::Hosted,
+                    locator,
+                    receipt: [0u8; 32],
+                    requirement_identity: requirement_identity.into(),
+                },
+            },
+            scalar_arguments: scalar_arguments.into(),
+            structural_arguments: Arc::from([]),
+            structural_indices: Arc::from([]),
+            descriptor_input: None,
+            result,
+            callbacks: Arc::from([]),
+        },
+        effect: operation_evidence::provenance::EffectLink {
+            input: 1,
+            output: 2,
+        },
+        ownership: Vec::new(),
+    }
+}
+
+fn provenance_with_operation_and_value(
+    operation: OperationId,
+    source_value: u64,
+) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![operation],
+        values: vec![ValueId::new(source_value).unwrap()],
+        ..Default::default()
+    })
+}
+
+fn single_block_function(
+    fixture: &SelectedIrFixture,
+    slots: Vec<SelectedLocalStorageSlot>,
+    virtual_registers: Vec<VirtualRegister>,
+    instructions: Vec<SelectedInstruction>,
+    terminator_id: u32,
+) -> SelectedFunction {
+    fixture.function_with_slots(
+        slots,
+        Vec::new(),
+        virtual_registers,
+        vec![block_from_raw_ids(
+            0,
+            1,
+            instructions,
+            fixture.return_unit(terminator_id, 1),
+        )],
+    )
+}
 
 #[test]
 fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
-    use operation_operands::values::ValueBinding;
-    use selected_instructions::{
-        SelectedBlocks, SelectedSuccessor, SelectedValueBinding, SelectedValueTransport,
-    };
-
-    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
-        .unwrap();
-    let keys = env.selected_keys();
-    let mat_key = keys.materialize_i64;
-    let jump_key = keys.jump;
-    let br_key = keys.conditional_branch;
-    let ret_key = keys.return_unit;
-
-    let mat_row = env.constraint(mat_key).unwrap();
-    let br_row = env.constraint(br_key).unwrap();
-    let gpr_class = mat_row.operands[0].class;
-
-    let cond = VirtualRegisterId(0);
-    let p_merge = VirtualRegisterId(1);
-    let edge_argument = VirtualRegisterId(2);
-    let back_argument = VirtualRegisterId(3);
-    let hoisted_const = VirtualRegisterId(4);
-
-    let virtual_registers = vec![
-        plain_virtual_register(cond, gpr_class, i64_ty(), entry_origin(0, 1)),
-        plain_virtual_register(
-            p_merge,
-            gpr_class,
-            i64_ty(),
-            VirtualRegisterOrigin::BlockParameter {
-                block: SelectedBlockId(4),
-                parameter_index: 0,
-                source_value: ValueId::new(2).unwrap(),
-            },
-        ),
-        plain_virtual_register(edge_argument, gpr_class, i64_ty(), result_origin(10, 3)),
-        plain_virtual_register(back_argument, gpr_class, i64_ty(), result_origin(11, 4)),
-        plain_virtual_register(hoisted_const, gpr_class, i64_ty(), result_origin(12, 5)),
-    ];
-
-    let mk_mat = |id: u32, dst: VirtualRegisterId, val: i64| {
-        register_instruction(
-            id,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Signed, val as i128).unwrap(),
-            },
-            mat_key,
-            mat_row,
-            &[dst],
-        )
-    };
-    let mk_jump =
-        |id: u32, target: u32, src_blk: u64, edge: u64, bindings: Vec<SelectedValueBinding>| {
-            SelectedTerminator::Jump {
-                instruction: instruction_without_operands(
-                    SelectedInstructionId(id),
-                    SelectedInstructionKind::Jump,
-                    jump_key,
-                ),
-                successor: SelectedSuccessor {
-                    bindings,
-                    ..successor_from_raw_ids(target, src_blk, edge)
-                },
-            }
-        };
-    let binding = |arg: VirtualRegisterId, arg_sv: u64| SelectedValueBinding {
-        semantic: ValueBinding {
-            argument: ValueId::new(arg_sv).unwrap(),
-            parameter: ValueId::new(2).unwrap(),
-            scalar_type: i64_ty(),
-        },
-        transport: SelectedValueTransport::Registers {
-            argument: arg,
-            parameter: p_merge,
-        },
-    };
-
-    let mut func = base_function(
-        vec![],
-        virtual_registers,
-        vec![],
-        SelectedInstructionId(99),
-        ret_key,
-    );
-    func.blocks = SelectedBlocks::from(vec![
-        // Block 0 (preheader) -> Block 1 (loop header)
-        block_from_raw_ids(0, 1, vec![], mk_jump(1, 1, 2, 1, vec![])),
-        // Block 1 (loop header): branch -> Block 2 (const branch) or Block 3 (alt branch)
-        block_from_raw_ids(
-            1,
-            2,
-            vec![],
-            SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: br_key,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: successor_from_raw_ids(2, 3, 2),
-                when_zero: successor_from_raw_ids(3, 4, 3),
-            },
-        ),
-        // Block 2: defines `edge_arg` (edge-transfer arg) and `hoisted_const` (plain loop-invariant)
-        block_from_raw_ids(
-            2,
-            3,
-            vec![mk_mat(10, edge_argument, 7), mk_mat(12, hoisted_const, 42)],
-            mk_jump(13, 4, 5, 4, vec![binding(edge_argument, 3)]),
-        ),
-        // Block 3: defines `back_arg` -> Block 4
-        block_from_raw_ids(
-            3,
-            4,
-            vec![mk_mat(11, back_argument, 9)],
-            mk_jump(14, 4, 5, 5, vec![binding(back_argument, 4)]),
-        ),
-        // Block 4 (merge inside loop): backedge to Block 1 or exit Block 5
-        block_from_raw_ids(
-            4,
-            5,
-            vec![],
-            SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(15),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: br_key,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: Default::default(),
-                    clobbers: Default::default(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: successor_from_raw_ids(1, 2, 6),
-                when_zero: successor_from_raw_ids(5, 6, 7),
-            },
-        ),
-        // Block 5 (exit)
-        block_from_raw_ids(5, 6, vec![], return_unit_terminator(16, ret_key, 8)),
+    let fixture = SelectedIrFixture::linux_x64();
+    let virtual_registers = fixture.i64_registers(&[
+        (0, entry_origin(0, 1)),
+        (1, block_parameter_origin(4, 0, 2)),
+        (2, result_origin(10, 3)),
+        (3, result_origin(11, 4)),
+        (4, result_origin(12, 5)),
     ]);
+    let merge_binding = |argument: u32, source_value: u64| {
+        register_value_binding_values(argument, source_value, 1, 2, signed_i64())
+    };
+    let mut function = fixture.function(
+        virtual_registers,
+        vec![
+            // Block 0 (preheader) -> Block 1 (loop header)
+            block_from_raw_ids(0, 1, vec![], fixture.jump(1, 1, 2, 1)),
+            // Block 1 (loop header): branch -> Block 2 (const branch) or Block 3 (alt branch)
+            block_from_raw_ids(
+                1,
+                2,
+                vec![],
+                fixture.branch_nonzero(
+                    2,
+                    successor_from_raw_ids(2, 3, 2),
+                    successor_from_raw_ids(3, 4, 3),
+                ),
+            ),
+            // Block 2: defines `edge_argument` (edge-transfer arg) and `hoisted_const` (plain loop-invariant)
+            block_from_raw_ids(
+                2,
+                3,
+                vec![
+                    fixture.materialize_i64(10, 7, 2),
+                    fixture.materialize_i64(12, 42, 4),
+                ],
+                fixture.jump_with_bindings(13, 4, 5, 4, vec![merge_binding(2, 3)]),
+            ),
+            // Block 3: defines `back_argument` -> Block 4
+            block_from_raw_ids(
+                3,
+                4,
+                vec![fixture.materialize_i64(11, 9, 3)],
+                fixture.jump_with_bindings(14, 4, 5, 5, vec![merge_binding(3, 4)]),
+            ),
+            // Block 4 (merge inside loop): backedge to Block 1 or exit Block 5
+            block_from_raw_ids(
+                4,
+                5,
+                vec![],
+                fixture.branch_nonzero(
+                    15,
+                    successor_from_raw_ids(1, 2, 6),
+                    successor_from_raw_ids(5, 6, 7),
+                ),
+            ),
+            // Block 5 (exit)
+            block_from_raw_ids(5, 6, vec![], fixture.return_unit(16, 8)),
+        ],
+    );
 
-    let vec128_class = env
-        .constraint(keys.packed_add_i16x8_reg.unwrap())
-        .unwrap()
-        .operands[2]
-        .class;
-    super::licm::hoist_loop_invariants(&mut func, &env, vec128_class, |_| 0, |_| false);
+    super::licm::hoist_loop_invariants(
+        &mut function,
+        &fixture.environment,
+        fixture.vector_register_class(),
+        |_| 0,
+        |_| false,
+    );
 
-    // Plain `hoisted_const` moves to preheader Block 0, whereas `edge_arg` must
+    // Plain `hoisted_const` moves to preheader Block 0, whereas `edge_argument` must
     // stay inside Block 2 so its live range never overlaps `p_merge` in Block 4.
-    let preheader_ids: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.id).collect();
-    let block2_ids: Vec<_> = func.blocks[2].instructions.iter().map(|i| i.id).collect();
+    let preheader_ids: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .map(|instruction| instruction.id)
+        .collect();
+    let block2_ids: Vec<_> = function.blocks[2]
+        .instructions
+        .iter()
+        .map(|instruction| instruction.id)
+        .collect();
     assert_eq!(preheader_ids, vec![SelectedInstructionId(12)]);
     assert_eq!(block2_ids, vec![SelectedInstructionId(10)]);
 }
 
 #[test]
 fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
-    use selected_instructions::SelectedSuccessor;
-
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let cmp_key = keys.compare_i64;
-    let cmpz_key = keys.compare_i64_zero;
-    let cmp_imm_key = keys.compare_i64_immediate;
-    let mat_key = keys.materialize_boolean;
-    let br_key = keys.conditional_branch;
-    let ret_key = keys.return_unit;
-
-    let cmp_row = env.constraint(cmp_key).unwrap();
-    let cmpz_row = env.constraint(cmpz_key).unwrap();
-    let cmp_imm_row = env.constraint(cmp_imm_key).unwrap();
-    let mat_row = env.constraint(mat_key).unwrap();
-    let br_row = env.constraint(br_key).unwrap();
-    let gpr_class = cmp_row.operands[0].class;
-
-    let v_lhs = VirtualRegisterId(0);
-    let v_rhs = VirtualRegisterId(1);
-    let v_cmp = VirtualRegisterId(2);
-    let v_not = VirtualRegisterId(3);
-    let mk_vreg = |id: VirtualRegisterId, origin: VirtualRegisterOrigin| {
-        plain_virtual_register(id, gpr_class, i64_ty(), origin)
-    };
-    let make_vregs = || {
-        vec![
-            mk_vreg(v_lhs, entry_origin(0, 1)),
-            mk_vreg(v_rhs, entry_origin(1, 2)),
-            mk_vreg(v_cmp, result_origin(1, 3)),
-            mk_vreg(v_not, result_origin(3, 4)),
-        ]
-    };
-
-    let ret_block = |block: u32, source: u64, id: u32, edge: u64| {
-        block_from_raw_ids(
-            block,
-            source,
-            vec![],
-            return_unit_terminator(id, ret_key, edge),
+    let fixture = SelectedIrFixture::linux_arm64();
+    let compare_row = fixture.row(fixture.keys.compare_i64);
+    let make_function = |instructions: Vec<SelectedInstruction>| {
+        fixture.function(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, entry_origin(1, 2)),
+                (2, result_origin(1, 3)),
+                (3, result_origin(3, 4)),
+            ]),
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    instructions,
+                    fixture.branch_nonzero(
+                        5,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
+                ),
+                block_from_raw_ids(1, 2, vec![], fixture.return_unit(10, 3)),
+                block_from_raw_ids(2, 3, vec![], fixture.return_unit(11, 4)),
+            ],
         )
     };
 
     // Case 1: CompareI64 + MaterializeBooleanI64LessOrEqual -> BooleanNot -> CompareI64Immediate(1)
     // Double inversion cancels out: `true_is_when_zero` becomes false, yielding direct
     // `ConditionalBranchI64LessThan` with swapped operands `(v_rhs, v_lhs)`.
-    let mut func_swap = base_function(
-        vec![],
-        make_vregs(),
-        vec![],
-        SelectedInstructionId(20),
-        ret_key,
-    );
-    func_swap.blocks = vec![
-        block_from_raw_ids(
-            0,
+    let mut function_swap = make_function(vec![
+        fixture.compare_i64(0, 0, 1),
+        fixture.instruction(
             1,
-            vec![
-                register_instruction(
-                    0,
-                    SelectedInstructionKind::CompareI64,
-                    cmp_key,
-                    cmp_row,
-                    &[v_lhs, v_rhs],
-                ),
-                register_instruction(
-                    1,
-                    SelectedInstructionKind::MaterializeBooleanI64LessOrEqual,
-                    mat_key,
-                    mat_row,
-                    &[v_cmp],
-                ),
-                register_instruction(
-                    2,
-                    SelectedInstructionKind::CompareI64Zero,
-                    cmpz_key,
-                    cmpz_row,
-                    &[v_cmp],
-                ),
-                register_instruction(
-                    3,
-                    SelectedInstructionKind::MaterializeBooleanEqual,
-                    mat_key,
-                    mat_row,
-                    &[v_not],
-                ),
-                register_instruction(
-                    4,
-                    SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(1),
-                    },
-                    cmp_imm_key,
-                    cmp_imm_row,
-                    &[v_not],
-                ),
-            ],
-            SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: br_key,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: Default::default(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
+            Kind::MaterializeBooleanI64LessOrEqual,
+            fixture.keys.materialize_boolean,
+            &[2],
         ),
-        ret_block(1, 2, 10, 3),
-        ret_block(2, 3, 11, 4),
-    ]
-    .into();
+        fixture.compare_zero(2, 2),
+        fixture.instruction(
+            3,
+            Kind::MaterializeBooleanEqual,
+            fixture.keys.materialize_boolean,
+            &[3],
+        ),
+        fixture.compare_immediate(4, 3, IntegerValue::Unsigned(1)),
+    ]);
     assert!(super::cleanup::fold_boolean_branches(
-        &mut func_swap,
-        &env,
+        &mut function_swap,
+        &fixture.environment,
         |_| false
     ));
-    assert_eq!(func_swap.blocks[0].instructions.len(), 1);
+    assert_eq!(function_swap.blocks[0].instructions.len(), 1);
+    let folded_compare = &function_swap.blocks[0].instructions[0];
+    assert_eq!(folded_compare.kind, Kind::CompareI64);
     assert_eq!(
-        func_swap.blocks[0].instructions[0].kind,
-        SelectedInstructionKind::CompareI64
+        folded_compare.operands[0].virtual_register,
+        VirtualRegisterId(1)
     );
     assert_eq!(
-        func_swap.blocks[0].instructions[0].operands[0].virtual_register,
-        v_rhs
+        folded_compare.operands[1].virtual_register,
+        VirtualRegisterId(0)
     );
     assert_eq!(
-        func_swap.blocks[0].instructions[0].operands[1].virtual_register,
-        v_lhs
+        folded_compare.operands[0].operand,
+        compare_row.operands[0].operand
     );
     assert_eq!(
-        func_swap.blocks[0].instructions[0].operands[0].operand,
-        cmp_row.operands[0].operand
-    );
-    assert_eq!(
-        func_swap.blocks[0].instructions[0].operands[1].operand,
-        cmp_row.operands[1].operand
+        folded_compare.operands[1].operand,
+        compare_row.operands[1].operand
     );
     assert!(matches!(
-        func_swap.blocks[0].terminator,
+        function_swap.blocks[0].terminator,
         SelectedTerminator::ConditionalBranchI64LessThan {
             when_less: SelectedSuccessor {
                 block: SelectedBlockId(2),
@@ -329,77 +295,30 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
 
     // Case 2: CompareI64Immediate(15) + MaterializeBooleanU64LessOrEqual -> CompareI64Immediate(1)
     // Safe fallthrough inversion swaps `when_nonzero` and `when_zero`, bumping immediate to `16`.
-    let mut func_bump = base_function(
-        vec![],
-        make_vregs(),
-        vec![],
-        SelectedInstructionId(20),
-        ret_key,
-    );
-    func_bump.blocks = vec![
-        block_from_raw_ids(
-            0,
+    let mut function_bump = make_function(vec![
+        fixture.compare_immediate(0, 0, IntegerValue::Unsigned(15)),
+        fixture.instruction(
             1,
-            vec![
-                register_instruction(
-                    0,
-                    SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(15),
-                    },
-                    cmp_imm_key,
-                    cmp_imm_row,
-                    &[v_lhs],
-                ),
-                register_instruction(
-                    1,
-                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
-                    mat_key,
-                    mat_row,
-                    &[v_cmp],
-                ),
-                register_instruction(
-                    2,
-                    SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(1),
-                    },
-                    cmp_imm_key,
-                    cmp_imm_row,
-                    &[v_cmp],
-                ),
-            ],
-            SelectedTerminator::ConditionalBranch {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(5),
-                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
-                    constraint: br_key,
-                    operands: Default::default(),
-                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                    implicit_defs: Default::default(),
-                    clobbers: (br_row.clobbers.as_slice()).into(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
+            Kind::MaterializeBooleanU64LessOrEqual,
+            fixture.keys.materialize_boolean,
+            &[2],
         ),
-        ret_block(1, 2, 10, 3),
-        ret_block(2, 3, 11, 4),
-    ]
-    .into();
+        fixture.compare_immediate(2, 2, IntegerValue::Unsigned(1)),
+    ]);
     assert!(super::cleanup::fold_boolean_branches(
-        &mut func_bump,
-        &env,
+        &mut function_bump,
+        &fixture.environment,
         |_| false
     ));
-    assert_eq!(func_bump.blocks[0].instructions.len(), 1);
+    assert_eq!(function_bump.blocks[0].instructions.len(), 1);
     assert_eq!(
-        func_bump.blocks[0].instructions[0].kind,
-        SelectedInstructionKind::CompareI64Immediate {
+        function_bump.blocks[0].instructions[0].kind,
+        Kind::CompareI64Immediate {
             immediate: IntegerValue::Unsigned(16),
         }
     );
     assert!(matches!(
-        func_bump.blocks[0].terminator,
+        function_bump.blocks[0].terminator,
         SelectedTerminator::ConditionalBranchU64LessThan {
             when_less: SelectedSuccessor {
                 block: SelectedBlockId(2),
@@ -416,12 +335,8 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
 
 #[test]
 fn scalar_unsigned_immediate_limit_queries_target_architecture() {
-    let aarch64 =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
-    let x86_64 =
-        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
-            .unwrap();
+    let aarch64 = SelectedIrFixture::macos_arm64().environment;
+    let x86_64 = SelectedIrFixture::linux_x64().environment;
 
     assert!(aarch64.admits_scalar_unsigned_immediate(4095));
     assert!(aarch64.admits_scalar_unsigned_immediate(4096));
@@ -442,489 +357,333 @@ fn scalar_unsigned_immediate_limit_queries_target_architecture() {
 #[test]
 fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
     use selected_instructions::{IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation};
-    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+    use semantic_vocabulary::IeeeFloatFormat;
 
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let fcmp_flags_key = keys.scalar_float_compare_flags.unwrap();
-    let fbin_key = keys.scalar_float_binary_reg.unwrap();
-    let br_key = keys.conditional_branch;
-    let ret_key = keys.return_unit;
-
-    let fcmp_row = env.constraint(fcmp_flags_key).unwrap();
-    let fbin_row = env.constraint(fbin_key).unwrap();
-    let br_row = env.constraint(br_key).unwrap();
-    let vec_class = fcmp_row.operands[0].class;
-
-    let v_x = VirtualRegisterId(0);
-    let v_k = VirtualRegisterId(1);
-    let v_pi = VirtualRegisterId(2);
-    let v_one = VirtualRegisterId(3);
-    let v_hi = VirtualRegisterId(4);
-    let v_dead = VirtualRegisterId(5);
-    let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let mk_vreg = |id: VirtualRegisterId, origin: VirtualRegisterOrigin| {
-        plain_virtual_register(id, vec_class, f64_ty, origin)
+    let fixture = SelectedIrFixture::macos_arm64();
+    let float_compare_key = fixture.keys.scalar_float_compare_flags.unwrap();
+    let float_binary_key = fixture.keys.scalar_float_binary_reg.unwrap();
+    let vector_class = fixture.row(float_compare_key).operands[0].class;
+    let f64_type = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let float_multiply = Kind::ScalarFloatBinaryReg {
+        form: IeeeFloatArithmeticForm {
+            operation: IeeeFloatArithmeticOperation::Multiply,
+            format: IeeeFloatFormat::Binary64,
+        },
     };
-
-    let br_lt =
-        |id: u32, less: u32, not_less: u32| SelectedTerminator::ConditionalBranchU64LessThan {
-            instruction: SelectedInstruction {
-                id: SelectedInstructionId(id),
-                kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
-                constraint: br_key,
-                operands: Default::default(),
-                implicit_uses: (br_row.implicit_uses.as_slice()).into(),
-                implicit_defs: Default::default(),
-                clobbers: (br_row.clobbers.as_slice()).into(),
-                provenance: SelectedInstructionProvenance::default(),
-            },
-            when_less: successor_from_raw_ids(less, (less + 1) as u64, (id * 2) as u64),
-            when_not_less: successor_from_raw_ids(
-                not_less,
-                (not_less + 1) as u64,
-                (id * 2 + 1) as u64,
-            ),
-        };
+    let float_compare = Kind::ScalarFloatCompareFlags {
+        format: IeeeFloatFormat::Binary64,
+    };
+    let branch_less = |id: u32, less: u32, not_less: u32| {
+        fixture.branch_u64_less_than(
+            id,
+            successor_from_raw_ids(less, u64::from(less + 1), u64::from(id * 2)),
+            successor_from_raw_ids(not_less, u64::from(not_less + 1), u64::from(id * 2 + 1)),
+        )
+    };
 
     // Block 0: hi = pi * k; dead = x * pi; fcmp(k, 1.0); b.lo -> Block 2 else Block 1
     // Block 1: fcmp(hi, x); b.lo -> Block 0 (loop) else Block 2
     // Block 2: return
-    let mut func = base_function(
-        vec![],
-        vec![
-            mk_vreg(v_x, entry_origin(0, 1)),
-            mk_vreg(v_k, entry_origin(1, 2)),
-            mk_vreg(v_pi, entry_origin(2, 3)),
-            mk_vreg(v_one, entry_origin(3, 4)),
-            mk_vreg(v_hi, result_origin(0, 5)),
-            mk_vreg(v_dead, result_origin(1, 6)),
-        ],
-        vec![],
-        SelectedInstructionId(20),
-        ret_key,
-    );
-    func.blocks = vec![
-        block_from_raw_ids(
-            0,
-            1,
-            vec![
-                register_instruction(
-                    0,
-                    SelectedInstructionKind::ScalarFloatBinaryReg {
-                        form: IeeeFloatArithmeticForm {
-                            operation: IeeeFloatArithmeticOperation::Multiply,
-                            format: IeeeFloatFormat::Binary64,
-                        },
-                    },
-                    fbin_key,
-                    fbin_row,
-                    &[v_pi, v_k, v_hi],
-                ),
-                register_instruction(
-                    1,
-                    SelectedInstructionKind::ScalarFloatBinaryReg {
-                        form: IeeeFloatArithmeticForm {
-                            operation: IeeeFloatArithmeticOperation::Multiply,
-                            format: IeeeFloatFormat::Binary64,
-                        },
-                    },
-                    fbin_key,
-                    fbin_row,
-                    &[v_x, v_pi, v_dead],
-                ),
-                register_instruction(
-                    2,
-                    SelectedInstructionKind::ScalarFloatCompareFlags {
-                        format: IeeeFloatFormat::Binary64,
-                    },
-                    fcmp_flags_key,
-                    fcmp_row,
-                    &[v_k, v_one],
-                ),
-            ],
-            br_lt(10, 2, 1),
-        ),
-        block_from_raw_ids(
-            1,
-            2,
-            vec![register_instruction(
-                3,
-                SelectedInstructionKind::ScalarFloatCompareFlags {
-                    format: IeeeFloatFormat::Binary64,
-                },
-                fcmp_flags_key,
-                fcmp_row,
-                &[v_hi, v_x],
-            )],
-            br_lt(11, 0, 2),
-        ),
-        block_from_raw_ids(2, 3, vec![], return_unit_terminator(12, ret_key, 30)),
+    let virtual_registers = [
+        (0, entry_origin(0, 1)),
+        (1, entry_origin(1, 2)),
+        (2, entry_origin(2, 3)),
+        (3, entry_origin(3, 4)),
+        (4, result_origin(0, 5)),
+        (5, result_origin(1, 6)),
     ]
-    .into();
+    .into_iter()
+    .map(|(id, origin)| {
+        plain_virtual_register(VirtualRegisterId(id), vector_class, f64_type, origin)
+    })
+    .collect();
 
-    super::cleanup::dce_and_copy_prop(
-        &mut func,
-        &super::SlotMap::new(),
-        &super::FlatSet::new(),
-        &super::FlatMap::new(),
-        |_| false,
-        |_| false,
+    let mut function = fixture.function(
+        virtual_registers,
+        vec![
+            block_from_raw_ids(
+                0,
+                1,
+                vec![
+                    fixture.instruction(0, float_multiply, float_binary_key, &[2, 1, 4]),
+                    fixture.instruction(1, float_multiply, float_binary_key, &[0, 2, 5]),
+                    fixture.instruction(2, float_compare, float_compare_key, &[1, 3]),
+                ],
+                branch_less(10, 2, 1),
+            ),
+            block_from_raw_ids(
+                1,
+                2,
+                vec![fixture.instruction(3, float_compare, float_compare_key, &[4, 0])],
+                branch_less(11, 0, 2),
+            ),
+            block_from_raw_ids(2, 3, vec![], fixture.return_unit(12, 30)),
+        ],
     );
+
+    run_empty_dce(&mut function);
 
     // Block 0 must keep `hi = pi * k` and `fcmp(k, 1.0)`, while dropping `dead = x * pi`.
-    assert_eq!(func.blocks[0].instructions.len(), 2);
-    assert_eq!(func.blocks[0].instructions[0].id, SelectedInstructionId(0));
+    assert_eq!(function.blocks[0].instructions.len(), 2);
     assert_eq!(
-        func.blocks[0].instructions[1].kind,
-        SelectedInstructionKind::ScalarFloatCompareFlags {
-            format: IeeeFloatFormat::Binary64,
-        }
+        function.blocks[0].instructions[0].id,
+        SelectedInstructionId(0)
     );
+    assert_eq!(function.blocks[0].instructions[1].kind, float_compare);
     // Block 1 must keep `fcmp(hi, x)`.
-    assert_eq!(func.blocks[1].instructions.len(), 1);
-    assert_eq!(
-        func.blocks[1].instructions[0].kind,
-        SelectedInstructionKind::ScalarFloatCompareFlags {
-            format: IeeeFloatFormat::Binary64,
-        }
-    );
+    assert_eq!(function.blocks[1].instructions.len(), 1);
+    assert_eq!(function.blocks[1].instructions[0].kind, float_compare);
 }
 
 #[test]
 fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to_block_host() {
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
-    use selected_instructions::{
-        SelectedInstructionProvenanceData, SelectedSuccessor, SelectedSuccessorRole,
-    };
-    use semantic_vocabulary::OperationId;
 
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let fa_key = keys.frame_address.unwrap();
-    let copy_key = keys.copy_i64;
-    let load128_key = keys.packed_load_128.unwrap();
-    let add_reg_key = keys.packed_add_i16x8_reg.unwrap();
-    let store128_key = keys.packed_store_128.unwrap();
-    let jump_key = keys.jump;
-    let ret_key = keys.return_unit;
-
-    let fa_row = env.constraint(fa_key).unwrap();
-    let copy_row = env.constraint(copy_key).unwrap();
-    let load128_row = env.constraint(load128_key).unwrap();
-    let add_reg_row = env.constraint(add_reg_key).unwrap();
-    let store128_row = env.constraint(store128_key).unwrap();
-
-    let gp_class = copy_row.operands[0].class;
-    let vec_class = add_reg_row.operands[2].class;
-    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
-
-    let slot = LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
-    let op_fa = OperationId::new(10).unwrap();
-    let op_cont = OperationId::new(11).unwrap();
+    let fixture = SelectedIrFixture::macos_arm64();
+    let vector_class = fixture.vector_register_class();
+    let slot = inlined_slot(0, 0);
+    let frame_address_operation = OperationId::new(10).unwrap();
+    let continuation_operation = OperationId::new(11).unwrap();
     let folded_edge = EdgeId::new(7).unwrap();
-    let ret_edge = EdgeId::new(8).unwrap();
-    let b0_src = BlockId::new(1).unwrap();
-
-    let ext_in = VirtualRegisterId(0);
-    let ext_out = VirtualRegisterId(1);
-    let dead_fa_pointer = VirtualRegisterId(2);
-    let dead_edge_copy = VirtualRegisterId(3);
-    let v_in = VirtualRegisterId(4);
-    let v_sum = VirtualRegisterId(5);
+    let block0_source = BlockId::new(1).unwrap();
 
     let virtual_registers = vec![
-        plain_virtual_register(ext_in, gp_class, i64_ty(), entry_origin(0, 1)),
-        plain_virtual_register(ext_out, gp_class, i64_ty(), entry_origin(1, 2)),
-        plain_virtual_register(dead_fa_pointer, gp_class, i64_ty(), result_origin(0, 3)),
-        plain_virtual_register(dead_edge_copy, gp_class, i64_ty(), result_origin(1, 4)),
-        plain_virtual_register(v_in, vec_class, u128_ty, result_origin(2, 5)),
-        plain_virtual_register(v_sum, vec_class, u128_ty, result_origin(3, 6)),
+        fixture.i64_register(0, entry_origin(0, 1)),
+        fixture.i64_register(1, entry_origin(1, 2)),
+        fixture.i64_register(2, result_origin(0, 3)),
+        fixture.i64_register(3, result_origin(1, 4)),
+        plain_virtual_register(
+            VirtualRegisterId(4),
+            vector_class,
+            unsigned_u128(),
+            result_origin(2, 5),
+        ),
+        plain_virtual_register(
+            VirtualRegisterId(5),
+            vector_class,
+            unsigned_u128(),
+            result_origin(3, 6),
+        ),
     ];
 
-    let mut func = base_function(
-        vec![SelectedLocalStorageSlot {
-            id: slot,
-            byte_size: 16,
-            alignment: 16,
-            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-        }],
+    let mut function = fixture.function_with_slots(
+        vec![local_storage_slot(slot, 16, 16)],
+        Vec::new(),
         virtual_registers,
-        vec![],
-        SelectedInstructionId(99),
-        ret_key,
-    );
-    func.blocks = vec![
-        SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(b0_src),
-            instructions: vec![
-                // Dead FrameAddress carrying work provenance, read only by dead_edge_copy.
-                SelectedInstruction {
-                    provenance: SelectedInstructionProvenance::from_data(
-                        SelectedInstructionProvenanceData {
-                            operations: vec![op_fa],
-                            work: vec![WorkSettlement {
-                                site: PsiProvenance::Operation(op_fa),
-                                units: 1,
-                            }],
-                            ..Default::default()
-                        },
-                    ),
-                    ..register_instruction(
+        vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block0_source),
+                instructions: vec![
+                    // Dead FrameAddress carrying work provenance, read only by dead_edge_copy.
+                    fixture.instruction_with_provenance(
                         0,
-                        SelectedInstructionKind::FrameAddress {
+                        Kind::FrameAddress {
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
-                        fa_key,
-                        fa_row,
-                        &[dead_fa_pointer],
-                    )
-                },
-                // Dead CopyI64 carrying edge provenance (as emitted by EdgeTransfer folding).
-                SelectedInstruction {
-                    provenance: SelectedInstructionProvenance::from_data(
-                        SelectedInstructionProvenanceData {
-                            edges: vec![folded_edge],
-                            ..Default::default()
-                        },
+                        fixture.keys.frame_address.unwrap(),
+                        &[2],
+                        SelectedInstructionProvenance::from_data(
+                            SelectedInstructionProvenanceData {
+                                operations: vec![frame_address_operation],
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Operation(frame_address_operation),
+                                    units: 1,
+                                }],
+                                ..Default::default()
+                            },
+                        ),
                     ),
-                    ..register_instruction(
+                    // Dead CopyI64 carrying edge provenance (as emitted by EdgeTransfer folding).
+                    fixture.instruction_with_provenance(
                         1,
-                        SelectedInstructionKind::CopyI64,
-                        copy_key,
-                        copy_row,
-                        &[dead_fa_pointer, dead_edge_copy],
-                    )
+                        Kind::CopyI64,
+                        fixture.keys.copy_i64,
+                        &[2, 3],
+                        SelectedInstructionProvenance::from_data(
+                            SelectedInstructionProvenanceData {
+                                edges: vec![folded_edge],
+                                ..Default::default()
+                            },
+                        ),
+                    ),
+                    // Live promoted NEON instructions that serve as the block provenance host.
+                    fixture.instruction(
+                        2,
+                        Kind::PackedLoad128 { byte_offset: 0 },
+                        fixture.keys.packed_load_128.unwrap(),
+                        &[0, 4],
+                    ),
+                    fixture.instruction(
+                        3,
+                        Kind::PackedAddI16x8Reg,
+                        fixture.keys.packed_add_i16x8_reg.unwrap(),
+                        &[4, 4, 5],
+                    ),
+                    fixture.instruction(
+                        4,
+                        Kind::PackedStore128 { byte_offset: 0 },
+                        fixture.keys.packed_store_128.unwrap(),
+                        &[1, 5],
+                    ),
+                ],
+                // OperationContinuation terminator forbids attaching work/edges to the terminator.
+                terminator: SelectedTerminator::Jump {
+                    instruction: instruction_with_provenance(
+                        SelectedInstructionId(5),
+                        Kind::Jump,
+                        fixture.keys.jump,
+                        Default::default(),
+                        SelectedInstructionProvenance::from_data(
+                            SelectedInstructionProvenanceData {
+                                operations: vec![continuation_operation],
+                                ..Default::default()
+                            },
+                        ),
+                    ),
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        role: SelectedSuccessorRole::OperationContinuation {
+                            operation: continuation_operation,
+                        },
+                        source_target: block0_source,
+                        psi_edge: None,
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
                 },
-                // Live promoted NEON instructions that serve as the block provenance host.
-                register_instruction(
-                    2,
-                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                    load128_key,
-                    load128_row,
-                    &[ext_in, v_in],
-                ),
-                register_instruction(
-                    3,
-                    SelectedInstructionKind::PackedAddI16x8Reg,
-                    add_reg_key,
-                    add_reg_row,
-                    &[v_in, v_in, v_sum],
-                ),
-                register_instruction(
-                    4,
-                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                    store128_key,
-                    store128_row,
-                    &[ext_out, v_sum],
-                ),
-            ],
-            // OperationContinuation terminator forbids attaching work/edges to the terminator.
-            terminator: SelectedTerminator::Jump {
-                instruction: instruction_with_provenance(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::Jump,
-                    jump_key,
-                    Default::default(),
-                    SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                        operations: vec![op_cont],
-                        ..Default::default()
-                    }),
-                ),
-                successor: SelectedSuccessor {
-                    block: SelectedBlockId(1),
-                    role: SelectedSuccessorRole::OperationContinuation { operation: op_cont },
-                    source_target: b0_src,
-                    psi_edge: None,
-                    structural_case: None,
-                    bindings: vec![],
-                    structural_bindings: vec![],
-                    work: vec![],
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Operation {
+                    source: block0_source,
+                    operation: continuation_operation,
                 },
+                instructions: vec![],
+                terminator: fixture.return_unit(6, 8),
             },
-        },
-        SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Operation {
-                source: b0_src,
-                operation: op_cont,
-            },
-            instructions: vec![],
-            terminator: SelectedTerminator::Return {
-                instruction: instruction_without_operands(
-                    SelectedInstructionId(6),
-                    SelectedInstructionKind::ReturnUnit,
-                    ret_key,
-                ),
-                psi_return_edge: ret_edge,
-            },
-        },
-    ]
-    .into();
-
-    super::cleanup::dce_and_copy_prop(
-        &mut func,
-        &super::SlotMap::new(),
-        &super::FlatSet::new(),
-        &super::FlatMap::new(),
-        |_| false,
-        |_| false,
+        ],
     );
 
+    run_empty_dce(&mut function);
+
     assert!(
-        func.blocks[0].instructions.iter().all(|i| !matches!(
-            i.kind,
-            SelectedInstructionKind::FrameAddress { .. } | SelectedInstructionKind::CopyI64
-        )),
+        function.blocks[0]
+            .instructions
+            .iter()
+            .all(|instruction| !matches!(
+                instruction.kind,
+                Kind::FrameAddress { .. } | Kind::CopyI64
+            )),
         "both dead CopyI64 (edge provenance) and dead FrameAddress (work provenance) must be eliminated"
     );
     // Terminator must remain clean (empty work and edges) for OperationContinuation validity.
     let SelectedTerminator::Jump {
-        instruction: term_inst,
+        instruction: terminator_inst,
         ..
-    } = &func.blocks[0].terminator
+    } = &function.blocks[0].terminator
     else {
         panic!("expected Jump terminator");
     };
-    assert!(term_inst.provenance.work.is_empty());
-    assert!(term_inst.provenance.edges.is_empty());
+    assert!(terminator_inst.provenance.work.is_empty());
+    assert!(terminator_inst.provenance.edges.is_empty());
     // Surviving host instruction must carry both the transferred work and folded edge.
-    let host = func.blocks[0].instructions.last().unwrap();
+    let host = function.blocks[0].instructions.last().unwrap();
     assert!(host.provenance.edges.contains(&folded_edge));
-    assert!(host.provenance.operations.contains(&op_fa));
+    assert!(
+        host.provenance
+            .operations
+            .contains(&frame_address_operation)
+    );
     assert_eq!(host.provenance.work.len(), 1);
 }
 
 #[test]
 fn gpr_pair_vec_lane_provenance_cleared_across_call_prevents_vector_live_across_call() {
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let load128_key = keys.packed_load_128.unwrap();
-    let store128_key = keys.packed_store_128.unwrap();
-    let to_lo_key = keys.packed_to_gpr64.unwrap();
-    let to_hi_key = keys.packed_high_to_gpr64.unwrap();
-    let from_pair_key = keys.packed_from_gpr64_pair.unwrap();
-    let call_key = keys.call_unit[0];
-    let ret_key = keys.return_unit;
-
-    let load128_row = env.constraint(load128_key).unwrap();
-    let store128_row = env.constraint(store128_key).unwrap();
-    let to_lo_row = env.constraint(to_lo_key).unwrap();
-    let to_hi_row = env.constraint(to_hi_key).unwrap();
-    let from_pair_row = env.constraint(from_pair_key).unwrap();
-    let call_row = env.constraint(call_key).unwrap();
-
-    let gp_class = to_lo_row.operands[1].class;
-    let vec_class = load128_row.operands[1].class;
-    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
-
-    let ext_in = VirtualRegisterId(0);
-    let ext_out = VirtualRegisterId(1);
-    let v_in = VirtualRegisterId(2);
-    let g_lo = VirtualRegisterId(3);
-    let g_hi = VirtualRegisterId(4);
-    let v_after = VirtualRegisterId(5);
-
-    let mk_param = |id: VirtualRegisterId, parameter_index: usize, val: u64| {
-        plain_virtual_register(id, gp_class, i64_ty(), entry_origin(parameter_index, val))
-    };
-    let mk_res = |id: VirtualRegisterId, inst: u32, val: u64, is_vec: bool| {
-        plain_virtual_register(
-            id,
-            if is_vec { vec_class } else { gp_class },
-            if is_vec { u128_ty } else { i64_ty() },
-            result_origin(inst, val),
-        )
-    };
-
+    let fixture = SelectedIrFixture::macos_arm64();
+    let vector_class = fixture.vector_register_class();
     let virtual_registers = vec![
-        mk_param(ext_in, 0, 1),
-        mk_param(ext_out, 1, 2),
-        mk_res(v_in, 0, 3, true),
-        mk_res(g_lo, 1, 4, false),
-        mk_res(g_hi, 2, 5, false),
-        mk_res(v_after, 4, 6, true),
+        fixture.i64_register(0, entry_origin(0, 1)),
+        fixture.i64_register(1, entry_origin(1, 2)),
+        plain_virtual_register(
+            VirtualRegisterId(2),
+            vector_class,
+            unsigned_u128(),
+            result_origin(0, 3),
+        ),
+        fixture.i64_register(3, result_origin(1, 4)),
+        fixture.i64_register(4, result_origin(2, 5)),
+        plain_virtual_register(
+            VirtualRegisterId(5),
+            vector_class,
+            unsigned_u128(),
+            result_origin(4, 6),
+        ),
     ];
-
     let instructions = vec![
-        register_instruction(
+        fixture.instruction(
             0,
-            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-            load128_key,
-            load128_row,
-            &[ext_in, v_in],
+            Kind::PackedLoad128 { byte_offset: 0 },
+            fixture.keys.packed_load_128.unwrap(),
+            &[0, 2],
         ),
-        register_instruction(
+        fixture.instruction(
             1,
-            SelectedInstructionKind::PackedToGpr64,
-            to_lo_key,
-            to_lo_row,
-            &[v_in, g_lo],
+            Kind::PackedToGpr64,
+            fixture.keys.packed_to_gpr64.unwrap(),
+            &[2, 3],
         ),
-        register_instruction(
+        fixture.instruction(
             2,
-            SelectedInstructionKind::PackedHighToGpr64,
-            to_hi_key,
-            to_hi_row,
-            &[v_in, g_hi],
+            Kind::PackedHighToGpr64,
+            fixture.keys.packed_high_to_gpr64.unwrap(),
+            &[2, 4],
         ),
-        register_instruction(
+        fixture.instruction(
             3,
-            SelectedInstructionKind::CallUnit {
+            Kind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::Machine(
                     MachineId::new(2).unwrap(),
                 ),
             },
-            call_key,
-            call_row,
+            fixture.keys.call_unit[0],
             &[],
         ),
-        register_instruction(
+        fixture.instruction(
             4,
-            SelectedInstructionKind::PackedFromGpr64Pair,
-            from_pair_key,
-            from_pair_row,
-            &[g_lo, g_hi, v_after],
+            Kind::PackedFromGpr64Pair,
+            fixture.keys.packed_from_gpr64_pair.unwrap(),
+            &[3, 4, 5],
         ),
-        register_instruction(
+        fixture.instruction(
             5,
-            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-            store128_key,
-            store128_row,
-            &[ext_out, v_after],
+            Kind::PackedStore128 { byte_offset: 0 },
+            fixture.keys.packed_store_128.unwrap(),
+            &[1, 5],
         ),
     ];
 
-    let mut funcs = vec![base_function(
+    let mut functions = vec![single_block_function(
+        &fixture,
         vec![],
         virtual_registers,
         instructions,
-        SelectedInstructionId(6),
-        ret_key,
+        6,
     )];
+    promote_and_simplify(&mut functions, &fixture.environment).unwrap();
 
-    promote_and_simplify(&mut funcs, &env).unwrap();
-
-    let kinds: Vec<_> = funcs[0].blocks[0]
+    let kinds: Vec<_> = functions[0].blocks[0]
         .instructions
         .iter()
-        .map(|i| i.kind)
+        .map(|instruction| instruction.kind)
         .collect();
     assert!(
         kinds
             .iter()
-            .any(|k| matches!(k, SelectedInstructionKind::PackedFromGpr64Pair)),
+            .any(|kind| matches!(kind, Kind::PackedFromGpr64Pair)),
         "PackedFromGpr64Pair after CallUnit must not be folded back to pre-call VECTOR128 register: {kinds:?}"
     );
 }
@@ -932,129 +691,73 @@ fn gpr_pair_vec_lane_provenance_cleared_across_call_prevents_vector_live_across_
 #[test]
 fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = env.selected_keys();
-        let store64_key = keys.store64.unwrap();
-        let store32_frame_key = keys.store32_frame.unwrap();
-        let load64_frame_key = keys.load64_frame.unwrap();
-        let load32_frame_key = keys.load32_frame.unwrap();
-        let store_key = keys.store.unwrap();
-        let ret_key = keys.return_unit;
-
-        let store64_row = env.constraint(store64_key).unwrap();
-        let store32_frame_row = env.constraint(store32_frame_key).unwrap();
-        let load64_frame_row = env.constraint(load64_frame_key).unwrap();
-        let load32_frame_row = env.constraint(load32_frame_key).unwrap();
-        let store_row = env.constraint(store_key).unwrap();
-        let gpr = store64_row.operands[0].class;
-
-        let mk_param = |id: VirtualRegisterId, parameter_index: usize, val: u64| {
-            plain_virtual_register(id, gpr, i64_ty(), entry_origin(parameter_index, val))
-        };
-        let mk_res = |id: VirtualRegisterId, inst: u32, val: u64| {
-            plain_virtual_register(id, gpr, i64_ty(), result_origin(inst, val))
-        };
-
-        let run_case = |read_back: bool| -> Vec<SelectedInstructionKind> {
-            let ext_out = VirtualRegisterId(1);
-            let val64 = VirtualRegisterId(2);
-            let val32 = VirtualRegisterId(3);
-            let loaded64 = VirtualRegisterId(4);
-            let loaded32 = VirtualRegisterId(5);
-            let slot = LocalStorageSlotId::Inlined {
-                call_site: 0,
-                slot_index: 0,
-            };
-            let mut vregs = vec![
-                mk_param(ext_out, 0, 1),
-                mk_param(val64, 1, 2),
-                mk_param(val32, 2, 3),
-            ];
+        let fixture = SelectedIrFixture::for_target(target);
+        let slot = inlined_slot(0, 0);
+        let run_case = |read_back: bool| -> Vec<Kind> {
+            let mut virtual_registers = fixture.i64_registers(&[
+                (1, entry_origin(0, 1)),
+                (2, entry_origin(1, 2)),
+                (3, entry_origin(2, 3)),
+            ]);
             let mut instructions = vec![
-                register_instruction(
+                fixture.instruction(
                     1,
-                    SelectedInstructionKind::Store64 {
+                    Kind::Store64 {
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset: 0,
                     },
-                    store64_key,
-                    store64_row,
-                    &[val64],
+                    fixture.keys.store64.unwrap(),
+                    &[2],
                 ),
-                register_instruction(
+                fixture.instruction(
                     2,
-                    SelectedInstructionKind::Store32Frame {
+                    Kind::Store32Frame {
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset: 8,
                     },
-                    store32_frame_key,
-                    store32_frame_row,
-                    &[val32],
+                    fixture.keys.store32_frame.unwrap(),
+                    &[3],
                 ),
             ];
             if read_back {
-                vregs.push(mk_res(loaded64, 3, 4));
-                vregs.push(mk_res(loaded32, 4, 5));
+                virtual_registers.extend(
+                    fixture.i64_registers(&[(4, result_origin(3, 4)), (5, result_origin(4, 5))]),
+                );
                 instructions.extend([
-                    register_instruction(
-                        3,
-                        SelectedInstructionKind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(slot),
-                            byte_offset: 0,
-                        },
-                        load64_frame_key,
-                        load64_frame_row,
-                        &[loaded64],
-                    ),
-                    register_instruction(
-                        4,
-                        SelectedInstructionKind::Load32Frame {
-                            slot: FrameStorageSlotId::Local(slot),
-                            byte_offset: 8,
-                        },
-                        load32_frame_key,
-                        load32_frame_row,
-                        &[loaded32],
-                    ),
-                    register_instruction(
+                    fixture.load64_local(3, slot, 0, 4),
+                    fixture.load32_local(4, slot, 8, 5),
+                    fixture.instruction(
                         5,
-                        SelectedInstructionKind::Store {
+                        Kind::Store {
                             byte_offset: 0,
                             byte_size: 8,
                         },
-                        store_key,
-                        store_row,
-                        &[ext_out, loaded64],
+                        fixture.keys.store.unwrap(),
+                        &[1, 4],
                     ),
-                    register_instruction(
+                    fixture.instruction(
                         6,
-                        SelectedInstructionKind::Store {
+                        Kind::Store {
                             byte_offset: 8,
                             byte_size: 4,
                         },
-                        store_key,
-                        store_row,
-                        &[ext_out, loaded32],
+                        fixture.keys.store.unwrap(),
+                        &[1, 5],
                     ),
                 ]);
             }
-            let mut funcs = vec![base_function(
-                vec![SelectedLocalStorageSlot {
-                    id: slot,
-                    byte_size: 16,
-                    alignment: 8,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-                }],
-                vregs,
+            let mut functions = vec![single_block_function(
+                &fixture,
+                vec![local_storage_slot(slot, 16, 8)],
+                virtual_registers,
                 instructions,
-                SelectedInstructionId(7),
-                ret_key,
+                7,
             )];
-            promote_and_simplify(&mut funcs, &env).unwrap();
-            funcs[0].blocks[0]
+            promote_and_simplify(&mut functions, &fixture.environment).unwrap();
+            functions[0].blocks[0]
                 .instructions
                 .iter()
-                .map(|i| i.kind)
+                .map(|instruction| instruction.kind)
                 .collect()
         };
 
@@ -1063,14 +766,13 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
         assert!(
             live_kinds
                 .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::Store64 { byte_offset: 0, .. })),
+                .any(|kind| matches!(kind, Kind::Store64 { byte_offset: 0, .. })),
             "{target:?}: Store64 read by Load64Frame must not be deleted as dead: {live_kinds:?}"
         );
         assert!(
-            live_kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Store32Frame { byte_offset: 8, .. }
-            )),
+            live_kinds
+                .iter()
+                .any(|kind| matches!(kind, Kind::Store32Frame { byte_offset: 8, .. })),
             "{target:?}: Store32Frame read by Load32Frame must not be deleted as dead: {live_kinds:?}"
         );
 
@@ -1079,13 +781,13 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
         assert!(
             !dead_kinds
                 .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::Store64 { .. })),
+                .any(|kind| matches!(kind, Kind::Store64 { .. })),
             "{target:?}: unread Store64 should still be eliminated: {dead_kinds:?}"
         );
         assert!(
             !dead_kinds
                 .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::Store32Frame { .. })),
+                .any(|kind| matches!(kind, Kind::Store32Frame { .. })),
             "{target:?}: unread Store32Frame should still be eliminated: {dead_kinds:?}"
         );
     }
@@ -1098,96 +800,62 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
 #[test]
 fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_baseline_folds() {
     use optimization_core::{Optimization, OptimizationSelections, OptimizationUnitIdentity};
-    use selected_instructions::{
-        FrameStorageSlotId, SelectedInstructionId, SelectedInstructionKind, SelectedProgram,
-        VirtualRegisterId,
-    };
-    use std::sync::Arc;
+    use selected_instructions::SelectedProgram;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = env.selected_keys();
-        let fa_key = keys.frame_address.unwrap();
-        let store64_key = keys.store64.unwrap();
-        let load64_key = keys.load64.unwrap();
-        let store_key = keys.store.unwrap();
-        let ret_key = keys.return_unit;
-
-        let fa_row = env.constraint(fa_key).unwrap();
-        let store64_row = env.constraint(store64_key).unwrap();
-        let load64_row = env.constraint(load64_key).unwrap();
-        let store_row = env.constraint(store_key).unwrap();
-        let gp_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-
-        let slot = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let ext_out = VirtualRegisterId(0);
-        let val64 = VirtualRegisterId(1);
-        let slot_pointer = VirtualRegisterId(2);
-        let loaded64 = VirtualRegisterId(3);
-
+        let fixture = SelectedIrFixture::for_target(target);
+        let slot = inlined_slot(0, 0);
         let make_program = || {
-            let func = base_function(
-                vec![SelectedLocalStorageSlot {
-                    id: slot,
-                    byte_size: 8,
-                    alignment: 8,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-                }],
+            let function = single_block_function(
+                &fixture,
+                vec![local_storage_slot(slot, 8, 8)],
+                fixture.i64_registers(&[
+                    (0, entry_origin(0, 1)),
+                    (1, entry_origin(1, 2)),
+                    (2, result_origin(2, 3)),
+                    (3, result_origin(3, 4)),
+                ]),
                 vec![
-                    plain_virtual_register(ext_out, gp_class, i64_ty(), entry_origin(0, 1)),
-                    plain_virtual_register(val64, gp_class, i64_ty(), entry_origin(1, 2)),
-                    plain_virtual_register(slot_pointer, gp_class, i64_ty(), result_origin(2, 3)),
-                    plain_virtual_register(loaded64, gp_class, i64_ty(), result_origin(3, 4)),
-                ],
-                vec![
-                    register_instruction(
+                    fixture.instruction(
                         1,
-                        SelectedInstructionKind::Store64 {
+                        Kind::Store64 {
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
-                        store64_key,
-                        store64_row,
-                        &[val64],
+                        fixture.keys.store64.unwrap(),
+                        &[1],
                     ),
-                    register_instruction(
+                    fixture.instruction(
                         2,
-                        SelectedInstructionKind::FrameAddress {
+                        Kind::FrameAddress {
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
-                        fa_key,
-                        fa_row,
-                        &[slot_pointer],
+                        fixture.keys.frame_address.unwrap(),
+                        &[2],
                     ),
-                    register_instruction(
+                    fixture.instruction(
                         3,
-                        SelectedInstructionKind::Load64 { byte_offset: 0 },
-                        load64_key,
-                        load64_row,
-                        &[slot_pointer, loaded64],
+                        Kind::Load64 { byte_offset: 0 },
+                        fixture.keys.load64.unwrap(),
+                        &[2, 3],
                     ),
-                    register_instruction(
+                    fixture.instruction(
                         4,
-                        SelectedInstructionKind::Store {
+                        Kind::Store {
                             byte_offset: 0,
                             byte_size: 8,
                         },
-                        store_key,
-                        store_row,
-                        &[ext_out, loaded64],
+                        fixture.keys.store.unwrap(),
+                        &[0, 3],
                     ),
                 ],
-                SelectedInstructionId(5),
-                ret_key,
+                5,
             );
             let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
             plan.target = target;
-            plan.entry = func.machine;
-            plan.functions = vec![func].into();
+            plan.entry = function.machine;
+            plan.functions = vec![function].into();
             SelectedProgram {
                 work_schedule: plan.work_schedule,
                 plan: Arc::new(plan),
@@ -1200,43 +868,43 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
         // leaves FrameAddress + Load64 canonical so promote_and_simplify
         // eliminates the entire local-slot round-trip.
         let mut promoted = make_program();
-        let promoted_sel = OptimizationSelections::new([
+        let promoted_selections = OptimizationSelections::new([
             Optimization::SelectedPackedVectorPromotion,
             Optimization::SelectedScalarCleanup,
         ])
         .unwrap();
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut promoted,
-            &env,
-            &promoted_sel,
+            &fixture.environment,
+            &promoted_selections,
         )
         .unwrap();
         assert!(
             !promoted.plan.functions[0].blocks[0]
                 .instructions
                 .iter()
-                .any(|i| matches!(i.kind, SelectedInstructionKind::Load64Frame { .. })),
+                .any(|instruction| matches!(instruction.kind, Kind::Load64Frame { .. })),
             "{target:?}: normalize_baseline_addressing must defer Load64Frame folding when SelectedPackedVectorPromotion is selected"
         );
-        let mut funcs: Vec<_> = promoted.plan.functions.iter().cloned().collect();
-        promote_and_simplify(&mut funcs, &env).unwrap();
-        let kinds: Vec<_> = funcs[0].blocks[0]
+        let mut functions: Vec<_> = promoted.plan.functions.iter().cloned().collect();
+        promote_and_simplify(&mut functions, &fixture.environment).unwrap();
+        let kinds: Vec<_> = functions[0].blocks[0]
             .instructions
             .iter()
-            .map(|i| i.kind)
+            .map(|instruction| instruction.kind)
             .collect();
         assert!(
-            !kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Store64 { .. }
-                    | SelectedInstructionKind::FrameAddress { .. }
-                    | SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::Load64Frame { .. }
+            !kinds.iter().any(|kind| matches!(
+                kind,
+                Kind::Store64 { .. }
+                    | Kind::FrameAddress { .. }
+                    | Kind::Load64 { .. }
+                    | Kind::Load64Frame { .. }
             )),
             "{target:?}: promote_and_simplify should eliminate the local-slot round-trip: {kinds:?}"
         );
         assert_eq!(
-            funcs[0].blocks[0].instructions.len(),
+            functions[0].blocks[0].instructions.len(),
             1,
             "{target:?}: only the external store should survive: {kinds:?}"
         );
@@ -1246,7 +914,7 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
         let before_empty = Arc::clone(&empty.plan);
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut empty,
-            &env,
+            &fixture.environment,
             &OptimizationSelections::default(),
         )
         .unwrap();
@@ -1258,19 +926,19 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
         // Opt-in twin: SelectedScalarCleanup without SelectedPackedVectorPromotion
         // folds FrameAddress + Load64 into Load64Frame.
         let mut cleanup = make_program();
-        let cleanup_sel =
+        let cleanup_selections =
             OptimizationSelections::new([Optimization::SelectedScalarCleanup]).unwrap();
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut cleanup,
-            &env,
-            &cleanup_sel,
+            &fixture.environment,
+            &cleanup_selections,
         )
         .unwrap();
         assert!(
             cleanup.plan.functions[0].blocks[0]
                 .instructions
                 .iter()
-                .any(|i| matches!(i.kind, SelectedInstructionKind::Load64Frame { .. })),
+                .any(|instruction| matches!(instruction.kind, Kind::Load64Frame { .. })),
             "{target:?}: SelectedScalarCleanup without SelectedPackedVectorPromotion must fold FrameAddress + Load64 into Load64Frame"
         );
     }
@@ -1279,195 +947,154 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
 #[test]
 fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_partial_or_read() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = env.selected_keys();
-        let fa_key = keys.frame_address.unwrap();
-        let zero_vec_key = keys.packed_materialize_zero.expect("packed zero key");
-        let pstore128_key = keys.packed_store_128.expect("packed store128 key");
-        let store_key = keys.store.unwrap();
-        let load64_key = keys.load64.unwrap();
-        let ret_key = keys.return_unit;
+        let fixture = SelectedIrFixture::for_target(target);
+        let zero_vector_key = fixture
+            .keys
+            .packed_materialize_zero
+            .expect("packed zero key");
+        let packed_store_key = fixture.keys.packed_store_128.expect("packed store128 key");
+        let vector_class = fixture.row(zero_vector_key).operands[0].class;
+        let slot = inlined_slot(0, 0);
 
-        let fa_row = env.constraint(fa_key).unwrap();
-        let zero_vec_row = env.constraint(zero_vec_key).unwrap();
-        let pstore128_row = env.constraint(pstore128_key).unwrap();
-        let store_row = env.constraint(store_key).unwrap();
-        let load64_row = env.constraint(load64_key).unwrap();
-
-        let gp_class = fa_row.operands[0].class;
-        let vec_class = zero_vec_row.operands[0].class;
-
-        let slot = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let ext_out = VirtualRegisterId(0);
-        let virtual_register_0 = VirtualRegisterId(1);
-        let virtual_register_1 = VirtualRegisterId(2);
-        let virtual_register_2 = VirtualRegisterId(3);
-        let virtual_register_3 = VirtualRegisterId(4);
-        let slot_pointer = VirtualRegisterId(5);
-        let zero_vec = VirtualRegisterId(6);
-        let loaded = VirtualRegisterId(7);
-
-        let make_func = |overwrite_all: bool, intervening_read: bool| {
-            let mut vregs = vec![
-                plain_virtual_register(ext_out, gp_class, i64_ty(), entry_origin(0, 1)),
-                plain_virtual_register(virtual_register_0, gp_class, i64_ty(), entry_origin(1, 2)),
-                plain_virtual_register(virtual_register_1, gp_class, i64_ty(), entry_origin(2, 3)),
-                plain_virtual_register(virtual_register_2, gp_class, i64_ty(), entry_origin(3, 4)),
-                plain_virtual_register(virtual_register_3, gp_class, i64_ty(), entry_origin(4, 5)),
-                plain_virtual_register(slot_pointer, gp_class, i64_ty(), result_origin(1, 6)),
-                plain_virtual_register(zero_vec, vec_class, i64_ty(), result_origin(2, 7)),
-            ];
+        let make_function = |overwrite_all: bool, intervening_read: bool| {
+            let mut virtual_registers = fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, entry_origin(1, 2)),
+                (2, entry_origin(2, 3)),
+                (3, entry_origin(3, 4)),
+                (4, entry_origin(4, 5)),
+                (5, result_origin(1, 6)),
+            ]);
+            virtual_registers.push(plain_virtual_register(
+                VirtualRegisterId(6),
+                vector_class,
+                signed_i64(),
+                result_origin(2, 7),
+            ));
             let mut instructions = vec![
-                register_instruction(
+                fixture.instruction(
                     1,
-                    SelectedInstructionKind::FrameAddress {
+                    Kind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset: 0,
                     },
-                    fa_key,
-                    fa_row,
-                    &[slot_pointer],
+                    fixture.keys.frame_address.unwrap(),
+                    &[5],
                 ),
-                register_instruction(
-                    2,
-                    SelectedInstructionKind::PackedMaterializeZero,
-                    zero_vec_key,
-                    zero_vec_row,
-                    &[zero_vec],
-                ),
-                register_instruction(
+                fixture.instruction(2, Kind::PackedMaterializeZero, zero_vector_key, &[6]),
+                fixture.instruction(
                     3,
-                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                    pstore128_key,
-                    pstore128_row,
-                    &[slot_pointer, zero_vec],
+                    Kind::PackedStore128 { byte_offset: 0 },
+                    packed_store_key,
+                    &[5, 6],
                 ),
             ];
             if intervening_read {
-                vregs.push(plain_virtual_register(
-                    loaded,
-                    gp_class,
-                    i64_ty(),
-                    result_origin(20, 8),
-                ));
-                instructions.push(register_instruction(
+                virtual_registers.push(fixture.i64_register(7, result_origin(20, 8)));
+                instructions.push(fixture.instruction(
                     20,
-                    SelectedInstructionKind::Load64 { byte_offset: 8 },
-                    load64_key,
-                    load64_row,
-                    &[slot_pointer, loaded],
+                    Kind::Load64 { byte_offset: 8 },
+                    fixture.keys.load64.unwrap(),
+                    &[5, 7],
                 ));
-                instructions.push(register_instruction(
+                instructions.push(fixture.instruction(
                     21,
-                    SelectedInstructionKind::Store {
+                    Kind::Store {
                         byte_offset: 8,
                         byte_size: 8,
                     },
-                    store_key,
-                    store_row,
-                    &[ext_out, loaded],
+                    fixture.keys.store.unwrap(),
+                    &[0, 7],
                 ));
             }
-            for (idx, (off, val)) in [
-                (0, virtual_register_0),
-                (4, virtual_register_1),
-                (8, virtual_register_2),
-            ]
-            .into_iter()
-            .enumerate()
+            for (index, (byte_offset, value_register)) in
+                [(0, 1), (4, 2), (8, 3)].into_iter().enumerate()
             {
-                instructions.push(register_instruction(
-                    4 + idx as u32,
-                    SelectedInstructionKind::Store {
-                        byte_offset: off,
+                instructions.push(fixture.instruction(
+                    4 + index as u32,
+                    Kind::Store {
+                        byte_offset,
                         byte_size: 4,
                     },
-                    store_key,
-                    store_row,
-                    &[slot_pointer, val],
+                    fixture.keys.store.unwrap(),
+                    &[5, value_register],
                 ));
             }
             if overwrite_all {
-                instructions.push(register_instruction(
+                instructions.push(fixture.instruction(
                     7,
-                    SelectedInstructionKind::Store {
+                    Kind::Store {
                         byte_offset: 12,
                         byte_size: 4,
                     },
-                    store_key,
-                    store_row,
-                    &[slot_pointer, virtual_register_3],
+                    fixture.keys.store.unwrap(),
+                    &[5, 4],
                 ));
             }
-            // Escape `slot_ptr` by storing the address itself to external memory.
-            instructions.push(register_instruction(
+            // Escape `slot_pointer` by storing the address itself to external memory.
+            instructions.push(fixture.instruction(
                 8,
-                SelectedInstructionKind::Store {
+                Kind::Store {
                     byte_offset: 0,
                     byte_size: 8,
                 },
-                store_key,
-                store_row,
-                &[ext_out, slot_pointer],
+                fixture.keys.store.unwrap(),
+                &[0, 5],
             ));
-            base_function(
-                vec![SelectedLocalStorageSlot {
-                    id: slot,
-                    byte_size: 16,
-                    alignment: 16,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
-                }],
-                vregs,
+            single_block_function(
+                &fixture,
+                vec![local_storage_slot(slot, 16, 16)],
+                virtual_registers,
                 instructions,
-                SelectedInstructionId(99),
-                ret_key,
+                99,
             )
         };
 
         // Positive: all 16 bytes overwritten before escape -> zero-init elided.
-        let mut full = vec![make_func(true, false)];
-        promote_and_simplify(&mut full, &env).unwrap();
+        let mut full = vec![make_function(true, false)];
+        promote_and_simplify(&mut full, &fixture.environment).unwrap();
         assert!(
-            !full[0].blocks[0].instructions.iter().any(|i| matches!(
-                i.kind,
-                SelectedInstructionKind::PackedMaterializeZero
-                    | SelectedInstructionKind::PackedStore128 { .. }
-                    | SelectedInstructionKind::PackedStore128Frame { .. }
-            )),
+            !full[0].blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    Kind::PackedMaterializeZero
+                        | Kind::PackedStore128 { .. }
+                        | Kind::PackedStore128Frame { .. }
+                )),
             "{target:?}: fully overwritten local slot should elide dead zero-init: {:?}",
             full[0].blocks[0]
                 .instructions
                 .iter()
-                .map(|i| i.kind)
+                .map(|instruction| instruction.kind)
                 .collect::<Vec<_>>()
         );
 
         // Negative twin 1: partial overwrite (12 of 16 bytes) -> zero-init preserved.
-        let mut partial = vec![make_func(false, false)];
-        promote_and_simplify(&mut partial, &env).unwrap();
+        let mut partial = vec![make_function(false, false)];
+        promote_and_simplify(&mut partial, &fixture.environment).unwrap();
         assert!(
-            partial[0].blocks[0].instructions.iter().any(|i| matches!(
-                i.kind,
-                SelectedInstructionKind::PackedStore128 { .. }
-                    | SelectedInstructionKind::PackedStore128Frame { .. }
-            )),
+            partial[0].blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    Kind::PackedStore128 { .. } | Kind::PackedStore128Frame { .. }
+                )),
             "{target:?}: partially overwritten local slot must keep zero-init"
         );
 
         // Negative twin 2: intervening read before overwrite -> zero-init preserved.
-        let mut read_before = vec![make_func(true, true)];
-        promote_and_simplify(&mut read_before, &env).unwrap();
+        let mut read_before = vec![make_function(true, true)];
+        promote_and_simplify(&mut read_before, &fixture.environment).unwrap();
         assert!(
             read_before[0].blocks[0]
                 .instructions
                 .iter()
-                .any(|i| matches!(
-                    i.kind,
-                    SelectedInstructionKind::PackedStore128 { .. }
-                        | SelectedInstructionKind::PackedStore128Frame { .. }
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    Kind::PackedStore128 { .. } | Kind::PackedStore128Frame { .. }
                 )),
             "{target:?}: intervening read before overwrite must keep zero-init"
         );
@@ -1477,51 +1104,21 @@ fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_
 #[test]
 fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = env.selected_keys();
-        let address_key = keys.frame_address.unwrap();
-        let load64_key = keys.load64.unwrap();
-        let load128_key = keys.packed_load_128.unwrap();
-        let store128_key = keys.packed_store_128.unwrap();
-        let ret_key = keys.return_unit;
-
-        let address_row = env.constraint(address_key).unwrap();
-        let load64_row = env.constraint(load64_key).unwrap();
-        let load128_row = env.constraint(load128_key).unwrap();
-        let store128_row = env.constraint(store128_key).unwrap();
-
-        let gp_class = address_row.operands[0].class;
-        let vec_class = load128_row.operands[1].class;
-
-        let slot_a = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let slot_b = LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 1,
-        };
-        let ext_out = VirtualRegisterId(1);
-        let ptr_a = VirtualRegisterId(2);
-        let ptr_b = VirtualRegisterId(3);
-        let unrelated_gpr = VirtualRegisterId(4);
-        let vec_a = VirtualRegisterId(5);
-
-        let mk_res = |id: VirtualRegisterId, inst: u32, val: u64, is_vec: bool| {
-            plain_virtual_register(
-                id,
-                if is_vec { vec_class } else { gp_class },
-                i64_ty(),
-                result_origin(inst, val),
-            )
-        };
+        let fixture = SelectedIrFixture::for_target(target);
+        let slot_a = inlined_slot(0, 0);
+        let slot_b = inlined_slot(0, 1);
 
         let virtual_registers = vec![
-            plain_virtual_register(ext_out, gp_class, i64_ty(), entry_origin(0, 1)),
-            mk_res(ptr_a, 1, 2, false),
-            mk_res(ptr_b, 2, 3, false),
-            mk_res(unrelated_gpr, 3, 4, false),
-            mk_res(vec_a, 4, 5, true),
+            fixture.i64_register(1, entry_origin(0, 1)),
+            fixture.i64_register(2, result_origin(1, 2)),
+            fixture.i64_register(3, result_origin(2, 3)),
+            fixture.i64_register(4, result_origin(3, 4)),
+            plain_virtual_register(
+                VirtualRegisterId(5),
+                fixture.vector_register_class(),
+                signed_i64(),
+                result_origin(4, 5),
+            ),
         ];
         // Loading 8 bytes from uninitialized/unknown `slot_b` records
         // `[SymByte::Unknown; 8]` in `gpr_bytes[unrelated_gpr]`. Loading 16
@@ -1529,84 +1126,68 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
         // rather than matching `[SymByte::Unknown; 4]` lanes against
         // `unrelated_gpr` and splatting it via `PackedFromGpr64Pair`.
         let instructions = vec![
-            register_instruction(
+            fixture.instruction(
                 1,
-                SelectedInstructionKind::FrameAddress {
+                Kind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot_a),
                     byte_offset: 0,
                 },
-                address_key,
-                address_row,
-                &[ptr_a],
+                fixture.keys.frame_address.unwrap(),
+                &[2],
             ),
-            register_instruction(
+            fixture.instruction(
                 2,
-                SelectedInstructionKind::FrameAddress {
+                Kind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot_b),
                     byte_offset: 0,
                 },
-                address_key,
-                address_row,
-                &[ptr_b],
+                fixture.keys.frame_address.unwrap(),
+                &[3],
             ),
-            register_instruction(
+            fixture.instruction(
                 3,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                load64_key,
-                load64_row,
-                &[ptr_b, unrelated_gpr],
+                Kind::Load64 { byte_offset: 0 },
+                fixture.keys.load64.unwrap(),
+                &[3, 4],
             ),
-            register_instruction(
+            fixture.instruction(
                 4,
-                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                load128_key,
-                load128_row,
-                &[ptr_a, vec_a],
+                Kind::PackedLoad128 { byte_offset: 0 },
+                fixture.keys.packed_load_128.unwrap(),
+                &[2, 5],
             ),
-            register_instruction(
+            fixture.instruction(
                 5,
-                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                store128_key,
-                store128_row,
-                &[ext_out, vec_a],
+                Kind::PackedStore128 { byte_offset: 0 },
+                fixture.keys.packed_store_128.unwrap(),
+                &[1, 5],
             ),
         ];
 
-        let mut funcs = vec![base_function(
+        let mut functions = vec![single_block_function(
+            &fixture,
             vec![
-                SelectedLocalStorageSlot {
-                    id: slot_a,
-                    byte_size: 16,
-                    alignment: 16,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot_a),
-                },
-                SelectedLocalStorageSlot {
-                    id: slot_b,
-                    byte_size: 16,
-                    alignment: 16,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(slot_b),
-                },
+                local_storage_slot(slot_a, 16, 16),
+                local_storage_slot(slot_b, 16, 16),
             ],
             virtual_registers,
             instructions,
-            SelectedInstructionId(6),
-            ret_key,
+            6,
         )];
-        promote_and_simplify(&mut funcs, &env).unwrap();
-        let kinds: Vec<_> = funcs[0].blocks[0]
+        promote_and_simplify(&mut functions, &fixture.environment).unwrap();
+        let kinds: Vec<_> = functions[0].blocks[0]
             .instructions
             .iter()
-            .map(|i| i.kind)
+            .map(|instruction| instruction.kind)
             .collect();
         assert!(
-            !kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
+            !kinds.contains(&Kind::PackedFromGpr64Pair),
             "{target:?}: unknown local slot must not alias unrelated unknown GPR via PackedFromGpr64Pair: {kinds:?}"
         );
         assert!(
-            kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::PackedLoad128 { .. }
-                    | SelectedInstructionKind::PackedLoad128Frame { .. }
+            kinds.iter().any(|kind| matches!(
+                kind,
+                Kind::PackedLoad128 { .. } | Kind::PackedLoad128Frame { .. }
             )),
             "{target:?}: unknown local slot must still be loaded from memory: {kinds:?}"
         );
@@ -1616,24 +1197,9 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
 #[test]
 fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy() {
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
-    use operation_evidence::provenance::EffectLink;
-    use semantic_vocabulary::OperationId;
 
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let copy_key = keys.copy_i64;
-    let add_key = keys.add_i64;
-    let ret_key = keys.return_unit;
-    let copy_row = env.constraint(copy_key).unwrap();
-    let add_row = env.constraint(add_key).unwrap();
-    let gp_class = copy_row.operands[0].class;
-
-    let u32_ty = ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
-            .unwrap(),
-    );
+    let fixture = SelectedIrFixture::for_target(NativeTarget::windows_x64());
+    let u32_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let shape = ValueShape::integer(4, 4);
     let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
         CallingPolicy::MicrosoftX64,
@@ -1647,221 +1213,138 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
     .clone();
     let placement = boundary_entry_plan.call.parameters[0].clone();
 
-    let v_src = VirtualRegisterId(0);
-    let v_pinned = VirtualRegisterId(1);
-    let v_foreign_argument = VirtualRegisterId(2);
-    let v_unpinned = VirtualRegisterId(3);
-    let v_sum = VirtualRegisterId(4);
-
-    let pinned_op = OperationId::new(8).unwrap();
-    let unpinned_op = OperationId::new(9).unwrap();
-    let foreign_op = OperationId::new(10).unwrap();
-    let add_op = OperationId::new(11).unwrap();
+    let pinned_operation = OperationId::new(8).unwrap();
+    let unpinned_operation = OperationId::new(9).unwrap();
+    let foreign_operation = OperationId::new(10).unwrap();
+    let add_operation = OperationId::new(11).unwrap();
 
     let virtual_registers = vec![
-        plain_virtual_register(v_src, gp_class, i64_ty(), entry_origin(0, 7)),
-        plain_virtual_register(v_pinned, gp_class, u32_ty, result_origin(0, 9)),
-        plain_virtual_register(v_foreign_argument, gp_class, u32_ty, result_origin(1, 9)),
-        plain_virtual_register(v_unpinned, gp_class, i64_ty(), result_origin(3, 10)),
-        plain_virtual_register(v_sum, gp_class, i64_ty(), result_origin(4, 11)),
+        fixture.i64_register(0, entry_origin(0, 7)),
+        fixture.gpr_register(1, u32_type, result_origin(0, 9)),
+        fixture.gpr_register(2, u32_type, result_origin(1, 9)),
+        fixture.i64_register(3, result_origin(3, 10)),
+        fixture.i64_register(4, result_origin(4, 11)),
     ];
-
-    let prov = |op: OperationId, val: u64| {
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: vec![op],
-                values: vec![ValueId::new(val).unwrap()],
-                ..Default::default()
-            },
-        )
-    };
 
     let instructions = vec![
         // Narrowing exact-cast CopyI64 pinned as a NormalizedForeignCall scalar home.
-        SelectedInstruction {
-            provenance: prov(pinned_op, 9),
-            ..register_instruction(
-                0,
-                SelectedInstructionKind::CopyI64,
-                copy_key,
-                copy_row,
-                &[v_src, v_pinned],
-            )
-        },
+        fixture.instruction_with_provenance(
+            0,
+            Kind::CopyI64,
+            fixture.keys.copy_i64,
+            &[0, 1],
+            provenance_with_operation_and_value(pinned_operation, 9),
+        ),
         // Foreign-call argument transport CopyI64 reading `v_pinned`.
-        SelectedInstruction {
-            provenance: prov(foreign_op, 9),
-            ..register_instruction(
-                1,
-                SelectedInstructionKind::CopyI64,
-                copy_key,
-                copy_row,
-                &[v_pinned, v_foreign_argument],
-            )
-        },
+        fixture.instruction_with_provenance(
+            1,
+            Kind::CopyI64,
+            fixture.keys.copy_i64,
+            &[1, 2],
+            provenance_with_operation_and_value(foreign_operation, 9),
+        ),
         instruction_with_provenance(
             SelectedInstructionId(2),
-            SelectedInstructionKind::NormalizedForeignCall {
+            Kind::NormalizedForeignCall {
                 boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                 ordinal: 0,
             },
-            ret_key,
-            (vec![plain_register_operand(
+            fixture.keys.return_unit,
+            vec![plain_register_operand(
                 0,
-                v_foreign_argument,
+                VirtualRegisterId(2),
                 RegisterOperandAccess::Use,
-                gp_class,
-            )])
+                fixture.gpr_class,
+            )]
             .into(),
-            prov(foreign_op, 9),
+            provenance_with_operation_and_value(foreign_operation, 9),
         ),
         // Unrelated CopyI64 that should still copy-propagate into the add below.
-        SelectedInstruction {
-            provenance: prov(unpinned_op, 10),
-            ..register_instruction(
-                3,
-                SelectedInstructionKind::CopyI64,
-                copy_key,
-                copy_row,
-                &[v_src, v_unpinned],
-            )
-        },
-        SelectedInstruction {
-            provenance: prov(add_op, 11),
-            ..register_instruction(
-                4,
-                SelectedInstructionKind::WrappingAddI64,
-                add_key,
-                add_row,
-                &[v_unpinned, v_src, v_sum],
-            )
-        },
+        fixture.instruction_with_provenance(
+            3,
+            Kind::CopyI64,
+            fixture.keys.copy_i64,
+            &[0, 3],
+            provenance_with_operation_and_value(unpinned_operation, 10),
+        ),
+        fixture.instruction_with_provenance(
+            4,
+            Kind::WrappingAddI64,
+            fixture.keys.add_i64,
+            &[3, 0, 4],
+            provenance_with_operation_and_value(add_operation, 11),
+        ),
     ];
 
-    let mut func = base_function(
-        vec![],
-        virtual_registers,
-        instructions,
-        SelectedInstructionId(5),
-        ret_key,
-    );
-    Arc::make_mut(&mut func.contracts)
+    let mut function = single_block_function(&fixture, vec![], virtual_registers, instructions, 5);
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::PeByName {
+            library: b"kernel32.dll".to_vec(),
+            export: b"ReadFile".to_vec(),
+        },
+        target::TargetProfile::WindowsX64,
+    )
+    .unwrap();
+    Arc::make_mut(&mut function.contracts)
         .normalized_foreign_calls
-        .push(selected_instructions::SelectedNormalizedForeignCall {
-            transport: Default::default(),
-            instruction: SelectedInstructionId(2),
-            invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_op),
-            call: target_vocabulary::LegalizedNormalizedForeignCall {
-                suspension_crossing: None,
-                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-                provider_execution:
-                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
-                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
-                        1,
-                        2,
-                        3,
-                        4,
-                    )
-                    .unwrap()
-                    .into(),
-                binding: target_vocabulary::NormalizedForeignCallBinding {
-                    boundary_entry_plan,
-                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
-                        stack: target_vocabulary::NativeBindingStack::Hosted,
-                        locator: target::normalize_foreign_locator(
-                            target::ForeignLocatorCandidate::PeByName {
-                                library: b"kernel32.dll".to_vec(),
-                                export: b"ReadFile".to_vec(),
-                            },
-                            target::TargetProfile::WindowsX64,
-                        )
-                        .unwrap(),
-                        receipt: [0u8; 32],
-                        requirement_identity: "ReadFile".into(),
+        .push(build_normalized_foreign_call(
+            2,
+            foreign_operation,
+            boundary_entry_plan,
+            locator,
+            "ReadFile",
+            vec![target_vocabulary::TargetUnitScalarCallArgument {
+                parameter_index: 0,
+                source: target_vocabulary::TargetUnitScalarArgumentSource::Home(
+                    target_vocabulary::TargetUnitScalarHomeRequirement {
+                        defining_operation: pinned_operation,
+                        source_value: ValueId::new(9).unwrap(),
+                        scalar_type: u32_type,
+                        shape,
                     },
-                },
-                scalar_arguments: vec![target_vocabulary::TargetUnitScalarCallArgument {
-                    parameter_index: 0,
-                    source: target_vocabulary::TargetUnitScalarArgumentSource::Home(
-                        target_vocabulary::TargetUnitScalarHomeRequirement {
-                            defining_operation: pinned_op,
-                            source_value: ValueId::new(9).unwrap(),
-                            scalar_type: u32_ty,
-                            shape,
-                        },
-                    ),
-                    placement,
-                }]
-                .into(),
-                structural_arguments: std::sync::Arc::from([]),
-                structural_indices: std::sync::Arc::from([]),
-                descriptor_input: None,
-                result: target_vocabulary::TargetBoundaryResult::Unit,
-                callbacks: std::sync::Arc::from([]),
-            },
-            effect: EffectLink {
-                input: 1,
-                output: 2,
-            },
-            ownership: Vec::new(),
-        });
+                ),
+                placement,
+            }],
+            target_vocabulary::TargetBoundaryResult::Unit,
+        ));
 
     // Give the arithmetic after the call a live result. The graph can
     // eliminate its copy, but must keep the identical-looking home and
     // argument transport before the call.
-    let mut selected = func.clone();
-    let return_row = env.constraint(keys.return_i64).unwrap();
-    let SelectedTerminator::Return { instruction, .. } = &mut selected.blocks[0].terminator else {
-        unreachable!()
-    };
-    instruction.constraint = keys.return_i64;
-    instruction.kind = SelectedInstructionKind::ReturnScalar;
-    instruction.operands = (make_test_return_operands(return_row, v_sum)).into();
-    instruction.implicit_uses = (return_row.implicit_uses.clone()).into();
-    instruction.implicit_defs = (return_row.implicit_defs.clone()).into();
-    instruction.clobbers = (return_row.clobbers.clone()).into();
-    promote_and_simplify(std::slice::from_mut(&mut selected), &env).unwrap();
+    let mut selected = function.clone();
+    selected.blocks[0].terminator = fixture.return_scalar(5, 4, 1);
+    promote_and_simplify(std::slice::from_mut(&mut selected), &fixture.environment).unwrap();
     assert_eq!(selected.blocks[0].instructions.len(), 4);
     assert_eq!(
         selected.blocks[0].instructions[..3],
-        func.blocks[0].instructions[..3]
+        function.blocks[0].instructions[..3]
     );
     assert_eq!(
         selected.normalized_foreign_calls,
-        func.normalized_foreign_calls
+        function.normalized_foreign_calls
     );
 
-    let multi_def =
-        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
-    crate::selected_rewrites::vector_promotion::cleanup::DceScratch::default().run(
-        &mut func,
-        crate::selected_rewrites::vector_promotion::cleanup::DceInputs {
-            slot_sizes: &super::SlotMap::new(),
-            non_escaping_slots: &super::FlatSet::new(),
-            structural_edge_read_slots: &super::FlatMap::new(),
-            allow_store_forwarding: false,
-            run_dse: true,
-        },
-        &|v| multi_def.contains(&v),
-        &|_| false,
-    );
+    run_dce_without_store_forwarding(&mut function);
 
-    let block_insts = &func.blocks[0].instructions;
-    let pinned_copy = block_insts
+    let block_instructions = &function.blocks[0].instructions;
+    let pinned_copy = block_instructions
         .iter()
-        .find(|i| i.id == SelectedInstructionId(0))
+        .find(|instruction| instruction.id == SelectedInstructionId(0))
         .expect("foreign-call scalar home producer CopyI64 must survive DCE and copy propagation");
-    assert_eq!(pinned_copy.provenance.operations, vec![pinned_op]);
-    let argument_transport = block_insts
+    assert_eq!(pinned_copy.provenance.operations, vec![pinned_operation]);
+    let argument_transport = block_instructions
         .iter()
-        .find(|i| i.id == SelectedInstructionId(1))
+        .find(|instruction| instruction.id == SelectedInstructionId(1))
         .expect("foreign-call argument transport CopyI64 must remain");
     assert_eq!(
-        argument_transport.operands[0].virtual_register, v_pinned,
+        argument_transport.operands[0].virtual_register,
+        VirtualRegisterId(1),
         "foreign-call argument transport must still read the pinned scalar home producer"
     );
     assert!(
-        !block_insts.iter().any(|i| i.id == SelectedInstructionId(3)),
+        !block_instructions
+            .iter()
+            .any(|instruction| instruction.id == SelectedInstructionId(3)),
         "unrelated CopyI64 should still be copy-propagated and eliminated"
     );
 }
@@ -1870,175 +1353,114 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
 fn aarch64_atomic_and_fence_barriers_block_cse_dse_and_licm() {
     use selected_instructions::{AtomicForm, AtomicOperation, AtomicWidth};
 
+    let load64_form = AtomicForm {
+        operation: AtomicOperation::Load,
+        width: AtomicWidth::Bits64,
+    };
+    let store64_form = AtomicForm {
+        operation: AtomicOperation::Store,
+        width: AtomicWidth::Bits64,
+    };
+
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
-        let environment =
-            register_environment::baseline_target_register_environment(target).unwrap();
-        let keys = environment.selected_keys();
-        let atomic_load_key = keys.atomic_load.expect("aarch64 atomic_load key");
-        let atomic_store_key = keys.atomic_store.expect("aarch64 atomic_store key");
-        let atomic_fence_key = keys.atomic_fence.expect("aarch64 atomic_fence key");
-        let store_key = keys.store.expect("aarch64 store key");
-        let address_offset_key = keys.address_offset.expect("aarch64 address_offset key");
-        let ret_key = keys.return_unit;
+        let fixture = SelectedIrFixture::for_target(target);
+        let atomic_load_key = fixture.keys.atomic_load.expect("aarch64 atomic_load key");
+        let atomic_store_key = fixture.keys.atomic_store.expect("aarch64 atomic_store key");
+        let atomic_fence_key = fixture.keys.atomic_fence.expect("aarch64 atomic_fence key");
+        let store_key = fixture.keys.store.expect("aarch64 store key");
+        let address_offset_key = fixture
+            .keys
+            .address_offset
+            .expect("aarch64 address_offset key");
 
-        let atomic_load_row = environment.constraint(atomic_load_key).unwrap();
-        let atomic_store_row = environment.constraint(atomic_store_key).unwrap();
-        let atomic_fence_row = environment.constraint(atomic_fence_key).unwrap();
-        let store_row = environment.constraint(store_key).unwrap();
-        let address_offset_row = environment.constraint(address_offset_key).unwrap();
-        let gpr_class = store_row.operands[0].class;
-
-        let load64_form = AtomicForm {
-            operation: AtomicOperation::Load,
-            width: AtomicWidth::Bits64,
-        };
-        let store64_form = AtomicForm {
-            operation: AtomicOperation::Store,
-            width: AtomicWidth::Bits64,
-        };
-
-        let make_param = |id: VirtualRegisterId, parameter_index: usize, value_id: u64| {
-            plain_virtual_register(
-                id,
-                gpr_class,
-                i64_ty(),
-                entry_origin(parameter_index, value_id),
-            )
-        };
-        let make_result = |id: VirtualRegisterId, inst_id: u32, value_id: u64| {
-            plain_virtual_register(id, gpr_class, i64_ty(), result_origin(inst_id, value_id))
-        };
-        let make_inst = |id: u32,
-                         kind: SelectedInstructionKind,
-                         key: register_model::RegisterConstraintKey,
-                         row: &RegisterInstructionConstraint,
-                         vregs: &[VirtualRegisterId]| {
-            instruction_from_constraint_row(
-                SelectedInstructionId(id),
-                kind,
-                key,
-                (vregs
-                    .iter()
-                    .enumerate()
-                    .map(|(operand_index, &register)| op_from(row, operand_index, register))
-                    .collect::<Vec<_>>())
-                .into(),
-                row,
-            )
-        };
-
-        let base_pointer = VirtualRegisterId(1);
-        let value_a = VirtualRegisterId(2);
-        let value_b = VirtualRegisterId(3);
-        let address_before = VirtualRegisterId(4);
-        let address_after = VirtualRegisterId(5);
-        let atomic_loaded_1 = VirtualRegisterId(6);
-        let atomic_loaded_2 = VirtualRegisterId(7);
-
-        let vregs = vec![
-            make_param(base_pointer, 0, 1),
-            make_param(value_a, 1, 2),
-            make_param(value_b, 2, 3),
-            make_result(address_before, 1, 4),
-            make_result(address_after, 3, 5),
-            make_result(atomic_loaded_1, 4, 6),
-            make_result(atomic_loaded_2, 5, 7),
-        ];
+        let virtual_registers = fixture.i64_registers(&[
+            (1, entry_origin(0, 1)),
+            (2, entry_origin(1, 2)),
+            (3, entry_origin(2, 3)),
+            (4, result_origin(1, 4)),
+            (5, result_origin(3, 5)),
+            (6, result_origin(4, 6)),
+            (7, result_origin(5, 7)),
+        ]);
         let instructions = vec![
-            make_inst(
+            fixture.instruction(
                 1,
-                SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                Kind::AddressOffset { byte_offset: 16 },
                 address_offset_key,
-                address_offset_row,
-                &[base_pointer, address_before],
+                &[1, 4],
             ),
-            make_inst(
-                2,
-                SelectedInstructionKind::AtomicFence,
-                atomic_fence_key,
-                atomic_fence_row,
-                &[],
-            ),
-            make_inst(
+            fixture.instruction(2, Kind::AtomicFence, atomic_fence_key, &[]),
+            fixture.instruction(
                 3,
-                SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                Kind::AddressOffset { byte_offset: 16 },
                 address_offset_key,
-                address_offset_row,
-                &[base_pointer, address_after],
+                &[1, 5],
             ),
-            make_inst(
+            fixture.instruction(
                 4,
-                SelectedInstructionKind::AtomicAccess { form: load64_form },
+                Kind::AtomicAccess { form: load64_form },
                 atomic_load_key,
-                atomic_load_row,
-                &[address_before, atomic_loaded_1],
+                &[4, 6],
             ),
-            make_inst(
+            fixture.instruction(
                 5,
-                SelectedInstructionKind::AtomicAccess { form: load64_form },
+                Kind::AtomicAccess { form: load64_form },
                 atomic_load_key,
-                atomic_load_row,
-                &[address_after, atomic_loaded_2],
+                &[5, 7],
             ),
-            make_inst(
+            fixture.instruction(
                 6,
-                SelectedInstructionKind::AtomicAccess { form: store64_form },
+                Kind::AtomicAccess { form: store64_form },
                 atomic_store_key,
-                atomic_store_row,
-                &[base_pointer, value_a],
+                &[1, 2],
             ),
-            make_inst(
+            fixture.instruction(
                 7,
-                SelectedInstructionKind::AtomicAccess { form: store64_form },
+                Kind::AtomicAccess { form: store64_form },
                 atomic_store_key,
-                atomic_store_row,
-                &[base_pointer, value_b],
+                &[1, 3],
             ),
-            make_inst(
+            fixture.instruction(
                 8,
-                SelectedInstructionKind::Store {
+                Kind::Store {
                     byte_offset: 0,
                     byte_size: 8,
                 },
                 store_key,
-                store_row,
-                &[base_pointer, atomic_loaded_1],
+                &[1, 6],
             ),
-            make_inst(
+            fixture.instruction(
                 9,
-                SelectedInstructionKind::Store {
+                Kind::Store {
                     byte_offset: 8,
                     byte_size: 8,
                 },
                 store_key,
-                store_row,
-                &[base_pointer, atomic_loaded_2],
+                &[1, 7],
             ),
         ];
 
-        let mut functions = vec![base_function(
+        let mut functions = vec![single_block_function(
+            &fixture,
             Vec::new(),
-            vregs,
+            virtual_registers,
             instructions,
-            SelectedInstructionId(99),
-            ret_key,
+            99,
         )];
-        promote_and_simplify(&mut functions, &environment).unwrap();
+        promote_and_simplify(&mut functions, &fixture.environment).unwrap();
 
         let remaining = &functions[0].blocks[0].instructions;
         let atomic_load_count = remaining
             .iter()
-            .filter(|inst| inst.kind == SelectedInstructionKind::AtomicAccess { form: load64_form })
+            .filter(|instruction| instruction.kind == Kind::AtomicAccess { form: load64_form })
             .count();
         let atomic_store_count = remaining
             .iter()
-            .filter(|inst| {
-                inst.kind == SelectedInstructionKind::AtomicAccess { form: store64_form }
-            })
+            .filter(|instruction| instruction.kind == Kind::AtomicAccess { form: store64_form })
             .count();
         let fence_count = remaining
             .iter()
-            .filter(|inst| inst.kind == SelectedInstructionKind::AtomicFence)
+            .filter(|instruction| instruction.kind == Kind::AtomicFence)
             .count();
         assert_eq!(
             atomic_load_count, 2,
@@ -2058,23 +1480,9 @@ fn aarch64_atomic_and_fence_barriers_block_cse_dse_and_licm() {
 #[test]
 fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
-    use operation_evidence::provenance::EffectLink;
-    use semantic_vocabulary::{BlockId, EdgeId, ObligationId, OperationId, ValueId};
+    use semantic_vocabulary::ObligationId;
 
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
-            .unwrap();
-    let keys = env.selected_keys();
-    let copy_key = keys.copy_i64;
-    let mat_key = keys.materialize_i64;
-    let branch_key = keys.conditional_branch;
-    let ret_key = keys.return_unit;
-    let copy_row = env.constraint(copy_key).unwrap();
-    let mat_row = env.constraint(mat_key).unwrap();
-    let branch_row = env.constraint(branch_key).unwrap();
-    let ret_row = env.constraint(ret_key).unwrap();
-    let gp_class = copy_row.operands[0].class;
-
+    let fixture = SelectedIrFixture::linux_arm64();
     let shape = ValueShape::integer(8, 8);
     let boundary_entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
         CallingPolicy::Aapcs64,
@@ -2087,242 +1495,168 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
     .plan()
     .clone();
 
-    let v_dead = VirtualRegisterId(0);
-    let v_raw_ret = VirtualRegisterId(1);
-    let v_norm_ret = VirtualRegisterId(2);
+    let dead_operation = OperationId::new(22).unwrap();
+    let foreign_operation = OperationId::new(34).unwrap();
+    let dead_obligation = ObligationId::new(1).unwrap();
+    let return_value = ValueId::new(31).unwrap();
 
-    let dead_op = OperationId::new(22).unwrap();
-    let foreign_op = OperationId::new(34).unwrap();
-    let dead_obl = ObligationId::new(1).unwrap();
-    let ret_val = ValueId::new(31).unwrap();
-
-    let virtual_registers = vec![
-        plain_virtual_register(v_dead, gp_class, i64_ty(), result_origin(0, 20)),
-        plain_virtual_register(
-            v_raw_ret,
-            gp_class,
-            i64_ty(),
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: ret_val,
-            },
-        ),
-        plain_virtual_register(
-            v_norm_ret,
-            gp_class,
-            i64_ty(),
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(2),
-                source_value: ret_val,
-            },
-        ),
-    ];
+    let virtual_registers = fixture.i64_registers(&[
+        (0, result_origin(0, 20)),
+        (1, result_origin(1, 31)),
+        (2, result_origin(2, 31)),
+    ]);
 
     let instructions = vec![
         // Dead instruction with an obligation in a ConditionalBranch block;
         // DCE prefers a non-call host over the branch terminator, but must
         // refuse the foreign-call result normalization CopyI64.
-        SelectedInstruction {
-            provenance: SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![dead_op],
-                    obligations: vec![dead_obl],
-                    ..Default::default()
-                },
-            ),
-            ..register_instruction(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Signed(3),
-                },
-                mat_key,
-                mat_row,
-                &[v_dead],
-            )
-        },
+        fixture.instruction_with_provenance(
+            0,
+            Kind::MaterializeI64 {
+                value: IntegerValue::Signed(3),
+            },
+            fixture.keys.materialize_i64,
+            &[0],
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![dead_operation],
+                obligations: vec![dead_obligation],
+                ..Default::default()
+            }),
+        ),
         instruction_with_provenance(
             SelectedInstructionId(1),
-            SelectedInstructionKind::NormalizedForeignCall {
+            Kind::NormalizedForeignCall {
                 boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                 ordinal: 0,
             },
-            ret_key,
-            (vec![plain_register_operand(
+            fixture.keys.return_unit,
+            vec![plain_register_operand(
                 0,
-                v_raw_ret,
+                VirtualRegisterId(1),
                 RegisterOperandAccess::Def,
-                gp_class,
-            )])
+                fixture.gpr_class,
+            )]
             .into(),
-            SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![foreign_op],
-                    ..Default::default()
-                },
-            ),
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![foreign_operation],
+                ..Default::default()
+            }),
         ),
-        // Scalar result normalization CopyI64: Stage 09 requires provenance.operations == [foreign_op].
-        SelectedInstruction {
-            provenance: SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![foreign_op],
-                    values: vec![ret_val],
-                    ..Default::default()
-                },
-            ),
-            ..register_instruction(
-                2,
-                SelectedInstructionKind::CopyI64,
-                copy_key,
-                copy_row,
-                &[v_raw_ret, v_norm_ret],
-            )
-        },
+        // Scalar result normalization CopyI64: Stage 09 requires provenance.operations == [foreign_operation].
+        fixture.instruction_with_provenance(
+            2,
+            Kind::CopyI64,
+            fixture.keys.copy_i64,
+            &[1, 2],
+            provenance_with_operation_and_value(foreign_operation, 31),
+        ),
     ];
 
-    let mut func = base_function(
-        vec![],
-        virtual_registers,
-        instructions,
-        SelectedInstructionId(9),
-        ret_key,
-    );
     let branch_instruction = instruction_from_constraint_row(
         SelectedInstructionId(3),
-        SelectedInstructionKind::ConditionalBranchZero,
-        branch_key,
-        (vec![plain_register_operand(
+        Kind::ConditionalBranchZero,
+        fixture.keys.conditional_branch,
+        vec![plain_register_operand(
             0,
-            v_norm_ret,
+            VirtualRegisterId(2),
             RegisterOperandAccess::Use,
-            gp_class,
-        )])
+            fixture.gpr_class,
+        )]
         .into(),
-        branch_row,
+        fixture.row(fixture.keys.conditional_branch),
     );
-    let make_ret_block = |id: u32, inst_id: u32| SelectedBlock {
-        id: SelectedBlockId(id),
-        origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
-        instructions: Vec::new(),
-        terminator: SelectedTerminator::Return {
-            instruction: instruction_from_constraint_row(
-                SelectedInstructionId(inst_id),
-                SelectedInstructionKind::ReturnUnit,
-                ret_key,
-                Default::default(),
-                ret_row,
-            ),
-            psi_return_edge: EdgeId::new(u64::from(id) + 10).unwrap(),
-        },
+    let make_return_block = |id: u32, instruction_id: u32| {
+        block_from_raw_ids(
+            id,
+            u64::from(id) + 1,
+            Vec::new(),
+            fixture.return_unit(instruction_id, u64::from(id) + 10),
+        )
     };
-    func.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
-        instruction: branch_instruction,
-        when_zero: semantic_successor(SelectedBlockId(1), BlockId::new(2).unwrap(), None),
-        when_nonzero: semantic_successor(SelectedBlockId(2), BlockId::new(3).unwrap(), None),
-    };
-    func.blocks.push(make_ret_block(1, 4));
-    func.blocks.push(make_ret_block(2, 5));
-
-    Arc::make_mut(&mut func.contracts)
-        .normalized_foreign_calls
-        .push(selected_instructions::SelectedNormalizedForeignCall {
-            transport: Default::default(),
-            instruction: SelectedInstructionId(1),
-            invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_op),
-            call: target_vocabulary::LegalizedNormalizedForeignCall {
-                suspension_crossing: None,
-                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-                provider_execution:
-                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
-                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
-                        1,
-                        2,
-                        3,
-                        4,
-                    )
-                    .unwrap()
-                    .into(),
-                binding: target_vocabulary::NormalizedForeignCallBinding {
-                    boundary_entry_plan,
-                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
-                        stack: target_vocabulary::NativeBindingStack::Hosted,
-                        locator: target::normalize_foreign_locator(
-                            target::ForeignLocatorCandidate::ElfVersioned {
-                                object: b"libX11.so.6".to_vec(),
-                                symbol: b"XGetImage".to_vec(),
-                                version: Vec::new(),
-                            },
-                            target::TargetProfile::LinuxArm64,
-                        )
-                        .unwrap(),
-                        receipt: [0u8; 32],
-                        requirement_identity: "XGetImage".into(),
-                    },
+    let mut function = fixture.function(
+        virtual_registers,
+        vec![
+            block_from_raw_ids(
+                0,
+                1,
+                instructions,
+                SelectedTerminator::ConditionalBranchZero {
+                    instruction: branch_instruction,
+                    when_zero: semantic_successor(
+                        SelectedBlockId(1),
+                        BlockId::new(2).unwrap(),
+                        None,
+                    ),
+                    when_nonzero: semantic_successor(
+                        SelectedBlockId(2),
+                        BlockId::new(3).unwrap(),
+                        None,
+                    ),
                 },
-                scalar_arguments: std::sync::Arc::from([]),
-                structural_arguments: std::sync::Arc::from([]),
-                structural_indices: std::sync::Arc::from([]),
-                descriptor_input: None,
-                result: target_vocabulary::TargetBoundaryResult::Scalar(
-                    target_vocabulary::TargetUnitScalarHomeRequirement {
-                        defining_operation: foreign_op,
-                        source_value: ret_val,
-                        scalar_type: i64_ty(),
-                        shape,
-                    },
-                ),
-                callbacks: std::sync::Arc::from([]),
-            },
-            effect: EffectLink {
-                input: 1,
-                output: 2,
-            },
-            ownership: Vec::new(),
-        });
-
-    let multi_def =
-        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
-    crate::selected_rewrites::vector_promotion::cleanup::DceScratch::default().run(
-        &mut func,
-        crate::selected_rewrites::vector_promotion::cleanup::DceInputs {
-            slot_sizes: &super::SlotMap::new(),
-            non_escaping_slots: &super::FlatSet::new(),
-            structural_edge_read_slots: &super::FlatMap::new(),
-            allow_store_forwarding: false,
-            run_dse: true,
-        },
-        &|v| multi_def.contains(&v),
-        &|_| false,
+            ),
+            make_return_block(1, 4),
+            make_return_block(2, 5),
+        ],
     );
+
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::ElfVersioned {
+            object: b"libX11.so.6".to_vec(),
+            symbol: b"XGetImage".to_vec(),
+            version: Vec::new(),
+        },
+        target::TargetProfile::LinuxArm64,
+    )
+    .unwrap();
+    Arc::make_mut(&mut function.contracts)
+        .normalized_foreign_calls
+        .push(build_normalized_foreign_call(
+            1,
+            foreign_operation,
+            boundary_entry_plan,
+            locator,
+            "XGetImage",
+            Vec::new(),
+            target_vocabulary::TargetBoundaryResult::Scalar(
+                target_vocabulary::TargetUnitScalarHomeRequirement {
+                    defining_operation: foreign_operation,
+                    source_value: return_value,
+                    scalar_type: signed_i64(),
+                    shape,
+                },
+            ),
+        ));
+
+    run_dce_without_store_forwarding(&mut function);
 
     assert!(
-        !func.blocks[0]
+        !function.blocks[0]
             .instructions
             .iter()
-            .any(|i| i.id == SelectedInstructionId(0)),
+            .any(|instruction| instruction.id == SelectedInstructionId(0)),
         "dead MaterializeI64 should be eliminated by DCE"
     );
-    let norm_copy = func.blocks[0]
+    let normalization_copy = function.blocks[0]
         .instructions
         .iter()
-        .find(|i| i.id == SelectedInstructionId(2))
+        .find(|instruction| instruction.id == SelectedInstructionId(2))
         .expect("foreign-call scalar result normalization CopyI64 must survive");
     assert_eq!(
-        norm_copy.provenance.operations,
-        vec![foreign_op],
+        normalization_copy.provenance.operations,
+        vec![foreign_operation],
         "foreign-call result normalization CopyI64 must not absorb dead operation provenance"
     );
     assert!(
-        !norm_copy.provenance.has_any_obligations(),
+        !normalization_copy.provenance.has_any_obligations(),
         "foreign-call result normalization CopyI64 must not absorb dead obligations"
     );
-    let term_prov = &terminator_instruction(&func.blocks[0].terminator).provenance;
+    let terminator_provenance = &terminator_instruction(&function.blocks[0].terminator).provenance;
     assert!(
-        term_prov.operations.contains(&dead_op),
+        terminator_provenance.operations.contains(&dead_operation),
         "dead operation provenance should fall back to the block terminator"
     );
     assert!(
-        term_prov.obligations.contains(&dead_obl),
+        terminator_provenance.obligations.contains(&dead_obligation),
         "dead obligation should fall back to the block terminator"
     );
 }

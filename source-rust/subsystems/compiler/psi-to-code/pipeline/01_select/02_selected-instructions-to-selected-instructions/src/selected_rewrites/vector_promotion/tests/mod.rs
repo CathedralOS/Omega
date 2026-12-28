@@ -43,80 +43,6 @@ fn op_from(
     }
 }
 
-// Some tests supply only the operands they exercise. Keep that construction
-// distinct from full rows, where make_operands also checks the arity.
-fn register_instruction(
-    id: u32,
-    kind: SelectedInstructionKind,
-    constraint: register_model::RegisterConstraintKey,
-    row: &RegisterInstructionConstraint,
-    registers: &[VirtualRegisterId],
-) -> SelectedInstruction {
-    let operands = registers
-        .iter()
-        .enumerate()
-        .map(|(index, &register)| op_from(row, index, register))
-        .collect();
-    super::fixtures::instruction_from_constraint_row(
-        SelectedInstructionId(id),
-        kind,
-        constraint,
-        operands,
-        row,
-    )
-}
-
-fn full_row_instruction(
-    id: u32,
-    kind: SelectedInstructionKind,
-    constraint: register_model::RegisterConstraintKey,
-    row: &RegisterInstructionConstraint,
-    registers: &[VirtualRegisterId],
-) -> SelectedInstruction {
-    let operands = make_operands(row, registers).into();
-    super::fixtures::instruction_from_constraint_row(
-        SelectedInstructionId(id),
-        kind,
-        constraint,
-        operands,
-        row,
-    )
-}
-
-fn scalar_return(
-    id: u32,
-    constraint: register_model::RegisterConstraintKey,
-    row: &RegisterInstructionConstraint,
-    register: VirtualRegisterId,
-    edge: u64,
-) -> SelectedTerminator {
-    let instruction = register_instruction(
-        id,
-        SelectedInstructionKind::ReturnScalar,
-        constraint,
-        row,
-        &[register],
-    );
-    super::fixtures::return_terminator(instruction, edge)
-}
-
-fn full_row_return(
-    id: u32,
-    constraint: register_model::RegisterConstraintKey,
-    row: &RegisterInstructionConstraint,
-    register: VirtualRegisterId,
-    edge: u64,
-) -> SelectedTerminator {
-    let instruction = full_row_instruction(
-        id,
-        SelectedInstructionKind::ReturnScalar,
-        constraint,
-        row,
-        &[register],
-    );
-    super::fixtures::return_terminator(instruction, edge)
-}
-
 fn base_function(
     slots: Vec<SelectedLocalStorageSlot>,
     virtual_registers: Vec<VirtualRegister>,
@@ -182,25 +108,6 @@ fn make_vreg(
         definition_site: None,
         entry_fixed_view: None,
     }
-}
-
-fn make_test_return_operands(
-    ret_row: &RegisterInstructionConstraint,
-    ret_vreg: VirtualRegisterId,
-) -> Vec<SelectedOperand> {
-    ret_row
-        .operands
-        .iter()
-        .map(|c| SelectedOperand {
-            operand: c.operand,
-            virtual_register: ret_vreg,
-            access: c.access,
-            class: c.class,
-            fixed_view: c.fixed_view,
-            tied_to: c.tied_to,
-            early_clobber: c.early_clobber,
-        })
-        .collect()
 }
 
 mod aarch64_and_if_convert;

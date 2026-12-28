@@ -5,8 +5,61 @@ use super::arm_lowering_and_branch_extract::*;
 use super::diamond_rewrite::*;
 use super::*;
 use operation_evidence::value_ranges::ValueRange;
-use operation_operands::values::ValueBinding;
-use selected_instructions::SelectedValueRanges;
+use selected_instructions::{
+    SelectedInstructionKind as Kind, SelectedSuccessor, SelectedValueRanges,
+};
+use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, PlaceId};
+
+fn function_with_settlements(
+    virtual_registers: Vec<VirtualRegister>,
+    boundary_settlements: Vec<selected_instructions::SelectedBoundarySettlement>,
+    blocks: Vec<SelectedBlock>,
+) -> SelectedFunction {
+    SelectedFunction {
+        contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            boundary_settlements,
+            ..empty_contracts(MachineId::new(1).unwrap(), virtual_registers)
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: SelectedBlocks::from(blocks),
+    }
+}
+
+fn hosted_exit_settlement(
+    block: u32,
+    instruction_index: u32,
+    edge: u64,
+) -> selected_instructions::SelectedBoundarySettlement {
+    selected_instructions::SelectedBoundarySettlement {
+        block: SelectedBlockId(block),
+        instruction_index,
+        settlement:
+            selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                edge: EdgeId::new(edge).unwrap(),
+                execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                    target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+                ),
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                source: ValueId::new(1).unwrap(),
+            },
+    }
+}
+
+fn run_if_convert(fixture: &SelectedIrFixture, function: &mut SelectedFunction) -> bool {
+    if_convert_diamonds(
+        function,
+        &fixture.environment,
+        &fixture.keys,
+        fixture.gpr_class,
+    )
+}
+
+fn row_return_unit(fixture: &SelectedIrFixture, id: u32, edge: u64) -> SelectedTerminator {
+    return_terminator(
+        fixture.instruction(id, Kind::ReturnUnit, fixture.keys.return_unit, &[]),
+        edge,
+    )
+}
 
 #[test]
 fn resolved_subst_targets_tracks_chain_endpoints_in_linear_time() {
@@ -27,10 +80,10 @@ fn resolved_subst_targets_tracks_chain_endpoints_in_linear_time() {
 #[test]
 fn direct_local_ranges_disjoint_refuses_u32_max_overflow_overlap() {
     let slot_a = LocalStorageSlotId::Boundary {
-        operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        operation: OperationId::new(1).unwrap(),
     };
     let slot_b = LocalStorageSlotId::Boundary {
-        operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        operation: OperationId::new(2).unwrap(),
     };
     // Positive cases: distinct local slots or adjacent non-overlapping ranges.
     assert!(direct_local_ranges_disjoint(
@@ -78,14 +131,14 @@ fn direct_local_ranges_disjoint_refuses_u32_max_overflow_overlap() {
 
 #[test]
 fn small_vreg_set_inline_overflow_and_symmetric_difference() {
-    let mut a = SmallVregSet::new();
-    let mut b = SmallVregSet::new();
+    let mut left = SmallVregSet::new();
+    let mut right = SmallVregSet::new();
     for id in [7u32, 2, 5, 2, 9] {
-        a.insert(VirtualRegisterId(id));
+        left.insert(VirtualRegisterId(id));
     }
-    assert!(a.buf.overflow.is_empty());
+    assert!(left.buf.overflow.is_empty());
     assert_eq!(
-        a.as_slice(),
+        left.as_slice(),
         &[
             VirtualRegisterId(2),
             VirtualRegisterId(5),
@@ -94,31 +147,35 @@ fn small_vreg_set_inline_overflow_and_symmetric_difference() {
         ]
     );
     for id in [9u32, 5, 2, 7] {
-        b.insert(VirtualRegisterId(id));
+        right.insert(VirtualRegisterId(id));
     }
-    assert!(!a.has_symmetric_difference(&b));
-    assert!(a.all_symmetric_difference(&b, |_| false));
+    assert!(!left.has_symmetric_difference(&right));
+    assert!(left.all_symmetric_difference(&right, |_| false));
 
     // Spill past SMALL_VREG_INLINE_CAP (8) while inserting out of order and with duplicates.
     for id in [100u32, 50, 1, 80, 60, 40, 30, 50, 20] {
-        a.insert(VirtualRegisterId(id));
+        left.insert(VirtualRegisterId(id));
     }
-    assert!(!a.buf.overflow.is_empty());
-    assert_eq!(a.len(), 12);
-    assert!(a.as_slice().windows(2).all(|w| w[0] < w[1]));
-    assert!(a.contains(&VirtualRegisterId(1)));
-    assert!(a.contains(&VirtualRegisterId(100)));
-    assert!(!a.contains(&VirtualRegisterId(99)));
+    assert!(!left.buf.overflow.is_empty());
+    assert_eq!(left.len(), 12);
+    assert!(
+        left.as_slice()
+            .windows(2)
+            .all(|window| window[0] < window[1])
+    );
+    assert!(left.contains(&VirtualRegisterId(1)));
+    assert!(left.contains(&VirtualRegisterId(100)));
+    assert!(!left.contains(&VirtualRegisterId(99)));
 
-    // Symmetric difference against b = {2, 5, 7, 9} is {1, 20, 30, 40, 50, 60, 80, 100}.
-    assert!(a.has_symmetric_difference(&b));
+    // Symmetric difference against right = {2, 5, 7, 9} is {1, 20, 30, 40, 50, 60, 80, 100}.
+    assert!(left.has_symmetric_difference(&right));
     let mut seen = Vec::new();
-    assert!(a.all_symmetric_difference(&b, |v| {
-        seen.push(v.0);
+    assert!(left.all_symmetric_difference(&right, |register| {
+        seen.push(register.0);
         true
     }));
     assert_eq!(seen, vec![1, 20, 30, 40, 50, 60, 80, 100]);
-    assert!(!a.all_symmetric_difference(&b, |v| v.0 != 60));
+    assert!(!left.all_symmetric_difference(&right, |register| register.0 != 60));
 }
 
 #[test]
@@ -139,8 +196,11 @@ fn small_vreg_remap_inline_overwrite_and_overflow() {
     assert_eq!(remap.get(VirtualRegisterId(999)), None);
 
     // Spill past inline capacity (8) and verify lookup + overwrite in overflow mode.
-    for i in 2u32..12u32 {
-        remap.insert(VirtualRegisterId(1000 + i), VirtualRegisterId(2000 + i));
+    for offset in 2u32..12u32 {
+        remap.insert(
+            VirtualRegisterId(1000 + offset),
+            VirtualRegisterId(2000 + offset),
+        );
     }
     assert!(!remap.buf.overflow.is_empty());
     remap.insert(VirtualRegisterId(1011), VirtualRegisterId(9999));
@@ -159,69 +219,14 @@ fn small_vreg_remap_inline_overwrite_and_overflow() {
     assert_eq!(remap.get(VirtualRegisterId(5555)), None);
 }
 
-fn test_i64_scalar() -> ScalarType {
-    ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("i64"))
-}
-
-fn test_vreg(id: u32, class: RegisterClassId, origin: VirtualRegisterOrigin) -> VirtualRegister {
-    VirtualRegister {
-        id: VirtualRegisterId(id),
-        scalar_type: test_i64_scalar(),
-        class,
-        origin,
-        entry_fixed_view: None,
-        definition_site: None,
-    }
-}
-
-fn test_function(
-    virtual_registers: Vec<VirtualRegister>,
-    boundary_settlements: Vec<selected_instructions::SelectedBoundarySettlement>,
-    blocks: Vec<SelectedBlock>,
-) -> SelectedFunction {
-    SelectedFunction {
-        contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: std::sync::Arc::from([]),
-                edges: std::sync::Arc::from([]),
-            },
-            structural: None,
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            calls: Vec::new(),
-            normalized_foreign_calls: Vec::new(),
-            memory_accesses: Vec::new(),
-            boundary_settlements,
-            virtual_registers,
-        }),
-        entry_block: SelectedBlockId(0),
-        blocks: SelectedBlocks::from(blocks),
-    }
-}
-
 fn convert_arithmetic_return(
     target: target::NativeTarget,
     scalar_type: ScalarType,
-    kind: SelectedInstructionKind,
+    kind: Kind,
     ranges: &SelectedValueRanges,
     prepare: impl FnOnce(&mut SelectedFunction),
 ) -> bool {
-    use SelectedInstructionKind as Kind;
-    use selected_instruction_analyses::rewriting::instruction;
-    let environment = register_environment::baseline_target_register_environment(target).unwrap();
-    let keys = environment.selected_keys();
-    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let row = |id, operation, key, operands: &[VirtualRegisterId]| {
-        instruction(
-            SelectedInstructionId(id),
-            operation,
-            environment.constraint(key).unwrap(),
-            operands,
-        )
-    };
+    let fixture = SelectedIrFixture::for_target(target);
     let input = VirtualRegisterId(0);
     let right = VirtualRegisterId(1);
     let output = VirtualRegisterId(2);
@@ -232,27 +237,27 @@ fn convert_arithmetic_return(
     let key = match kind {
         Kind::ExactShiftLeftI64 { .. }
         | Kind::ExactShiftRightI64 { .. }
-        | Kind::ExactShiftRightU64 { .. } => keys.shift_i64,
-        Kind::ExactSubtractI64 { .. } => keys.subtract_i64,
-        Kind::ExactAddI64Immediate { .. } => keys.add_i64_immediate,
-        Kind::ExactMultiplyI64 { .. } => keys.multiply_i64,
-        Kind::ExactDivideU64 { .. } => keys.divide_u64,
-        Kind::ExactDivideI64 { .. } | Kind::WrappingDivideI64 { .. } => keys.divide_i64,
-        Kind::ExactRemainderI64 { .. } => keys.remainder_i64,
-        Kind::MultiplyHighI64 => keys.remainder_u64,
-        Kind::Load64 { .. } => keys.load64.unwrap(),
+        | Kind::ExactShiftRightU64 { .. } => fixture.keys.shift_i64,
+        Kind::ExactSubtractI64 { .. } => fixture.keys.subtract_i64,
+        Kind::ExactAddI64Immediate { .. } => fixture.keys.add_i64_immediate,
+        Kind::ExactMultiplyI64 { .. } => fixture.keys.multiply_i64,
+        Kind::ExactDivideU64 { .. } => fixture.keys.divide_u64,
+        Kind::ExactDivideI64 { .. } | Kind::WrappingDivideI64 { .. } => fixture.keys.divide_i64,
+        Kind::ExactRemainderI64 { .. } => fixture.keys.remainder_i64,
+        Kind::MultiplyHighI64 => fixture.keys.remainder_u64,
+        Kind::Load64 { .. } => fixture.keys.load64.unwrap(),
         Kind::ExactAddI64 { .. }
         | Kind::Bmi2WrappingShiftI64 { .. }
-        | Kind::Bmi2ExactShiftI64 { .. } => keys.add_i64,
+        | Kind::Bmi2ExactShiftI64 { .. } => fixture.keys.add_i64,
         _ => panic!("unexpected arithmetic fixture {kind:?}"),
     };
     let mut arm = if matches!(
         kind,
         Kind::ExactAddI64Immediate { .. } | Kind::Load64 { .. }
     ) {
-        row(2, kind, key, &[input, output])
+        fixture.instruction(2, kind, key, &[0, 2])
     } else {
-        row(2, kind, key, &[input, right, output])
+        fixture.instruction(2, kind, key, &[0, 1, 2])
     };
     let carries_obligation = !matches!(
         kind,
@@ -261,48 +266,27 @@ fn convert_arithmetic_return(
     if carries_obligation {
         arm.provenance
             .obligations
-            .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+            .push(ObligationId::new(1).unwrap());
     }
-    let mut function = test_function(
+    let mut function = fixture.function(
         vec![
-            plain_virtual_register(input, general, scalar_type, entry_origin(0, 1)),
-            plain_virtual_register(right, general, scalar_type, entry_origin(1, 2)),
-            plain_virtual_register(output, general, scalar_type, result_origin(2, 3)),
+            fixture.gpr_register(0, scalar_type, entry_origin(0, 1)),
+            fixture.gpr_register(1, scalar_type, entry_origin(1, 2)),
+            fixture.gpr_register(2, scalar_type, result_origin(2, 3)),
         ],
-        vec![],
         vec![
             block_from_raw_ids(
                 0,
                 1,
-                vec![row(
-                    0,
-                    Kind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    &[input],
-                )],
-                SelectedTerminator::ConditionalBranch {
-                    instruction: row(
-                        1,
-                        Kind::ConditionalBranchNonZero,
-                        keys.conditional_branch,
-                        &[],
-                    ),
-                    when_nonzero: successor_from_raw_ids(1, 2, 1),
-                    when_zero: successor_from_raw_ids(2, 3, 2),
-                },
+                vec![fixture.compare_zero(0, 0)],
+                fixture.branch_nonzero(
+                    1,
+                    successor_from_raw_ids(1, 2, 1),
+                    successor_from_raw_ids(2, 3, 2),
+                ),
             ),
-            block_from_raw_ids(
-                1,
-                2,
-                vec![arm],
-                return_terminator(row(3, Kind::ReturnScalar, keys.return_i64, &[output]), 3),
-            ),
-            block_from_raw_ids(
-                2,
-                3,
-                vec![],
-                return_terminator(row(4, Kind::ReturnScalar, keys.return_i64, &[input]), 4),
-            ),
+            block_from_raw_ids(1, 2, vec![arm], fixture.return_scalar(3, 2, 3)),
+            block_from_raw_ids(2, 3, vec![], fixture.return_scalar(4, 0, 4)),
         ],
     );
     prepare(&mut function);
@@ -310,9 +294,9 @@ fn convert_arithmetic_return(
     let mut scratch = IfConvertScratch::default();
     let converted = if_convert_diamonds_in(
         &mut function,
-        &environment,
-        &keys,
-        general,
+        &fixture.environment,
+        &fixture.keys,
+        fixture.gpr_class,
         IfConvertOptions {
             ranges: Some(ranges),
             scratch: Some(&mut scratch),
@@ -326,10 +310,11 @@ fn convert_arithmetic_return(
                 .instructions()
                 .any(|row| matches!(row.kind, Kind::SelectI64 { .. }))
         );
-        assert!(function.instructions().any(|row| row.kind == kind
-            && (!carries_obligation
-                || row.provenance.obligations
-                    == [semantic_vocabulary::ObligationId::new(1).unwrap()])));
+        assert!(function.instructions().any(|row| {
+            row.kind == kind
+                && (!carries_obligation
+                    || row.provenance.obligations == [ObligationId::new(1).unwrap()])
+        }));
         assert!(scratch.invalidated(output));
         assert!(!scratch.invalidated(right));
         assert!(!scratch.widened(SelectedBlockId(0)));
@@ -359,30 +344,30 @@ fn total_high_product_speculates_without_ranges_but_memory_and_unrelated_facts_d
         block_offsets: Default::default(),
         block_entries: Default::default(),
     };
-    let product = SelectedInstructionKind::MultiplyHighI64;
+    let product = Kind::MultiplyHighI64;
     assert!(convert_arithmetic_return(
         target,
-        test_i64_scalar(),
+        signed_i64(),
         product,
         &ranges,
         |_| {}
     ));
     assert!(!convert_arithmetic_return(
         target,
-        test_i64_scalar(),
+        signed_i64(),
         product,
         &ranges,
         |function| {
             function.blocks[1].instructions[0]
                 .provenance
                 .obligations
-                .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+                .push(ObligationId::new(1).unwrap());
         }
     ));
     assert!(!convert_arithmetic_return(
         target,
-        test_i64_scalar(),
-        SelectedInstructionKind::Load64 { byte_offset: 0 },
+        signed_i64(),
+        Kind::Load64 { byte_offset: 0 },
         &ranges,
         |_| {}
     ));
@@ -390,9 +375,8 @@ fn total_high_product_speculates_without_ranges_but_memory_and_unrelated_facts_d
 
 #[test]
 fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::instructions::Bmi2ShiftDirection;
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
     let direction = Bmi2ShiftDirection::RightArithmetic;
     let arm_shift = Kind::ExactShiftRightI64 {
@@ -430,7 +414,7 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
             assert_eq!(
                 convert_arithmetic_return(
                     target,
-                    test_i64_scalar(),
+                    signed_i64(),
                     shift,
                     &counts(minimum, maximum, in_header),
                     |_| {}
@@ -441,20 +425,20 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
         }
         assert!(!convert_arithmetic_return(
             target,
-            test_i64_scalar(),
+            signed_i64(),
             shift,
             &counts(0, 63, true),
             |function| {
                 function.blocks[1].instructions[0]
                     .provenance
                     .obligations
-                    .push(semantic_vocabulary::ObligationId::new(2).unwrap());
+                    .push(ObligationId::new(2).unwrap());
             }
         ));
     }
     assert!(!convert_arithmetic_return(
         x86_target,
-        test_i64_scalar(),
+        signed_i64(),
         bmi_shift,
         &counts(0, 63, true),
         |function| {
@@ -488,14 +472,14 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
     // already total even without a valid-count interval.
     assert!(!convert_arithmetic_return(
         x86_target,
-        test_i64_scalar(),
+        signed_i64(),
         arm_shift,
         &counts(0, 63, true),
         |_| {}
     ));
     assert!(convert_arithmetic_return(
         x86_target,
-        test_i64_scalar(),
+        signed_i64(),
         Kind::Bmi2WrappingShiftI64 { direction },
         &counts(-1, 64, true),
         |_| {}
@@ -510,13 +494,11 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
     };
     assert!(!convert_arithmetic_return(
         arm_target,
-        test_i64_scalar(),
+        signed_i64(),
         arm_shift,
         &local_count,
         |function| {
-            let environment =
-                register_environment::baseline_target_register_environment(arm_target).unwrap();
-            let keys = environment.selected_keys();
+            let arm_fixture = SelectedIrFixture::for_target(arm_target);
             let SelectedTerminator::ConditionalBranch {
                 when_nonzero,
                 when_zero,
@@ -527,14 +509,8 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
             };
             std::mem::swap(when_zero, when_nonzero);
             function.virtual_registers[1].origin = result_origin(5, 2);
-            let copy = selected_instruction_analyses::rewriting::instruction(
-                SelectedInstructionId(5),
-                Kind::CopyI64,
-                environment.constraint(keys.copy_i64).unwrap(),
-                &[VirtualRegisterId(0), VirtualRegisterId(1)],
-            );
             let arm = &mut function.blocks[1].instructions;
-            arm.push(copy);
+            arm.push(arm_fixture.copy_i64(5, 0, 1));
             arm.swap(0, 1);
         }
     ));
@@ -546,12 +522,12 @@ fn exact_subtraction_combines_header_order_with_carrier_bounds() {
     use selected_instructions::SelectedValueOrder;
 
     let target = target::NativeTarget::macos_arm64();
-    let subtract = SelectedInstructionKind::ExactSubtractI64 {
-        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    let subtract = Kind::ExactSubtractI64 {
+        obligation: ObligationId::new(1).unwrap(),
         accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
     };
-    let signed = test_i64_scalar();
-    let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let signed = signed_i64();
+    let unsigned = unsigned_u64();
     let left = VirtualRegisterId(0);
     let right = VirtualRegisterId(1);
     let facts = |block, order, right_range: Option<ValueRange>| {
@@ -618,15 +594,14 @@ fn exact_subtraction_combines_header_order_with_carrier_bounds() {
             function.blocks[1].instructions[0]
                 .provenance
                 .obligations
-                .push(semantic_vocabulary::ObligationId::new(2).unwrap());
+                .push(ObligationId::new(2).unwrap());
         }
     ));
 }
 
 #[test]
 fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
-    use SelectedInstructionKind as Kind;
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
     let add = Kind::ExactAddI64 {
         obligation,
@@ -669,8 +644,8 @@ fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
         obligation,
         accepted_fact,
     };
-    let signed = test_i64_scalar();
-    let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let signed = signed_i64();
+    let unsigned = unsigned_u64();
     let narrow = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let signed_max = i128::from(i64::MAX);
     let signed_min = i128::from(i64::MIN);
@@ -742,20 +717,10 @@ fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
 
 #[test]
 fn return_diamond_refuses_arm_boundary_settlements_and_unclaimed_edge_work() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-
+    let fixture = SelectedIrFixture::linux_arm64();
     let make_return_diamond = |unclaimed_edge_work: bool, settlement_in_then: bool| {
-        let taken_edge = semantic_vocabulary::EdgeId::new(1).unwrap();
-        let other_edge = semantic_vocabulary::EdgeId::new(9).unwrap();
+        let taken_edge = EdgeId::new(1).unwrap();
+        let other_edge = EdgeId::new(9).unwrap();
         let taken_work = vec![operation_evidence::provenance::WorkSettlement {
             site: operation_evidence::provenance::PsiProvenance::Edge(if unclaimed_edge_work {
                 other_edge
@@ -764,672 +729,250 @@ fn return_diamond_refuses_arm_boundary_settlements_and_unclaimed_edge_work() {
             }),
             units: 1,
         }];
-        let header = block_from_raw_ids(
-            0,
-            1,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(1),
-                SelectedInstructionKind::CompareI64Zero,
-                keys.compare_i64_zero,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(0),
-                    RegisterOperandAccess::Use,
-                    gpr,
-                )])
-                .into(),
-                cmp_row,
-            )],
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::ConditionalBranchNonZero,
-                    keys.conditional_branch,
-                    Default::default(),
-                    br_row,
-                ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    work: taken_work,
-                    ..successor_with_edge_id(1, 2, taken_edge)
-                },
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(3),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(10),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(1),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(4),
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    (vec![SelectedOperand {
-                        fixed_view: ret_row.operands[0].fixed_view,
-                        ..plain_register_operand(
-                            0,
-                            VirtualRegisterId(1),
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        )
-                    }])
-                    .into(),
-                    ret_row,
-                ),
-                3,
-            ),
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(5),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(20),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(2),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(6),
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    (vec![SelectedOperand {
-                        fixed_view: ret_row.operands[0].fixed_view,
-                        ..plain_register_operand(
-                            0,
-                            VirtualRegisterId(2),
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        )
-                    }])
-                    .into(),
-                    ret_row,
-                ),
-                4,
-            ),
-        );
         let settlements = if settlement_in_then {
-            vec![selected_instructions::SelectedBoundarySettlement {
-                block: SelectedBlockId(1),
-                instruction_index: 0,
-                settlement:
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
-                        edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
-                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
-                        ),
-                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-                        source: ValueId::new(1).unwrap(),
-                    },
-            }]
+            vec![hosted_exit_settlement(1, 0, 3)]
         } else {
             Vec::new()
         };
-        test_function(
-            vec![
-                test_vreg(0, gpr, entry_origin(0, 1)),
-                test_vreg(1, gpr, result_origin(3, 2)),
-                test_vreg(2, gpr, result_origin(5, 3)),
-            ],
+        function_with_settlements(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, result_origin(3, 2)),
+                (2, result_origin(5, 3)),
+            ]),
             settlements,
-            vec![header, then_block, else_block],
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.compare_zero(1, 0)],
+                    fixture.branch_nonzero(
+                        2,
+                        SelectedSuccessor {
+                            work: taken_work,
+                            ..successor_with_edge_id(1, 2, taken_edge)
+                        },
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.materialize_u64(3, 10, 1)],
+                    fixture.return_scalar(4, 1, 3),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![fixture.materialize_u64(5, 20, 2)],
+                    fixture.return_scalar(6, 2, 4),
+                ),
+            ],
         )
     };
 
     let mut clean = make_return_diamond(false, false);
     assert!(
-        if_convert_diamonds(&mut clean, &env, &keys, gpr),
+        run_if_convert(&fixture, &mut clean),
         "return diamond with claimed edge work should convert"
     );
 
     let mut unclaimed_work = make_return_diamond(true, false);
     assert!(
-        !if_convert_diamonds(&mut unclaimed_work, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut unclaimed_work),
         "must refuse return diamond when taken edge work settles an unclaimed site"
     );
 
     let mut with_settlement = make_return_diamond(false, true);
     assert!(
-        !if_convert_diamonds(&mut with_settlement, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut with_settlement),
         "must refuse return diamond when a return arm holds a boundary settlement"
     );
 }
 
 #[test]
 fn diamond_refuses_zero_cmp_branch_when_join_reads_live_flags() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let br_nz_key = keys.branch_if_zero.expect("aarch64 cbnz");
-    let br_nz_row = env.constraint(br_nz_key).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-    let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+    let fixture = SelectedIrFixture::linux_arm64();
+    let branch_nonzero_key = fixture.keys.branch_if_zero.expect("aarch64 cbnz");
 
     let make_diamond = |join_reads_flags: bool| {
-        let header = block_from_raw_ids(
-            0,
-            1,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(1),
-                SelectedInstructionKind::CompareI64Zero,
-                keys.compare_i64_zero,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(1),
-                    RegisterOperandAccess::Use,
-                    gpr,
-                )])
-                .into(),
-                cmp_row,
-            )],
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::BranchIfNonZeroI64,
-                    br_nz_key,
-                    (vec![plain_register_operand(
-                        0,
-                        VirtualRegisterId(0),
-                        RegisterOperandAccess::Use,
-                        gpr,
-                    )])
-                    .into(),
-                    br_nz_row,
-                ),
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(3),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(11),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(2),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(4),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: vec![SelectedValueBinding {
-                        semantic: operation_operands::values::ValueBinding {
-                            argument: ValueId::new(3).unwrap(),
-                            parameter: ValueId::new(5).unwrap(),
-                            scalar_type: test_i64_scalar(),
-                        },
-                        transport: SelectedValueTransport::Registers {
-                            argument: VirtualRegisterId(2),
-                            parameter: VirtualRegisterId(4),
-                        },
-                    }],
-                    ..successor_from_raw_ids(3, 4, 3)
-                },
-            },
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(5),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(22),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(3),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(6),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: vec![SelectedValueBinding {
-                        semantic: operation_operands::values::ValueBinding {
-                            argument: ValueId::new(4).unwrap(),
-                            parameter: ValueId::new(5).unwrap(),
-                            scalar_type: test_i64_scalar(),
-                        },
-                        transport: SelectedValueTransport::Registers {
-                            argument: VirtualRegisterId(3),
-                            parameter: VirtualRegisterId(4),
-                        },
-                    }],
-                    ..successor_from_raw_ids(3, 4, 4)
-                },
-            },
-        );
-        let join_insts = if join_reads_flags {
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(7),
-                SelectedInstructionKind::MaterializeBooleanEqual,
-                keys.materialize_boolean,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(5),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_bool_row,
+        let join_instructions = if join_reads_flags {
+            vec![fixture.instruction(
+                7,
+                Kind::MaterializeBooleanEqual,
+                fixture.keys.materialize_boolean,
+                &[5],
             )]
         } else {
             Vec::new()
         };
-        let join_block = block_from_raw_ids(
-            3,
-            4,
-            join_insts,
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(8),
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    (vec![SelectedOperand {
-                        fixed_view: ret_row.operands[0].fixed_view,
-                        ..plain_register_operand(
-                            0,
-                            if join_reads_flags {
-                                VirtualRegisterId(5)
-                            } else {
-                                VirtualRegisterId(4)
-                            },
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        )
-                    }])
-                    .into(),
-                    ret_row,
-                ),
-                5,
-            ),
-        );
-        test_function(
+        let return_register = if join_reads_flags { 5 } else { 4 };
+        fixture.function(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, entry_origin(1, 2)),
+                (2, result_origin(3, 3)),
+                (3, result_origin(5, 4)),
+                (4, block_parameter_origin(3, 0, 5)),
+                (5, result_origin(7, 6)),
+            ]),
             vec![
-                test_vreg(0, gpr, entry_origin(0, 1)),
-                test_vreg(1, gpr, entry_origin(1, 2)),
-                test_vreg(2, gpr, result_origin(3, 3)),
-                test_vreg(3, gpr, result_origin(5, 4)),
-                test_vreg(
-                    4,
-                    gpr,
-                    VirtualRegisterOrigin::BlockParameter {
-                        block: SelectedBlockId(3),
-                        source_value: ValueId::new(5).unwrap(),
-                        parameter_index: 0,
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.compare_zero(1, 1)],
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: fixture.instruction(
+                            2,
+                            Kind::BranchIfNonZeroI64,
+                            branch_nonzero_key,
+                            &[0],
+                        ),
+                        when_nonzero: successor_from_raw_ids(1, 2, 1),
+                        when_zero: successor_from_raw_ids(2, 3, 2),
                     },
                 ),
-                test_vreg(5, gpr, result_origin(7, 6)),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.materialize_u64(3, 11, 2)],
+                    fixture.jump_with_bindings(
+                        4,
+                        3,
+                        4,
+                        3,
+                        vec![register_value_binding_values(2, 3, 4, 5, signed_i64())],
+                    ),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![fixture.materialize_u64(5, 22, 3)],
+                    fixture.jump_with_bindings(
+                        6,
+                        3,
+                        4,
+                        4,
+                        vec![register_value_binding_values(3, 4, 4, 5, signed_i64())],
+                    ),
+                ),
+                block_from_raw_ids(
+                    3,
+                    4,
+                    join_instructions,
+                    fixture.return_scalar(8, return_register, 5),
+                ),
             ],
-            Vec::new(),
-            vec![header, then_block, else_block, join_block],
         )
     };
 
     let mut flags_dead = make_diamond(false);
     assert!(
-        if_convert_diamonds(&mut flags_dead, &env, &keys, gpr),
+        run_if_convert(&fixture, &mut flags_dead),
         "BranchIfNonZeroI64 diamond should convert when join does not read live flags"
     );
 
     let mut flags_live = make_diamond(true);
     assert!(
-        !if_convert_diamonds(&mut flags_live, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut flags_live),
         "must refuse BranchIfNonZeroI64 diamond when join reads live-on-entry flags"
     );
 }
 
 #[test]
 fn triangle_refuses_single_arm_mdef_defined_only_in_trailing_flag_group() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-
-    let make_triangle = |def_after_compare: bool| {
-        let comparison_instruction = instruction_from_constraint_row(
-            SelectedInstructionId(1),
-            SelectedInstructionKind::CompareI64Zero,
-            keys.compare_i64_zero,
-            (vec![plain_register_operand(
-                0,
-                VirtualRegisterId(0),
-                RegisterOperandAccess::Use,
-                gpr,
-            )])
-            .into(),
-            cmp_row,
-        );
-        let initial_materialization = instruction_from_constraint_row(
-            SelectedInstructionId(2),
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(1),
-            },
-            keys.materialize_i64,
-            (vec![plain_register_operand(
-                0,
-                VirtualRegisterId(1),
-                RegisterOperandAccess::Def,
-                gpr,
-            )])
-            .into(),
-            mat_row,
-        );
-        let header_instructions = if def_after_compare {
-            vec![comparison_instruction, initial_materialization]
+    let fixture = SelectedIrFixture::linux_arm64();
+    let make_triangle = |define_after_compare: bool| {
+        let compare = fixture.compare_zero(1, 0);
+        let initial_materialize = fixture.materialize_u64(2, 1, 1);
+        let header_instructions = if define_after_compare {
+            vec![compare, initial_materialize]
         } else {
-            vec![initial_materialization, comparison_instruction]
+            vec![initial_materialize, compare]
         };
-        let header = block_from_raw_ids(
-            0,
-            1,
-            header_instructions,
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(3),
-                    SelectedInstructionKind::ConditionalBranchNonZero,
-                    keys.conditional_branch,
-                    Default::default(),
-                    br_row,
-                ),
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(4),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(2),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(1),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: successor_from_raw_ids(2, 3, 3),
-            },
-        );
-        let join_block = block_from_raw_ids(
-            2,
-            3,
-            Vec::new(),
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(6),
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    (vec![SelectedOperand {
-                        fixed_view: ret_row.operands[0].fixed_view,
-                        ..plain_register_operand(
-                            0,
-                            VirtualRegisterId(1),
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        )
-                    }])
-                    .into(),
-                    ret_row,
-                ),
-                4,
-            ),
-        );
-        test_function(
+        fixture.function(
+            fixture.i64_registers(&[(0, entry_origin(0, 1)), (1, result_origin(2, 2))]),
             vec![
-                test_vreg(0, gpr, entry_origin(0, 1)),
-                test_vreg(1, gpr, result_origin(2, 2)),
+                block_from_raw_ids(
+                    0,
+                    1,
+                    header_instructions,
+                    fixture.branch_nonzero(
+                        3,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.materialize_u64(4, 2, 1)],
+                    fixture.jump(5, 2, 3, 3),
+                ),
+                block_from_raw_ids(2, 3, Vec::new(), fixture.return_scalar(6, 1, 4)),
             ],
-            Vec::new(),
-            vec![header, then_block, join_block],
         )
     };
 
     let mut before_compare = make_triangle(false);
     assert!(
-        if_convert_diamonds(&mut before_compare, &env, &keys, gpr),
+        run_if_convert(&fixture, &mut before_compare),
         "triangle should convert when single-arm mdef is defined before trailing flag group"
     );
 
     let mut in_trailing_group = make_triangle(true);
     assert!(
-        !if_convert_diamonds(&mut in_trailing_group, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut in_trailing_group),
         "must refuse triangle when single-arm mdef is only defined inside trailing flag group"
     );
 }
 
 #[test]
 fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
-    let selection_environment = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = selection_environment.selected_keys();
-    let integer_register_class = selection_environment
-        .constraint(keys.materialize_i64)
-        .unwrap()
-        .operands[0]
-        .class;
-    let comparison_constraint = selection_environment
-        .constraint(keys.compare_i64_zero)
-        .unwrap();
-    let branch_constraint = selection_environment
-        .constraint(keys.conditional_branch)
-        .unwrap();
-    let materialization_constraint = selection_environment
-        .constraint(keys.materialize_i64)
-        .unwrap();
-    let copy_constraint = selection_environment.constraint(keys.copy_i64).unwrap();
-    let jump_constraint = selection_environment.constraint(keys.jump).unwrap();
-    let return_constraint = selection_environment.constraint(keys.return_i64).unwrap();
-
-    let register_operand =
-        |operand_index: u16, register_index: u32, access: RegisterOperandAccess| {
-            plain_register_operand(
-                operand_index,
-                VirtualRegisterId(register_index),
-                access,
-                integer_register_class,
-            )
-        };
-    let materialize_integer =
-        |instruction_index: u32, destination_register: u32, immediate_value: u128| {
-            instruction_from_constraint_row(
-                SelectedInstructionId(instruction_index),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(immediate_value),
-                },
-                keys.materialize_i64,
-                vec![register_operand(
-                    0,
-                    destination_register,
-                    RegisterOperandAccess::Def,
-                )]
-                .into(),
-                materialization_constraint,
-            )
-        };
-    let jump_terminator = |instruction_index: u32,
-                           selected_target_block: u32,
-                           source_target_block: u64,
-                           psi_edge: u64| SelectedTerminator::Jump {
-        instruction: instruction_from_constraint_row(
-            SelectedInstructionId(instruction_index),
-            SelectedInstructionKind::Jump,
-            keys.jump,
-            Default::default(),
-            jump_constraint,
-        ),
-        successor: successor_from_raw_ids(selected_target_block, source_target_block, psi_edge),
-    };
-
+    let fixture = SelectedIrFixture::linux_arm64();
     // Header defines d1 = 5, d2 = 99, then branches on v0.
-    let header = block_from_raw_ids(
-        0,
-        1,
-        vec![
-            materialize_integer(1, 1, 5),
-            materialize_integer(2, 2, 99),
-            instruction_from_constraint_row(
-                SelectedInstructionId(3),
-                SelectedInstructionKind::CompareI64Zero,
-                keys.compare_i64_zero,
-                vec![register_operand(0, 0, RegisterOperandAccess::Use)].into(),
-                comparison_constraint,
-            ),
-        ],
-        SelectedTerminator::ConditionalBranch {
-            instruction: instruction_from_constraint_row(
-                SelectedInstructionId(4),
-                SelectedInstructionKind::ConditionalBranchNonZero,
-                keys.conditional_branch,
-                Default::default(),
-                branch_constraint,
-            ),
-            when_nonzero: successor_from_raw_ids(1, 2, 1),
-            when_zero: successor_from_raw_ids(2, 3, 2),
-        },
-    );
     // Then arm: d2 = CopyI64(d1) (reads pre-branch d1 = 5), then d1 = 10.
-    let then_block = block_from_raw_ids(
-        1,
-        2,
-        vec![
-            instruction_from_constraint_row(
-                SelectedInstructionId(5),
-                SelectedInstructionKind::CopyI64,
-                keys.copy_i64,
-                (vec![
-                    register_operand(0, 1, RegisterOperandAccess::Use),
-                    register_operand(1, 2, RegisterOperandAccess::Def),
-                ])
-                .into(),
-                copy_constraint,
-            ),
-            materialize_integer(6, 1, 10),
-        ],
-        jump_terminator(7, 3, 4, 3),
-    );
     // Else arm: d1 = 20 (d2 remains 99).
-    let else_block = block_from_raw_ids(
-        2,
-        3,
-        vec![materialize_integer(8, 1, 20)],
-        jump_terminator(9, 3, 4, 4),
-    );
-    let join_block = block_from_raw_ids(
-        3,
-        4,
-        Vec::new(),
-        return_terminator(
-            instruction_from_constraint_row(
-                SelectedInstructionId(10),
-                SelectedInstructionKind::ReturnScalar,
-                keys.return_i64,
-                (vec![SelectedOperand {
-                    fixed_view: return_constraint.operands[0].fixed_view,
-                    ..plain_register_operand(
-                        0,
-                        VirtualRegisterId(2),
-                        RegisterOperandAccess::Use,
-                        integer_register_class,
-                    )
-                }])
-                .into(),
-                return_constraint,
-            ),
-            5,
-        ),
-    );
-
-    let mut selected_function = test_function(
+    let mut selected_function = fixture.function(
+        fixture.i64_registers(&[
+            (0, entry_origin(0, 1)),
+            (1, result_origin(1, 2)),
+            (2, result_origin(2, 3)),
+        ]),
         vec![
-            test_vreg(0, integer_register_class, entry_origin(0, 1)),
-            test_vreg(1, integer_register_class, result_origin(1, 2)),
-            test_vreg(2, integer_register_class, result_origin(2, 3)),
+            block_from_raw_ids(
+                0,
+                1,
+                vec![
+                    fixture.materialize_u64(1, 5, 1),
+                    fixture.materialize_u64(2, 99, 2),
+                    fixture.compare_zero(3, 0),
+                ],
+                fixture.branch_nonzero(
+                    4,
+                    successor_from_raw_ids(1, 2, 1),
+                    successor_from_raw_ids(2, 3, 2),
+                ),
+            ),
+            block_from_raw_ids(
+                1,
+                2,
+                vec![fixture.copy_i64(5, 1, 2), fixture.materialize_u64(6, 10, 1)],
+                fixture.jump(7, 3, 4, 3),
+            ),
+            block_from_raw_ids(
+                2,
+                3,
+                vec![fixture.materialize_u64(8, 20, 1)],
+                fixture.jump(9, 3, 4, 4),
+            ),
+            block_from_raw_ids(3, 4, Vec::new(), fixture.return_scalar(10, 2, 5)),
         ],
-        Vec::new(),
-        vec![header, then_block, else_block, join_block],
     );
 
     // A shift reading the original d1 keeps its operand when speculated.
     // Reading d1 after the arm writes it would rename the checked operand.
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
     let ranges = SelectedValueRanges {
         register_ranges: [(VirtualRegisterId(0), ValueRange::new(0, 63).unwrap())].into(),
         block_offsets: Default::default(),
@@ -1437,20 +980,16 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
     };
     for read_after_write in [false, true] {
         let mut candidate = selected_function.clone();
-        let mut shift = selected_instruction_analyses::rewriting::instruction(
-            SelectedInstructionId(5),
-            SelectedInstructionKind::ExactShiftRightI64 {
+        let mut shift = fixture.instruction(
+            5,
+            Kind::ExactShiftRightI64 {
                 obligation,
                 accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                     [2; 32],
                 ),
             },
-            selection_environment.constraint(keys.shift_i64).unwrap(),
-            &[
-                VirtualRegisterId(1),
-                VirtualRegisterId(0),
-                VirtualRegisterId(2),
-            ],
+            fixture.keys.shift_i64,
+            &[1, 0, 2],
         );
         shift.provenance.obligations.push(obligation);
         let arm = &mut candidate.blocks[1].instructions;
@@ -1460,9 +999,9 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
         }
         let changed = if_convert_diamonds_in(
             &mut candidate,
-            &selection_environment,
-            &keys,
-            integer_register_class,
+            &fixture.environment,
+            &fixture.keys,
+            fixture.gpr_class,
             IfConvertOptions {
                 ranges: Some(&ranges),
                 ..Default::default()
@@ -1476,24 +1015,19 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
         assert_eq!(shift.operands[0].virtual_register, VirtualRegisterId(1));
     }
 
-    assert!(if_convert_diamonds(
-        &mut selected_function,
-        &selection_environment,
-        &keys,
-        integer_register_class
-    ));
+    assert!(run_if_convert(&fixture, &mut selected_function));
     let instructions = &selected_function.blocks[0].instructions;
     let first_destination_select_index = instructions
         .iter()
         .position(|instruction| {
-            matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. })
+            matches!(instruction.kind, Kind::SelectI64 { .. })
                 && instruction.operands[2].virtual_register == VirtualRegisterId(1)
         })
         .expect("expected SelectI64 defining d1");
     let second_destination_select_index = instructions
         .iter()
         .position(|instruction| {
-            matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. })
+            matches!(instruction.kind, Kind::SelectI64 { .. })
                 && instruction.operands[2].virtual_register == VirtualRegisterId(2)
         })
         .expect("expected SelectI64 defining d2");
@@ -1509,7 +1043,7 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
         instructions[..first_destination_select_index]
             .iter()
             .any(|instruction| {
-                instruction.kind == SelectedInstructionKind::CopyI64
+                instruction.kind == Kind::CopyI64
                     && instruction.operands[0].virtual_register == VirtualRegisterId(1)
                     && instruction.operands[1].virtual_register == true_branch_source_register
             }),
@@ -1519,216 +1053,95 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
 
 #[test]
 fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-
-    let register_operand =
-        |operand_index: u16, register_index: u32, access: RegisterOperandAccess| {
-            plain_register_operand(
-                operand_index,
-                VirtualRegisterId(register_index),
-                access,
-                gpr,
-            )
-        };
-    let materialize_integer =
-        |instruction_index: u32, destination_register: u32, immediate_value: u128| {
-            instruction_from_constraint_row(
-                SelectedInstructionId(instruction_index),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(immediate_value),
-                },
-                keys.materialize_i64,
-                vec![register_operand(
-                    0,
-                    destination_register,
-                    RegisterOperandAccess::Def,
-                )]
-                .into(),
-                mat_row,
-            )
-        };
-
-    let build_case = |redef_arg_in_join: bool, spill_param: bool| {
-        let arg_v = VirtualRegisterId(1);
-        let param_v = VirtualRegisterId(2);
-        let mk_binding = || {
-            vec![SelectedValueBinding {
-                semantic: operation_operands::values::ValueBinding {
-                    argument: ValueId::new(2).unwrap(),
-                    parameter: ValueId::new(3).unwrap(),
-                    scalar_type: test_i64_scalar(),
-                },
-                transport: SelectedValueTransport::Registers {
-                    argument: arg_v,
-                    parameter: param_v,
-                },
-            }]
-        };
-        let header = block_from_raw_ids(
-            0,
-            1,
-            vec![
-                materialize_integer(1, 1, 5),
-                instruction_from_constraint_row(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    vec![register_operand(0, 0, RegisterOperandAccess::Use)].into(),
-                    cmp_row,
-                ),
-            ],
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(3),
-                    SelectedInstructionKind::ConditionalBranchNonZero,
-                    keys.conditional_branch,
-                    Default::default(),
-                    br_row,
-                ),
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            Vec::new(),
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(4),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: mk_binding(),
-                    ..successor_from_raw_ids(3, 4, 3)
-                },
-            },
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            Vec::new(),
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: mk_binding(),
-                    ..successor_from_raw_ids(3, 4, 4)
-                },
-            },
-        );
-        let join_insts = if redef_arg_in_join {
-            vec![materialize_integer(6, 1, 999)]
+    let fixture = SelectedIrFixture::linux_arm64();
+    let build_case = |redefine_argument_in_join: bool, spill_parameter: bool| {
+        let make_binding = || vec![register_value_binding_values(1, 2, 2, 3, signed_i64())];
+        let join_instructions = if redefine_argument_in_join {
+            vec![fixture.materialize_u64(6, 999, 1)]
         } else {
             Vec::new()
         };
-        let join_block = block_from_raw_ids(
-            3,
-            4,
-            join_insts,
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(7),
-                    SelectedInstructionKind::ReturnScalar,
-                    keys.return_i64,
-                    (vec![SelectedOperand {
-                        fixed_view: ret_row.operands[0].fixed_view,
-                        ..plain_register_operand(0, param_v, RegisterOperandAccess::Use, gpr)
-                    }])
-                    .into(),
-                    ret_row,
-                ),
-                5,
-            ),
-        );
-        let mut func = test_function(
-            vec![
-                test_vreg(0, gpr, entry_origin(0, 1)),
-                test_vreg(1, gpr, result_origin(1, 2)),
-                test_vreg(
-                    2,
-                    gpr,
-                    VirtualRegisterOrigin::BlockParameter {
-                        block: SelectedBlockId(3),
-                        source_value: ValueId::new(3).unwrap(),
-                        parameter_index: 0,
-                    },
-                ),
-            ],
+        let local_storage_slots = if spill_parameter {
+            vec![local_storage_slot(
+                LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(2),
+                },
+                8,
+                8,
+            )]
+        } else {
+            Vec::new()
+        };
+        fixture.function_with_slots(
+            local_storage_slots,
             Vec::new(),
-            vec![header, then_block, else_block, join_block],
-        );
-        if spill_param {
-            std::sync::Arc::make_mut(&mut func.contracts)
-                .local_storage_slots
-                .push(selected_instructions::SelectedLocalStorageSlot {
-                    id: LocalStorageSlotId::Spill { register: param_v },
-                    byte_size: 8,
-                    alignment: 8,
-                    reason: selected_instructions::StackSlotReason::for_test_slot(
-                        LocalStorageSlotId::Spill { register: param_v },
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, result_origin(1, 2)),
+                (2, block_parameter_origin(3, 0, 3)),
+            ]),
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.materialize_u64(1, 5, 1), fixture.compare_zero(2, 0)],
+                    fixture.branch_nonzero(
+                        3,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
                     ),
-                });
-        }
-        func
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    Vec::new(),
+                    fixture.jump_with_bindings(4, 3, 4, 3, make_binding()),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    Vec::new(),
+                    fixture.jump_with_bindings(5, 3, 4, 4, make_binding()),
+                ),
+                block_from_raw_ids(3, 4, join_instructions, fixture.return_scalar(7, 2, 5)),
+            ],
+        )
     };
 
     // Positive twin: single-def non-spilled argument substitutes into join param.
     let mut clean = build_case(false, false);
-    assert!(if_convert_diamonds(&mut clean, &env, &keys, gpr));
+    assert!(run_if_convert(&fixture, &mut clean));
     assert!(
         !clean
             .virtual_registers
             .iter()
-            .any(|r| r.id == VirtualRegisterId(2)),
+            .any(|register| register.id == VirtualRegisterId(2)),
         "clean single-def join param should substitute and be removed"
     );
 
     // A checked use in the join pins its parameter without blocking
     // conversion of the preceding diamond.
     let mut checked = build_case(false, false);
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let mut shift = selected_instruction_analyses::rewriting::instruction(
-        SelectedInstructionId(6),
-        SelectedInstructionKind::ExactShiftRightI64 {
+    let obligation = ObligationId::new(1).unwrap();
+    let mut shift = fixture.instruction(
+        6,
+        Kind::ExactShiftRightI64 {
             obligation,
             accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
         },
-        env.constraint(keys.shift_i64).unwrap(),
-        &[
-            VirtualRegisterId(2),
-            VirtualRegisterId(1),
-            VirtualRegisterId(3),
-        ],
+        fixture.keys.shift_i64,
+        &[2, 1, 3],
     );
     shift.provenance.obligations.push(obligation);
     checked
         .virtual_registers
-        .push(test_vreg(3, gpr, result_origin(6, 4)));
+        .push(fixture.i64_register(3, result_origin(6, 4)));
     checked.blocks[3].instructions.push(shift);
     let SelectedTerminator::Return { instruction, .. } = &mut checked.blocks[3].terminator else {
         unreachable!()
     };
     instruction.operands[0].virtual_register = VirtualRegisterId(3);
-    assert!(if_convert_diamonds(&mut checked, &env, &keys, gpr));
+    assert!(run_if_convert(&fixture, &mut checked));
     assert_eq!(
         checked.blocks[1].instructions[0].operands[0].virtual_register,
         VirtualRegisterId(2)
@@ -1737,7 +1150,7 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
 
     // Negative twin 1: multi-def argument redefined in join must NOT be substituted.
     let mut multidef = build_case(true, false);
-    assert!(if_convert_diamonds(&mut multidef, &env, &keys, gpr));
+    assert!(run_if_convert(&fixture, &mut multidef));
     assert_eq!(
         terminator_instruction(&multidef.blocks[1].terminator).operands[0].virtual_register,
         VirtualRegisterId(2),
@@ -1746,135 +1159,88 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
 
     // Negative twin 2: spill-referenced join param must NOT be substituted/deleted.
     let mut spilled = build_case(false, true);
-    assert!(if_convert_diamonds(&mut spilled, &env, &keys, gpr));
+    assert!(run_if_convert(&fixture, &mut spilled));
     assert!(
         spilled
             .virtual_registers
             .iter()
-            .any(|r| r.id == VirtualRegisterId(2)),
+            .any(|register| register.id == VirtualRegisterId(2)),
         "spill-referenced join param must remain in virtual_registers"
     );
 }
 
 #[test]
 fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_unit).unwrap();
-
-    let mk_work_prov = |op_raw: u64, units: u64| {
-        let op_id = semantic_vocabulary::OperationId::new(op_raw).unwrap();
-        let mut prov = SelectedInstructionProvenance::default();
-        prov.operations.push(op_id);
-        prov.work
+    let fixture = SelectedIrFixture::linux_arm64();
+    let make_work_provenance = |operation_raw: u64, units: u64| {
+        let operation_id = OperationId::new(operation_raw).unwrap();
+        let mut provenance = SelectedInstructionProvenance::default();
+        provenance.operations.push(operation_id);
+        provenance
+            .work
             .push(operation_evidence::provenance::WorkSettlement {
-                site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                site: operation_evidence::provenance::PsiProvenance::Operation(operation_id),
                 units,
             });
-        prov
+        provenance
     };
 
     let build_case = |else_units: u64| {
-        let header = block_from_raw_ids(
-            0,
-            1,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(1),
-                SelectedInstructionKind::CompareI64Zero,
-                keys.compare_i64_zero,
-                (vec![plain_register_operand(
+        fixture.function(
+            fixture.i64_registers(&[(0, entry_origin(0, 1))]),
+            vec![
+                block_from_raw_ids(
                     0,
-                    VirtualRegisterId(0),
-                    RegisterOperandAccess::Use,
-                    gpr,
-                )])
-                .into(),
-                cmp_row,
-            )],
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::ConditionalBranchNonZero,
-                    keys.conditional_branch,
-                    Default::default(),
-                    br_row,
+                    1,
+                    vec![fixture.compare_zero(1, 0)],
+                    fixture.branch_nonzero(
+                        2,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
                 ),
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            Vec::new(),
-            SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    provenance: mk_work_prov(10, 1),
-                    ..instruction_from_constraint_row(
-                        SelectedInstructionId(3),
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        Default::default(),
-                        jump_row,
-                    )
-                },
-                successor: successor_from_raw_ids(3, 4, 3),
-            },
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            Vec::new(),
-            SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    provenance: mk_work_prov(20, else_units),
-                    ..instruction_from_constraint_row(
-                        SelectedInstructionId(4),
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        Default::default(),
-                        jump_row,
-                    )
-                },
-                successor: successor_from_raw_ids(3, 4, 4),
-            },
-        );
-        let join_block = block_from_raw_ids(
-            3,
-            4,
-            Vec::new(),
-            return_terminator(
-                instruction_from_constraint_row(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::ReturnUnit,
-                    keys.return_unit,
-                    Default::default(),
-                    ret_row,
+                block_from_raw_ids(
+                    1,
+                    2,
+                    Vec::new(),
+                    SelectedTerminator::Jump {
+                        instruction: fixture.instruction_with_provenance(
+                            3,
+                            Kind::Jump,
+                            fixture.keys.jump,
+                            &[],
+                            make_work_provenance(10, 1),
+                        ),
+                        successor: successor_from_raw_ids(3, 4, 3),
+                    },
                 ),
-                5,
-            ),
-        );
-        test_function(
-            vec![test_vreg(0, gpr, entry_origin(0, 1))],
-            Vec::new(),
-            vec![header, then_block, else_block, join_block],
+                block_from_raw_ids(
+                    2,
+                    3,
+                    Vec::new(),
+                    SelectedTerminator::Jump {
+                        instruction: fixture.instruction_with_provenance(
+                            4,
+                            Kind::Jump,
+                            fixture.keys.jump,
+                            &[],
+                            make_work_provenance(20, else_units),
+                        ),
+                        successor: successor_from_raw_ids(3, 4, 4),
+                    },
+                ),
+                block_from_raw_ids(3, 4, Vec::new(), row_return_unit(&fixture, 5, 5)),
+            ],
         )
     };
 
     // Positive twin: equal jump work (1 vs 1 on distinct sites) converts without doubling to 2.
     let mut equal_work = build_case(1);
-    assert!(if_convert_diamonds(&mut equal_work, &env, &keys, gpr));
-    let jump_prov = &terminator_instruction(&equal_work.blocks[0].terminator).provenance;
-    assert!(jump_prov.work_settles_only_claimed_sites());
+    assert!(run_if_convert(&fixture, &mut equal_work));
+    let jump_provenance = &terminator_instruction(&equal_work.blocks[0].terminator).provenance;
+    assert!(jump_provenance.work_settles_only_claimed_sites());
     assert_eq!(
-        work_units(&jump_prov.work),
+        work_units(&jump_provenance.work),
         1,
         "merging then and else jump work must not double total settled work units"
     );
@@ -1882,29 +1248,25 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     // Negative twin: mismatched jump work (1 vs 2) must refuse diamond conversion.
     let mut mismatched_work = build_case(2);
     assert!(
-        !if_convert_diamonds(&mut mismatched_work, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut mismatched_work),
         "mismatched then vs else jump instruction work must block diamond conversion"
     );
 
     // Negative twin 2: `inlined_obligations` on header branch must block diamond conversion.
-    let mut branch_inlined_obl = build_case(1);
-    cleanup::term_prov_mut(&mut branch_inlined_obl.blocks[0].terminator).push_inlined_obligation(
-        semantic_vocabulary::MachineId::new(9).unwrap(),
-        semantic_vocabulary::ObligationId::new(1).unwrap(),
-    );
+    let mut branch_inlined_obligation = build_case(1);
+    cleanup::term_prov_mut(&mut branch_inlined_obligation.blocks[0].terminator)
+        .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
     assert!(
-        !if_convert_diamonds(&mut branch_inlined_obl, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut branch_inlined_obligation),
         "branch carrying inlined_obligations must block diamond conversion"
     );
 
     // Negative twin 3: `inlined_obligations` on arm jump must block following the arm chain.
-    let mut arm_inlined_obl = build_case(1);
-    cleanup::term_prov_mut(&mut arm_inlined_obl.blocks[1].terminator).push_inlined_obligation(
-        semantic_vocabulary::MachineId::new(9).unwrap(),
-        semantic_vocabulary::ObligationId::new(2).unwrap(),
-    );
+    let mut arm_inlined_obligation = build_case(1);
+    cleanup::term_prov_mut(&mut arm_inlined_obligation.blocks[1].terminator)
+        .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(2).unwrap());
     assert!(
-        !if_convert_diamonds(&mut arm_inlined_obl, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut arm_inlined_obligation),
         "arm jump carrying inlined_obligations must block diamond conversion"
     );
 
@@ -1914,40 +1276,28 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     // dropping or doubling work.
     let mut rehomed = build_case(1);
     cleanup::term_prov_mut(&mut rehomed.blocks[1].terminator).clear_work();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let scratch_register_id = VirtualRegisterId(1);
     rehomed
         .virtual_registers
-        .push(test_vreg(scratch_register_id.0, gpr, scratch_origin(6, 0)));
+        .push(fixture.i64_register(1, scratch_origin(6, 0)));
     rehomed.blocks[2]
         .instructions
-        .push(instruction_from_constraint_row(
-            SelectedInstructionId(6),
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(7),
-            },
-            keys.materialize_i64,
-            (vec![plain_register_operand(
-                0,
-                scratch_register_id,
-                RegisterOperandAccess::Def,
-                gpr,
-            )])
-            .into(),
-            mat_row,
-        ));
+        .push(fixture.materialize_u64(6, 7, 1));
     assert!(
-        if_convert_diamonds(&mut rehomed, &env, &keys, gpr),
+        run_if_convert(&fixture, &mut rehomed),
         "single-arm folded Operation jump work should re-home onto the surviving arm instruction"
     );
-    let moved_mat = rehomed.blocks[0]
+    let moved_materialize = rehomed.blocks[0]
         .instructions
         .iter()
-        .find(|inst| inst.id == SelectedInstructionId(6))
+        .find(|instruction| instruction.id == SelectedInstructionId(6))
         .expect("else arm instruction should be moved into header");
-    assert!(moved_mat.provenance.work_settles_only_claimed_sites());
-    assert_eq!(moved_mat.provenance.work.len(), 1);
-    assert_eq!(moved_mat.provenance.work[0].units, 1);
+    assert!(
+        moved_materialize
+            .provenance
+            .work_settles_only_claimed_sites()
+    );
+    assert_eq!(moved_materialize.provenance.work.len(), 1);
+    assert_eq!(moved_materialize.provenance.work[0].units, 1);
     assert!(
         cleanup::term_prov_mut(&mut rehomed.blocks[0].terminator)
             .work
@@ -1971,37 +1321,14 @@ fn resolve_subst_vreg_resolves_chains_longer_than_eight_hops() {
 
 #[test]
 fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
-    use register_environment::baseline_target_register_environment;
-    use target::NativeTarget;
+    let fixture = SelectedIrFixture::linux_arm64();
+    let branch_row = fixture.row(fixture.keys.conditional_branch);
 
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let keys = env.selected_keys();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let ret_row = env.constraint(keys.return_unit).unwrap();
-    let gpr = mat_row.operands[0].class;
-
-    let build_diamond = |early_clobber_arm: bool, use_param_in_case_payload: bool| {
-        let then_destination_operand =
-            plain_register_operand(0, VirtualRegisterId(1), RegisterOperandAccess::Def, gpr);
-        let else_destination_operand =
-            plain_register_operand(0, VirtualRegisterId(2), RegisterOperandAccess::Def, gpr);
+    let build_diamond = |early_clobber_arm: bool, use_parameter_in_case_payload: bool| {
         let join_parameter = VirtualRegisterId(3);
-        let make_binding =
-            |arg: VirtualRegisterId, arg_val: u64| selected_instructions::SelectedValueBinding {
-                semantic: ValueBinding {
-                    argument: ValueId::new(arg_val).unwrap(),
-                    parameter: ValueId::new(10).unwrap(),
-                    scalar_type: ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-                    ),
-                },
-                transport: SelectedValueTransport::Registers {
-                    argument: arg,
-                    parameter: join_parameter,
-                },
-            };
+        let make_binding = |argument: u32, argument_value: u64| {
+            register_value_binding_values(argument, argument_value, 3, 10, unsigned_u64())
+        };
         let header = block_from_raw_ids(
             0,
             1,
@@ -2009,93 +1336,35 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
             SelectedTerminator::ConditionalBranch {
                 instruction: instruction_from_constraint_row(
                     SelectedInstructionId(1),
-                    SelectedInstructionKind::BranchIfNonZeroI64,
-                    keys.conditional_branch,
-                    (vec![SelectedOperand {
+                    Kind::BranchIfNonZeroI64,
+                    fixture.keys.conditional_branch,
+                    vec![SelectedOperand {
                         early_clobber: early_clobber_arm,
                         ..plain_register_operand(
                             0,
                             VirtualRegisterId(0),
                             RegisterOperandAccess::Use,
-                            gpr,
+                            fixture.gpr_class,
                         )
-                    }])
+                    }]
                     .into(),
-                    br_row,
+                    branch_row,
                 ),
                 when_nonzero: successor_from_raw_ids(1, 2, 1),
                 when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(2),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(11),
-                },
-                keys.materialize_i64,
-                vec![then_destination_operand].into(),
-                mat_row,
-            )],
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(3),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: vec![make_binding(VirtualRegisterId(1), 2)],
-                    ..successor_from_raw_ids(3, 4, 3)
-                },
-            },
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(4),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(22),
-                },
-                keys.materialize_i64,
-                vec![else_destination_operand].into(),
-                mat_row,
-            )],
-            SelectedTerminator::Jump {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(5),
-                    SelectedInstructionKind::Jump,
-                    keys.jump,
-                    Default::default(),
-                    jump_row,
-                ),
-                successor: selected_instructions::SelectedSuccessor {
-                    bindings: vec![make_binding(VirtualRegisterId(2), 3)],
-                    ..successor_from_raw_ids(3, 4, 4)
-                },
             },
         );
         let join_block = block_from_raw_ids(
             3,
             4,
             Vec::new(),
-            if use_param_in_case_payload {
+            if use_parameter_in_case_payload {
                 SelectedTerminator::Jump {
-                    instruction: instruction_from_constraint_row(
-                        SelectedInstructionId(6),
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        Default::default(),
-                        jump_row,
-                    ),
-                    successor: selected_instructions::SelectedSuccessor {
+                    instruction: fixture.instruction(6, Kind::Jump, fixture.keys.jump, &[]),
+                    successor: SelectedSuccessor {
                         structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
                             source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
-                                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                                place: PlaceId::new(1).unwrap(),
                                 pointer: join_parameter,
                                 byte_size: 8,
                             },
@@ -2108,275 +1377,135 @@ fn if_convert_guards_early_clobber_and_structural_case_payload_param_subst() {
                     },
                 }
             } else {
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(6),
-                        SelectedInstructionKind::ReturnUnit,
-                        keys.return_unit,
-                        Default::default(),
-                        ret_row,
-                    ),
-                    5,
-                )
+                row_return_unit(&fixture, 6, 5)
             },
         );
-        let mut blocks = vec![header, then_block, else_block, join_block];
-        let virtual_registers = vec![
-            test_vreg(0, gpr, entry_origin(0, 1)),
-            test_vreg(1, gpr, result_origin(2, 2)),
-            test_vreg(2, gpr, result_origin(4, 3)),
-            test_vreg(
-                3,
-                gpr,
-                VirtualRegisterOrigin::BlockParameter {
-                    block: SelectedBlockId(3),
-                    parameter_index: 0,
-                    source_value: ValueId::new(10).unwrap(),
-                },
+        let mut blocks = vec![
+            header,
+            block_from_raw_ids(
+                1,
+                2,
+                vec![fixture.materialize_u64(2, 11, 1)],
+                fixture.jump_with_bindings(3, 3, 4, 3, vec![make_binding(1, 2)]),
             ),
+            block_from_raw_ids(
+                2,
+                3,
+                vec![fixture.materialize_u64(4, 22, 2)],
+                fixture.jump_with_bindings(5, 3, 4, 4, vec![make_binding(2, 3)]),
+            ),
+            join_block,
         ];
-        if use_param_in_case_payload {
+        if use_parameter_in_case_payload {
             blocks.push(block_from_raw_ids(
                 4,
                 5,
                 Vec::new(),
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(7),
-                        SelectedInstructionKind::ReturnUnit,
-                        keys.return_unit,
-                        Default::default(),
-                        ret_row,
-                    ),
-                    6,
-                ),
+                row_return_unit(&fixture, 7, 6),
             ));
         }
-        test_function(virtual_registers, Vec::new(), blocks)
+        fixture.function(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, result_origin(2, 2)),
+                (2, result_origin(4, 3)),
+                (3, block_parameter_origin(3, 0, 10)),
+            ]),
+            blocks,
+        )
     };
 
     // Negative: early_clobber operand in an arm instruction blocks diamond conversion.
     let mut early_clobber = build_diamond(true, false);
     assert!(
-        !if_convert_diamonds(&mut early_clobber, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut early_clobber),
         "early_clobber operand in arm instruction must block if-conversion"
     );
 
     // Positive + structural-transport guard: diamond converts, but join_param (v3) is NOT
     // substituted away because it is referenced by a downstream structural case dispatch.
     let mut structural = build_diamond(false, true);
-    assert!(if_convert_diamonds(&mut structural, &env, &keys, gpr));
+    assert!(run_if_convert(&fixture, &mut structural));
     assert!(
         structural
             .virtual_registers
             .iter()
-            .any(|r| r.id == VirtualRegisterId(3)),
+            .any(|register| register.id == VirtualRegisterId(3)),
         "block parameter used in structural case transport must remain declared and bound"
     );
 }
 
 #[test]
 fn if_convert_guards_header_boundary_settlements_at_trailing_flag_group() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::linux_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
-    let gpr = cmp0_row.operands[0].class;
-    let cb_row = env.constraint(keys.conditional_branch).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_unit).unwrap();
-
-    let mk_settlement =
-        |instruction_index: u32| selected_instructions::SelectedBoundarySettlement {
-            block: SelectedBlockId(0),
-            instruction_index,
-            settlement:
-                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
-                    edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-                    execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
-                        target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
-                    ),
-                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-                    source: ValueId::new(1).unwrap(),
-                },
+    let fixture = SelectedIrFixture::linux_arm64();
+    let build_diamond = |return_diamond: bool, header_settlement_index: Option<u32>| {
+        let arm_terminator = |instruction_id: u32, edge: u64| {
+            if return_diamond {
+                row_return_unit(&fixture, instruction_id, edge)
+            } else {
+                fixture.jump(instruction_id, 3, 4, edge)
+            }
         };
-
-    let build_diamond = |return_diamond: bool, header_settlement_idx: Option<u32>| {
-        let header = block_from_raw_ids(
-            0,
-            1,
-            vec![
-                instruction_from_constraint_row(
-                    SelectedInstructionId(0),
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(7),
-                    },
-                    keys.materialize_i64,
-                    (vec![plain_register_operand(
-                        0,
-                        VirtualRegisterId(1),
-                        RegisterOperandAccess::Def,
-                        gpr,
-                    )])
-                    .into(),
-                    mat_row,
+        let mut blocks = vec![
+            block_from_raw_ids(
+                0,
+                1,
+                vec![fixture.materialize_u64(0, 7, 1), fixture.compare_zero(1, 0)],
+                fixture.branch_nonzero(
+                    2,
+                    successor_from_raw_ids(1, 2, 1),
+                    successor_from_raw_ids(2, 3, 2),
                 ),
-                instruction_from_constraint_row(
-                    SelectedInstructionId(1),
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    (vec![plain_register_operand(
-                        0,
-                        VirtualRegisterId(0),
-                        RegisterOperandAccess::Use,
-                        gpr,
-                    )])
-                    .into(),
-                    cmp0_row,
-                ),
-            ],
-            SelectedTerminator::ConditionalBranch {
-                instruction: instruction_from_constraint_row(
-                    SelectedInstructionId(2),
-                    SelectedInstructionKind::ConditionalBranchNonZero,
-                    keys.conditional_branch,
-                    Default::default(),
-                    cb_row,
-                ),
-                when_nonzero: successor_from_raw_ids(1, 2, 1),
-                when_zero: successor_from_raw_ids(2, 3, 2),
-            },
-        );
-        let then_block = block_from_raw_ids(
-            1,
-            2,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(3),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(1),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(2),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            if return_diamond {
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(4),
-                        SelectedInstructionKind::ReturnUnit,
-                        keys.return_unit,
-                        Default::default(),
-                        ret_row,
-                    ),
-                    3,
-                )
-            } else {
-                SelectedTerminator::Jump {
-                    instruction: instruction_from_constraint_row(
-                        SelectedInstructionId(4),
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        Default::default(),
-                        jump_row,
-                    ),
-                    successor: successor_from_raw_ids(3, 4, 3),
-                }
-            },
-        );
-        let else_block = block_from_raw_ids(
-            2,
-            3,
-            vec![instruction_from_constraint_row(
-                SelectedInstructionId(5),
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(2),
-                },
-                keys.materialize_i64,
-                (vec![plain_register_operand(
-                    0,
-                    VirtualRegisterId(3),
-                    RegisterOperandAccess::Def,
-                    gpr,
-                )])
-                .into(),
-                mat_row,
-            )],
-            if return_diamond {
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(6),
-                        SelectedInstructionKind::ReturnUnit,
-                        keys.return_unit,
-                        Default::default(),
-                        ret_row,
-                    ),
-                    4,
-                )
-            } else {
-                SelectedTerminator::Jump {
-                    instruction: instruction_from_constraint_row(
-                        SelectedInstructionId(6),
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        Default::default(),
-                        jump_row,
-                    ),
-                    successor: successor_from_raw_ids(3, 4, 4),
-                }
-            },
-        );
-        let mut blocks = vec![header, then_block, else_block];
+            ),
+            block_from_raw_ids(
+                1,
+                2,
+                vec![fixture.materialize_u64(3, 1, 2)],
+                arm_terminator(4, 3),
+            ),
+            block_from_raw_ids(
+                2,
+                3,
+                vec![fixture.materialize_u64(5, 2, 3)],
+                arm_terminator(6, 4),
+            ),
+        ];
         if !return_diamond {
             blocks.push(block_from_raw_ids(
                 3,
                 4,
                 Vec::new(),
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(7),
-                        SelectedInstructionKind::ReturnUnit,
-                        keys.return_unit,
-                        Default::default(),
-                        ret_row,
-                    ),
-                    5,
-                ),
+                row_return_unit(&fixture, 7, 5),
             ));
         }
-        let virtual_registers = vec![
-            test_vreg(0, gpr, entry_origin(0, 1)),
-            test_vreg(1, gpr, result_origin(0, 2)),
-            test_vreg(2, gpr, result_origin(3, 3)),
-            test_vreg(3, gpr, result_origin(5, 4)),
-        ];
-        let settlements = header_settlement_idx
-            .map(mk_settlement)
+        let settlements = header_settlement_index
+            .map(|index| hosted_exit_settlement(0, index, 1))
             .into_iter()
             .collect();
-        test_function(virtual_registers, settlements, blocks)
+        function_with_settlements(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, result_origin(0, 2)),
+                (2, result_origin(3, 3)),
+                (3, result_origin(5, 4)),
+            ]),
+            settlements,
+            blocks,
+        )
     };
 
     for (label, return_diamond) in [("return diamond", true), ("normal diamond", false)] {
         // Positive: header settlement BEFORE trailing_flag_group_start (index 0 < 1) converts cleanly.
         let mut before = build_diamond(return_diamond, Some(0));
         assert!(
-            if_convert_diamonds(&mut before, &env, &keys, gpr),
+            run_if_convert(&fixture, &mut before),
             "{label} with header settlement before trailing_flag_group_start should convert"
         );
 
         // Negative: header settlement AT trailing_flag_group_start (index 1) must block conversion.
         let mut at_group = build_diamond(return_diamond, Some(1));
         assert!(
-            !if_convert_diamonds(&mut at_group, &env, &keys, gpr),
+            !run_if_convert(&fixture, &mut at_group),
             "{label} with header settlement at trailing_flag_group_start must refuse conversion"
         );
     }
@@ -2384,211 +1513,96 @@ fn if_convert_guards_header_boundary_settlements_at_trailing_flag_group() {
 
 #[test]
 fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obligation() {
-    let env = register_environment::baseline_target_register_environment(
-        target::NativeTarget::macos_arm64(),
-    )
-    .unwrap();
-    let keys = env.selected_keys();
-    let gpr = env.constraint(keys.subtract_i64).unwrap().operands[0].class;
-    let cmp_row = env.constraint(keys.compare_i64).unwrap();
-    let br_row = env.constraint(keys.conditional_branch).unwrap();
-    let sub_row = env.constraint(keys.subtract_i64).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-    let ob_then = semantic_vocabulary::ObligationId::new(10).unwrap();
-    let ob_else = semantic_vocabulary::ObligationId::new(11).unwrap();
-    let ob_extra = semantic_vocabulary::ObligationId::new(12).unwrap();
+    let fixture = SelectedIrFixture::macos_arm64();
+    let obligation_then = ObligationId::new(10).unwrap();
+    let obligation_else = ObligationId::new(11).unwrap();
+    let obligation_extra = ObligationId::new(12).unwrap();
     let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
 
     let build = |use_unrelated_operand: bool, extra_obligation: bool| {
-        let mut then_prov = SelectedInstructionProvenance::default();
-        then_prov.obligations.push(ob_then);
+        let mut then_provenance = SelectedInstructionProvenance::default();
+        then_provenance.obligations.push(obligation_then);
         if extra_obligation {
-            then_prov.obligations.push(ob_extra);
+            then_provenance.obligations.push(obligation_extra);
         }
-        let mut else_prov = SelectedInstructionProvenance::default();
-        else_prov.obligations.push(ob_else);
+        let mut else_provenance = SelectedInstructionProvenance::default();
+        else_provenance.obligations.push(obligation_else);
 
-        let then_rhs = if use_unrelated_operand {
-            VirtualRegisterId(2)
-        } else {
-            VirtualRegisterId(1)
-        };
-        let blocks = vec![
-            block_from_raw_ids(
-                0,
-                1,
-                vec![instruction_from_constraint_row(
-                    SelectedInstructionId(0),
-                    SelectedInstructionKind::CompareI64,
-                    keys.compare_i64,
-                    vec![
-                        plain_register_operand(
-                            0,
-                            VirtualRegisterId(0),
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        ),
-                        plain_register_operand(
-                            1,
-                            VirtualRegisterId(1),
-                            RegisterOperandAccess::Use,
-                            gpr,
-                        ),
-                    ]
-                    .into(),
-                    cmp_row,
-                )],
-                SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-                    instruction: instruction_from_constraint_row(
-                        SelectedInstructionId(1),
-                        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
-                        keys.conditional_branch,
-                        Default::default(),
-                        br_row,
+        let then_rhs = if use_unrelated_operand { 2 } else { 1 };
+        fixture.function(
+            fixture.i64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, entry_origin(1, 2)),
+                (2, entry_origin(2, 3)),
+                (3, result_origin(2, 4)),
+                (4, result_origin(4, 5)),
+            ]),
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.compare_i64(0, 0, 1)],
+                    fixture.branch_u64_greater_or_equal(
+                        1,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
                     ),
-                    when_not_less: successor_from_raw_ids(1, 2, 1),
-                    when_less: successor_from_raw_ids(2, 3, 2),
-                },
-            ),
-            block_from_raw_ids(
-                1,
-                2,
-                vec![SelectedInstruction {
-                    provenance: then_prov,
-                    ..instruction_from_constraint_row(
-                        SelectedInstructionId(2),
-                        SelectedInstructionKind::ExactSubtractI64 {
-                            obligation: ob_then,
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.instruction_with_provenance(
+                        2,
+                        Kind::ExactSubtractI64 {
+                            obligation: obligation_then,
                             accepted_fact: fact,
                         },
-                        keys.subtract_i64,
-                        vec![
-                            plain_register_operand(
-                                0,
-                                VirtualRegisterId(0),
-                                RegisterOperandAccess::Use,
-                                gpr,
-                            ),
-                            plain_register_operand(1, then_rhs, RegisterOperandAccess::Use, gpr),
-                            plain_register_operand(
-                                2,
-                                VirtualRegisterId(3),
-                                RegisterOperandAccess::Def,
-                                gpr,
-                            ),
-                        ]
-                        .into(),
-                        sub_row,
-                    )
-                }],
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(3),
-                        SelectedInstructionKind::ReturnScalar,
-                        keys.return_i64,
-                        vec![SelectedOperand {
-                            fixed_view: ret_row.operands[0].fixed_view,
-                            ..plain_register_operand(
-                                0,
-                                VirtualRegisterId(3),
-                                RegisterOperandAccess::Use,
-                                gpr,
-                            )
-                        }]
-                        .into(),
-                        ret_row,
-                    ),
+                        fixture.keys.subtract_i64,
+                        &[0, then_rhs, 3],
+                        then_provenance,
+                    )],
+                    fixture.return_scalar(3, 3, 3),
+                ),
+                block_from_raw_ids(
+                    2,
                     3,
-                ),
-            ),
-            block_from_raw_ids(
-                2,
-                3,
-                vec![SelectedInstruction {
-                    provenance: else_prov,
-                    ..instruction_from_constraint_row(
-                        SelectedInstructionId(4),
-                        SelectedInstructionKind::ExactSubtractI64 {
-                            obligation: ob_else,
+                    vec![fixture.instruction_with_provenance(
+                        4,
+                        Kind::ExactSubtractI64 {
+                            obligation: obligation_else,
                             accepted_fact: fact,
                         },
-                        keys.subtract_i64,
-                        vec![
-                            plain_register_operand(
-                                0,
-                                VirtualRegisterId(1),
-                                RegisterOperandAccess::Use,
-                                gpr,
-                            ),
-                            plain_register_operand(
-                                1,
-                                VirtualRegisterId(0),
-                                RegisterOperandAccess::Use,
-                                gpr,
-                            ),
-                            plain_register_operand(
-                                2,
-                                VirtualRegisterId(4),
-                                RegisterOperandAccess::Def,
-                                gpr,
-                            ),
-                        ]
-                        .into(),
-                        sub_row,
-                    )
-                }],
-                return_terminator(
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(5),
-                        SelectedInstructionKind::ReturnScalar,
-                        keys.return_i64,
-                        vec![SelectedOperand {
-                            fixed_view: ret_row.operands[0].fixed_view,
-                            ..plain_register_operand(
-                                0,
-                                VirtualRegisterId(4),
-                                RegisterOperandAccess::Use,
-                                gpr,
-                            )
-                        }]
-                        .into(),
-                        ret_row,
-                    ),
-                    4,
+                        fixture.keys.subtract_i64,
+                        &[1, 0, 4],
+                        else_provenance,
+                    )],
+                    fixture.return_scalar(5, 4, 4),
                 ),
-            ),
-        ];
-        let virtual_registers = vec![
-            test_vreg(0, gpr, entry_origin(0, 1)),
-            test_vreg(1, gpr, entry_origin(1, 2)),
-            test_vreg(2, gpr, entry_origin(2, 3)),
-            test_vreg(3, gpr, result_origin(2, 4)),
-            test_vreg(4, gpr, result_origin(4, 5)),
-        ];
-        test_function(virtual_registers, Vec::new(), blocks)
+            ],
+        )
     };
 
     let mut ordered = build(false, false);
     assert!(
-        if_convert_diamonds(&mut ordered, &env, &keys, gpr),
+        run_if_convert(&fixture, &mut ordered),
         "ordered difference ExactSubtractI64 over the compared pair should if-convert"
     );
     assert!(
         ordered.blocks[0]
             .instructions
             .iter()
-            .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+            .any(|instruction| matches!(instruction.kind, Kind::SelectI64 { .. }))
     );
 
     let mut unrelated = build(true, false);
     assert!(
-        !if_convert_diamonds(&mut unrelated, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut unrelated),
         "ExactSubtractI64 over unrelated operands must stay un-hoisted"
     );
 
-    let mut extra_ob = build(false, true);
+    let mut extra = build(false, true);
     assert!(
-        !if_convert_diamonds(&mut extra_ob, &env, &keys, gpr),
+        !run_if_convert(&fixture, &mut extra),
         "ExactSubtractI64 with an extra unrelated obligation must stay un-hoisted"
     );
 }
