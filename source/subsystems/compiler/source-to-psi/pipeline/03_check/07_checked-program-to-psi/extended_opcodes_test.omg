@@ -14,6 +14,7 @@ use production/publication/structure/machines.omg;
 use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
+use production/machines/machine_results.omg;
 use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
@@ -509,6 +510,29 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
     reset_workspace(@mutable workspace);
+    // Stage 05 core/policy.omg: 2 = Saturating (-> wire ARITH_SATURATING = 3), 3 = Trapping (-> wire 4), 1 = Wrapping (refused).
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 47u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            selection: 2u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64 && workspace.input.boundary_machines[0].source.numeric_intrinsic.some
+        && |ni|::numeric_intrinsic_eq(
+        workspace.input.boundary_machines[0].source.numeric_intrinsic.value,
+        |ni|::numeric_intrinsic_conversion(|ni|::numeric_type_f32(), |ni|::numeric_type_integer(1u8, 64u64), 3u8)
+    ));
+    reset_workspace(@mutable workspace);
     check(|scalar_operations|::emit_float_operation_op(
         @types,
         @program,
@@ -525,7 +549,11 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
         fresh_state(),
         @mutable workspace,
         @mutable arenas
-    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64);
+    ).error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.boundary_machine_count == 1u64 && workspace.input.boundary_machines[0].source.numeric_intrinsic.some
+        && |ni|::numeric_intrinsic_eq(
+        workspace.input.boundary_machines[0].source.numeric_intrinsic.value,
+        |ni|::numeric_intrinsic_conversion(|ni|::numeric_type_f32(), |ni|::numeric_type_integer(1u8, 64u64), 4u8)
+    ));
     check(|scalar_operations|::emit_float_operation_op(
         @types,
         @program,
@@ -535,7 +563,24 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
             arg_a: 47u32,
             arg_b: 0u32,
             imm_u64: 1u64,
-            selection: 2u32,
+            selection: 1u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    check(|scalar_operations|::emit_float_operation_op(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_FLOAT_OPERATION,
+            type_id: |typed_table|::TYPE_F64,
+            arg_a: 23u32,
+            arg_b: 0u32,
+            imm_u64: 1u64,
+            selection: 1u32,
             ..
         },
         8u64,
@@ -1088,4 +1133,139 @@ public machine local_bindings_use_one_machine_at_a_time()
     check(|arenas_mod|::local_places_at(@arenas, 3).id == 0);
     check(|arenas_mod|::local_val_at(@arenas, 3) == 0 && |arenas_mod|::local_types_at(@arenas, 3) == 0u16);
     |arenas_mod|::release(move arenas);
+}
+
+public machine layout_constant_and_borrowed_slice_returns()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    types.pool.count = 32u32;
+    _ = |typed_table|::set_pool_standalone_at(
+        @mutable types.pool,
+        (|typed_table|::TYPE_U64 - 1u32) as u64,
+        |typed_table|::PrimitiveGeometry::Known { size: 8u64, align: 8u64 }
+    );
+
+    // Closed composite layout queries fold from Stage 06 singleton intervals; non-singleton and zero alignment fail closed.
+    let composite_size_query: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_SIZE_OF,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: 25u32,
+        ..
+    };
+    let folded_size: |lowered_program|::LoweredInst = |scalar_operations|::layout_constant(
+        @types,
+        composite_size_query,
+        |cverdict|::Interval { known: true, minimum: 24i128, maximum: 24i128 }
+    );
+    check(folded_size.op == |lowered_program|::OP_CONST_UINT && folded_size.imm_u64 == 24u64);
+    let unknown_size: |lowered_program|::LoweredInst = |scalar_operations|::layout_constant(
+        @types,
+        composite_size_query,
+        |cverdict|::Interval { known: true, minimum: 0i128, maximum: 64i128 }
+    );
+    check(unknown_size.op == 0u8);
+    let composite_align_query: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_ALIGN_OF,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: 25u32,
+        ..
+    };
+    let folded_align: |lowered_program|::LoweredInst = |scalar_operations|::layout_constant(
+        @types,
+        composite_align_query,
+        |cverdict|::Interval { known: true, minimum: 8i128, maximum: 8i128 }
+    );
+    check(folded_align.op == |lowered_program|::OP_CONST_UINT && folded_align.imm_u64 == 8u64);
+    let zero_align: |lowered_program|::LoweredInst = |scalar_operations|::layout_constant(
+        @types,
+        composite_align_query,
+        |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }
+    );
+    check(zero_align.op == 0u8);
+    let mismatched_primitive: |lowered_program|::LoweredInst = |scalar_operations|::layout_constant(
+        @types,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_SIZE_OF,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |typed_table|::TYPE_U64,
+            ..
+        },
+        |cverdict|::Interval { known: true, minimum: 16i128, maximum: 16i128 }
+    );
+    check(mismatched_primitive.op == 0u8);
+
+    // Borrowed slice returns: @mutable [u8], @[u64], @mutable [u64] succeed; invalid borrow access fails closed.
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 22u32, 99u32);
+
+    let mut_bytes_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        21u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_bytes_shape.storage != 0u64 && mut_bytes_shape.referent == 0u64 && mut_bytes_shape.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE
+        && mut_bytes_shape.access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    let shared_u64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        23u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(shared_u64_shape.storage != 0u64 && shared_u64_shape.referent == 0u64 && shared_u64_shape.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+        && shared_u64_shape.access == |decl_tags|::ACCESS_SHARED_BORROW);
+
+    let mut_u64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        24u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_u64_shape.storage != 0u64 && mut_u64_shape.referent == 0u64 && mut_u64_shape.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && mut_u64_shape.access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // @write [u64] is not a valid slice view descriptor and must fail closed.
+    seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    let write_u64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        26u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(write_u64_shape.storage == 0u64 && write_u64_shape.referent == 0u64);
+
+    let invalid_access_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        25u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(invalid_access_shape.storage == 0u64 && invalid_access_shape.referent == 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
 }

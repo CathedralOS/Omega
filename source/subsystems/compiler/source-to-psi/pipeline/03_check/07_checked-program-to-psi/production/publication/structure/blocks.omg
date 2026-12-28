@@ -202,7 +202,7 @@ machine translate_block(
     start.segment_param = workspace.input.blocks.param_count;
     start.exit_boundary_id = 0u64;
     start.exit_arg_val = 0u64;
-    start.forwarded_return = match shape.referent != 0 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
+    start.forwarded_return = match (shape.referent != 0 || shape.access != 0) && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
         true -> lowered_block.term_val_a,
         false -> 0
     };
