@@ -1904,6 +1904,18 @@ impl DescriptorMachine {
         )
     }
 
+    #[inline]
+    pub(crate) fn has_location_path_indexed(
+        &self,
+        types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        location: &DescriptorLocation,
+    ) -> bool {
+        if location.path.is_empty() {
+            return self.place_types.contains_key(&location.root);
+        }
+        self.location_path_indexed(types, location, None).is_some()
+    }
+
     pub(crate) fn location_path_indexed(
         &self,
         types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,

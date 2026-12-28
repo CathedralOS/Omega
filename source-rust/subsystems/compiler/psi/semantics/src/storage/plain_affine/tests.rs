@@ -4332,6 +4332,8 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
     analysis.roots[0].as_mut().unwrap().owned = false;
     analysis.roots[0].as_mut().unwrap().parameter = true;
     analysis.roots[0].as_mut().unwrap().affine = true;
+    analysis.borrowed_roots.push(0);
+    analysis.lent_window_roots.push(0);
     let mut vacant = WorkState::default();
     vacant.regions.push(RegionHandle::WHOLE_VACANT);
     assert!(matches!(
@@ -4862,4 +4864,148 @@ fn multi_case_sum_vacancy_requires_every_declared_case_moved_out() {
         &[],
         &|_, _| false,
     ));
+}
+
+#[test]
+fn sparse_entering_table_matches_dense_meet_load_and_rejects_mismatches() {
+    let place = |raw: u64| PlaceId::new(raw).expect("place");
+    let place_count = 64usize;
+    let erased_len = 64usize;
+    let borrowed_roots = [1usize, 17usize];
+    let mut pool = RegionPool::default();
+
+    let mut first = WorkState {
+        regions: vec![RegionHandle::NONE; place_count],
+        erased_sources: vec![None; erased_len],
+        active: vec![place(5), place(40)],
+        ..WorkState::default()
+    };
+    first.regions[1] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[17] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[4] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[39] = RegionHandle::WHOLE_AVAILABLE;
+    first.erased_sources[4] = Some(false);
+    first.erased_sources[39] = Some(false);
+
+    let mut entering = EnteringTable::default();
+    entering.reset_for(2, place_count, erased_len);
+    entering.store_from_sparse(0, &first, &borrowed_roots);
+    assert!(entering.is_present(0));
+    assert!(!entering.is_present(1));
+    assert_eq!(entering.region_at(0, 1), RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(entering.region_at(0, 4), RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(entering.region_at(0, 39), RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(entering.region_at(0, 12), RegionHandle::NONE);
+    assert!(entering.matches_work_state_sparse(0, &first, Some(&borrowed_roots), &pool));
+
+    // Positive: identical arrival reports unchanged.
+    let mut scratch_active = Vec::new();
+    assert!(
+        !entering
+            .meet_with(
+                0,
+                &first,
+                Some(&borrowed_roots),
+                &mut pool,
+                &mut scratch_active
+            )
+            .expect("identical meet")
+    );
+
+    // Positive: second arrival drops place(40) (whole retired) and leaves place(5) live.
+    let mut second = WorkState::default();
+    second.copy_from(&first);
+    second.regions[39] = RegionHandle::NONE;
+    second.erased_sources[39] = Some(true);
+    second.active = vec![place(5)];
+    assert!(
+        entering
+            .meet_with(
+                0,
+                &second,
+                Some(&borrowed_roots),
+                &mut pool,
+                &mut scratch_active
+            )
+            .expect("shrinking meet")
+    );
+    assert_eq!(entering.region_at(0, 4), RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(entering.region_at(0, 39), RegionHandle::NONE);
+
+    // Positive: sparse load into a dirty WorkState clears stale active/borrowed slots.
+    let mut dirty = WorkState::default();
+    dirty.copy_from_sparse(&first, &borrowed_roots);
+    entering.load_into_sparse(0, &mut dirty, &borrowed_roots);
+    assert_eq!(dirty.regions[39], RegionHandle::NONE);
+    assert_eq!(dirty.regions[4], RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(dirty.erased_sources[39], Some(true));
+    assert_eq!(dirty.active, vec![place(5)]);
+    assert!(entering.matches_work_state_sparse(0, &dirty, Some(&borrowed_roots), &pool));
+
+    // Negative: extra live borrowed slot disagrees with sparse stored state.
+    let mut extra_slot = WorkState::default();
+    extra_slot.copy_from_sparse(&dirty, &borrowed_roots);
+    extra_slot.regions[1] = RegionHandle::WHOLE_VACANT;
+    assert!(!entering.matches_work_state_sparse(0, &extra_slot, Some(&borrowed_roots), &pool));
+
+    // Negative: nominal component partition mismatch is refused.
+    let mut partitioned = WorkState::default();
+    partitioned.copy_from(&dirty);
+    partitioned.regions[4] = pool.partition(RegionHandle::WHOLE_AVAILABLE, &[]);
+    assert!(matches!(
+        entering.meet_with(
+            0,
+            &partitioned,
+            Some(&borrowed_roots),
+            &mut pool,
+            &mut scratch_active
+        ),
+        Err(Error::Unsupported {
+            detail: "arrivals disagree on the nominal component partition",
+            ..
+        })
+    ));
+
+    // Negative: reversed active establishment order at reconvergence is refused.
+    entering.store_from_sparse(1, &first, &borrowed_roots);
+    let mut reversed = WorkState::default();
+    reversed.copy_from(&first);
+    reversed.active.reverse();
+    assert!(matches!(
+        entering.meet_with(
+            1,
+            &reversed,
+            Some(&borrowed_roots),
+            &mut pool,
+            &mut scratch_active
+        ),
+        Err(Error::Unsupported {
+            detail: "owned homes established in different orders at a reconvergence",
+            ..
+        })
+    ));
+
+    // Positive + negative: `has_runtime_selector` stays false for static segments
+    // and flips true once a runtime index child is allocated.
+    let mut selector_pool = RegionPool::default();
+    let static_path = [AffineSegment::Static(Segment::Field(
+        semantic_vocabulary::StructuralFieldId::new(1).expect("field 1"),
+    ))];
+    let _ = selector_pool.set_with(
+        RegionHandle::WHOLE_AVAILABLE,
+        &static_path,
+        false,
+        &mut static_index_relation,
+    );
+    assert!(!selector_pool.has_runtime_selector());
+    let runtime_path = [AffineSegment::RuntimeIndex(
+        semantic_vocabulary::ValueId::new(1).expect("value 1"),
+    )];
+    let _ = selector_pool.set_with(
+        RegionHandle::WHOLE_AVAILABLE,
+        &runtime_path,
+        false,
+        &mut static_index_relation,
+    );
+    assert!(selector_pool.has_runtime_selector());
 }

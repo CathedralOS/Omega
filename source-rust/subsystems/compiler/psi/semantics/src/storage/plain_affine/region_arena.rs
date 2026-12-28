@@ -93,12 +93,14 @@ pub(super) struct RegionChild {
 struct RegionStorage {
     nodes: Vec<RegionNode>,
     children: Vec<RegionChild>,
+    has_runtime_selector: bool,
 }
 
 impl RegionStorage {
     fn clear(&mut self) {
         self.nodes.clear();
         self.children.clear();
+        self.has_runtime_selector = false;
     }
 
     fn trim_oversized(&mut self, node_limit: usize, child_limit: usize) {
@@ -216,6 +218,14 @@ impl RegionStorage {
             };
         }
         let whole = mode == Mode::Value && base && unavailable_children == 0;
+        if !self.has_runtime_selector {
+            for child in &self.children[children_start..children_start + children_len] {
+                if matches!(child.segment, AffineSegment::RuntimeIndex(_)) {
+                    self.has_runtime_selector = true;
+                    break;
+                }
+            }
+        }
         let node_index = self.nodes.len();
         self.nodes.push(RegionNode {
             mode,
@@ -1136,6 +1146,11 @@ impl RegionPool {
     }
 
     #[inline]
+    pub(super) fn has_runtime_selector(&self) -> bool {
+        self.storage.has_runtime_selector
+    }
+
+    #[inline]
     pub(super) fn is_empty_vacant(&self, handle: RegionHandle) -> bool {
         self.storage.is_empty_vacant(handle)
     }
@@ -1455,6 +1470,39 @@ impl WorkState {
         self.residents.copy_from(&source.residents);
     }
 
+    /// Sparse copy preserving exact dense `regions` contents while touching
+    /// only `borrowed_roots` and `active` slots (every other slot is guaranteed
+    /// `RegionHandle::NONE` throughout a machine walk).
+    pub(super) fn copy_from_sparse(&mut self, source: &Self, borrowed_roots: &[usize]) {
+        if self.regions.len() != source.regions.len() {
+            self.copy_from(source);
+            return;
+        }
+        for &raw in borrowed_roots {
+            self.regions[raw] = RegionHandle::NONE;
+        }
+        for &place in &self.active {
+            let raw = (place.get() - 1) as usize;
+            self.regions[raw] = RegionHandle::NONE;
+        }
+        for &raw in borrowed_roots {
+            self.regions[raw] = source.regions[raw];
+        }
+        for &place in &source.active {
+            let raw = (place.get() - 1) as usize;
+            self.regions[raw] = source.regions[raw];
+        }
+        if !source.erased_sources.is_empty() || !self.erased_sources.is_empty() {
+            self.erased_sources.clear();
+            self.erased_sources
+                .extend_from_slice(&source.erased_sources);
+        }
+        self.active.clear();
+        self.active.extend_from_slice(&source.active);
+        self.claims.copy_from(&source.claims);
+        self.residents.copy_from(&source.residents);
+    }
+
     pub(super) fn trim_oversized(&mut self) {
         self.clear();
         if self.regions.capacity() > WORK_STATE_RETENTION_LIMIT {
@@ -1488,29 +1536,76 @@ impl WorkState {
         table.reset_for(1, self.regions.len(), self.erased_sources.len());
         table.store_from(0, self);
         let mut scratch_active = Vec::new();
-        table.meet_with(0, other, pool, &mut scratch_active)?;
+        table.meet_with(0, other, None, pool, &mut scratch_active)?;
         let mut joined = Self::default();
         table.load_into(0, &mut joined);
         Ok(joined)
     }
 }
 
-/// Flat slab-backed table of per-block entering frontiers, replacing
-/// `Vec<Option<State>>`. All blocks' region handles live in one contiguous
-/// `regions_slab`, avoiding per-block heap allocations during CFG fixpoint walks.
+/// Per-block sparse header inside `EnteringTable`. Storing only non-`NONE`
+/// region handles and `Some(_)` erased entries turns `O(B * P)` slab zeroing,
+/// copying, and meeting into `O(B * K_live)`.
+#[derive(Clone, Copy)]
+struct EnteringBlock {
+    present: bool,
+    region_start: u32,
+    region_len: u32,
+    erased_start: u32,
+    erased_len: u32,
+    active_start: u32,
+    active_len: u32,
+    claims_slot: u32,
+    residents_slot: u32,
+}
+
+impl EnteringBlock {
+    const EMPTY: Self = Self {
+        present: false,
+        region_start: 0,
+        region_len: 0,
+        erased_start: 0,
+        erased_len: 0,
+        active_start: 0,
+        active_len: 0,
+        claims_slot: UNSET_SLOT,
+        residents_slot: UNSET_SLOT,
+    };
+}
+
+#[inline]
+fn region_at_sorted_slice(entries: &[(u32, RegionHandle)], target_slot: u32) -> RegionHandle {
+    if entries.len() <= 12 {
+        for &(slot, handle) in entries {
+            if slot == target_slot {
+                return handle;
+            }
+            if slot > target_slot {
+                break;
+            }
+        }
+        return RegionHandle::NONE;
+    }
+    match entries.binary_search_by_key(&target_slot, |&(slot, _)| slot) {
+        Ok(entry_index) => entries[entry_index].1,
+        Err(_) => RegionHandle::NONE,
+    }
+}
+
+/// Flat sparse CSR table of per-block entering frontiers, replacing dense
+/// `block_count * place_count` slabs. Each block records only its non-`NONE`
+/// `(slot, RegionHandle)` entries (sorted by `slot`) and `Some(retired)`
+/// erased-source entries, and `meet_with` shrinks each block's slice in place.
 #[derive(Default)]
 pub(super) struct EnteringTable {
     block_count: usize,
     place_count: usize,
     erased_len: usize,
-    block_present: Vec<u8>,
-    regions_slab: Vec<RegionHandle>,
-    erased_slab: Vec<Option<bool>>,
-    active_ranges: Vec<(u32, u32)>,
+    blocks: Vec<EnteringBlock>,
+    region_entries: Vec<(u32, RegionHandle)>,
+    erased_entries: Vec<(u32, bool)>,
     active_slab: Vec<PlaceId>,
-    claims_slot: Vec<u32>,
     claims_pool: Vec<claims::ClaimsState>,
-    residents_slot: Vec<u32>,
     residents_pool: Vec<resident::Contents>,
 }
 
@@ -1523,22 +1618,12 @@ impl EnteringTable {
         self.block_count = block_count;
         self.place_count = place_count;
         self.erased_len = erased_len;
-        self.block_present.clear();
-        self.block_present.resize(block_count, 0);
-        let total_regions = block_count.saturating_mul(place_count);
-        self.regions_slab.clear();
-        self.regions_slab.resize(total_regions, RegionHandle::NONE);
-        let total_erased = block_count.saturating_mul(erased_len);
-        self.erased_slab.clear();
-        self.erased_slab.resize(total_erased, None);
-        self.active_ranges.clear();
-        self.active_ranges.resize(block_count, (0, 0));
+        self.blocks.clear();
+        self.blocks.resize(block_count, EnteringBlock::EMPTY);
+        self.region_entries.clear();
+        self.erased_entries.clear();
         self.active_slab.clear();
-        self.claims_slot.clear();
-        self.claims_slot.resize(block_count, UNSET_SLOT);
         self.claims_pool.clear();
-        self.residents_slot.clear();
-        self.residents_slot.resize(block_count, UNSET_SLOT);
         self.residents_pool.clear();
     }
 
@@ -1546,42 +1631,30 @@ impl EnteringTable {
         self.block_count = 0;
         self.place_count = 0;
         self.erased_len = 0;
-        self.block_present.clear();
-        self.regions_slab.clear();
-        self.erased_slab.clear();
-        self.active_ranges.clear();
+        self.blocks.clear();
+        self.region_entries.clear();
+        self.erased_entries.clear();
         self.active_slab.clear();
-        self.claims_slot.clear();
         self.claims_pool.clear();
-        self.residents_slot.clear();
         self.residents_pool.clear();
     }
 
     pub(super) fn trim_oversized(&mut self) {
         self.clear();
-        if self.block_present.capacity() > ENTERING_BLOCK_RETENTION_LIMIT {
-            self.block_present = Vec::new();
+        if self.blocks.capacity() > ENTERING_BLOCK_RETENTION_LIMIT {
+            self.blocks = Vec::new();
         }
-        if self.regions_slab.capacity() > ENTERING_SLAB_RETENTION_LIMIT {
-            self.regions_slab = Vec::new();
+        if self.region_entries.capacity() > ENTERING_SLAB_RETENTION_LIMIT {
+            self.region_entries = Vec::new();
         }
-        if self.erased_slab.capacity() > ENTERING_SLAB_RETENTION_LIMIT {
-            self.erased_slab = Vec::new();
-        }
-        if self.active_ranges.capacity() > ENTERING_BLOCK_RETENTION_LIMIT {
-            self.active_ranges = Vec::new();
+        if self.erased_entries.capacity() > ENTERING_SLAB_RETENTION_LIMIT {
+            self.erased_entries = Vec::new();
         }
         if self.active_slab.capacity() > ENTERING_SLAB_RETENTION_LIMIT {
             self.active_slab = Vec::new();
         }
-        if self.claims_slot.capacity() > ENTERING_BLOCK_RETENTION_LIMIT {
-            self.claims_slot = Vec::new();
-        }
         if self.claims_pool.capacity() > 64 {
             self.claims_pool = Vec::new();
-        }
-        if self.residents_slot.capacity() > ENTERING_BLOCK_RETENTION_LIMIT {
-            self.residents_slot = Vec::new();
         }
         if self.residents_pool.capacity() > 64 {
             self.residents_pool = Vec::new();
@@ -1590,149 +1663,331 @@ impl EnteringTable {
 
     #[inline]
     pub(super) fn is_present(&self, block_slot: usize) -> bool {
-        self.block_present.get(block_slot).copied() == Some(1)
+        self.blocks
+            .get(block_slot)
+            .is_some_and(|block| block.present)
     }
 
     #[inline]
-    pub(super) fn regions_of(&self, block_slot: usize) -> Option<&[RegionHandle]> {
-        if !self.is_present(block_slot) {
-            return None;
-        }
-        let start = block_slot * self.place_count;
-        Some(&self.regions_slab[start..start + self.place_count])
+    pub(super) fn region_at(&self, block_slot: usize, raw: usize) -> RegionHandle {
+        let block = self.blocks[block_slot];
+        debug_assert!(block.present);
+        let start = block.region_start as usize;
+        let end = start + block.region_len as usize;
+        let Ok(target_slot) = u32::try_from(raw) else {
+            return RegionHandle::NONE;
+        };
+        region_at_sorted_slice(&self.region_entries[start..end], target_slot)
     }
 
+    #[cfg(test)]
     pub(super) fn load_into(&self, block_slot: usize, destination: &mut WorkState) {
-        debug_assert!(self.is_present(block_slot));
-        let region_start = block_slot * self.place_count;
+        let block = self.blocks[block_slot];
+        debug_assert!(block.present);
         destination.regions.clear();
         destination
             .regions
-            .extend_from_slice(&self.regions_slab[region_start..region_start + self.place_count]);
+            .resize(self.place_count, RegionHandle::NONE);
+        let region_start = block.region_start as usize;
+        let region_end = region_start + block.region_len as usize;
+        for &(raw, handle) in &self.region_entries[region_start..region_end] {
+            destination.regions[raw as usize] = handle;
+        }
         destination.erased_sources.clear();
         if self.erased_len > 0 {
-            let erased_start = block_slot * self.erased_len;
-            destination
-                .erased_sources
-                .extend_from_slice(&self.erased_slab[erased_start..erased_start + self.erased_len]);
+            destination.erased_sources.resize(self.erased_len, None);
+            let erased_start = block.erased_start as usize;
+            let erased_end = erased_start + block.erased_len as usize;
+            for &(raw, retired) in &self.erased_entries[erased_start..erased_end] {
+                destination.erased_sources[raw as usize] = Some(retired);
+            }
         }
-        let (active_start, active_len) = self.active_ranges[block_slot];
-        let active_start = active_start as usize;
+        self.load_metadata_into(block, destination);
+    }
+
+    pub(super) fn load_into_sparse(
+        &self,
+        block_slot: usize,
+        destination: &mut WorkState,
+        borrowed_roots: &[usize],
+    ) {
+        let block = self.blocks[block_slot];
+        debug_assert!(block.present);
+        if destination.regions.len() != self.place_count {
+            destination.regions.clear();
+            destination
+                .regions
+                .resize(self.place_count, RegionHandle::NONE);
+        } else {
+            for &raw in borrowed_roots {
+                destination.regions[raw] = RegionHandle::NONE;
+            }
+            for &place in &destination.active {
+                let raw = (place.get() - 1) as usize;
+                destination.regions[raw] = RegionHandle::NONE;
+            }
+        }
+        let region_start = block.region_start as usize;
+        let region_end = region_start + block.region_len as usize;
+        for &(raw, handle) in &self.region_entries[region_start..region_end] {
+            destination.regions[raw as usize] = handle;
+        }
+        if self.erased_len == 0 {
+            destination.erased_sources.clear();
+        } else {
+            if destination.erased_sources.len() != self.erased_len {
+                destination.erased_sources.clear();
+                destination.erased_sources.resize(self.erased_len, None);
+            }
+            let erased_start = block.erased_start as usize;
+            let erased_end = erased_start + block.erased_len as usize;
+            for &(raw, retired) in &self.erased_entries[erased_start..erased_end] {
+                destination.erased_sources[raw as usize] = Some(retired);
+            }
+        }
+        self.load_metadata_into(block, destination);
+    }
+
+    #[inline]
+    fn load_metadata_into(&self, block: EnteringBlock, destination: &mut WorkState) {
+        let active_start = block.active_start as usize;
+        let active_end = active_start + block.active_len as usize;
         destination.active.clear();
         destination
             .active
-            .extend_from_slice(&self.active_slab[active_start..active_start + active_len as usize]);
-        let claims_index = self.claims_slot[block_slot];
-        if claims_index == UNSET_SLOT {
+            .extend_from_slice(&self.active_slab[active_start..active_end]);
+        if block.claims_slot == UNSET_SLOT {
             destination.claims.clear();
         } else {
             destination
                 .claims
-                .copy_from(&self.claims_pool[claims_index as usize]);
+                .copy_from(&self.claims_pool[block.claims_slot as usize]);
         }
-        let residents_index = self.residents_slot[block_slot];
-        if residents_index == UNSET_SLOT {
+        if block.residents_slot == UNSET_SLOT {
             destination.residents.clear();
         } else {
             destination
                 .residents
-                .copy_from(&self.residents_pool[residents_index as usize]);
+                .copy_from(&self.residents_pool[block.residents_slot as usize]);
         }
     }
 
     pub(super) fn store_from(&mut self, block_slot: usize, source: &WorkState) {
         debug_assert_eq!(source.regions.len(), self.place_count);
         debug_assert_eq!(source.erased_sources.len(), self.erased_len);
-        self.block_present[block_slot] = 1;
-        let region_start = block_slot * self.place_count;
-        self.regions_slab[region_start..region_start + self.place_count]
-            .copy_from_slice(&source.regions);
-        if self.erased_len > 0 {
-            let erased_start = block_slot * self.erased_len;
-            self.erased_slab[erased_start..erased_start + self.erased_len]
-                .copy_from_slice(&source.erased_sources);
+        let region_start = self.region_entries.len();
+        for (raw, &handle) in source.regions.iter().enumerate() {
+            if handle.is_some() {
+                self.region_entries.push((raw as u32, handle));
+            }
         }
+        let region_len = self.region_entries.len() - region_start;
+        self.store_tail(block_slot, source, region_start, region_len);
+    }
+
+    pub(super) fn store_from_sparse(
+        &mut self,
+        block_slot: usize,
+        source: &WorkState,
+        borrowed_roots: &[usize],
+    ) {
+        debug_assert_eq!(source.regions.len(), self.place_count);
+        debug_assert_eq!(source.erased_sources.len(), self.erased_len);
+        let region_start = self.region_entries.len();
+        for &raw in borrowed_roots {
+            let handle = source.regions[raw];
+            if handle.is_some() {
+                self.region_entries.push((raw as u32, handle));
+            }
+        }
+        for &place in &source.active {
+            let raw = (place.get() - 1) as usize;
+            let handle = source.regions[raw];
+            if handle.is_some() {
+                self.region_entries.push((raw as u32, handle));
+            }
+        }
+        let slice = &mut self.region_entries[region_start..];
+        if slice.len() > 1 {
+            if !slice.is_sorted_by_key(|&(slot, _)| slot) {
+                slice.sort_unstable_by_key(|&(slot, _)| slot);
+            }
+            let mut write_cursor = 1usize;
+            for read_cursor in 1..slice.len() {
+                if slice[read_cursor].0 != slice[write_cursor - 1].0 {
+                    slice[write_cursor] = slice[read_cursor];
+                    write_cursor += 1;
+                }
+            }
+            self.region_entries.truncate(region_start + write_cursor);
+        }
+        let region_len = self.region_entries.len() - region_start;
+        self.store_tail(block_slot, source, region_start, region_len);
+    }
+
+    fn store_tail(
+        &mut self,
+        block_slot: usize,
+        source: &WorkState,
+        region_start: usize,
+        region_len: usize,
+    ) {
+        let erased_start = self.erased_entries.len();
+        if self.erased_len > 0 {
+            for (raw, &entry) in source.erased_sources.iter().enumerate() {
+                if let Some(retired) = entry {
+                    self.erased_entries.push((raw as u32, retired));
+                }
+            }
+        }
+        let erased_len = self.erased_entries.len() - erased_start;
+
         let active_start =
             u32::try_from(self.active_slab.len()).expect("active slab offset fits in u32");
         let active_len =
             u32::try_from(source.active.len()).expect("active slice length fits in u32");
         self.active_slab.extend_from_slice(&source.active);
-        self.active_ranges[block_slot] = (active_start, active_len);
 
-        if source.claims.is_default_empty() {
-            self.claims_slot[block_slot] = UNSET_SLOT;
-        } else if self.claims_slot[block_slot] != UNSET_SLOT {
-            let slot = self.claims_slot[block_slot] as usize;
-            self.claims_pool[slot].copy_from(&source.claims);
+        let previous_claims = self.blocks[block_slot].claims_slot;
+        let claims_slot = if source.claims.is_default_empty() {
+            UNSET_SLOT
+        } else if previous_claims != UNSET_SLOT {
+            self.claims_pool[previous_claims as usize].copy_from(&source.claims);
+            previous_claims
         } else {
             let slot = u32::try_from(self.claims_pool.len()).expect("claims pool fits in u32");
             self.claims_pool.push(source.claims.clone());
-            self.claims_slot[block_slot] = slot;
-        }
+            slot
+        };
 
-        if source.residents.is_empty() {
-            self.residents_slot[block_slot] = UNSET_SLOT;
-        } else if self.residents_slot[block_slot] != UNSET_SLOT {
-            let slot = self.residents_slot[block_slot] as usize;
-            self.residents_pool[slot].copy_from(&source.residents);
+        let previous_residents = self.blocks[block_slot].residents_slot;
+        let residents_slot = if source.residents.is_empty() {
+            UNSET_SLOT
+        } else if previous_residents != UNSET_SLOT {
+            self.residents_pool[previous_residents as usize].copy_from(&source.residents);
+            previous_residents
         } else {
             let slot =
                 u32::try_from(self.residents_pool.len()).expect("residents pool fits in u32");
             self.residents_pool.push(source.residents.clone());
-            self.residents_slot[block_slot] = slot;
-        }
+            slot
+        };
+
+        self.blocks[block_slot] = EnteringBlock {
+            present: true,
+            region_start: u32::try_from(region_start).expect("region slab offset fits in u32"),
+            region_len: u32::try_from(region_len).expect("region slice length fits in u32"),
+            erased_start: u32::try_from(erased_start).expect("erased slab offset fits in u32"),
+            erased_len: u32::try_from(erased_len).expect("erased slice length fits in u32"),
+            active_start,
+            active_len,
+            claims_slot,
+            residents_slot,
+        };
     }
 
-    pub(super) fn matches_work_state(
+    pub(super) fn matches_work_state_sparse(
         &self,
         block_slot: usize,
         other: &WorkState,
+        borrowed_roots: Option<&[usize]>,
         pool: &RegionPool,
     ) -> bool {
-        if !self.is_present(block_slot)
+        let Some(&block) = self.blocks.get(block_slot) else {
+            return false;
+        };
+        if !block.present
             || other.regions.len() != self.place_count
             || other.erased_sources.len() != self.erased_len
         {
             return false;
         }
-        let (active_start, active_len) = self.active_ranges[block_slot];
-        let active_start = active_start as usize;
-        if &self.active_slab[active_start..active_start + active_len as usize]
-            != other.active.as_slice()
-        {
+        let active_start = block.active_start as usize;
+        let active_end = active_start + block.active_len as usize;
+        if &self.active_slab[active_start..active_end] != other.active.as_slice() {
             return false;
         }
         if self.erased_len > 0 {
-            let erased_start = block_slot * self.erased_len;
-            if &self.erased_slab[erased_start..erased_start + self.erased_len]
-                != other.erased_sources.as_slice()
-            {
-                return false;
+            let erased_start = block.erased_start as usize;
+            let erased_end = erased_start + block.erased_len as usize;
+            let stored_erased = &self.erased_entries[erased_start..erased_end];
+            if borrowed_roots.is_some() {
+                for &(raw, retired) in stored_erased {
+                    if other.erased_sources[raw as usize] != Some(retired) {
+                        return false;
+                    }
+                }
+            } else {
+                let mut cursor = 0usize;
+                for (raw, &entry) in other.erased_sources.iter().enumerate() {
+                    let expected = if cursor < stored_erased.len()
+                        && stored_erased[cursor].0 as usize == raw
+                    {
+                        let value = Some(stored_erased[cursor].1);
+                        cursor += 1;
+                        value
+                    } else {
+                        None
+                    };
+                    if entry != expected {
+                        return false;
+                    }
+                }
             }
         }
-        let claims_index = self.claims_slot[block_slot];
-        let claims_match = if claims_index == UNSET_SLOT {
+        let claims_match = if block.claims_slot == UNSET_SLOT {
             other.claims.is_default_empty()
         } else {
-            self.claims_pool[claims_index as usize] == other.claims
+            self.claims_pool[block.claims_slot as usize] == other.claims
         };
         if !claims_match {
             return false;
         }
-        let residents_index = self.residents_slot[block_slot];
-        let residents_match = if residents_index == UNSET_SLOT {
+        let residents_match = if block.residents_slot == UNSET_SLOT {
             other.residents.is_empty()
         } else {
-            self.residents_pool[residents_index as usize] == other.residents
+            self.residents_pool[block.residents_slot as usize] == other.residents
         };
         if !residents_match {
             return false;
         }
-        let region_start = block_slot * self.place_count;
-        self.regions_slab[region_start..region_start + self.place_count]
-            .iter()
-            .zip(&other.regions)
-            .all(|(&left, &right)| pool.eq_handles(left, right))
+        let region_start = block.region_start as usize;
+        let region_end = region_start + block.region_len as usize;
+        let stored_regions = &self.region_entries[region_start..region_end];
+        for &(raw, left) in stored_regions {
+            if !pool.eq_handles(left, other.regions[raw as usize]) {
+                return false;
+            }
+        }
+        match borrowed_roots {
+            Some(borrowed) => {
+                for &raw in borrowed {
+                    if other.regions[raw].is_some()
+                        && region_at_sorted_slice(stored_regions, raw as u32).is_none()
+                    {
+                        return false;
+                    }
+                }
+                for &place in &other.active {
+                    let raw = (place.get() - 1) as usize;
+                    if other.regions[raw].is_some()
+                        && region_at_sorted_slice(stored_regions, raw as u32).is_none()
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            None => {
+                let mut other_live = 0usize;
+                for &handle in &other.regions {
+                    if handle.is_some() {
+                        other_live += 1;
+                    }
+                }
+                other_live == stored_regions.len()
+            }
+        }
     }
 
     /// Intersects `incoming` into `block_slot`'s entering frontier in place,
@@ -1741,94 +1996,125 @@ impl EnteringTable {
         &mut self,
         block_slot: usize,
         incoming: &WorkState,
+        borrowed_roots: Option<&[usize]>,
         pool: &mut RegionPool,
         scratch_active: &mut Vec<PlaceId>,
     ) -> Result<bool, Error> {
         if !self.is_present(block_slot) {
-            self.store_from(block_slot, incoming);
+            match borrowed_roots {
+                Some(borrowed) => self.store_from_sparse(block_slot, incoming, borrowed),
+                None => self.store_from(block_slot, incoming),
+            }
             return Ok(true);
         }
         if incoming.regions.len() != self.place_count {
             return Err(Error::malformed("two arrivals track different places"));
         }
-        if self.matches_work_state(block_slot, incoming, pool) {
+        if self.matches_work_state_sparse(block_slot, incoming, borrowed_roots, pool) {
             return Ok(false);
         }
-        let claims_index = self.claims_slot[block_slot];
-        if claims_index == UNSET_SLOT {
+        let block = self.blocks[block_slot];
+        if block.claims_slot == UNSET_SLOT {
             if !incoming.claims.is_default_empty() {
                 return Err(Error::unsupported(
                     "arrivals disagree on their exact logical claim frontier",
                 ));
             }
         } else {
-            self.claims_pool[claims_index as usize].verify_agrees(&incoming.claims)?;
+            self.claims_pool[block.claims_slot as usize].verify_agrees(&incoming.claims)?;
         }
-        let residents_index = self.residents_slot[block_slot];
-        if residents_index == UNSET_SLOT {
+        if block.residents_slot == UNSET_SLOT {
             if !incoming.residents.is_empty() {
                 return Err(Error::unsupported(
                     "arrivals disagree on the resident field custody of a placed extent",
                 ));
             }
         } else {
-            self.residents_pool[residents_index as usize].verify_agrees(&incoming.residents)?;
+            self.residents_pool[block.residents_slot as usize]
+                .verify_agrees(&incoming.residents)?;
         }
 
-        let region_start = block_slot * self.place_count;
-        let erased_start = block_slot * self.erased_len;
+        let region_start = block.region_start as usize;
+        let region_end = region_start + block.region_len as usize;
         let mut changed = false;
-        for raw in 0..self.place_count {
-            let old_mine = self.regions_slab[region_start + raw];
-            let theirs = incoming.regions[raw];
-            let next_region = if old_mine.is_some() && theirs.is_some() {
-                if !pool.same_partitions(old_mine, theirs) {
-                    return Err(Error::unsupported(
-                        "arrivals disagree on the nominal component partition",
-                    ));
-                }
-                pool.intersection(old_mine, theirs)
-            } else {
-                RegionHandle::NONE
-            };
-            if !pool.eq_handles(old_mine, next_region) {
-                changed = true;
+
+        // Validate partition compatibility first before mutating any state.
+        for &(raw, old_mine) in &self.region_entries[region_start..region_end] {
+            let theirs = incoming.regions[raw as usize];
+            if theirs.is_some() && !pool.same_partitions(old_mine, theirs) {
+                return Err(Error::unsupported(
+                    "arrivals disagree on the nominal component partition",
+                ));
             }
-            self.regions_slab[region_start + raw] = next_region;
-            if raw < self.erased_len
-                && let Some(old_retired) = self.erased_slab[erased_start + raw]
+        }
+
+        // Update sparse erased-source retirement flags while `region_entries`
+        // still holds `old_mine` for every previously live slot.
+        if block.erased_len > 0 {
+            let erased_start = block.erased_start as usize;
+            let erased_end = erased_start + block.erased_len as usize;
+            let region_slice = &self.region_entries[region_start..region_end];
+            for &mut (raw, ref mut old_retired) in
+                &mut self.erased_entries[erased_start..erased_end]
             {
+                let old_mine = region_at_sorted_slice(region_slice, raw);
+                let theirs = incoming.regions[raw as usize];
+                let next_is_none = old_mine.is_none() || theirs.is_none();
                 let mine_whole = if old_mine.is_some() {
                     old_mine.is_whole_available()
                 } else {
-                    old_retired
+                    *old_retired
                 };
                 let theirs_whole = if theirs.is_some() {
                     theirs.is_whole_available()
                 } else {
-                    incoming.erased_sources.get(raw) == Some(&Some(true))
+                    incoming.erased_sources.get(raw as usize) == Some(&Some(true))
                 };
-                let next_retired = next_region.is_none() && mine_whole && theirs_whole;
-                if next_retired != old_retired {
-                    self.erased_slab[erased_start + raw] = Some(next_retired);
+                let next_retired = next_is_none && mine_whole && theirs_whole;
+                if next_retired != *old_retired {
+                    *old_retired = next_retired;
                     changed = true;
                 }
             }
         }
 
-        let (old_active_start, old_active_len) = self.active_ranges[block_slot];
-        let old_active_start = old_active_start as usize;
-        let old_active_end = old_active_start + old_active_len as usize;
+        // Intersect live regions in place: intersection only shrinks the set of
+        // non-`NONE` entries, so the block's slice never grows.
+        let mut write_offset = region_start;
+        for read_offset in region_start..region_end {
+            let (raw, old_mine) = self.region_entries[read_offset];
+            let theirs = incoming.regions[raw as usize];
+            if theirs.is_some() {
+                let next_region = pool.intersection(old_mine, theirs);
+                if !pool.eq_handles(old_mine, next_region) {
+                    changed = true;
+                }
+                self.region_entries[write_offset] = (raw, next_region);
+                write_offset += 1;
+            } else {
+                changed = true;
+            }
+        }
+        let new_region_len = write_offset - region_start;
+        self.blocks[block_slot].region_len =
+            u32::try_from(new_region_len).expect("region slice length fits in u32");
+
+        let old_active_start = block.active_start as usize;
+        let old_active_end = old_active_start + block.active_len as usize;
         scratch_active.clear();
-        let region_slice = &self.regions_slab[region_start..region_start + self.place_count];
+        let region_slice = &self.region_entries[region_start..write_offset];
         for &place in &self.active_slab[old_active_start..old_active_end] {
-            if region_slice[index(place.get())?].is_some() {
+            let raw = u32::try_from(index(place.get())?)
+                .map_err(|_| Error::malformed("place identity overflows"))?;
+            if region_at_sorted_slice(region_slice, raw).is_some() {
                 scratch_active.push(place);
             }
         }
         let mut matched = 0usize;
         for &place in &incoming.active {
-            if region_slice[index(place.get())?].is_some() {
+            let raw = u32::try_from(index(place.get())?)
+                .map_err(|_| Error::malformed("place identity overflows"))?;
+            if region_at_sorted_slice(region_slice, raw).is_some() {
                 if scratch_active.get(matched) != Some(&place) {
                     return Err(Error::unsupported(
                         "owned homes established in different orders at a reconvergence",
@@ -1842,13 +2128,14 @@ impl EnteringTable {
                 "owned homes established in different orders at a reconvergence",
             ));
         }
-        if scratch_active.len() != old_active_len as usize {
+        if scratch_active.len() != block.active_len as usize {
             let new_start =
                 u32::try_from(self.active_slab.len()).expect("active slab offset fits in u32");
             let new_len =
                 u32::try_from(scratch_active.len()).expect("active slice length fits in u32");
             self.active_slab.extend_from_slice(scratch_active);
-            self.active_ranges[block_slot] = (new_start, new_len);
+            self.blocks[block_slot].active_start = new_start;
+            self.blocks[block_slot].active_len = new_len;
             changed = true;
         }
         Ok(changed)
@@ -1906,6 +2193,13 @@ impl ArrivalPool {
         self.headers.clear();
         self.actions.clear();
         self.borrowed_header_ends.clear();
+    }
+
+    pub(super) fn reset_states_for_machine(&mut self) {
+        self.clear();
+        for state in &mut self.states {
+            state.clear();
+        }
     }
 
     pub(super) fn ensure_state_slots(&mut self, count: usize) {

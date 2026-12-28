@@ -1300,13 +1300,6 @@ impl<'a> DescriptorDataflow<'a> {
         self.summaries.insert(identity, Some(summary.clone()));
         Some((summary, true))
     }
-    pub(crate) fn symbolic_origin_pub(
-        &self,
-        machine: &DescriptorMachine,
-        origin: Origin,
-    ) -> Option<DescriptorSourceOrigin> {
-        self.symbolic_origin(machine, origin)
-    }
 
     fn symbolic_origin(
         &self,

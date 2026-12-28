@@ -1131,6 +1131,29 @@ impl<'a> DescriptorDataflow<'a> {
         case_storage: &super::super::case_flow::Storage,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<State> {
+        let mut assigned = Vec::new();
+        self.transfer_edge_with_scratch(
+            machine,
+            before,
+            base,
+            edge,
+            case_storage,
+            reads,
+            &mut assigned,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn transfer_edge_with_scratch(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        base: &State,
+        edge: &descriptor_lifetimes::DescriptorFlowEdge,
+        case_storage: &super::super::case_flow::Storage,
+        reads: &DescriptorReadDepth<'_>,
+        assigned: &mut Vec<(DescriptorLocation, Value)>,
+    ) -> Option<State> {
         let definitions: std::borrow::Cow<'_, [DescriptorLocation]> = if edge.parameters.is_empty()
         {
             std::borrow::Cow::Borrowed(&edge.definitions)
@@ -1150,7 +1173,7 @@ impl<'a> DescriptorDataflow<'a> {
             edge.derivations(),
             super::super::case_flow::Transfer::Arrival { edge, reads },
             case_storage,
-            &mut Vec::new(),
+            assigned,
         )?;
         // A captured indexed address is an exact projection, even when
         // it cannot be expressed as a descriptor-slot location. Forward

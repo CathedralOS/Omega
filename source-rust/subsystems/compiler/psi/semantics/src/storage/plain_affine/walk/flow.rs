@@ -229,22 +229,33 @@ impl<'a> Analysis<'a> {
                 })
             })
             .or_else(|| {
-                state.regions.iter().enumerate().find_map(|(raw, &region)| {
-                    if region.is_none() || self.regions.is_whole(region) {
-                        return None;
+                let mut earliest: Option<usize> = None;
+                for &raw in &self.lent_window_roots {
+                    let region = state.regions[raw];
+                    if region.is_some() && !self.regions.is_whole(region) {
+                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
                     }
-                    (self.regions.initializing_at_root(region)
-                        || self
-                            .roots
-                            .get(raw)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|root| {
-                                root.parameter
-                                    && !root.owned
-                                    && (root.affine || self.placed_transfers)
-                            }))
-                    .then_some(raw)
-                })
+                }
+                for &raw in &self.borrowed_roots {
+                    let region = state.regions[raw];
+                    if region.is_some()
+                        && !self.regions.is_whole(region)
+                        && self.regions.initializing_at_root(region)
+                    {
+                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
+                    }
+                }
+                for &place in &state.active {
+                    let raw = (place.get() - 1) as usize;
+                    let region = state.regions[raw];
+                    if region.is_some()
+                        && !self.regions.is_whole(region)
+                        && self.regions.initializing_at_root(region)
+                    {
+                        earliest = Some(earliest.map_or(raw, |best| best.min(raw)));
+                    }
+                }
+                earliest
             });
         raw.map(|raw| {
             u64::try_from(raw)
@@ -963,7 +974,7 @@ impl<'a> Analysis<'a> {
             if ordinal + 1 == roster_count {
                 std::mem::swap(outgoing, state);
             } else {
-                outgoing.copy_from(state);
+                outgoing.copy_from_sparse(state, &self.borrowed_roots);
             }
             let actions_start = actions.len();
             let borrowed_ends_start = borrowed_header_ends.len();
@@ -1007,12 +1018,14 @@ impl<'a> Analysis<'a> {
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }
             let needed_slot = target.map(|target| index(target.get())).transpose()?;
-            let owned_there_regions: Option<&[RegionHandle]> = match (pass, target) {
-                (FrontierPass::CheckJoins(entering), Some(target)) => Some(
-                    entering
-                        .regions_of(index(target.get())?)
-                        .ok_or(Error::malformed("edge target has no entering frontier"))?,
-                ),
+            let owned_there: Option<(&EnteringTable, usize)> = match (pass, target) {
+                (FrontierPass::CheckJoins(entering), Some(target)) => {
+                    let target_slot = index(target.get())?;
+                    if !entering.is_present(target_slot) {
+                        return Err(Error::malformed("edge target has no entering frontier"));
+                    }
+                    Some((entering, target_slot))
+                }
                 _ => None,
             };
             // ownership.md: "Every return or terminal transfer from the
@@ -1057,8 +1070,10 @@ impl<'a> Analysis<'a> {
                 for place in &self.borrowed_headers {
                     let raw = index(place.get())?;
                     let unused = !needed_slot.is_some_and(|slot| live.contains(slot, *place));
-                    let forgotten =
-                        unused || owned_there_regions.is_some_and(|there| there[raw].is_none());
+                    let forgotten = unused
+                        || owned_there.is_some_and(|(entering, slot)| {
+                            entering.region_at(slot, raw).is_none()
+                        });
                     let region = outgoing.regions[raw];
                     if forgotten && region.is_some() {
                         if !self.regions.available_static(region, &[]) {
@@ -1079,10 +1094,21 @@ impl<'a> Analysis<'a> {
                 outgoing
                     .residents
                     .collect_runtime_selectors(&mut self.scratch_selectors);
-                for &region in &outgoing.regions {
-                    if region.is_some() && self.regions.has_children(region) {
-                        self.regions
-                            .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                if self.regions.has_runtime_selector() {
+                    for &raw in &self.borrowed_roots {
+                        let region = outgoing.regions[raw];
+                        if region.is_some() && self.regions.has_children(region) {
+                            self.regions
+                                .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                        }
+                    }
+                    for &place in &outgoing.active {
+                        let raw = index(place.get())?;
+                        let region = outgoing.regions[raw];
+                        if region.is_some() && self.regions.has_children(region) {
+                            self.regions
+                                .collect_runtime_selectors(region, &mut self.scratch_selectors);
+                        }
                     }
                 }
                 if !self.scratch_selectors.is_empty() {
@@ -1106,9 +1132,12 @@ impl<'a> Analysis<'a> {
             // storage is not this machine's to discard, so an arrival that
             // differs from the settled frontier of its target in lent storage
             // violates the join rule.
-            if let Some(there) = owned_there_regions {
+            if let Some((entering, target_slot)) = owned_there {
                 for &raw in &self.lent_window_roots {
-                    if !self.regions.eq_handles(outgoing.regions[raw], there[raw]) {
+                    if !self
+                        .regions
+                        .eq_handles(outgoing.regions[raw], entering.region_at(target_slot, raw))
+                    {
                         return Err(Error::Violation {
                             detail: "arrivals that disagree on a window open in borrowed storage",
                             site: Some(Site::Edge(edge)),
@@ -1116,13 +1145,13 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
-            if let (Some(there), Some(target)) = (owned_there_regions, target) {
+            if let (Some((entering, target_slot)), Some(target)) = (owned_there, target) {
                 for (raw, capture) in &self.residences {
                     if !capture.carried_into(target) {
                         continue;
                     }
                     let held_root = outgoing.regions[*raw];
-                    let joined_root = there[*raw];
+                    let joined_root = entering.region_at(target_slot, *raw);
                     let agrees = match (held_root.is_some(), joined_root.is_some()) {
                         (false, false) => true,
                         (true, true) => {
@@ -1203,11 +1232,13 @@ impl<'a> Analysis<'a> {
                     if !root.affine {
                         let unrestricted =
                             root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
+                        let there_region =
+                            owned_there.map(|(entering, slot)| entering.region_at(slot, raw));
                         // A copied descriptor still keeps its own loan alive.
                         // Retire its dead home at its establishment position,
                         // before an older backing owner can be disposed.
                         let retired_at_join = !bound_output
-                            && owned_there_regions.is_some_and(|there| there[raw].is_none())
+                            && there_region.is_some_and(RegionHandle::is_none)
                             && unrestricted;
                         if pass.settled()
                             && (explicit || retired_at_join || target.is_none())
@@ -1231,7 +1262,7 @@ impl<'a> Analysis<'a> {
                             outgoing.regions[raw] = RegionHandle::NONE;
                             removed_any = true;
                         } else if unrestricted
-                            && let Some(there) = owned_there_regions.map(|there| there[raw])
+                            && let Some(there) = there_region
                             && there.is_some()
                             && !self.regions.eq_handles(there, region)
                         {
@@ -1249,7 +1280,7 @@ impl<'a> Analysis<'a> {
                         || (root.lexical_cleanup
                             && target.is_some()
                             && !self.empty_sum_payload(place, structural_type, region)?);
-                    let there = owned_there_regions.map(|there| there[raw]);
+                    let there = owned_there.map(|(entering, slot)| entering.region_at(slot, raw));
                     let checked_need = if !read_there && target.is_some() {
                         Some(
                             self.needs_explicit_disposition(place, region)

@@ -598,7 +598,6 @@ impl<'a> DescriptorDataflow<'a> {
                 Some(position),
                 "descriptor flow point has no exact incoming state",
             );
-            let before = states_by_rank[rank].as_ref()?.clone();
             let calls_at_position = if has_calls {
                 machine.calls_at(position)
             } else {
@@ -608,19 +607,108 @@ impl<'a> DescriptorDataflow<'a> {
             if self.stops_at_direct_call(direct_call, depth + 1) {
                 continue;
             }
-            let after = {
+            let unresolved_write =
+                has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
+            let constructors = if has_case_constructors {
+                machine.case_constructors.get(&position)
+            } else {
+                None
+            };
+            let zeroed_root = if has_zeroed_case_roots {
+                machine.zeroed_case_roots.get(&position).copied()
+            } else {
+                None
+            };
+            let contents_transfers = if has_contents_transfers {
+                machine.contents_transfers.get(&position)
+            } else {
+                None
+            };
+            let originations = if has_originations {
+                machine.originations.get(&position)
+            } else {
+                None
+            };
+            let pure_passthrough = step.definitions.is_empty()
+                && step.consumed.is_empty()
+                && step.derivations.is_empty()
+                && !unresolved_write
+                && direct_call.is_none()
+                && constructors.is_none()
+                && zeroed_root.is_none()
+                && contents_transfers.is_none()
+                && originations.is_none()
+                && step.native_borrow.is_none();
+            let case_successors = if has_case_successors {
+                machine.case_successors.get(&position)
+            } else {
+                None
+            };
+            let edge_predicates = if has_call_input_predicates {
+                machine.payload_edge_predicates.get(&position)
+            } else {
+                None
+            };
+            // Pure passthrough with a single plain fallthrough successor (most
+            // scalar operations and simple jumps): propagate directly from
+            // `states_by_rank[rank]` without double-cloning `State` or building
+            // a `DescriptorReadDepth`.
+            if pure_passthrough
+                && !is_normal_exit
+                && case_successors.is_none()
+                && edge_predicates.is_none()
+                && let [edge] = step.successors.as_slice()
+                && edge_is_passthrough(edge)
+                && CleanupCalls::for_edge(calls_at_position, edge.edge).is_none()
+            {
+                *failure = incomplete(
+                    Some(position),
+                    "descriptor successor has no actual target flow point",
+                );
+                let target_rank = ranks.get(&edge.target)?;
+                if target_rank != rank {
+                    if states_by_rank[target_rank].is_none() {
+                        let cloned = states_by_rank[rank].as_ref()?.clone();
+                        states_by_rank[target_rank] = Some(cloned);
+                        states_populated += 1;
+                        pending.insert(target_rank);
+                    } else {
+                        let (existing, incoming) = if target_rank < rank {
+                            let (left, right) = states_by_rank.split_at_mut(rank);
+                            (
+                                left[target_rank].as_mut().expect("existing target state"),
+                                right[0].as_ref().expect("source state"),
+                            )
+                        } else {
+                            let (left, right) = states_by_rank.split_at_mut(target_rank);
+                            (
+                                right[0].as_mut().expect("existing target state"),
+                                left[rank].as_ref().expect("source state"),
+                            )
+                        };
+                        if merge_state(&*self.type_index, existing, incoming) {
+                            pending.insert(target_rank);
+                        }
+                    }
+                }
+                continue;
+            }
+            let after = if pure_passthrough {
+                states_by_rank[rank].as_ref()?.clone()
+            } else {
+                let before = states_by_rank[rank].as_ref()?;
                 let history = HistoryStates::Ranked {
                     states: states_by_rank,
                     ranks: &ranks,
                 };
-                let reads = DescriptorReadDepth::at_history(machine, &before, Some(history));
+                let reads = DescriptorReadDepth::at_history(machine, before, Some(history));
                 *failure = incomplete(
                     Some(position),
                     "descriptor storage transfer cannot be reconstructed",
                 );
                 let mut after = self.transfer_states(
                     machine,
-                    (&before, &before),
+                    (before, before),
                     &step.definitions,
                     &step.consumed,
                     step.derivations
@@ -633,8 +721,6 @@ impl<'a> DescriptorDataflow<'a> {
                     &case_storage,
                     assigned,
                 )?;
-                let unresolved_write =
-                    has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
                 after.contents_invalidated |= unresolved_write;
                 // Escaping a value keeps its loans alive; it does not write
                 // its case tag. The transfer above retires case facts at
@@ -649,9 +735,7 @@ impl<'a> DescriptorDataflow<'a> {
                     Some(position),
                     "descriptor case establishment has no exact storage subject",
                 );
-                if has_case_constructors
-                    && let Some(constructors) = machine.case_constructors.get(&position)
-                {
+                if let Some(constructors) = constructors {
                     super::super::case_flow::establish_batch_validated(
                         self,
                         machine,
@@ -660,9 +744,7 @@ impl<'a> DescriptorDataflow<'a> {
                         &case_storage,
                     )?;
                 }
-                if has_zeroed_case_roots
-                    && let Some(&(root, structural_type)) = machine.zeroed_case_roots.get(&position)
-                {
+                if let Some((root, structural_type)) = zeroed_root {
                     super::super::case_flow::establish_zeroed(
                         self,
                         machine,
@@ -671,12 +753,10 @@ impl<'a> DescriptorDataflow<'a> {
                         structural_type,
                     )?;
                 }
-                if has_contents_transfers
-                    && let Some(transfers) = machine.contents_transfers.get(&position)
-                {
+                if let Some(transfers) = contents_transfers {
                     self.transfer_contents(
                         machine,
-                        &before,
+                        before,
                         &mut after,
                         transfers,
                         &step.derivations,
@@ -687,11 +767,6 @@ impl<'a> DescriptorDataflow<'a> {
                     Some(position),
                     "descriptor origination has no exact completion coordinate",
                 );
-                let originations = if has_originations {
-                    machine.originations.get(&position)
-                } else {
-                    None
-                };
                 if let Some(origins) = originations {
                     let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
                     let empty_projection = Projection::new(&[]);
@@ -792,7 +867,7 @@ impl<'a> DescriptorDataflow<'a> {
                     && call.argument_contents.iter().all(Option::is_some)
                     && let Err(detail) = self.apply_invocation(
                         machine,
-                        &before,
+                        before,
                         &mut after,
                         call,
                         depth,
@@ -818,11 +893,6 @@ impl<'a> DescriptorDataflow<'a> {
                 Some(position),
                 "descriptor case successors differ from actual control flow",
             );
-            let case_successors = if has_case_successors {
-                machine.case_successors.get(&position)
-            } else {
-                None
-            };
             if case_successors.is_some_and(|cases| cases.len() != step.successors.len()) {
                 return None;
             }
@@ -867,11 +937,6 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 normal_exits.insert(position, completed);
             }
-            let edge_predicates = if has_call_input_predicates {
-                machine.payload_edge_predicates.get(&position)
-            } else {
-                None
-            };
             for (ordinal, edge) in step.successors.iter().enumerate() {
                 *failure = incomplete(
                     Some(position),
@@ -970,7 +1035,15 @@ impl<'a> DescriptorDataflow<'a> {
                         "descriptor successor binding cannot be reconstructed",
                     );
                     let reads = DescriptorReadDepth::at_history(machine, &selected, Some(history));
-                    self.transfer_edge(machine, &selected, completed, edge, &case_storage, &reads)?
+                    self.transfer_edge_with_scratch(
+                        machine,
+                        &selected,
+                        completed,
+                        edge,
+                        &case_storage,
+                        &reads,
+                        assigned,
+                    )?
                 };
                 match &mut states_by_rank[target_rank] {
                     None => {
