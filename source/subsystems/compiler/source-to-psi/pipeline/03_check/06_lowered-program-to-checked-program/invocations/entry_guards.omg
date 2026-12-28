@@ -9844,7 +9844,21 @@ machine field_no_wrap_call_holds(
     let by_branch: bool8 = !by_init && !by_caller_guard && !by_record_inv && !by_established && base_local_eff != 0u32 && len_local_eff != 0u32
         && (field_no_wrap_by_branch(program, verdict, base_local_eff, base_field, len_local_eff, len_field, branches, positive, positive.limit, true)
         || field_no_wrap_by_branch(program, verdict, base_local_eff, base_field, len_local_eff, len_field, branches, negative, negative.limit, false));
-    by_init || by_caller_guard || by_record_inv || by_established || by_branch
+    // A call result may carry a field identity rather than a direct guard.
+    // Prove the sum using both actual projections and the caller's active equations.
+    by_init || by_caller_guard || by_record_inv || by_established || by_branch || |embed_equations|::proves_subject_no_wrap(
+        program,
+        facts,
+        verdict,
+        workspace,
+        caller_machine_idx,
+        block_local_slot,
+        base_arg,
+        base_field,
+        len_arg,
+        len_field,
+        strict_u64
+    )
 
     machine field_no_wrap_by_established(
         program: @|lowered_program|::LoweredProgram,
