@@ -595,7 +595,7 @@ machine encode_boundary_contracts_and_reach(
     };
     let post: u8 = match {
         pre != |codec|::CODEC_OK -> pre,
-        numeric.some -> |float_equation|::write(writer, buffer, numeric.value),
+        numeric.some && |float_equation|::applies(numeric.value) -> |float_equation|::write(writer, buffer, numeric.value),
         _ -> |wire|::write_len(writer, buffer, 0)
     };
     let zero_u32_count_write_status: u8 = match post == |codec|::CODEC_OK {

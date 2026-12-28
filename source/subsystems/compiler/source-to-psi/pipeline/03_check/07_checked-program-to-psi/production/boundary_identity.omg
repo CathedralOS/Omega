@@ -355,10 +355,25 @@ public machine encode_toolchain_callable(
     revision: [u8; 32],
     carrier: |scalar|::ScalarType
 ) -> bool8 {
+    encode_toolchain_callable_with_result(input, slot, start, owner_length, revision, carrier, carrier)
+}
+
+public machine encode_toolchain_callable_with_result(
+    input: @mutable |codec|::CanonicalPublishInput,
+    slot: u64,
+    start: u64,
+    owner_length: u64,
+    revision: [u8; 32],
+    parameter_carrier: |scalar|::ScalarType,
+    result_carrier: |scalar|::ScalarType
+) -> bool8 {
     let end: u64 = input.name_len;
     mutable coordinate: [u8; 48];
     mutable writer: |encoding|::Writer = |encoding|::start();
-    |codec|::compiler_scalar_coordinate(@mutable coordinate[..], @mutable writer, carrier);
+    |codec|::compiler_scalar_coordinate(@mutable coordinate[..], @mutable writer, parameter_carrier);
+    mutable result_coordinate: [u8; 48];
+    mutable result_writer: |encoding|::Writer = |encoding|::start();
+    |codec|::compiler_scalar_coordinate(@mutable result_coordinate[..], @mutable result_writer, result_carrier);
     let outcome: bool8 = match {
         start >= end || end > input.name_pool.length || owner_length == 0 || owner_length > end - start || slot >= input.boundary_machines.length -> false,
         _ -> {
@@ -376,6 +391,7 @@ public machine encode_toolchain_callable(
             let result: bool8 = match {
                 !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok -> false,
                 !writer.ok || writer.length == 0 || writer.length > coordinate.length -> false,
+                !result_writer.ok || result_writer.length == 0 || result_writer.length > result_coordinate.length -> false,
                 spec.param_order_count != spec.scalar_param_count || order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order ->
                     false,
                 _ -> {
@@ -384,7 +400,7 @@ public machine encode_toolchain_callable(
                     let parameter_type_name: @[u8] = @coordinate[..writer.length];
                     let parameter_start: u64 = |codec|::push_name_bytes(input, parameter_type_name);
                     let result_type: @[u8] = match spec.source.numeric_intrinsic.some {
-                        true -> parameter_type_name,
+                        true -> @result_coordinate[..result_writer.length],
                         false -> "named(name(nominal\\(toolchain-owner\\,path\\(Never\\)\\)))"
                     };
                     let result_start: u64 = |codec|::push_name_bytes(input, result_type);

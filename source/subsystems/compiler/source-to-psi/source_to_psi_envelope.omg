@@ -3600,6 +3600,23 @@ public machine publication_diagnostic(
     }
 }
 
+public machine product_publication_diagnostic(
+    workspace: @Stage06Workspace
+) -> PublicationDiagnostic {
+    let columns: @[CanonicalPsiartWorkspace] = |vm_pages|::as_slice::<CanonicalPsiartWorkspace>(@workspace.product);
+    transition columns.length == 1u64 {
+        true ->
+            PublicationDiagnostic {
+                step: columns[0].diagnostic_step,
+                code: columns[0].diagnostic_code,
+                machine_slot: columns[0].diagnostic_machine,
+                inst: columns[0].diagnostic_inst,
+                op: columns[0].diagnostic_op
+            },
+        false -> PublicationDiagnostic { .. }
+    }
+}
+
 // The frontend owns the stage boundary. The launcher borrows the exact
 // companion that belongs to this workspace until the next publication.
 public machine build_request_sites(
