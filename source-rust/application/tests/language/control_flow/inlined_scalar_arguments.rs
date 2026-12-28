@@ -1,4 +1,5 @@
-// We verify that inlining a parity helper under `SelectedAcyclicCallInlining` preserves the integer and Boolean types of remaining arguments to a recursive call.
+// Inlining must retain the types of scalar arguments and the identity
+// of borrowed fields when recursive calls become block edges.
 
 use super::{program, support};
 
