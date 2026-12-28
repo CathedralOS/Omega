@@ -4152,6 +4152,89 @@ public machine test_projected_payload_requires_the_tested_value_and_a_stable_roo
     |lowered_program|::lowered_program_release(move program);
 }
 
+public machine test_nested_sum_payload_case_requires_enclosing_case_dominator()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let outer_sum_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 60u32, 0u32, 0u32);
+    let inner_sum_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 70u32, 0u32, 0u32);
+    let outer_param_local: u32 = |lowered_program|::append_local(@mutable program, 10u32, outer_sum_type, true, false);
+    let outer_block: u32 = |lowered_program|::append_block(@mutable program);
+    let outer_root: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        outer_block,
+        |lowered_program|::OP_LOAD_LOCAL,
+        outer_sum_type,
+        outer_param_local,
+        0u32,
+        0u64
+    );
+    let outer_case_test: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        outer_block,
+        |lowered_program|::OP_CASE_TEST,
+        |lowered_types|::TYPE_BOOL,
+        outer_root,
+        0u32,
+        61u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, outer_block, |lowered_program|::TERM_BRANCH, outer_case_test, 0u32, 2u32, 3u32);
+    let inner_block: u32 = |lowered_program|::append_block(@mutable program);
+    let inner_subject: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        inner_block,
+        |lowered_program|::OP_FIELD_READ,
+        inner_sum_type,
+        outer_root,
+        0u32,
+        61u64
+    );
+    let inner_case_test: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        inner_block,
+        |lowered_program|::OP_CASE_TEST,
+        |lowered_types|::TYPE_BOOL,
+        inner_subject,
+        0u32,
+        71u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, inner_block, |lowered_program|::TERM_BRANCH, inner_case_test, 0u32, 4u32, 5u32);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    mutable branches: [|bounds|::Branch; 2];
+    branches[0] = |bounds|::read(@program, @program.types, @verdict, |lowered_program|::blocks_at(@program, 0u64), 0u64);
+    branches[1] = |bounds|::read(@program, @program.types, @verdict, |lowered_program|::blocks_at(@program, 1u64), 1u64);
+    let no_bits: [u64; 0] = [];
+    let empty_edges: |bounds|::BlockSet = |bounds|::BlockSet { words: @no_bits[..], limit: 0u64 };
+    let both_bits: [u64; 1] = [3u64];
+    let both_positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @both_bits[..], limit: 2u64 };
+    let inner_only_bits: [u64; 1] = [2u64];
+    let inner_only_positive: |bounds|::BlockSet = |bounds|::BlockSet { words: @inner_only_bits[..], limit: 2u64 };
+    let outer_only_bits: [u64; 1] = [1u64];
+    let outer_negative: |bounds|::BlockSet = |bounds|::BlockSet { words: @outer_only_bits[..], limit: 2u64 };
+    let inner_payload_read: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_FIELD_READ,
+        type_id: |lowered_types|::TYPE_U32,
+        arg_a: inner_subject,
+        imm_u64: 71u64,
+        ..
+    };
+
+    // Positive: both outer case 61 and inner case 71 are proved on dominating edges.
+    require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @both_positive, @empty_edges, inner_payload_read, false) == 71u32);
+    // Negative twin 1: inner case tested without enclosing outer case 61 fails closed.
+    require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @inner_only_positive, @empty_edges, inner_payload_read, false) == 0u32);
+    // Negative twin 2: outer case 61 negated on dominating edge fails closed.
+    require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @inner_only_positive, @outer_negative, inner_payload_read, false) == 0u32);
+
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
 public machine test_reversed_guard_protects_only_its_original_operands()
     satisfies CheckLoweredTests::run
     crashes? Trap

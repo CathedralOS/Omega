@@ -150,7 +150,11 @@ machine emit_array_elements(
                 !consume && |checked_verdict|::moved_into_argument_at(verdict, source - 1u64) != 0u32 -> 0,
                 _ -> {
                     let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
-                    match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {
+                    let expected_access: u8 = match storage > 0 && storage <= workspace.input.structural_types.length && workspace.input.structural_types[storage - 1].shape_tag == 4u8 {
+                        true -> |declaration|::ACCESS_SHARED_BORROW,
+                        false -> |declaration|::ACCESS_OWNED
+                    };
+                    match place.storage == storage && place.access == expected_access {
                         true -> |projection|::whole(place),
                         false -> 0
                     }

@@ -533,3 +533,158 @@ public machine test_byte_sequence_literal_subslice_twins(
     ) == 2u64);
     |fixtures|::require_ok(buffers.input.evidence_seal_count == 1u64);
 }
+
+public machine test_reborrow_byte_view_and_literal_block_param_subslice_sources(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 0u64, .. };
+    let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 2u64, .. };
+    let extent_four: |integer|::OperandFact = |integer|::OperandFact {
+        has_bounds: true,
+        lo_mag: 4u64,
+        hi_mag: 18446744073709551615u64,
+        ..
+    };
+
+    // Positive + negative twins for shared reborrow of a mutable byte view.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |access|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |access|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+    let mutable_param_place: u64 = |publish|::push_parameter_place(@mutable buffers.input, 0u64, 1u64, |access|::ACCESS_MUTABLE_BORROW, false);
+    |fixtures|::require_ok(mutable_param_place == 1u64);
+    // Negative twin 1: mutable reborrow from a byte sequence fails closed.
+    |fixtures|::require_ok(|publish|::push_collection_view_projected(@mutable buffers.input, 5u64, mutable_param_place, 0u32, 0u32, 1u64, 1u64) == 0u64);
+    // Negative twin 2: projected reborrow with non-zero segments fails closed.
+    buffers.input.path_seg_count = 1u64;
+    |fixtures|::require_ok(|publish|::push_collection_view_projected(@mutable buffers.input, 5u64, mutable_param_place, 0u32, 1u32, 1u64, 2u64) == 0u64);
+    buffers.input.path_seg_count = 0u64;
+    // Positive: shared reborrow emits OP_ESTABLISH_ELEMENT_VIEW with u8 element and whole-collection region.
+    let reborrowed_place: u64 = |publish|::push_collection_view_projected(@mutable buffers.input, 5u64, mutable_param_place, 0u32, 0u32, 1u64, 2u64);
+    |fixtures|::require_ok(reborrowed_place == 2u64 && buffers.input.struct_op_count == 1u64);
+    |fixtures|::require_ok(buffers.input.struct_ops[0].op_tag == |operations|::OP_ESTABLISH_ELEMENT_VIEW && buffers.input.struct_ops[0].id_b == 3u64
+        && buffers.input.struct_ops[0].sub_tag == |operations|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION);
+
+    // Positive + negative twins for PLACE_BYTE_SEQUENCE_LITERAL and PLACE_BLOCK_PARAMETER subslice sources.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |access|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    buffers.input.structural_type_count = 1u64;
+    buffers.input.structural_places[0] = |publish|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_BYTE_SEQUENCE_LITERAL, id_a: 1u64, .. }
+    };
+    buffers.input.structural_places[1] = |publish|::PublishedStructuralPlace {
+        place_id: 2u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_BLOCK_PARAMETER, id_a: 1u64, .. }
+    };
+    buffers.input.structural_places[2] = |publish|::PublishedStructuralPlace {
+        place_id: 3u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_RESULT, id_a: 1u64, .. }
+    };
+    buffers.input.structural_place_count = 3u64;
+    buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1u64, access: |access|::ACCESS_SHARED_BORROW, .. };
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |operations|::OP_BYTE_SEQUENCE_LENGTH,
+        result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 8u64,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        result: |scalar|::ScalarValue { id: 4294967302u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    let literal_subslice_place: u64 = |suffix|::view_subslice(
+        @mutable buffers.input,
+        5u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    );
+    |fixtures|::require_ok(literal_subslice_place == 4u64);
+    buffers.input.op_count = 1u64;
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.evidence_seal_count = 0u64;
+    buffers.input.evidence_payload_len = 0u64;
+    buffers.input.struct_args[0].place_id = 2u64;
+    let block_param_subslice_place: u64 = |suffix|::view_subslice(
+        @mutable buffers.input,
+        5u64,
+        10u64,
+        true,
+        2u64,
+        1u64,
+        1u64,
+        12u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    );
+    |fixtures|::require_ok(block_param_subslice_place == 5u64);
+    // Negative twin: PLACE_RESULT is not a valid borrowed byte-view subslice source.
+    buffers.input.op_count = 1u64;
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.evidence_seal_count = 0u64;
+    buffers.input.evidence_payload_len = 0u64;
+    buffers.input.struct_args[0].place_id = 3u64;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        5u64,
+        11u64,
+        true,
+        3u64,
+        1u64,
+        1u64,
+        13u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    ) == 0u64);
+}

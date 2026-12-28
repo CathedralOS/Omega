@@ -32,6 +32,7 @@ machine can_zero_fixed_array(
                     let element_owner: u32 = |typed_table|::type_data_a(@typed.pool, element);
                     match {
                         |storage|::scalar_field(typed, |typed_table|::runtime_carrier(typed, element)) -> true,
+                        element_kind == |typed_table|::TY_KIND_ATOMIC -> true,
                         value == 0u64 -> false,
                         element_kind == |typed_table|::TY_KIND_DATA -> |lowered_ir|::can_zero_record(program, element_owner),
                         element_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE -> |lowered_ir|::can_zero_application(program, element_owner, element),

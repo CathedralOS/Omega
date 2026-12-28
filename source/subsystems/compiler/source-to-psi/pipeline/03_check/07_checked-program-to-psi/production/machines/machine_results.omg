@@ -186,6 +186,7 @@ public machine describe(
 }
 
 public machine return_place(
+    typed: @|types|::LoweredTypes,
     shape: Shape,
     program: @|lowered_program|::LoweredProgram,
     value: u32,
@@ -200,7 +201,7 @@ public machine return_place(
     let value_id: u64 = value as u64;
     let outcome: bool8 = match {
         value_id == 0 || value_id > program.insts.length || value_id >(program.inst_count as u64) || value_id > places.length -> false,
-        |lowered_program|::insts_at(program, value_id - 1).type_id != shape.source -> false,
+        !|views|::same_reference_view(@typed.pool, |lowered_program|::insts_at(program, value_id - 1).type_id as u32, shape.source) -> false,
         shape.referent != 0 && (|lowered_program|::insts_at(program, value_id - 1).op == |lowered_program|::OP_CALL || |lowered_program|::insts_at(program, value_id - 1).op == |lowered_program|::OP_BOUNDARY_CALL) -> {
             let carrier: |projection|::Place = places[value_id - 1];
             carrier.access == |tags|::ACCESS_OWNED && carrier.storage == shape.storage && |codec|::push_structural_return(

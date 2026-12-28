@@ -82,7 +82,47 @@ machine emit_selected_element(
                         workspace,
                         arenas
                     ),
-                !(|projection|::nominal(@typed.pool, instruction.type_id as u32) || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ARRAY) -> {
+                |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ATOMIC ->
+                    match !|arenas_mod|::needs_value_at(arenas, slot) {
+                        true ->
+                            match segment >= workspace.input.path_segs.length {
+                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                false -> {
+                                    workspace.input.path_segs[segment] = path.segments[0];
+                                    workspace.input.path_seg_count = segment + 1;
+                                    |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { first_seg: segment as u32, seg_count: 1,.. });
+                                    state
+                                }
+                            },
+                        false -> {
+                            let atomic_key: u64 = (instruction.type_id as u64) -| 1u64;
+                            let atomic_storage: u64 = match atomic_key < arenas.storage_types.ids.length {
+                                true -> |storage|::id_at(@arenas.storage_types, atomic_key),
+                                false -> 0u64
+                            };
+                            match {
+                                place == 0u64 || atomic_storage == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                path.count > 16u64 || segment > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - segment || !|projection|::retain_path(@path, @mutable workspace.input, path.count) ->
+                                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                _ -> {
+                                    |arenas_mod|::set_value_places(
+                                        arenas,
+                                        slot,
+                                        |projection|::Place {
+                                            id: place,
+                                            storage: atomic_storage,
+                                            access: destination.access,
+                                            first_seg: segment as u32,
+                                            seg_count: path.count as u32,
+                                            ..
+                                        }
+                                    );
+                                    state
+                                }
+                            }
+                        }
+                    },
+                !(|projection|::nominal(@typed.pool, instruction.type_id as u32) || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ARRAY || |views|::shared_bytes(@typed.pool, instruction.type_id as u32)) -> {
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         false -> {
@@ -129,11 +169,16 @@ machine emit_selected_element(
                         }
                     }
                 },
-                |arenas_mod|::needs_value_at(arenas, slot) ->
+                |views|::shared_bytes(@typed.pool, instruction.type_id as u32) || |arenas_mod|::needs_value_at(arenas, slot) ->
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        false ->
-                            |place_uses|::capture_field(instruction.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace, arenas)
+                        false -> {
+                            let captured_access: u8 = match |views|::shared_bytes(@typed.pool, instruction.type_id as u32) {
+                                true -> |declaration|::ACCESS_SHARED_BORROW,
+                                false -> |declaration|::ACCESS_OWNED
+                            };
+                            |place_uses|::capture_field(instruction.type_id as u32, captured_access, slot, place, @path, state, workspace, arenas)
+                        }
                     },
                 segment >= workspace.input.path_segs.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 _ -> {
@@ -172,7 +217,8 @@ machine emit_array_access(
             let structural_element: bool8 = |projection|::nominal(@typed.pool, instruction.type_id as u32) || |typed_table|::type_kind(
                 @typed.pool,
                 instruction.type_id as u32
-            ) == |typed_table|::TY_KIND_ARRAY;
+            ) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ATOMIC
+                || |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
             let index: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, right - 1);
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,

@@ -165,21 +165,29 @@ machine validate_fixed_array(
                             };
                             match {
                                 array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
-                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+                                sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
+                                    let shared_byte_element: bool8 = element.shape_tag == |stype|::TAG_BYTE_SEQUENCE && |canon|::valid_borrowed_byte_view(element)
+                                        && element.target_access == |decl_tags|::ACCESS_SHARED_BORROW;
+                                    let expected_element_access: u8 = match shared_byte_element {
+                                        true -> |decl_tags|::ACCESS_SHARED_BORROW,
+                                        false -> |decl_tags|::ACCESS_OWNED
+                                    };
                                     home && (unrestricted || |canon|::affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
                                         && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM
-                                        || element.shape_tag == |stype|::TAG_FIXED_ARRAY) && !element.owns_linear_claim && element.no_code_affine_cleanup
-                                        && element.descriptor_cleanup && structural_elements(
+                                        || element.shape_tag == |stype|::TAG_FIXED_ARRAY || shared_byte_element) && !element.owns_linear_claim
+                                        && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
                                         input,
                                         owner,
                                         first_operation_index,
                                         preceding,
                                         element.id,
+                                        expected_element_access,
                                         !unrestricted,
                                         result.place_id,
                                         first,
                                         count
-                                    ),
+                                    )
+                                },
                                 _ -> {
                                     // The scalar publisher writes no claims, qualification
                                     // establishments or scalar restrictions. Reject qualified
@@ -249,6 +257,7 @@ machine structural_elements(
     first_operation_index: u64,
     preceding: u64,
     element: u64,
+    expected_access: u8,
     consume: bool8,
     destination: u64,
     first: u64,
@@ -265,11 +274,20 @@ machine structural_elements(
                     input,
                     source,
                     element,
+                    expected_access,
                     owner.first_structural_param as u64,
                     owner.structural_param_count as u64
-                ) || produced(input, source, element, first_operation_index, preceding)) {
+                ) || block_parameter(input, source, element, expected_access, owner.first_block_ext as u64, owner.block_ext_count as u64) || produced(
+                    input,
+                    owner,
+                    source,
+                    element,
+                    first_operation_index,
+                    preceding
+                )) {
                 false -> false,
-                true -> structural_elements(input, owner, first_operation_index, preceding, element, consume, destination, first + 1, count - 1)
+                true ->
+                    structural_elements(input, owner, first_operation_index, preceding, element, expected_access, consume, destination, first + 1, count - 1)
             }
         }
     };
@@ -296,6 +314,7 @@ machine structural_elements(
         input: @|canon|::CanonicalPublishInput,
         place: u64,
         element: u64,
+        expected_access: u8,
         start: u64,
         count: u64
     ) -> bool8
@@ -306,16 +325,65 @@ machine structural_elements(
             _ -> {
                 let row: |canon|::PublishedStructuralParam = input.structural_params[start];
                 match row.place_id == place {
-                    true -> row.access == |decl_tags|::ACCESS_OWNED && row.structural_type == element,
-                    false -> parameter(input, place, element, start + 1, count - 1)
+                    true -> row.access == expected_access && row.structural_type == element,
+                    false -> parameter(input, place, element, expected_access, start + 1, count - 1)
                 }
             }
         };
         outcome
     }
 
+    machine block_parameter(
+        input: @|canon|::CanonicalPublishInput,
+        place: u64,
+        element: u64,
+        expected_access: u8,
+        ext_start: u64,
+        ext_count: u64
+    ) -> bool8
+        terminates by ext_count
+    {
+        let outcome: bool8 = match {
+            ext_count == 0u64 || ext_start >= input.block_ext_count || ext_start >= input.block_exts.length -> false,
+            _ -> {
+                let block_extension: |canon|::PublishedBlockExt = input.block_exts[ext_start];
+                let matched: bool8 = block_extension.struct_param_count > 0u32 && parameter(
+                    input,
+                    place,
+                    element,
+                    expected_access,
+                    block_extension.first_struct_param as u64,
+                    block_extension.struct_param_count as u64
+                );
+                match matched {
+                    true -> true,
+                    false -> block_parameter(input, place, element, expected_access, ext_start + 1u64, ext_count - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine literal_place_matches_type(
+        input: @|canon|::CanonicalPublishInput,
+        place: u64,
+        element: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            place == 0u64 || remaining == 0u64 || slot >= input.structural_place_count || slot >= input.structural_places.length -> false,
+            input.structural_places[slot].place_id != place -> literal_place_matches_type(input, place, element, slot + 1u64, remaining - 1u64),
+            _ -> input.structural_places[slot].kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && input.structural_places[slot].kind.id_a == element
+        };
+        outcome
+    }
+
     machine produced(
         input: @|canon|::CanonicalPublishInput,
+        owner: |canon|::PublishedMachineSpec,
         place: u64,
         element: u64,
         start: u64,
@@ -332,13 +400,22 @@ machine structural_elements(
                     true -> {
                         let row: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
                         let index: u64 = row.result_idx as u64;
-                        row.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count && index < input.struct_op_results.length
-                            && input.struct_op_results[index].place_id == place && input.struct_op_results[index].structural_type == element
+                        let produced_result: bool8 = row.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count
+                            && index < input.struct_op_results.length && input.struct_op_results[index].place_id == place && input.struct_op_results[index].structural_type == element;
+                        let produced_literal: bool8 = row.op_tag == |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL && row.result_kind == |bwire|::TAG_OP_RESULT_UNIT
+                            && row.id_a == place && literal_place_matches_type(
+                            input,
+                            place,
+                            element,
+                            owner.first_structural_place as u64,
+                            owner.structural_place_count as u64
+                        );
+                        produced_result || produced_literal
                     }
                 };
                 match found {
                     true -> true,
-                    false -> produced(input, place, element, start + 1, count - 1)
+                    false -> produced(input, owner, place, element, start + 1, count - 1)
                 }
             }
         };

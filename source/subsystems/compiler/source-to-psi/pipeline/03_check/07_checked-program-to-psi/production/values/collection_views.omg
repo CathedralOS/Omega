@@ -275,12 +275,21 @@ machine establish_with_window(
         (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, instruction.type_id as u32) != 0 -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
-            let array_type: u32 = |types|::reference_carrier(@typed.pool, |lowered_program|::insts_at(program, entry_slot).type_id as u32);
+            let source_inst_type: u32 = |lowered_program|::insts_at(program, entry_slot).type_id as u32;
+            let array_type: u32 = |types|::reference_carrier(@typed.pool, source_inst_type);
             let source: |projection|::Place = places[entry_slot];
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
             let byte_sequence: bool8 = element == |types|::TYPE_U8;
+            let shared_byte_list: bool8 = !mutable_view && |views|::shared_bytes(@typed.pool, element);
             let whole_source: bool8 = |projection|::whole(source) != 0;
+            let reborrow_mutable_slice: bool8 = !mutable_view && whole_source && source.access == |tags|::ACCESS_MUTABLE_BORROW && |types|::type_kind(
+                @typed.pool,
+                source_inst_type
+            ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, source_inst_type) == |types|::REF_ACCESS_MUTABLE && |types|::type_data_a(
+                @typed.pool,
+                source_inst_type
+            ) == slice;
             mutable path: |projection|::Projection;
             let traced: bool8 = match whole_source {
                 true -> false,
@@ -309,7 +318,8 @@ machine establish_with_window(
             match {
                 origin_id == 0 || array_storage == 0 || !source_ok -> false,
                 !whole_source && (path.count == 0 || path.count > 16) -> false,
-                |types|::type_kind(@typed.pool, array_type) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_type) != element -> false,
+                !reborrow_mutable_slice && (|types|::type_kind(@typed.pool, array_type) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_type) != element) ->
+                    false,
                 element == 0 || index >= map.ids.length -> false,
                 scalar_slice(@typed.pool, instruction.type_id as u32) && declare_scalar_slice(typed, instruction.type_id as u32, map, input) == 0 -> false,
                 |storage|::id_at(map, index) == 0 && !byte_sequence -> false,
@@ -317,12 +327,12 @@ machine establish_with_window(
                     let entry_id: u64 = |storage|::id_at(map, index);
                     // The formal describes the lent storage. The operation
                     // creates the descriptor that holds the borrow.
-                    let formal: u64 = match byte_sequence {
+                    let formal: u64 = match byte_sequence || shared_byte_list {
                         true -> |views|::parameter(@typed.pool, instruction.type_id as u32, |storage|::ids_mut_slice(map), input),
                         false -> sequence(|storage|::ids_mut_slice(map), slice, input, entry_id, |codec|::NominalSequence::Slice)
                     };
                     let descriptor: u64 = match {
-                        byte_sequence -> |views|::declare(@typed.pool, instruction.type_id as u32, |storage|::ids_mut_slice(map), input),
+                        byte_sequence || shared_byte_list -> |views|::declare(@typed.pool, instruction.type_id as u32, |storage|::ids_mut_slice(map), input),
                         mutable_view -> mutable_descriptor(instruction.type_id as u32, entry_id, map, input),
                         _ -> shared_descriptor(instruction.type_id as u32, entry_id, map, input)
                     };
@@ -423,7 +433,7 @@ machine release_arguments(
             let value: u64 = |lowered_program|::args_at(program, start) as u64;
             match {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
-                |lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(|lowered_program|::insts_at(program, value - 1).op, places[value - 1], input) ->
+                (|lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_COLLECTION_WINDOW || places[value - 1].resident_source == 0u32) && !|returned_borrow|::temporary(|lowered_program|::insts_at(program, value - 1).op, places[value - 1], input) ->
                     release_arguments(program, start + 1, count - 1, places, input, producer),
                 _ -> {
                     let after: u64 = release_view(input, producer, places[value - 1]);

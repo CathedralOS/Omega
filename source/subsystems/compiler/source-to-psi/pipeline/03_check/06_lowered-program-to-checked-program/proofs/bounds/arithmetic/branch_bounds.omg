@@ -1219,50 +1219,13 @@ machine combine(
     }
 }
 
-// A tested field can be read again through its original SSA value when
-// the enclosing record is immutable. An effect check on the leaf alone
-// says nothing about changes since the enclosing local was loaded.
-machine stable_subject(
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    subject: u64,
-    unmodified: bool8,
-    projected: bool8,
-    scalar_copy: bool8
-) -> bool8
-    terminates by subject
-{
-    let outcome: bool8 = match {
-        subject == 0 || subject > program.insts.length -> false,
-        _ -> {
-            let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject - 1);
-            let source: u64 = base.arg_a as u64;
-            let kind: u8 = |types|::type_kind(@facts.pool, base.type_id as u32);
-            match {
-                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, base.type_id as u32) != |types|::REF_ACCESS_SHARED ->
-                    (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id as u32) == |types|::REF_ACCESS_MUTABLE
-                        && source > 0 && source <= program.locals.length && subject <= 4294967295u64 && |lowered_program|::locals_at(program, source - 1).is_param
-                        && loaded_local(program, subject as u32) == base.arg_a,
-                base.op == |lowered_program|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject ->
-                    stable_subject(program, facts, source, unmodified, true, scalar_copy),
-                (base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_BLOCK_PARAM) && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) ->
-                    true,
-                base.op != |lowered_program|::OP_LOAD_LOCAL && base.op != |lowered_program|::OP_PARAM -> false,
-                source == 0 || source > program.locals.length -> false,
-                !|lowered_program|::locals_at(program, source - 1).is_mutable -> true,
-                _ ->
-                    !projected && unmodified && !|lowered_program|::locals_at(program, source - 1).is_param && base.op == |lowered_program|::OP_LOAD_LOCAL
-                        && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE)
-            }
-        }
-    };
-    outcome
-}
-
 // Lowering omits the final test of an exhaustive case split. A read
 // needs either its own positive edge or exclusion of every other case.
 // Both kinds of fact belong to the exact same SSA subject. An owned
 // mutable local needs an unchanged history from its load to this read.
+// Nested sum payload projections are accepted only when every enclosing
+// sum projection along the chain is itself proved active along the
+// dominating branch sets.
 public machine payload_case(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1276,37 +1239,17 @@ public machine payload_case(
     let outcome: u32 = match {
         read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
         _ -> {
-            let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject - 1);
-            let type_id: u32 = |types|::reference_carrier(@facts.pool, base.type_id as u32);
-            match {
-                // A scalar copy ends its observation at the read. The exact
-                // tested parameter must still be unchanged at this point.
-                !stable_subject(program, facts, subject, unmodified, false, |types|::is_boolean_type(@facts.pool, read.type_id as u32) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
-                    0,
-                tested(program, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
-                tested(program, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
-                _ -> {
-                    let owner: u32 = |types|::type_data_a(@facts.pool, type_id);
-                    match |lowered_program|::record_for(program, owner) {
-                        |lowered_program|::SourceRecord::Cases { first, count } -> {
-                            let start: u64 = first as u64;
-                            let end: u64 = start + (count as u64);
-                            match end <= program.case_count && end <= program.cases.length && remaining_case(
-                                    program,
-                                    branches,
-                                    negative,
-                                    read,
-                                    start,
-                                    end,
-                                    false
-                                ) {
-                                true -> read.imm_u64 as u32,
-                                false -> 0
-                            }
-                        },
-                        _ -> 0
-                    }
-                }
+            let scalar_copy: bool8 = |types|::is_boolean_type(@facts.pool, read.type_id as u32) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64);
+            match stable_subject(program, facts, branches, positive, negative, subject, unmodified, false, scalar_copy) && case_matches_dominator(
+                    program,
+                    facts,
+                    branches,
+                    positive,
+                    negative,
+                    read
+                ) {
+                true -> read.imm_u64 as u32,
+                false -> 0u32
             }
         }
     };
@@ -1337,27 +1280,30 @@ public machine payload_case(
 
     machine same_immutable_case_subject(
         program: @|lowered_program|::LoweredProgram,
-        lhs: u32,
-        rhs: u32
-    ) -> bool8 {
-        let outcome: bool8 = match lhs == rhs {
+        left_value: u32,
+        right_value: u32
+    ) -> bool8
+        terminates by left_value
+    {
+        let outcome: bool8 = match left_value == right_value {
             true -> true,
             false -> {
-                let left_operand_index: u64 = lhs as u64;
-                let right_operand_index: u64 = rhs as u64;
+                let left_operand_index: u64 = left_value as u64;
+                let right_operand_index: u64 = right_value as u64;
                 match left_operand_index == 0u64 || right_operand_index == 0u64 || left_operand_index >(program.inst_count as u64) || right_operand_index >(program.inst_count as u64)
                         || left_operand_index > program.insts.length || right_operand_index > program.insts.length {
                     true -> false,
                     false -> {
-                        let direct_left: u32 = immutable_local_of(program, lhs);
-                        let direct_right: u32 = immutable_local_of(program, rhs);
-                        let lrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_operand_index - 1u64);
-                        let rrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_operand_index - 1u64);
-                        let lloc: u32 = immutable_local_of(program, lrow.arg_a);
-                        let rloc: u32 = immutable_local_of(program, rrow.arg_a);
-                        (direct_left != 0u32 && direct_left == direct_right) || (lrow.op == |lowered_program|::OP_FIELD_READ && rrow.op == |lowered_program|::OP_FIELD_READ
-                            && lrow.imm_u64 == 0u64 && rrow.imm_u64 == 0u64 && lrow.arg_b == rrow.arg_b && lrow.type_id == rrow.type_id && lloc != 0u32
-                            && lloc == rloc)
+                        let direct_left: u32 = immutable_local_of(program, left_value);
+                        let direct_right: u32 = immutable_local_of(program, right_value);
+                        let left_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_operand_index - 1u64);
+                        let right_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_operand_index - 1u64);
+                        match {
+                            direct_left != 0u32 && direct_left == direct_right -> true,
+                            left_row.op == |lowered_program|::OP_FIELD_READ && right_row.op == |lowered_program|::OP_FIELD_READ && left_row.arg_b == right_row.arg_b && left_row.imm_u64 == right_row.imm_u64 && left_row.type_id == right_row.type_id && left_row.arg_a < left_value && right_row.arg_a < right_value ->
+                                same_immutable_case_subject(program, left_row.arg_a, right_row.arg_a),
+                            _ -> false
+                        }
                     }
                 }
             }
@@ -1411,6 +1357,83 @@ public machine payload_case(
                     variant == read.imm_u64 -> remaining_case(program, branches, negative, read, start, end - 1, true),
                     !tested(program, branches, negative, read.arg_a, variant, negative.limit) -> false,
                     _ -> remaining_case(program, branches, negative, read, start, end - 1, found)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine case_matches_dominator(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        branches: @[Branch],
+        positive: @BlockSet,
+        negative: @BlockSet,
+        read: |lowered_program|::LoweredInst
+    ) -> bool8 {
+        let subject: u64 = read.arg_a as u64;
+        let outcome: bool8 = match {
+            read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> false,
+            tested(program, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> false,
+            tested(program, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> true,
+            _ -> {
+                let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject - 1);
+                let type_id: u32 = |types|::reference_carrier(@facts.pool, base.type_id as u32);
+                let owner: u32 = |types|::type_data_a(@facts.pool, type_id);
+                match |lowered_program|::record_for(program, owner) {
+                    |lowered_program|::SourceRecord::Cases { first, count } -> {
+                        let start: u64 = first as u64;
+                        let end: u64 = start + (count as u64);
+                        end <= program.case_count && end <= program.cases.length && remaining_case(program, branches, negative, read, start, end, false)
+                    },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    // A tested field can be read again through its original SSA value when
+    // the enclosing record is immutable (or through an enclosing sum case
+    // payload projection whose own case is proved active). An effect check
+    // on the leaf alone says nothing about changes since the enclosing local
+    // was loaded.
+    machine stable_subject(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        branches: @[Branch],
+        positive: @BlockSet,
+        negative: @BlockSet,
+        subject: u64,
+        unmodified: bool8,
+        projected: bool8,
+        scalar_copy: bool8
+    ) -> bool8
+        terminates by subject
+    {
+        let outcome: bool8 = match {
+            subject == 0 || subject > program.insts.length -> false,
+            _ -> {
+                let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject - 1);
+                let source: u64 = base.arg_a as u64;
+                let kind: u8 = |types|::type_kind(@facts.pool, base.type_id as u32);
+                match {
+                    kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, base.type_id as u32) != |types|::REF_ACCESS_SHARED ->
+                        (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id as u32) == |types|::REF_ACCESS_MUTABLE
+                            && source > 0 && source <= program.locals.length && subject <= 4294967295u64 && |lowered_program|::locals_at(program, source - 1).is_param
+                            && loaded_local(program, subject as u32) == base.arg_a,
+                    base.op == |lowered_program|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject ->
+                        stable_subject(program, facts, branches, positive, negative, source, unmodified, true, scalar_copy),
+                    base.op == |lowered_program|::OP_FIELD_READ && base.imm_u64 != 0 && source < subject && case_matches_dominator(program, facts, branches, positive, negative, base) ->
+                        stable_subject(program, facts, branches, positive, negative, source, unmodified, true, scalar_copy),
+                    (base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_BLOCK_PARAM) && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) ->
+                        true,
+                    base.op != |lowered_program|::OP_LOAD_LOCAL && base.op != |lowered_program|::OP_PARAM -> false,
+                    source == 0 || source > program.locals.length -> false,
+                    !|lowered_program|::locals_at(program, source - 1).is_mutable -> true,
+                    _ ->
+                        !projected && unmodified && !|lowered_program|::locals_at(program, source - 1).is_param && base.op == |lowered_program|::OP_LOAD_LOCAL
+                            && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE)
                 }
             }
         };

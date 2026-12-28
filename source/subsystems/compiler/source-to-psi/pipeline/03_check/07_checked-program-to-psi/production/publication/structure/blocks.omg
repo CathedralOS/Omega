@@ -84,6 +84,7 @@ machine step_blocks(
     let outcome: |block_state|::MachineBlockState = match block_offset < block_count {
         false -> {
             match state.has_structural_join && !|joins|::finish(
+                    typed,
                     program,
                     block_start,
                     block_count,
@@ -269,6 +270,7 @@ machine translate_block(
                     let valid: bool8 = match {
                         shape.storage != 0 ->
                             |machine_results|::return_place(
+                                typed,
                                 shape,
                                 program,
                                 source,

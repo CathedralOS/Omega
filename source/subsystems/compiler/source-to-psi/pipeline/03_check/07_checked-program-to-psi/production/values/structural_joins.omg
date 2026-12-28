@@ -7,6 +7,7 @@ use cleanup.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/storage_types.omg as storage;
+use production/stored_views.omg as views;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -42,15 +43,27 @@ public machine parameter(
 ) -> |projection|::Place {
     let invalid: |projection|::Place = |projection|::Place { .. };
     let scalar_reference: bool8 = borrowed_scalar_reference(typed, ty);
-    let reference_access: u8 = match scalar_reference {
-        true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
-        false -> |tags|::ACCESS_OWNED
+    let shared_byte_view: bool8 = |views|::shared_bytes(@typed.pool, ty);
+    let reference_access: u8 = match {
+        scalar_reference -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        shared_byte_view -> |tags|::ACCESS_SHARED_BORROW,
+        _ -> |tags|::ACCESS_OWNED
     };
     let storage_type: u32 = match scalar_reference {
         true -> |types|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    let outcome: |projection|::Place = match |storage|::declare(resolved, typed, program, storage_type, scalar_reference, map, input) {
+    let declared: |storage|::Declaration = match shared_byte_view {
+        true -> {
+            let view_id: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input);
+            match view_id != 0u64 {
+                true -> |storage|::Declaration::Ready { id: view_id },
+                false -> |storage|::Declaration::Unsupported
+            }
+        },
+        false -> |storage|::declare(resolved, typed, program, storage_type, scalar_reference, map, input)
+    };
+    let outcome: |projection|::Place = match declared {
         |storage|::Declaration::Ready { id } -> {
             match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
@@ -138,6 +151,7 @@ machine index_extensions(
 // Check both branch arms and every jump once, including missing or
 // mistyped arguments. The final pass also rejects orphan parameters.
 machine arrivals(
+    typed: @|types|::LoweredTypes,
     program: @|lowered_program|::LoweredProgram,
     places: @[|projection|::Place],
     blocks: @mutable [|cleanup|::BlockState],
@@ -160,15 +174,16 @@ machine arrivals(
                 false -> 0
             };
             match {
-                (jump || branch) && !check_edge(program, places, blocks, first, count, row.term_target_true as u64, source) -> false,
-                branch && !check_edge(program, places, blocks, first, count, row.term_target_false as u64, 0) -> false,
-                _ -> arrivals(program, places, blocks, first, count, left - 1)
+                (jump || branch) && !check_edge(typed, program, places, blocks, first, count, row.term_target_true as u64, source) -> false,
+                branch && !check_edge(typed, program, places, blocks, first, count, row.term_target_false as u64, 0) -> false,
+                _ -> arrivals(typed, program, places, blocks, first, count, left - 1)
             }
         }
     };
     outcome
 
     machine check_edge(
+        typed: @|types|::LoweredTypes,
         program: @|lowered_program|::LoweredProgram,
         places: @[|projection|::Place],
         blocks: @mutable [|cleanup|::BlockState],
@@ -187,7 +202,8 @@ machine arrivals(
                     row.inst_count == 0 || instruction_start_index >= program.insts.length || instruction_start_index >= places.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM || places[instruction_start_index].id == 0 ->
                         true,
                     source == 0 || source > program.insts.length || source > program.inst_count as u64 -> false,
-                    |lowered_program|::insts_at(program, source - 1).type_id != |lowered_program|::insts_at(program, instruction_start_index).type_id -> false,
+                    !|views|::same_reference_view(@typed.pool, |lowered_program|::insts_at(program, source - 1).type_id as u32, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32) ->
+                        false,
                     _ -> {
                         blocks[offset].arrival = true;
                         true
@@ -221,6 +237,7 @@ public machine argument(
             let instruction_start_index: u64 = destination.inst_start as u64;
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source - 1);
             let scalar_reference: bool8 = borrowed_scalar_reference(typed, instruction.type_id as u32);
+            let shared_byte_view: bool8 = |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
             let expected_reference_access: u8 = match scalar_reference {
                 true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, instruction.type_id as u32)),
                 false -> |tags|::ACCESS_OWNED
@@ -231,10 +248,13 @@ public machine argument(
             match {
                 destination.inst_count == 0 || instruction_start_index >= program.insts.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM ->
                     false,
-                |lowered_program|::insts_at(program, instruction_start_index).type_id != |lowered_program|::insts_at(program, source - 1).type_id -> false,
+                !|views|::same_reference_view(@typed.pool, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32, |lowered_program|::insts_at(program, source - 1).type_id as u32) ->
+                    false,
                 value.id == 0 || value.storage == 0 -> false,
                 scalar_reference && (!valid_scalar_ref_producer || value.access != expected_reference_access) -> false,
-                !scalar_reference && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
+                shared_byte_view && (|projection|::whole(value) == 0 || value.access != |tags|::ACCESS_SHARED_BORROW || value.storage == 0 || value.storage > input.structural_type_count || value.storage > input.structural_types.length || !|codec|::shared_byte_view(input.structural_types[value.storage - 1])) ->
+                    false,
+                !scalar_reference && !shared_byte_view && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
                     false,
                 _ -> {
                     let path_start: u64 = |index_evidence|::operand(input, value.first_seg, value.seg_count);
@@ -269,6 +289,7 @@ public machine argument(
 // Append block parameters after all machine-parameter cleanup has been
 // computed. Preserve an existing return, edge argument or cleanup row.
 public machine finish(
+    typed: @|types|::LoweredTypes,
     program: @|lowered_program|::LoweredProgram,
     first: u64,
     count: u64,
@@ -282,7 +303,7 @@ public machine finish(
         first > program.blocks.length || count > program.blocks.length - first -> false,
         output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
         !index_extensions(input, output, flow) -> false,
-        !arrivals(program, places, |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), first, count, count) -> false,
+        !arrivals(typed, program, places, |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), first, count, count) -> false,
         _ -> visit(program, first, count, output, layout, places, input, |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@flow.blocks), 0)
     };
     outcome

@@ -245,11 +245,37 @@ public machine lower_with_source(
                 _ -> false
             };
             match measure_ok {
-                true -> {},
+                true -> settle_pending_postcondition(owner, program),
                 false -> retain_residual(program, owner)
             }
         },
-        _ -> visit(source, tables, resolved, typed, prepared, page, first - 1, count, owner, program)
+        _ -> {
+            visit(source, tables, resolved, typed, prepared, page, first - 1, count, owner, program);
+            settle_pending_postcondition(owner, program);
+        }
+    };
+}
+
+machine settle_pending_postcondition(
+    owner: Target,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    match owner {
+        Target::Machine { machine_index, postcondition } if postcondition && machine_index < program.machine_meta.length -> {
+            match (|lowered_program|::guarantee_at(program, machine_index) in |lowered_program|::ScalarGuarantee::Pending) && !|lowered_program|::residual_ensures_at(
+                    program,
+                    machine_index
+                ) && !|lowered_program|::impossible_return_at(program, machine_index) {
+                true -> {
+                    _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
+                },
+                false -> {}
+            }
+        },
+        Target::Machine { .. } -> {},
+        Target::Record { .. } -> {},
+        Target::Domain { .. } -> {},
+        Target::Boundary { .. } -> {}
     };
 }
 

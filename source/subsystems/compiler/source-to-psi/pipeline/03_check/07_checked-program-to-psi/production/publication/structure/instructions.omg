@@ -82,7 +82,7 @@ machine is_place_type(
     type_id: u32
 ) -> bool8 {
     let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
-    |projection|::nominal(@typed.pool, type_id) || kind == |typed_table|::TY_KIND_ARRAY || kind == |typed_table|::TY_KIND_REFERENCE
+    |projection|::nominal(@typed.pool, type_id) || kind == |typed_table|::TY_KIND_ARRAY || kind == |typed_table|::TY_KIND_REFERENCE || kind == |typed_table|::TY_KIND_ATOMIC
 }
 
 machine apply_next_state(
@@ -1091,7 +1091,10 @@ machine emit_block_param(
     requires offset < inst_count
 {
     let type_id: u32 = instruction.type_id as u32;
-    match offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id)) {
+    match offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id) || |views|::shared_bytes(
+            @typed.pool,
+            type_id
+        )) {
         true -> {
             let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1u64;
             let place: |projection|::Place = |joins|::parameter(

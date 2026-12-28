@@ -49,6 +49,18 @@ public machine shared_bytes(
     byte_view_access(pool, ty) == |declaration|::ACCESS_SHARED_BORROW
 }
 
+public machine same_reference_view(
+    pool: @|types|::TypePool,
+    left_type: u32,
+    right_type: u32
+) -> bool8 {
+    left_type == right_type || (|types|::type_kind(pool, left_type) == |types|::TY_KIND_REFERENCE && |types|::type_kind(pool, right_type) == |types|::TY_KIND_REFERENCE
+        && |types|::type_data_a(pool, left_type) == |types|::type_data_a(pool, right_type) && |types|::type_data_b(pool, left_type) == |types|::type_data_b(
+        pool,
+        right_type
+    ))
+}
+
 public machine shared_byte_list(
     pool: @|types|::TypePool,
     ty: u32

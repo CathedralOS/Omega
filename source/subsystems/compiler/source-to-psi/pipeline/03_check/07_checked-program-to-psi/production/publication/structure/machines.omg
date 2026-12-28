@@ -255,6 +255,7 @@ machine declare_machines(
             workspace.diagnostic_machine = machine_slot +| 1u64;
             workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
+            workspace.diagnostic_op = 0u8;
             let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, machine_slot + 1, 0, |crash_routes|::DeclaredCrashes { .. });
             let declared_mask: u8 = routes.mask;
             let shape: |machine_results|::Shape = |machine_results|::describe(
@@ -506,6 +507,7 @@ machine translate_machines(
             workspace.diagnostic_machine = machine_slot +| 1u64;
             workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
+            workspace.diagnostic_op = 0u8;
             let spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[destination];
             let declared_mask: u8 = spec.promises.crash_mask;
             let machine_may_block: bool8 = spec.may_block;
