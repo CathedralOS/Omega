@@ -308,6 +308,9 @@ pub fn purge_thread_local_scratch() {
     let _ = THREAD_PARSER_SCRATCH.try_with(std::cell::Cell::take);
     expressions::parse::purge_thread_local_scratch();
     types::references::purge_thread_local_scratch();
+    declarations::bindings::imports::purge_thread_local_scratch();
+    patterns::bindings::purge_thread_local_scratch();
+    token_input::file_qualifiers::purge_thread_local_scratch();
 }
 
 #[cfg(test)]

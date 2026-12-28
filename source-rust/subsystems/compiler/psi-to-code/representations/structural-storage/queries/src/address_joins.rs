@@ -472,9 +472,9 @@ mod tests {
             structural_type: type_id(4),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         assert!(is_descriptor_join_in(&parameter, &types));
         assert!(!is_address_join_in(&parameter, &types));

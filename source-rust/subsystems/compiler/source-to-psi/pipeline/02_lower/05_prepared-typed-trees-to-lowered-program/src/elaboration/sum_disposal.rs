@@ -171,8 +171,7 @@ fn expand_edge(
     let Some(origin) = sources
         .edges
         .get(edge)
-        .copied()
-        .or_else(|| sources.blocks.get(block_id).copied())
+        .or_else(|| sources.blocks.get(block_id))
     else {
         return false;
     };
@@ -189,8 +188,8 @@ fn expand_edge(
             assembly_exit: None,
             id,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: terminal_psi::ThinList::new(),
+            erased_proof_formals: terminal_psi::ThinList::new(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator,
@@ -205,7 +204,7 @@ fn expand_edge(
         let id = tables.edges.push(EdgeRow {
             source,
             destination,
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
         let pushed = sources.edges.push(origin);
         debug_assert_eq!(pushed, id);
@@ -233,7 +232,7 @@ fn expand_edge(
                 &mut machine.blocks[block_index].terminator,
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 },
             );
             let Some(cont_block) = mint_block(machine, sources, original) else {
@@ -251,7 +250,7 @@ fn expand_edge(
                     case: case.id,
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 })
                 .collect();
             machine.blocks[block_index].terminator = Terminator::StructuralCase {
@@ -309,7 +308,7 @@ fn expand_edge(
                 sources,
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 },
             ) else {
                 return false;
@@ -327,7 +326,7 @@ fn expand_edge(
                     case: case.id,
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 })
                 .collect();
             machine.blocks[(dispatch_block.get() - 1) as usize].terminator =
@@ -374,7 +373,7 @@ fn expand_edge(
                 sources,
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 },
             ) else {
                 return false;
@@ -392,7 +391,7 @@ fn expand_edge(
                     case: case.id,
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
                 })
                 .collect();
             machine.blocks[(dispatch_block.get() - 1) as usize].terminator =
@@ -700,7 +699,7 @@ mod tests {
             let edge_id = tables.edges.push(EdgeRow {
                 source: block_id,
                 destination: Destination::Return,
-                dispositions: Vec::new(),
+                dispositions: Default::default(),
             });
             let origin = terminal_check_tables::program::SourceOrigin::Unpositioned(
                 terminal_check_tables::program::Unpositioned::MachineEntry,
@@ -725,13 +724,13 @@ mod tests {
                     assembly_exit: None,
                     id: block_id,
                     parameters: Default::default(),
-                    erased_scalar_formals: Vec::new(),
-                    erased_proof_formals: Vec::new(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
                     structural_parameters: Default::default(),
                     operations: Default::default(),
                     terminator: Terminator::ReturnUnit {
                         edge: edge_id,
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 }]
                 .into(),

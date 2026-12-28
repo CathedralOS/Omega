@@ -514,11 +514,11 @@ fn callable_projection_preserves_transitive_callee_descriptor_flows() {
         place: record_place,
         structural_type: record_ty,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let successor = |edge_id, target_block| abstract_operations::AbstractSuccessor {
         psi_edge: EdgeId::new(edge_id).unwrap(),

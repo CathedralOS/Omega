@@ -15,3 +15,7 @@ pub mod module_analyses;
 pub mod packages;
 #[path = "provider_candidates/provider_candidates.rs"]
 pub mod provider_candidates;
+
+pub(crate) fn purge_thread_local_scratch() {
+    module_analyses::purge_thread_local_scratch();
+}

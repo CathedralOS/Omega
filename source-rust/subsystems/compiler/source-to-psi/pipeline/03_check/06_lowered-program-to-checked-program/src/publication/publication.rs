@@ -161,6 +161,9 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
     } = accept_compilation_judgment(outcome.judgment)?;
     let mut original_advisories = None;
     if optimize {
+        // Pass 2 recomputes `reusable_analyses` on the optimized closure; drop
+        // Pass 1's copy before `PendingOptimization`, `apply_closure`, and Pass 2.
+        drop(reusable_analyses.take());
         let mut reuse = outcome.reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
                 "accepted compilation lost Pass 1 reuse metadata",
@@ -197,6 +200,12 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         // Release deferred diagnostic data and start with the exact lowering
         // inputs. Inferred knowledge may never become its own premise.
         closure.elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
+        // Reclaim Pass-1 tables, stripped diagnostic names, and worker-side
+        // Format 330 fingerprint buffers from `PendingOptimization::new` before
+        // `apply_closure` allocates optimization workspaces.
+        if closure.elaboration.module.machines.len() >= 256 {
+            worker_budget::purge_phase_memory();
+        }
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&closure.elaboration);
         #[cfg(feature = "publication-profile")]
         let sample = crate::reports::profile::OPTIMIZE.start(1);
@@ -205,6 +214,9 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
                 .map_err(PublicationRejection::non_witness)?;
         closure.elaboration.module.pack_mutated_machine_waves(256);
         if closure.elaboration.module.machines.len() >= 256 {
+            if !closure.elaboration.tables.is_packed_for_checking() {
+                closure.elaboration.tables.pack_for_checking();
+            }
             worker_budget::purge_phase_memory();
         }
         #[cfg(feature = "publication-profile")]

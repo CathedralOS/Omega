@@ -27,7 +27,7 @@ fn release_candidates(count: u64) -> Vec<(DescriptorLocation, Option<Candidate>)
             let candidate = Candidate {
                 argument: StructuralArgument {
                     place: location.root,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::Owned,
                 },
             };
@@ -310,26 +310,26 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
 
     let owned = |place: PlaceId| StructuralArgument {
         place,
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     };
     let reborrow = |id: OperationId, src: PlaceId, dst: PlaceId| {
         Operation::unsuspended(
             id,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: dst,
                 structural_type: reference_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::EstablishReference {
                 source: StructuralArgument {
                     place: src,
-                    path: vec![StructuralPathSegment::Referent],
+                    path: vec![StructuralPathSegment::Referent].into(),
                     access: StructuralAccess::SharedBorrow,
                 },
                 storage: None,
@@ -339,11 +339,11 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
     let edge_to = |edge: u64, target: BlockId, args: Vec<StructuralArgument>| SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),
         target,
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: args,
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: args.into(),
+        cleanup_actions: Vec::new().into(),
     };
 
     let mut entry_block = Block::plain(
@@ -352,11 +352,11 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: b_loop,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: vec![owned(p_in), owned(p_init_sub)],
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: vec![owned(p_in), owned(p_init_sub)].into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     entry_block.operations = vec![reborrow(op_init, p_in, p_init_sub)].into();
@@ -366,8 +366,8 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Vec::new(),
         Terminator::Conditional {
             condition: v_c1,
-            when_true: edge_to(2, b_back_a, Vec::new()),
-            when_false: edge_to(3, b_check_b, Vec::new()),
+            when_true: edge_to(2, b_back_a, Vec::new()).into(),
+            when_false: edge_to(3, b_check_b, Vec::new()).into(),
         },
     );
     loop_block.structural_parameters = vec![
@@ -377,9 +377,9 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         },
         StructuralParameterDeclaration {
             place: p_b,
@@ -387,9 +387,9 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         },
     ]
     .into();
@@ -399,11 +399,11 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Terminator::Jump {
             edge: EdgeId::new(4).unwrap(),
             target: b_loop,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: vec![owned(p_a), owned(p_sub_a)],
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: vec![owned(p_a), owned(p_sub_a)].into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     back_a_block.operations = vec![reborrow(op_reborrow_a, p_a, p_sub_a)].into();
@@ -413,8 +413,8 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Vec::new(),
         Terminator::Conditional {
             condition: v_c2,
-            when_true: edge_to(5, b_back_b, Vec::new()),
-            when_false: edge_to(6, b_exit, Vec::new()),
+            when_true: edge_to(5, b_back_b, Vec::new()).into(),
+            when_false: edge_to(6, b_exit, Vec::new()).into(),
         },
     );
 
@@ -435,11 +435,11 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Terminator::Jump {
             edge: EdgeId::new(7).unwrap(),
             target: b_loop,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: back_b_arguments,
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: back_b_arguments.into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     back_b_block.operations = vec![back_b_op].into();
@@ -449,7 +449,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(8).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     if with_exit_operation {
@@ -548,9 +548,9 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                 structural_type: reference_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             }],
             parameter_order: vec![
                 BoundaryParameterKind::Scalar,
@@ -827,7 +827,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     // Explicitly observe element [3] at ordinal 0; elements [0..3, 4..32]
@@ -835,15 +835,15 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
     // dead only at ordinal 1 (the terminator).
     entry_block.operations = vec![Operation::unsuspended(
         op_read_3,
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: p_copy,
             structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::EstablishReference {
             source: StructuralArgument {
@@ -851,7 +851,8 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
                 path: vec![
                     StructuralPathSegment::FixedIndex(3),
                     StructuralPathSegment::Referent,
-                ],
+                ]
+                .into(),
                 access: StructuralAccess::SharedBorrow,
             },
             storage: None,
@@ -895,9 +896,9 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
                 structural_type: array_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             }],
             parameter_order: vec![BoundaryParameterKind::Structural],
             ..MachineContract::empty(ContractId::new(1).unwrap())
@@ -945,7 +946,7 @@ fn flat_candidates_preserves_sorted_keys_overwrite_and_group_appends() {
     let make = |place: u64| Candidate {
         argument: StructuralArgument {
             place: PlaceId::new(place).unwrap(),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         },
     };

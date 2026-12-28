@@ -79,7 +79,7 @@ impl TerminalExecution<'_> {
         // enclosing record, sum, or fixed array whose full sibling set is now present.
         let mut probe = StructuralAffineDiscard {
             place: destination,
-            path: selected_path,
+            path: (selected_path).to_vec(),
             structural_type,
         };
         frontier.insert(probe.clone());

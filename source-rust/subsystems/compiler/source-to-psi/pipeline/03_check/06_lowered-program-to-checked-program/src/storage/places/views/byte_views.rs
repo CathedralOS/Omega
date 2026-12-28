@@ -200,7 +200,7 @@ impl<'a> Storage<'a> {
                 field_path.push(StructuralPathSegment::Field(declaration.identity));
                 field_source = StructuralArgument {
                     place: *source,
-                    path: field_path,
+                    path: field_path.into(),
                     access: StructuralAccess::SharedBorrow,
                 };
                 &field_source
@@ -1345,7 +1345,7 @@ impl<'a> Storage<'a> {
         path.push(StructuralPathSegment::Field(field.identity));
         Ok(StructuralArgument {
             place: root,
-            path,
+            path: path.into(),
             access: StructuralAccess::SharedBorrow,
         })
     }

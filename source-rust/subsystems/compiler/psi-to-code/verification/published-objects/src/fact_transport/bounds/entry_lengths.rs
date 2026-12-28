@@ -380,12 +380,12 @@ mod tests {
             element: StructuralTypeId::new(1).unwrap(),
             access,
         };
-        let byte_length = length(vec![], shared, 8, 64);
+        let byte_length = length(vec![].into(), shared, 8, 64);
         let mut element_length = byte_length.clone();
         element_length.kind = LegalizedScalarInstructionKind::ElementViewLength {
             source: StructuralArgument {
                 place,
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: shared,
             },
             indices: Vec::new().into(),
@@ -409,17 +409,17 @@ mod tests {
         let observe = |path, access, offset, bits| {
             matching_length(&bytes(None), &length(path, access, offset, bits))
         };
-        assert_eq!(observe(vec![], shared, 8, 64), Some((place, value)));
+        assert_eq!(observe(vec![].into(), shared, 8, 64), Some((place, value)));
         assert_eq!(
-            observe(vec![StructuralPathSegment::Referent], shared, 8, 64),
+            observe(vec![StructuralPathSegment::Referent].into(), shared, 8, 64),
             None
         );
         assert_eq!(
-            observe(vec![], StructuralAccess::MutableBorrow, 8, 64),
+            observe(vec![].into(), StructuralAccess::MutableBorrow, 8, 64),
             None
         );
-        assert_eq!(observe(vec![], shared, 0, 64), None);
-        assert_eq!(observe(vec![], shared, 8, 32), None);
+        assert_eq!(observe(vec![].into(), shared, 0, 64), None);
+        assert_eq!(observe(vec![].into(), shared, 8, 32), None);
     }
 
     #[test]
@@ -486,9 +486,9 @@ mod tests {
             structural_type: slice_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
         };
         let ptr_shape = ValueShape::integer(8, 8);
         let target_parameter = TargetStructuralParameter {

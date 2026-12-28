@@ -1088,9 +1088,9 @@ fn retained_debts_follow_symbolic_elements_without_reentering_the_same_carrier()
         structural_type: StructuralTypeId::new(carrier).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let collect = |formals: &[StructuralParameterDeclaration]| {
         let debts = retained_input_debts_indexed(&index, formals);
@@ -1608,9 +1608,9 @@ fn native_subobjects_and_header_only_calls_publish_their_checked_reference_type(
         place: location(1).root,
         structural_type: element,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     };
     let publish = |origin| {
         crate::reference_result_contents(

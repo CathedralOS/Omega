@@ -1308,13 +1308,13 @@ mod premise_tests {
                 assembly_exit: None,
                 id: entry,
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: Default::default(),
                 terminator: Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             }]
             .into(),
@@ -1355,13 +1355,13 @@ mod premise_tests {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(1).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
         assert!(returns_after_logical_calls(&module, &pure_call));
@@ -1385,23 +1385,23 @@ mod premise_tests {
         duplicate_blocks.blocks[0].terminator = Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: duplicate_id,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         };
         duplicate_blocks.blocks.push(Block {
             assembly_exit: None,
             id: duplicate_id,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(2).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         });
         assert!(returns_after_logical_calls(&module, &duplicate_blocks));
@@ -1409,13 +1409,13 @@ mod premise_tests {
             assembly_exit: None,
             id: duplicate_id,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(3).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         });
         assert!(!returns_after_logical_calls(&module, &duplicate_blocks));
@@ -1448,30 +1448,30 @@ mod premise_tests {
                 structural_type: sum_type,
                 access: StructuralAccess::SharedBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         owner.blocks[0].terminator = Terminator::Jump {
             edge: jump_edge,
             target: successor,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         };
         owner.blocks.push(Block {
             assembly_exit: None,
             id: successor,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(2).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         });
 

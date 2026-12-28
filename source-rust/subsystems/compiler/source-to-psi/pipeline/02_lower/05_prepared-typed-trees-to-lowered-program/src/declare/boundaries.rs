@@ -193,8 +193,8 @@ impl BoundaryNamespace {
                     BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                         structural_type: result.structural_type,
                         multiplicity: result.multiplicity,
-                        qualifications: result.qualifications,
-                        projected_qualifications: result.projected_qualifications,
+                        qualifications: (result.qualifications).to_vec(),
+                        projected_qualifications: (result.projected_qualifications).to_vec(),
                     })
                 }
             };
@@ -750,9 +750,9 @@ mod side_table_boundary_output_tests {
             structural_type: slice_type_id,
             access: StructuralAccess::MutableBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
 
         let outputs = side_table_declared_reference_outputs(&types, &parameters)
@@ -820,9 +820,9 @@ mod side_table_boundary_output_tests {
             structural_type: claim_type_id,
             access: StructuralAccess::MutableBorrow,
             multiplicity: StructuralMultiplicity::Linear,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
         let output = terminal_psi::BoundaryStructuralResultDeclaration {
             structural_type: slice_type_id,
@@ -873,9 +873,9 @@ mod side_table_boundary_output_tests {
                 structural_type: slice_type_id,
                 access: StructuralAccess::SharedBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             },
             StructuralParameterDeclaration {
                 position: 1,
@@ -883,9 +883,9 @@ mod side_table_boundary_output_tests {
                 structural_type: slice_type_id,
                 access: StructuralAccess::SharedBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             },
         ];
         let output = terminal_psi::BoundaryStructuralResultDeclaration {

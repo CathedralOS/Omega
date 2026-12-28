@@ -1736,6 +1736,36 @@ impl PartialEq for TypedSideTable {
 impl Eq for TypedSideTable {}
 
 impl TypedSideTable {
+    /// Releases expression/local typing tables and their open-addressed indices
+    /// once Stage 05 has extracted all machine bodies, keeping `type_pool`,
+    /// `qualifications`, and item/type-reference tables intact.
+    pub fn release_body_tables(&mut self) {
+        self.exact_decimals = Vec::new();
+        self.builtin_operands = Vec::new();
+        self.expr_types = DenseU32Table::default();
+        self.local_types = DenseU32Table::default();
+        self.sym_storage_usage = Vec::new();
+        self.expr_meaning_kinds = Vec::new();
+        self.expr_result_routes = Vec::new();
+        self.coercions = Vec::new();
+        self.coercions_index = SparseEntryIndex::default();
+        self.member_fields = Vec::new();
+        self.member_fields_index = ExpressionEntryIndex::default();
+        self.binding_references = DenseU32Table::default();
+        self.call_targets = Vec::new();
+        self.call_targets_index = ExpressionEntryIndex::default();
+        self.visitor_bindings = Vec::new();
+        self.trait_method_calls = Vec::new();
+        self.trait_method_calls_index = ExpressionEntryIndex::default();
+        self.applied_call_arguments = Vec::new();
+        self.applied_call_arguments_index = SparseEntryIndex::default();
+        self.trait_default_calls = Vec::new();
+        self.trait_default_calls_index = SparseEntryIndex::default();
+        self.inherited_conformance_defaults = Vec::new();
+        self.field_applications = Vec::new();
+        self.field_applications_index = SparseEntryIndex::default();
+    }
+
     pub fn set_builtin_operands(&mut self, mut operands: Vec<(SourceSpan, TypeId)>) {
         operands
             .sort_unstable_by_key(|(span, _)| (span.source_id.0, span.span.start, span.span.end));

@@ -36,10 +36,10 @@ fn installed_module() -> TerminalModule {
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     ));
     let mut unrelated = unit_machine(other);

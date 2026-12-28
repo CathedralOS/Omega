@@ -328,7 +328,7 @@ impl Analysis<'_> {
                 claims::FieldCustody::Local {
                     resident: &StructuralArgument {
                         place,
-                        path,
+                        path: path.into(),
                         access: StructuralAccess::Owned,
                     },
                     incoming,
@@ -370,7 +370,7 @@ mod tests {
             let receiver = StructuralArgument {
                 place,
                 access: address,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))].into(),
             };
             let result = if kind == Kind::Write {
                 OperationResult::Unit
@@ -387,13 +387,13 @@ mod tests {
                 OperationKind::BoundaryCall {
                     boundary: BoundaryMachineId::new(1).unwrap(),
                     arguments: if matches!(kind, Kind::Write | Kind::Swap) {
-                        vec![ValueId::new(1).unwrap()]
+                        vec![ValueId::new(1).unwrap()].into()
                     } else {
-                        vec![]
+                        vec![].into()
                     },
-                    structural_arguments: vec![receiver],
-                    completion_receipts: vec![],
-                    requirement_obligations: vec![],
+                    structural_arguments: vec![receiver].into(),
+                    completion_receipts: vec![].into(),
+                    requirement_obligations: vec![].into(),
                 },
             );
             let accessor = StableAccessor {
@@ -449,17 +449,17 @@ mod tests {
             let receiver = StructuralArgument {
                 place,
                 access: StructuralAccess::MutableBorrow,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))].into(),
             };
             Operation::unsuspended(
                 OperationId::new(1).unwrap(),
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
                     boundary: BoundaryMachineId::new(1).unwrap(),
-                    arguments: vec![ValueId::new(1).unwrap()],
-                    structural_arguments: vec![receiver],
-                    completion_receipts: vec![],
-                    requirement_obligations: vec![],
+                    arguments: vec![ValueId::new(1).unwrap()].into(),
+                    structural_arguments: vec![receiver].into(),
+                    completion_receipts: vec![].into(),
+                    requirement_obligations: vec![].into(),
                 },
             )
         };

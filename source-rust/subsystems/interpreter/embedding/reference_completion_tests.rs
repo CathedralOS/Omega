@@ -96,11 +96,11 @@ fn setup_with_access(
         place: PlaceId::new(1).unwrap(),
         structural_type: StructuralTypeId::new(reference).unwrap(),
         multiplicity,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let mut boundary = idle_boundary();
     boundary.result = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
@@ -122,17 +122,17 @@ fn setup_with_access(
         let kind = if index == 1 {
             OperationKind::BoundaryCall {
                 boundary: boundary.id,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             }
         } else {
             declared.multiplicity = StructuralMultiplicity::Affine;
             OperationKind::EstablishReference {
                 source: StructuralArgument {
                     place: result.place,
-                    path: vec![StructuralPathSegment::Referent],
+                    path: vec![StructuralPathSegment::Referent].into(),
                     access,
                 },
                 storage: None,
@@ -151,7 +151,7 @@ fn setup_with_access(
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(std::sync::Arc::new(declared)),
+                OperationResult::Structural(terminal_psi::SlabItem::new(declared)),
                 kind,
             ));
     }
@@ -181,7 +181,7 @@ fn canonical_provider_reference_preflights_the_actual_result() {
     execution
         .preflight_boundary_result(
             &boundary,
-            &OperationResult::Structural(std::sync::Arc::new(result)),
+            &OperationResult::Structural(terminal_psi::SlabItem::new(result)),
         )
         .unwrap();
 }
@@ -256,11 +256,11 @@ fn commit(
 ) -> Result<(), crate::TerminalInterpretError> {
     execution.preflight_boundary_result(
         boundary,
-        &OperationResult::Structural(std::sync::Arc::new(result.clone())),
+        &OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
     )?;
     execution.commit_host_boundary_result(
         boundary,
-        &OperationResult::Structural(std::sync::Arc::new(result.clone())),
+        &OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
         TerminalEffectResult::Reference(supply),
     )
 }
@@ -677,7 +677,7 @@ fn unknown_or_malformed_provider_frontiers_still_refuse() {
             execution
                 .preflight_boundary_result(
                     &boundary,
-                    &OperationResult::Structural(std::sync::Arc::new(result))
+                    &OperationResult::Structural(terminal_psi::SlabItem::new(result))
                 )
                 .is_err(),
             "invalid {invalid}"
@@ -733,7 +733,7 @@ fn resident_rows_release_backing_after_the_last_reborrow_retires() {
                 &StructuralArgument {
                     place: result.place,
                     access: StructuralAccess::SharedBorrow,
-                    path: vec![StructuralPathSegment::Referent],
+                    path: vec![StructuralPathSegment::Referent].into(),
                 },
                 result.structural_type,
                 &[],
@@ -847,7 +847,7 @@ fn nested_resident_backing_cannot_bypass_the_outer_completion_contract() {
     execution
         .preflight_boundary_result(
             &boundary,
-            &OperationResult::Structural(std::sync::Arc::new(result.clone())),
+            &OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
         )
         .unwrap();
     let accepted = commit(&mut execution, &boundary, &result, supplied);
@@ -937,9 +937,9 @@ fn mutable_result_can_select_only_its_complete_lifetime_anchor() {
             structural_type: referent,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         })
         .collect();
     let candidate = |boundary: &BoundaryMachineDeclaration| {
@@ -1219,23 +1219,24 @@ fn original_storage_sink(
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
     }];
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(2).unwrap(),
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary: boundary.id,
-            arguments: vec![],
+            arguments: vec![].into(),
             structural_arguments: vec![StructuralArgument {
                 place: source,
-                path,
+                path: path.into(),
                 access: StructuralAccess::SharedBorrow,
-            }],
-            completion_receipts: vec![],
-            requirement_obligations: vec![],
+            }]
+            .into(),
+            completion_receipts: vec![].into(),
+            requirement_obligations: vec![].into(),
         },
     );
     let module = Arc::get_mut(&mut execution.program)
@@ -1547,7 +1548,7 @@ fn live_reference_owner_rejects_wrong_types_and_partial_or_reinterpreted_geometr
                 .capture_reference(
                     &StructuralArgument {
                         place: result.place,
-                        path: vec![StructuralPathSegment::Referent],
+                        path: vec![StructuralPathSegment::Referent].into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     result.structural_type,
@@ -1636,7 +1637,7 @@ fn live_reference_owner_survives_reborrow_and_retires_after_the_last_alias() {
         .capture_reference(
             &StructuralArgument {
                 place: result.place,
-                path: vec![StructuralPathSegment::Referent],
+                path: vec![StructuralPathSegment::Referent].into(),
                 access: StructuralAccess::SharedBorrow,
             },
             result.structural_type,
@@ -1731,7 +1732,7 @@ fn live_reference_owner_preserves_guest_allocation_authority_and_competing_error
             .operations
             .push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(std::sync::Arc::new(declared)),
+                OperationResult::Structural(terminal_psi::SlabItem::new(declared)),
                 OperationKind::EstablishZeroedStructural {},
             ));
     }
@@ -2063,7 +2064,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
     }
     let source = StructuralArgument {
         place: PlaceId::new(1).unwrap(),
-        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(8))],
+        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(8))].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let mut module: TerminalModule = (**empty_program().catalogs).clone();
@@ -2086,9 +2087,9 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
         structural_type: type_id(4),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: source.access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     module.machines[0]
         .structural_places
@@ -2263,7 +2264,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
     // refusal must come from the reference leaf, not extent or alignment.
     assert_eq!(geometry.layout(type_id(8)).unwrap(), (32, 8));
     let mut backing = StructuralRuntimePlace::from(&owner);
-    backing.path = source.path.clone();
+    backing.path = source.path.to_vec();
     assert_eq!(execution.structural_values.get(&source.place), Some(&owner));
     assert_eq!(
         execution
@@ -2294,15 +2295,15 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
         place: PlaceId::new(2).unwrap(),
         structural_type: type_id(9),
         multiplicity: StructuralMultiplicity::Affine,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let operation = Operation::unsuspended(
         OperationId::new(2).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(result.clone())),
+        OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
         OperationKind::EstablishReference {
             source: source.clone(),
             storage,
@@ -2472,7 +2473,7 @@ fn component_borrows_empty_field_of_zeroed_array_element_at_its_original_address
     caller
         .execute_establish_zeroed_structural(&Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(result)),
+            OperationResult::Structural(terminal_psi::SlabItem::new(result)),
             OperationKind::EstablishZeroedStructural {},
         ))
         .unwrap();
@@ -2511,9 +2512,9 @@ fn component_borrows_empty_field_of_zeroed_array_element_at_its_original_address
         structural_type: token,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: place,
@@ -2638,7 +2639,7 @@ fn repeated_zeroed_records_with_byte_arrays_materialize_lazily_and_isolate_eleme
     result.structural_type = outer_array_type;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(result.clone())),
+        OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
         OperationKind::EstablishZeroedStructural {},
     );
     execution
@@ -2783,7 +2784,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
     result.structural_type = array;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(result.clone())),
+        OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
         OperationKind::EstablishZeroedStructural {},
     );
     execution
@@ -2928,7 +2929,7 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
     let keep = result.place;
     let operation = Operation::unsuspended(
         semantic_vocabulary::OperationId::new(3).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(result)),
+        OperationResult::Structural(terminal_psi::SlabItem::new(result)),
         OperationKind::EstablishZeroedStructural {},
     );
     use crate::instructions::vm::{CompiledMachinePools, FastEdge, VmPoolRange};
@@ -2952,11 +2953,11 @@ fn repeated_zeroed_record_storage_is_reclaimed_when_its_array_leaves_scope() {
     let jump = Terminator::Jump {
         edge: edge.edge,
         target: edge.target_id,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let mut meter = terminal_work::WorkMeter::with_budget(10_000_000);
     for _ in 0..100_000 {
@@ -3011,7 +3012,7 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
         result.structural_type = array;
         let operation = Operation::unsuspended(
             semantic_vocabulary::OperationId::new(3).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(result.clone())),
+            OperationResult::Structural(terminal_psi::SlabItem::new(result.clone())),
             OperationKind::EstablishZeroedStructural {},
         );
         execution
@@ -3111,9 +3112,9 @@ fn qualification_borrow_fixture(
         structural_type: collections.last().unwrap_or(&carrier).id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let mut program = empty_program();
     let types = &mut Arc::get_mut(&mut program)
@@ -3242,7 +3243,7 @@ fn array_borrow_checks_each_declared_element_on_its_original_storage() {
     let mut partial = owner.clone();
     partial.projected_qualifications.pop();
     assert!(capture(&partial, &parameter).is_err());
-    parameter.projected_qualifications = vec![qualification([FixedIndex(0), AllElements])];
+    parameter.projected_qualifications = vec![qualification([FixedIndex(0), AllElements])].into();
     assert!(!covers(&owner, &capture(&owner, &parameter).unwrap()));
     parameter.additional_input_qualifications =
         std::mem::take(&mut parameter.projected_qualifications);
@@ -3306,15 +3307,15 @@ fn linear_record_releases_only_its_live_shared_byte_field_once() {
     });
     machine.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: source,
             structural_type: root,
             multiplicity: StructuralMultiplicity::Linear,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::EstablishStructuralLocal {},
     ));

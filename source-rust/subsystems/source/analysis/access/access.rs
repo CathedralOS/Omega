@@ -549,10 +549,10 @@ fn collection_element(
 fn unknown_boundary_effects_preclude_a_direct_access_summary() {
     let call = OperationKind::BoundaryCall {
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     assert!(!independent(&call));
 }

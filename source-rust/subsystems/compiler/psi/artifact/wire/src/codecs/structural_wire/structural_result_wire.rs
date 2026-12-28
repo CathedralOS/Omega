@@ -105,7 +105,7 @@ pub(crate) fn validate_reference_sources(
             )
             .ok()
         })();
-        if actual.as_ref() != Some(&result.reference_sources) {
+        if actual.as_deref() != Some(result.reference_sources.as_slice()) {
             return crate::codec_error::malformed(
                 "reference result source has mismatched referent or access",
             );
@@ -206,11 +206,11 @@ pub(crate) fn decode_operation_result(
                 place,
                 structural_type,
                 multiplicity,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: terminal_psi::ThinList::new(),
+                projected_qualifications: terminal_psi::ThinList::new(),
+                additional_input_qualifications: terminal_psi::ThinList::new(),
+                qualification_establishments: terminal_psi::ThinList::new(),
+                claims: terminal_psi::ThinList::new(),
             });
         }
     }
@@ -222,11 +222,11 @@ pub(crate) fn decode_operation_result(
             place,
             structural_type,
             multiplicity,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: terminal_psi::ThinList::new(),
+            projected_qualifications: terminal_psi::ThinList::new(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
+            claims: terminal_psi::ThinList::new(),
         });
     }
     let qualifications = Ids::read(reader)?;
@@ -236,10 +236,10 @@ pub(crate) fn decode_operation_result(
             structural_type,
             multiplicity,
             qualifications,
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            projected_qualifications: terminal_psi::ThinList::new(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
+            claims: terminal_psi::ThinList::new(),
         });
     }
     let projected_qualifications = List::<PathQualification, 12>::read(reader)?;
@@ -250,9 +250,9 @@ pub(crate) fn decode_operation_result(
             multiplicity,
             qualifications,
             projected_qualifications,
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
+            claims: terminal_psi::ThinList::new(),
         });
     }
     let additional_input_qualifications = List::<PathQualification, 12>::read(reader)?;
@@ -264,13 +264,13 @@ pub(crate) fn decode_operation_result(
             qualifications,
             projected_qualifications,
             additional_input_qualifications,
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
+            claims: terminal_psi::ThinList::new(),
         });
     }
     let qualification_establishments = List::<Establishment, 16>::read(reader)?;
     let claims = if reader.consume_zeros::<4>() {
-        Vec::new()
+        terminal_psi::ThinList::new()
     } else {
         List::<ClaimBinding, 12>::read(reader)?
     };

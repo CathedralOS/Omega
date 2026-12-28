@@ -80,12 +80,10 @@ fn check_witness(
                 machine,
                 Construct::Obligation(obligation),
             )?;
-            let site = *terminal_check_tables::row(
-                &sources.obligations,
-                obligation,
-                machine,
-                Construct::Obligation(obligation),
-            )?;
+            let site =
+                sources
+                    .obligations
+                    .row(obligation, machine, Construct::Obligation(obligation))?;
             unproved.push(crate::UnprovedObligation {
                 machine,
                 source: crate::ObligationSource::Lowered(obligation),

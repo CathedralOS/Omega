@@ -970,13 +970,13 @@ mod tests {
             static_reach_binding: None,
             required_contract: None,
             callee: callee.id,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }],
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }].into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         };
         let mut module = TerminalModule::declarations();
         module.machines = vec![callee.clone(), invoke_no_normal_caller];
@@ -993,11 +993,11 @@ mod tests {
             suspension_crossing: None,
             kind: OperationKind::CallStructural {
                 callee: callee.id,
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: Vec::new(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: Vec::new().into(),
             },
             result: OperationResult::Unit,
         });

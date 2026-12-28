@@ -53,7 +53,7 @@ fn machine(id: u64) -> TerminalMachine {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
@@ -65,7 +65,7 @@ fn machine(id: u64) -> TerminalMachine {
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_service_ceiling: Vec::new(),
             published_synchronous_entries: Vec::new(),
             content_entry_claims: Vec::new(),
@@ -136,13 +136,13 @@ fn direct_call(operation: u64, callee: u64, arguments: Vec<ValueId>) -> Operatio
         OperationResult::Unit,
         O::CallUnit {
             callee: machine_id(callee),
-            arguments,
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: arguments.into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     )
 }
@@ -152,11 +152,11 @@ fn scalar_call(operation: u64, result: u64, callee: u64, arguments: Vec<ValueId>
         OperationResult::Scalar(value(result)),
         O::Call {
             callee: machine_id(callee),
-            arguments,
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: arguments.into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     )
 }
@@ -167,13 +167,13 @@ fn indirect_call(operation: u64, callee: ValueId) -> Operation {
         O::CallMachine {
             callee,
             contract: contract_id(),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     )
 }
@@ -272,7 +272,7 @@ fn two_selection_module() -> TerminalModule {
     identity.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(1).unwrap(),
         value: value(1).id,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let result_call = scalar_call(4, 4, 6, vec![value(1).id]);
     entry.blocks[0].operations = vec![
@@ -295,7 +295,7 @@ fn two_selection_module() -> TerminalModule {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     unreachable.operations.push(indirect_call(2, value(1).id));
@@ -311,20 +311,20 @@ fn route_through_boundaries(module: &mut TerminalModule) {
         vec![boundary(1, true), boundary(2, false), boundary(3, false)];
     module.machines[0].blocks[0].operations[3].kind = O::BoundaryCall {
         boundary: BoundaryMachineId::new(1).unwrap(),
-        arguments: vec![value(1).id],
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: vec![value(1).id].into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     for (machine, boundary) in [(2, 2), (4, 3)] {
         module.machines[machine].blocks[0].terminator = Terminator::ExternalCompletion {
             edge: EdgeId::new(1).unwrap(),
             boundary: BoundaryMachineId::new(boundary).unwrap(),
             kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            requirement_obligations: Vec::new(),
-            frontier_lower_bound: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            frontier_lower_bound: Vec::new().into(),
         };
     }
 }
@@ -481,9 +481,9 @@ fn saved_callee_uses_its_read_cut_after_an_overlapping_write() {
             structural_type: carrier,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     entry
         .parameter_order
@@ -579,7 +579,7 @@ fn ungrounded_recursive_callable_result_is_a_ceiling_instead_of_an_empty_selecti
     recursive.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(1).unwrap(),
         value: value(1).id,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     module.machines = vec![recursive, machine(3), machine(4), machine(5)];
     let projected = terminal_callable_values(&module).unwrap();
@@ -747,9 +747,9 @@ fn boundary_service_reach_accepts_checked_mutable_view_presentation() {
         structural_type: actual.id,
         access: StructuralAccess::MutableBorrow,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let mut read = boundary(1, false);
     read.completion = semantic_vocabulary::BoundaryCompletion::NormalReturn;
@@ -927,10 +927,10 @@ fn diagnostic_boundary_call(boundary: BoundaryMachineId) -> Operation {
         OperationResult::Unit,
         O::BoundaryCall {
             boundary,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     )
 }

@@ -93,7 +93,11 @@ fn a_record_of_references_keeps_its_witness_access_and_extent() {
 fn two_constructions_store_arrays_of_their_own_references() {
     let mut program = readers();
     add_two_constructions(&mut program);
-    program.machines[0].blocks[0].operations.drain(..2);
+    program.machines[0].blocks[0]
+        .operations
+        .edit_vec(|operations| {
+            operations.drain(..2);
+        });
     program.execution.packages.sites.drain(..2);
     for (reference, array) in [(6, 10), (8, 11), (9, 12)] {
         let reference_row = &mut program.types.structural_types[reference - 1];

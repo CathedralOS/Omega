@@ -121,7 +121,7 @@ impl TerminalExecution<'_> {
             }),
             account.as_ref(),
         )?;
-        descriptor.projected_qualifications = result.projected_qualifications.clone();
+        descriptor.projected_qualifications = result.projected_qualifications.to_vec();
         let claims = self.stage_constructor_claims(
             super::ResultClaimOrigin::Construction,
             result,
@@ -228,7 +228,7 @@ impl TerminalExecution<'_> {
         }
         // Each element delivered the declared domains. Keep the same
         // family on the aggregate so a checked index can project it.
-        value.projected_qualifications = result.projected_qualifications.clone();
+        value.projected_qualifications = result.projected_qualifications.to_vec();
         staged.publish_construction(
             self,
             result,

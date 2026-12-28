@@ -21,18 +21,18 @@ fn call_source_borrows_only_unchanged_arguments_and_requires_a_declared_formal()
         structural_type: StructuralTypeId::new(1).unwrap(),
         access: StructuralAccess::SharedBorrow,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     let arguments = [StructuralArgument {
         place: place(100),
-        path: vec![StructuralPathSegment::Referent],
+        path: vec![StructuralPathSegment::Referent].into(),
         access: StructuralAccess::MutableBorrow,
     }];
     let mut formal = StructuralArgument {
         place: place(10),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::MutableBorrow,
     };
     assert!(call_source(&[], &arguments, &formal).is_none());

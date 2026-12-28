@@ -45,9 +45,9 @@ pub(in crate::side_table_lowering) fn provider_contract(
                     .expect("nonzero result place id"),
                     structural_type: structural.structural_type,
                     multiplicity: structural.multiplicity,
-                    qualifications: structural.qualifications.clone(),
-                    projected_qualifications: structural.projected_qualifications.clone(),
-                    reference_sources: Vec::new(),
+                    qualifications: (structural.qualifications.clone()).into(),
+                    projected_qualifications: (structural.projected_qualifications.clone()).into(),
+                    reference_sources: terminal_psi::ThinList::new(),
                 },
             )
         }
@@ -77,7 +77,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
     let proof = terminal_psi::MachineContract {
         id: semantic_vocabulary::ContractId::new(1).expect("nonzero contract id"),
         declaration: None,
-        selected_application: None,
+        selected_application: Default::default(),
         parameters: scalar_parameters.clone(),
         parameter_order: boundary.parameter_order.clone(),
         structural_parameters: boundary.structural_parameters.clone(),
@@ -100,7 +100,7 @@ pub(in crate::side_table_lowering) fn provider_contract(
             .declaration
             .as_ref()
             .is_some_and(|decl| decl.source.published_may_block),
-        closed_reach_application: None,
+        closed_reach_application: Default::default(),
         published_service_ceiling: boundary.published_service_ceiling.clone(),
         published_synchronous_entries: boundary.published_synchronous_entries.clone(),
         published_writes: None,
@@ -591,8 +591,8 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                             terminal_psi::BoundaryStructuralResultDeclaration {
                                 structural_type: value.structural_type,
                                 multiplicity,
-                                qualifications: value.qualifications.clone(),
-                                projected_qualifications: value.projected_qualifications.clone(),
+                                qualifications: value.qualifications.to_vec(),
+                                projected_qualifications: value.projected_qualifications.to_vec(),
                             },
                         )
                     }

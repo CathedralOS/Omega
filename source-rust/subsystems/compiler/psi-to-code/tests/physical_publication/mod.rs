@@ -749,8 +749,8 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
             assembly_exit: None,
             id: block,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -763,7 +763,7 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
@@ -786,10 +786,10 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
         callee.blocks[0].operations[0].id = OperationId::new(2).unwrap();
         module.machines[0].blocks[0].operations[0].kind = OperationKind::BoundaryCall {
             boundary,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         };
         let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
         let name = identities.intern("PhysicalFixture::value");

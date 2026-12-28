@@ -107,15 +107,15 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
         0,
         Operation::unsuspended(
             producer,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place,
                 structural_type: layout,
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::EstablishNativeCodeLayout { machine: selected },
         ),

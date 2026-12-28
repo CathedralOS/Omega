@@ -242,7 +242,7 @@ impl<'a> Lowering<'a> {
                         if let (Step::Field { owner, .. }, Some(projection)) = (step, projected) {
                             let subject = StructuralArgument {
                                 place: root,
-                                path: storage.clone(),
+                                path: (storage.clone()).into(),
                                 access: StructuralAccess::SharedBorrow,
                             };
                             self.package_store_site(projection, subject, *owner, field, operation)?;
@@ -314,7 +314,7 @@ impl<'a> Lowering<'a> {
                         .id;
                     let subject = StructuralArgument {
                         place: root,
-                        path: parent.to_vec(),
+                        path: (parent.to_vec()).into(),
                         access: StructuralAccess::SharedBorrow,
                     };
                     self.package_store_site(projection, subject, *owner, field, operation)?;
@@ -402,7 +402,7 @@ impl<'a> Lowering<'a> {
             block,
             StructuralArgument {
                 place: root,
-                path,
+                path: path.into(),
                 access,
             },
             record,
@@ -468,7 +468,7 @@ impl<'a> Lowering<'a> {
             block,
             StructuralArgument {
                 place: root,
-                path,
+                path: path.into(),
                 access,
             },
             referent,
@@ -514,9 +514,9 @@ impl<'a> Lowering<'a> {
                 structural_type: record,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access,
-                qualifications,
-                projected_qualifications,
-                additional_input_qualifications: Vec::new(),
+                qualifications: qualifications.into(),
+                projected_qualifications: projected_qualifications.into(),
+                additional_input_qualifications: terminal_psi::ThinList::new(),
             });
         self.jump_with_structural(block, Vec::new(), vec![argument], source)?;
         self.enter(block);
@@ -589,7 +589,7 @@ impl<'a> Lowering<'a> {
             OperationKind::ByteSequenceLength {
                 source: StructuralArgument {
                     place: root,
-                    path: measured_path,
+                    path: (measured_path).into(),
                     access: StructuralAccess::SharedBorrow,
                 },
             },
@@ -618,7 +618,7 @@ impl<'a> Lowering<'a> {
             OperationKind::ByteSequenceWrite {
                 destination: StructuralArgument {
                     place: root,
-                    path: write_path,
+                    path: (write_path).into(),
                     access: StructuralAccess::MutableBorrow,
                 },
                 index: selector,
@@ -668,7 +668,7 @@ impl<'a> Lowering<'a> {
             OperationKind::ByteSequenceWrite {
                 destination: StructuralArgument {
                     place: at.root,
-                    path: write_path,
+                    path: (write_path).into(),
                     access: StructuralAccess::MutableBorrow,
                 },
                 index: selector,
@@ -761,10 +761,10 @@ impl<'a> Lowering<'a> {
         self.terminate(Terminator::Jump {
             edge,
             target: continuation,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
+            arguments: terminal_psi::ThinList::new(),
+            erased_arguments: terminal_psi::ThinList::new(),
+            erased_proof_arguments: terminal_psi::ThinList::new(),
+            structural_arguments: terminal_psi::ThinList::new(),
             cleanup_actions: homes
                 .iter()
                 .copied()

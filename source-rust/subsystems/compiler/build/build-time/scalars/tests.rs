@@ -47,8 +47,8 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
             assembly_exit: None,
             id: BlockId::new(1).unwrap(),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: operations
                 .into_iter()
@@ -68,7 +68,7 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
@@ -76,7 +76,7 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -85,7 +85,7 @@ fn machine(identity: u64, operations: Vec<OperationKind>) -> TerminalMachine {
             content_entry_claims: Vec::new(),
             result: TerminalMachineResult::Scalar(result),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(ContractId::new(identity).unwrap())

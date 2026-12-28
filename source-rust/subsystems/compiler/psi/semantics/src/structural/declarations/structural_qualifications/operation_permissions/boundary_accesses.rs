@@ -219,7 +219,7 @@ fn repeated_inline_fields_share_a_sparse_type_but_keep_their_storage() {
     assert!(check(&types));
 }
 
-impl Permissions<'_, '_> {
+impl Permissions<'_, '_, '_> {
     /// Pure compiler-owned run, access-view, lifecycle, and scalar primitives
     /// whose `ProviderWriteEffect::None` has already been verified by
     /// `boundary_call_write_effect`. They read their structural descriptor or

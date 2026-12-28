@@ -37,8 +37,8 @@ fn comparison_module(operand_type: ScalarType, kind: OperationKind) -> TerminalM
                 assembly_exit: None,
                 id: block,
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: vec![Operation {
                     static_reach_binding: None,
@@ -51,12 +51,12 @@ fn comparison_module(operand_type: ScalarType, kind: OperationKind) -> TerminalM
                 .into(),
                 terminator: Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             }]
             .into(),
             contract: terminal_psi::MachineContract {
-                selected_application: None,
+                selected_application: Default::default(),
                 declaration: None,
                 parameters: vec![value(1, operand_type), value(2, operand_type)],
                 parameter_order: vec![terminal_psi::BoundaryParameterKind::Scalar; 2],
@@ -64,7 +64,7 @@ fn comparison_module(operand_type: ScalarType, kind: OperationKind) -> TerminalM
                 result: TerminalMachineResult::Unit,
                 entry_claims: Vec::new(),
                 declared_service_reach: None,
-                closed_reach_application: None,
+                closed_reach_application: Default::default(),
                 published_synchronous_entries: Vec::new(),
                 published_service_ceiling: Vec::new(),
                 content_entry_claims: Vec::new(),

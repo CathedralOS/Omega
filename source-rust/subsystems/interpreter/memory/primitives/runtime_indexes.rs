@@ -358,7 +358,7 @@ impl TerminalExecution<'_> {
             StructuralTypeShape::ElementView { .. } => {
                 let source = StructuralArgument {
                     place: root,
-                    path: selected_prefix.to_vec(),
+                    path: (selected_prefix.to_vec()).into(),
                     access: StructuralAccess::SharedBorrow,
                 };
                 let selected = self.resolve_live_projection(root, &source.path, source.access)?;
@@ -372,7 +372,7 @@ impl TerminalExecution<'_> {
             ) => {
                 let source = StructuralArgument {
                     place: root,
-                    path: selected_prefix.to_vec(),
+                    path: (selected_prefix.to_vec()).into(),
                     access: StructuralAccess::SharedBorrow,
                 };
                 let selected = self.resolve_live_projection(root, &source.path, source.access)?;
@@ -496,7 +496,7 @@ mod tests {
                         StructuralArgument {
                             place,
                             access: StructuralAccess::SharedBorrow,
-                            path: vec![segment, StructuralPathSegment::Case(case(2))],
+                            path: vec![segment, StructuralPathSegment::Case(case(2))].into(),
                         },
                     ],
                 },

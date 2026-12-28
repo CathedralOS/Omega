@@ -49,19 +49,19 @@ fn declarations(
         place: PlaceId::new(99).unwrap(),
         structural_type: reference,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let declaration = StructuralResultDeclaration {
         place: result.place,
         structural_type: reference,
         multiplicity: result.multiplicity,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     };
     (types, result, declaration)
 }
@@ -94,9 +94,9 @@ fn returned_loans_distinguish_storage_grants_from_stored_references() {
                     structural_type,
                     multiplicity: result.multiplicity,
                     access,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 };
                 let contents = DescriptorResultContents {
                     slots: vec![DescriptorResultSlot {
@@ -160,9 +160,9 @@ fn returned_reference_extent_follows_the_retained_selector() {
         structural_type: array.id,
         multiplicity: result.multiplicity,
         access: shared,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     types.push(array);
     let publish = |projection| {
@@ -236,9 +236,9 @@ fn literal_views_require_an_exact_unique_slot_and_a_shared_region_for_each_leaf(
         structural_type: view,
         multiplicity: result.multiplicity,
         access: shared,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let region = |index| TerminalDynamicReferenceRegion {
         path: vec![StructuralPathSegment::FixedIndex(index)],
@@ -306,9 +306,9 @@ fn a_returned_borrowing_opaque_preserves_its_hidden_contents() {
         structural_type: result.structural_type,
         multiplicity: result.multiplicity,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let mut contents = DescriptorResultContents {
         slots: Vec::new(),
@@ -358,9 +358,9 @@ fn unknown_result_packets_match_each_array_carrier_once_in_any_order() {
         structural_type: result.structural_type,
         multiplicity: result.multiplicity,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let packet = |index| DescriptorResultSlot {
         path: vec![FixedIndex(index), UnknownContents],
@@ -492,9 +492,9 @@ fn returning_an_indexed_generic_value_requires_read_access_to_its_backing() {
         structural_type: types[1].id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let contents = DescriptorResultContents {
         slots: Vec::new(),
@@ -559,7 +559,7 @@ fn mapping(extent: ReferenceOriginExtent) -> ReferenceCallResult {
             origin: ReferenceCallOrigin::Parameter {
                 source: StructuralArgument {
                     place: PlaceId::new(3).unwrap(),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::SharedBorrow,
                 },
                 transfers_existing: false,

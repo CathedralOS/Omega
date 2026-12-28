@@ -20,17 +20,17 @@ pub(super) fn projection(
         .ok_or("package projection names an absent field")?;
     let (source, path) = match &operation.kind {
         OperationKind::PrimitiveScalarRead { source, path }
-        | OperationKind::StructuralLeafCopy { source, path } => (source, path),
+        | OperationKind::StructuralLeafCopy { source, path } => (source, path.as_slice()),
         OperationKind::MoveStructuralValue { source }
             if source.access == StructuralAccess::Owned =>
         {
-            (&source.place, &source.path)
+            (&source.place, source.path.as_slice())
         }
         OperationKind::MoveStructuralField {
             source,
             path,
             field: None,
-        } => (source, path),
+        } => (source, path.as_slice()),
         _ => return Err("package projection requires a typed field read"),
     };
     let Some((StructuralPathSegment::Field(identity), parent)) = path.split_last() else {

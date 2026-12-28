@@ -194,11 +194,11 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
     let successor = |edge, target| SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),
         target,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let branch = |when_true, when_false| Terminator::Conditional {
         condition: condition.id,
@@ -223,19 +223,19 @@ fn reference_disposal_checks_both_edges_to_a_sparse_block() {
             Block::plain(
                 entry,
                 vec![condition],
-                branch(successor(1, join), successor(2, join)),
+                branch(successor(1, join).into(), successor(2, join).into()),
             ),
             Block::plain(
                 join,
                 vec![],
-                branch(successor(3, entry), successor(4, exit)),
+                branch(successor(3, entry).into(), successor(4, exit).into()),
             ),
             Block::plain(
                 exit,
                 vec![],
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(5).unwrap(),
-                    cleanup_actions: vec![],
+                    cleanup_actions: vec![].into(),
                 },
             ),
         ]
@@ -553,7 +553,7 @@ fn owned_cleanup_disposes_only_the_transferred_descriptor_subtree() {
         terminal_psi::OwnedCleanupInvocation {
             subject: terminal_psi::StructuralArgument {
                 place: carrier,
-                path: vec![field.clone()],
+                path: vec![field.clone()].into(),
                 access: StructuralAccess::Owned,
             },
             structural_type: StructuralTypeId::new(1).unwrap(),

@@ -348,7 +348,7 @@ impl<'a> Lowering<'a> {
             };
             let subject = StructuralArgument {
                 place: at.root,
-                path: subject_path.to_vec(),
+                path: (subject_path.to_vec()).into(),
                 access: StructuralAccess::SharedBorrow,
             };
             let result = self.emit(
@@ -440,7 +440,7 @@ impl<'a> Lowering<'a> {
             OperationKind::ElementViewRead {
                 source: StructuralArgument {
                     place: at.root,
-                    path: descriptor,
+                    path: (descriptor).into(),
                     access: StructuralAccess::SharedBorrow,
                 },
                 index,
@@ -523,7 +523,7 @@ impl<'a> Lowering<'a> {
             }
             None => read(StructuralArgument {
                 place: at.root,
-                path,
+                path: path.into(),
                 access: StructuralAccess::SharedBorrow,
             }),
         };
@@ -576,7 +576,7 @@ impl<'a> Lowering<'a> {
             }
             None => read(StructuralArgument {
                 place: at.root,
-                path: path.clone(),
+                path: (path.clone()).into(),
                 access: StructuralAccess::SharedBorrow,
             }),
         };
@@ -589,7 +589,7 @@ impl<'a> Lowering<'a> {
         };
         let source = StructuralArgument {
             place: at.root,
-            path,
+            path: path.into(),
             access: StructuralAccess::SharedBorrow,
         };
         Ok((source, field, length))
@@ -739,7 +739,7 @@ impl<'a> Lowering<'a> {
         let path = self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
         let argument = StructuralArgument {
             place: root,
-            path,
+            path: path.into(),
             access: StructuralAccess::SharedBorrow,
         };
         self.emit(
@@ -976,7 +976,7 @@ impl<'a> Lowering<'a> {
                 OperationKind::ByteSequenceRead {
                     source: StructuralArgument {
                         place: at.root,
-                        path,
+                        path: path.into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     index: selector,
@@ -1022,7 +1022,7 @@ impl<'a> Lowering<'a> {
         let read = OperationKind::ByteSequenceRead {
             source: StructuralArgument {
                 place: at.root,
-                path,
+                path: path.into(),
                 access: StructuralAccess::SharedBorrow,
             },
             index: selector,

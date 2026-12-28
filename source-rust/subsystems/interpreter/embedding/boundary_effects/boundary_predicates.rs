@@ -777,9 +777,9 @@ pub(crate) mod tests {
             structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             access,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         boundary.structural_parameters = vec![
             parameter(1, 0, StructuralAccess::SharedBorrow),

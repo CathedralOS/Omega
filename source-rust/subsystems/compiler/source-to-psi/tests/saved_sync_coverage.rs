@@ -175,13 +175,13 @@ fn check_unit_graph(name: &str, graph: &[&[u64]]) {
                 op.kind,
                 OperationKind::CallUnit {
                     callee: semantic_vocabulary::MachineId::new(target).unwrap(),
-                    arguments: vec![],
-                    erased_arguments: vec![],
-                    erased_proof_arguments: vec![],
-                    structural_arguments: vec![],
-                    claim_transfers: vec![],
-                    requirement_obligations: vec![],
-                    crash_continuations: vec![],
+                    arguments: vec![].into(),
+                    erased_arguments: vec![].into(),
+                    erased_proof_arguments: vec![].into(),
+                    structural_arguments: vec![].into(),
+                    claim_transfers: vec![].into(),
+                    requirement_obligations: vec![].into(),
+                    crash_continuations: vec![].into(),
                 },
                 "{name}"
             );

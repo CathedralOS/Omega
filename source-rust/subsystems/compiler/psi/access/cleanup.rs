@@ -67,7 +67,7 @@ pub enum TerminalAffineCleanupAction {
 }
 
 impl TerminalAffineCleanupAction {
-    pub const fn path(&self) -> &[StructuralPathSegment] {
+    pub fn path(&self) -> &[StructuralPathSegment] {
         match self {
             Self::DiscardRoot(_) | Self::RetireHome(_) => &[],
             Self::DiscardResidual(discard) => discard.path.as_slice(),

@@ -40,7 +40,7 @@ pub(crate) fn machine(identity: u64, operations: Vec<Operation>) -> TerminalMach
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations = operations.into();
@@ -71,13 +71,13 @@ fn call(operation: u64, callee: u64) -> Operation {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: id(callee),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     )
 }

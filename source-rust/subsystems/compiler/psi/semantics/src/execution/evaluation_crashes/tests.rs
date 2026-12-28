@@ -321,12 +321,12 @@ fn machine(id: u64) -> terminal_psi::TerminalMachine {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: vec![terminal_psi::ValueDeclaration {
                 id: ValueId::FIRST,
@@ -338,7 +338,7 @@ fn machine(id: u64) -> terminal_psi::TerminalMachine {
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             content_entry_claims: Vec::new(),

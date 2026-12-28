@@ -3148,16 +3148,23 @@ impl CheckingScratch {
     pub(crate) fn begin_machine(&mut self) {
         if let Some(worker) = &mut self.worker {
             worker.goals = None;
+            worker.known.trim_for_reuse();
+            if worker
+                .spare_bounds
+                .as_ref()
+                .is_some_and(|bounds| bounds.rows.capacity() > 1024)
+            {
+                worker.spare_bounds = None;
+            }
         }
     }
 
     pub(crate) fn finish_wave(&mut self) {
-        if let Some(worker) = &mut self.worker {
-            worker.knowledge = None;
-            worker.goals = None;
-        }
+        self.worker = None;
     }
+}
 
+impl CheckingScratch {
     pub(crate) fn take_knowledge(&mut self) -> Option<crate::KnowledgeIndex> {
         self.worker.as_mut()?.knowledge.take()
     }

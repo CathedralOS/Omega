@@ -45,9 +45,9 @@ fn installed_external_provider_keeps_the_exact_empty_logical_result() {
             place: PlaceId::new(1).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         })
     };
     let completion = BoundaryCompletion::External(ExternalCompletionKind::ProcessExit);

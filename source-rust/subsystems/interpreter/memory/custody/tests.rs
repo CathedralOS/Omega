@@ -76,9 +76,9 @@ fn parameter(
         structural_type: structural_type(raw_type),
         multiplicity,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -278,15 +278,15 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     let moved = |qualifications, projected_qualifications| {
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: destination,
                 structural_type: input.structural_type,
                 multiplicity: input.multiplicity,
                 qualifications,
                 projected_qualifications,
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::MoveStructuralValue {
                 source: StructuralArgument::whole(input.place, StructuralAccess::Owned),
@@ -297,8 +297,8 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     let mut owner = value(9, 1, Vec::new());
     let mut raw = run(&owner);
     for refused in [
-        moved(vec![whole], vec![]),
-        moved(vec![], vec![projected.clone()]),
+        moved(vec![whole].into(), vec![].into()),
+        moved(vec![].into(), vec![projected.clone()].into()),
     ] {
         assert!(raw.execute_move_structural_value(&refused).is_err());
         assert_eq!(raw.structural_value(input.place).unwrap(), &owner);
@@ -309,7 +309,7 @@ fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     owner.projected_qualifications.push(projected);
     let mut qualified = run(&owner);
     qualified
-        .execute_move_structural_value(&moved(vec![], vec![]))
+        .execute_move_structural_value(&moved(vec![].into(), vec![].into()))
         .unwrap();
     assert!(!qualified.result_place_in_use(input.place));
     let retained = qualified.structural_value(destination).unwrap();
@@ -605,7 +605,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
             .unwrap();
     let subject = StructuralArgument {
         place: place(1),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     };
     let wrapper = StructuralAffineDiscard {
@@ -832,7 +832,7 @@ fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
         EntryClaim {
             claim: claim(1),
             input: input.place,
-            path: path.clone(),
+            path: path.clone().into(),
         },
     );
     let start = |selected| {
@@ -859,18 +859,19 @@ fn a_linear_move_consumes_an_empty_case_but_requires_the_selected_payload() {
     let destination = place(3);
     let operation = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: destination,
             structural_type: input.structural_type,
             multiplicity: input.multiplicity,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
             claims: vec![StructuralResultClaimBinding {
                 claim: claim(1),
                 path: path.into(),
-            }],
+            }]
+            .into(),
         })),
         OperationKind::MoveStructuralValue {
             source: source.clone(),
@@ -929,7 +930,7 @@ fn entry_content_follows_the_active_argument_claim() {
     let ordinary = EntryClaim {
         claim: claim(1),
         input: param.place,
-        path: path.clone(),
+        path: path.clone().into(),
     };
     let make_content = |claim| ContentEntryClaim {
         claim,
@@ -957,13 +958,13 @@ fn entry_content_follows_the_active_argument_claim() {
     independent.input.segments.clear();
     let argument = StructuralArgument {
         place: place(5),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     };
     let transfer = ClaimTransfer {
         claim: claim(5),
         argument_index: 0,
-        path: path.clone(),
+        path: path.clone().into(),
     };
     let mut program = guarded_argument_program(&types, &param, ordinary.clone());
     let module = std::sync::Arc::get_mut(&mut program)
@@ -1052,19 +1053,19 @@ fn pair_transfer(
         caller_claims,
         &[StructuralArgument {
             place: place(5),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         }],
         &[
             ClaimTransfer {
                 claim: claim(2),
                 argument_index: 0,
-                path: vec![field("right")],
+                path: vec![field("right")].into(),
             },
             ClaimTransfer {
                 claim: claim(3),
                 argument_index: 0,
-                path: vec![field("left")],
+                path: vec![field("left")].into(),
             },
         ],
         std::slice::from_ref(&callee),
@@ -1072,12 +1073,12 @@ fn pair_transfer(
             EntryClaim {
                 claim: claim(1),
                 input: callee.place,
-                path: vec![field("left")],
+                path: vec![field("left")].into(),
             },
             EntryClaim {
                 claim: claim(2),
                 input: callee.place,
-                path: vec![field("right")],
+                path: vec![field("right")].into(),
             },
         ],
         &[],
@@ -1094,12 +1095,12 @@ fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
     let receipt = terminal_psi::CompletionReceipt {
         claim: claim(2),
         argument_index: 1,
-        path: vec![],
+        path: vec![].into(),
     };
     let forged = terminal_psi::CompletionReceipt {
         claim: claim(1),
         argument_index: 0,
-        path: vec![],
+        path: vec![].into(),
     };
     for access in [
         StructuralAccess::SharedBorrow,
@@ -1109,12 +1110,12 @@ fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
         let arguments = [
             StructuralArgument {
                 place: place(5),
-                path: vec![field("left")],
+                path: vec![field("left")].into(),
                 access,
             },
             StructuralArgument {
                 place: place(5),
-                path: vec![field("right")],
+                path: vec![field("right")].into(),
                 access: StructuralAccess::Owned,
             },
         ];
@@ -1137,13 +1138,13 @@ fn completion_receipts_cover_each_projected_claim_once() {
     ]);
     let arguments = [StructuralArgument {
         place: place(5),
-        path: vec![field("right")],
+        path: vec![field("right")].into(),
         access: StructuralAccess::Owned,
     }];
     let receipt = terminal_psi::CompletionReceipt {
         claim: claim(2),
         argument_index: 0,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let complete = |receipts: &[terminal_psi::CompletionReceipt]| {
         super::complete_claims(&claims, &arguments, receipts)
@@ -1253,7 +1254,7 @@ fn active_qualifications_preserve_case_and_argument_error_order() {
     }
     let sources = [50, 51].map(|raw| StructuralArgument {
         place: place(raw),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     });
     let types = crate::embedding::program::ProgramDeclarations::new(&[]);
@@ -1390,12 +1391,12 @@ fn retained_lender_requires_the_exact_projected_child_for_distinct_sources() {
     let sources = [
         StructuralArgument {
             place: place(50),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         },
         StructuralArgument {
             place: place(51),
-            path: vec![StructuralPathSegment::Referent],
+            path: vec![StructuralPathSegment::Referent].into(),
             access: StructuralAccess::SharedBorrow,
         },
     ];
@@ -1485,7 +1486,7 @@ fn mutable_lender_pair(
     let values = [value(7, 1, Vec::new()), value(7, 2, child_path)];
     let sources = [50, 51].map(|raw| StructuralArgument {
         place: place(raw),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::MutableBorrow,
     });
     let mut source_parameters = parameters.clone();

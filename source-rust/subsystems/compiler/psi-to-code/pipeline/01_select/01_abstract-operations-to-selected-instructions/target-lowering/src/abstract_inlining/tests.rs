@@ -169,7 +169,7 @@ fn call_site_view_descriptor_requires_exact_type_and_access_match() {
     };
     let argument = StructuralArgument {
         place: test_support::place(10),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
 
@@ -215,7 +215,7 @@ fn call_site_view_descriptor_requires_exact_type_and_access_match() {
     let mutable_callee = make_callee(mutable_view_type, StructuralAccess::MutableBorrow);
     let mutable_argument = StructuralArgument {
         place: test_support::place(10),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::MutableBorrow,
     };
     assert!(!call_site_arguments_compatible(
@@ -320,7 +320,8 @@ fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() 
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: test_support::val(9),
             obligation: semantic_vocabulary::ObligationId::new(3).unwrap(),
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     assert!(!call_site_arguments_compatible(
@@ -334,7 +335,7 @@ fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() 
     // Negative 2: `FixedIndex` crossing canonical `ElementView { access: None }`.
     let fixed_argument = StructuralArgument {
         place: test_support::place(10),
-        path: vec![StructuralPathSegment::FixedIndex(0)],
+        path: vec![StructuralPathSegment::FixedIndex(0)].into(),
         access: StructuralAccess::SharedBorrow,
     };
     assert!(!call_site_arguments_compatible(
@@ -368,7 +369,7 @@ fn large_callers_only_extend_the_leaf_budget_for_storage_free_reads() {
             },
             source: StructuralArgument {
                 place: parameter.place,
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::SharedBorrow,
             },
         })
@@ -558,7 +559,7 @@ fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_bindi
                         parameter: loop_parameter.place,
                         argument: StructuralArgument {
                             place: test_support::place(1),
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::MutableBorrow,
                         },
                     }],
@@ -579,7 +580,7 @@ fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_bindi
 
     let argument = StructuralArgument {
         place: test_support::place(50),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::MutableBorrow,
     };
     let make_roots = |multiplicity: terminal_psi::StructuralMultiplicity| {
@@ -592,11 +593,11 @@ fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_bindi
                     place: argument.place,
                     structural_type: record_type,
                     multiplicity,
-                    claims: Vec::new(),
-                    qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    claims: Vec::new().into(),
+                    qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 },
             },
         );
@@ -742,12 +743,12 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
                     operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4,
                     left: StructuralArgument {
                         place: test_support::place(1),
-                        path: vec![StructuralPathSegment::Field(values_identity)],
+                        path: vec![StructuralPathSegment::Field(values_identity)].into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     right: StructuralArgument {
                         place: test_support::place(2),
-                        path: vec![StructuralPathSegment::Field(values_identity)],
+                        path: vec![StructuralPathSegment::Field(values_identity)].into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                 },
@@ -777,7 +778,8 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: test_support::val(10),
             obligation: obligation_alpha,
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     let indexed_arg_beta = StructuralArgument {
@@ -785,7 +787,8 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: test_support::val(11),
             obligation: obligation_beta,
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
 
@@ -956,7 +959,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
                     ),
                     source: StructuralArgument {
                         place: test_support::place(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     package_storage_type: None,
@@ -980,7 +983,8 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: test_support::val(10),
             obligation: obligation_alpha,
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     large_callee.place_facts = compute_function_place_facts(&large_callee, &types);
@@ -1077,7 +1081,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     );
     let direct = StructuralArgument {
         place: test_support::place(31),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
     let direct_copies = compatibility::plan_borrow_copies(
@@ -1168,7 +1172,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
                     result: test_support::structural_result(test_support::place(2), atomic_type),
                     source: StructuralArgument {
                         place: test_support::place(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     package_storage_type: None,
@@ -1192,7 +1196,8 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: test_support::val(10),
             obligation: obligation_alpha,
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     assert!(!call_site_arguments_compatible(
@@ -1263,9 +1268,9 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
                     place: test_support::place(3),
                     structural_type: result_type,
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    reference_sources: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    reference_sources: Vec::new().into(),
                 });
             wrapper
         };
@@ -1413,7 +1418,7 @@ fn only_sealed_resident_slice_projections_with_matching_custody_can_inline() {
                         arguments: [1, 2, 1, 3, 2].map(test_support::val).to_vec(),
                         structural_arguments: vec![StructuralArgument {
                             place: test_support::place(1),
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access,
                         }],
                         result: AbstractBoundaryResult::Structural(
@@ -1562,7 +1567,7 @@ fn call_site_reference_establishment_requires_unprojected_matching_root_type() {
     parameter.access = StructuralAccess::SharedBorrow;
     let source = StructuralArgument {
         place: test_support::place(1),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
     let make_callee = |op: AbstractOperation| {
@@ -1618,17 +1623,17 @@ fn call_site_reference_establishment_requires_unprojected_matching_root_type() {
 
     let direct_argument = StructuralArgument {
         place: test_support::place(10),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
     let projected_referent_argument = StructuralArgument {
         place: test_support::place(11),
-        path: vec![StructuralPathSegment::Referent],
+        path: vec![StructuralPathSegment::Referent].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let mismatched_root_argument = StructuralArgument {
         place: test_support::place(11),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
 
@@ -1898,7 +1903,7 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
     let non_conflicting_claim = terminal_psi::EntryClaim {
         claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
         input: test_support::place(999),
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let mut with_safe_claim = build_plain(avx2, vec![non_conflicting_claim]);
     assert!(fold_impossible_cpu_feature_probes(
@@ -1918,7 +1923,7 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
     let conflicting_claim = terminal_psi::EntryClaim {
         claim: semantic_vocabulary::ClaimId::new(2).unwrap(),
         input: test_support::place(50),
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let mut with_bad_claim = build_plain(avx2, vec![conflicting_claim]);
     let before = with_bad_claim.blocks.clone();
@@ -2684,9 +2689,9 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
                 place: test_support::place(4),
                 structural_type: array_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                reference_sources: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                reference_sources: Vec::new().into(),
             });
         callee
     };
@@ -2706,7 +2711,7 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
                         arguments: vec![test_support::val(10)],
                         structural_arguments: vec![StructuralArgument {
                             place: test_support::place(10),
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::SharedBorrow,
                         }],
                         claim_transfers: Vec::new(),

@@ -47,9 +47,9 @@ fn param_decl(
         structural_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 

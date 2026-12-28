@@ -104,14 +104,270 @@ pub enum EstablishedCondition {
     RankDecrease,
 }
 
+/// Compact 12-byte on-slab representation of [`SourceOrigin`] (`2.67Ã—` smaller
+/// than the 32-byte `usize`-based enum). Fails closed if any source index or
+/// byte offset overflows `u32`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CompactSourceOrigin {
+    source_or_tag: u32, // `u32::MAX` denotes `Unpositioned`; otherwise `SourceId`.
+    start: u32,         // Byte offset or `Unpositioned` discriminant.
+    end: u32,           // Exclusive byte offset (0 when `Unpositioned`).
+}
+
+const _: () = assert!(std::mem::size_of::<CompactSourceOrigin>() == 12);
+
+impl Unpositioned {
+    const fn to_tag(self) -> u32 {
+        match self {
+            Self::SpanAbsent => 0,
+            Self::MachineEntry => 1,
+            Self::ShortCircuitRight => 2,
+            Self::ShortCircuitJoin => 3,
+            Self::DispatchContinuation => 4,
+            Self::MatchJoin => 5,
+            Self::LoopHead => 6,
+            Self::ImplicitReturn => 7,
+            Self::ArgumentRetirement => 8,
+            Self::ReferenceLastUse => 9,
+            Self::ConformanceWitness => 10,
+        }
+    }
+
+    const fn from_tag(tag: u32) -> Self {
+        match tag {
+            0 => Self::SpanAbsent,
+            1 => Self::MachineEntry,
+            2 => Self::ShortCircuitRight,
+            3 => Self::ShortCircuitJoin,
+            4 => Self::DispatchContinuation,
+            5 => Self::MatchJoin,
+            6 => Self::LoopHead,
+            7 => Self::ImplicitReturn,
+            8 => Self::ArgumentRetirement,
+            9 => Self::ReferenceLastUse,
+            10 => Self::ConformanceWitness,
+            _ => panic!("invalid CompactSourceOrigin unpositioned tag"),
+        }
+    }
+}
+
+impl CompactSourceOrigin {
+    fn from_origin(origin: SourceOrigin) -> Self {
+        match origin {
+            SourceOrigin::Authored(span) => {
+                let source_raw = u32::try_from(span.source_id.0).expect("source id fits in u32");
+                assert!(
+                    source_raw != u32::MAX,
+                    "source id reserved sentinel overflow"
+                );
+                let start = u32::try_from(span.span.start).expect("source span start fits in u32");
+                let end = u32::try_from(span.span.end).expect("source span end fits in u32");
+                Self {
+                    source_or_tag: source_raw,
+                    start,
+                    end,
+                }
+            }
+            SourceOrigin::Unpositioned(reason) => Self {
+                source_or_tag: u32::MAX,
+                start: reason.to_tag(),
+                end: 0,
+            },
+        }
+    }
+
+    const fn into_origin(self) -> SourceOrigin {
+        if self.source_or_tag == u32::MAX {
+            SourceOrigin::Unpositioned(Unpositioned::from_tag(self.start))
+        } else {
+            SourceOrigin::Authored(source_text::SourceSpan {
+                source_id: source_text::SourceId(self.source_or_tag as usize),
+                span: source_text::Span {
+                    start: self.start as usize,
+                    end: self.end as usize,
+                },
+            })
+        }
+    }
+}
+
+/// Wave-packed dense 1-based column of compact 12-byte [`SourceOrigin`] rows.
+/// Builds in a flat `Vec<CompactSourceOrigin>` and consolidates across 512-machine
+/// waves into a single shared `Arc<Box<[CompactSourceOrigin]>>` slab with
+/// copy-on-write detach on mutation.
+#[derive(Debug, Clone)]
+pub struct SourceOriginColumn<Id> {
+    storage: SourceOriginStorage,
+    marker: std::marker::PhantomData<Id>,
+}
+
+#[derive(Debug, Clone)]
+enum SourceOriginStorage {
+    Building(Vec<CompactSourceOrigin>),
+    Packed {
+        slab: std::sync::Arc<Box<[CompactSourceOrigin]>>,
+        start: u32,
+        len: u32,
+    },
+}
+
+impl<Id> Default for SourceOriginColumn<Id> {
+    fn default() -> Self {
+        Self {
+            storage: SourceOriginStorage::Building(Vec::new()),
+            marker: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<Id: arena::NumericId> SourceOriginColumn<Id> {
+    fn as_compact_slice(&self) -> &[CompactSourceOrigin] {
+        match &self.storage {
+            SourceOriginStorage::Building(rows) => rows.as_slice(),
+            SourceOriginStorage::Packed { slab, start, len } => {
+                let start = *start as usize;
+                &slab[start..start + *len as usize]
+            }
+        }
+    }
+
+    fn edit(&mut self) -> &mut Vec<CompactSourceOrigin> {
+        match &mut self.storage {
+            SourceOriginStorage::Building(_) => {}
+            SourceOriginStorage::Packed { slab, start, len } => {
+                let start = *start as usize;
+                let rows = slab[start..start + *len as usize].to_vec();
+                self.storage = SourceOriginStorage::Building(rows);
+            }
+        }
+        let SourceOriginStorage::Building(rows) = &mut self.storage else {
+            unreachable!("detached source origin column")
+        };
+        rows
+    }
+
+    pub fn is_packed(&self) -> bool {
+        match &self.storage {
+            SourceOriginStorage::Packed { .. } => true,
+            SourceOriginStorage::Building(rows) => rows.is_empty() && rows.capacity() == 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.as_compact_slice().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.as_compact_slice().is_empty()
+    }
+
+    #[inline]
+    pub fn get(&self, identity: Id) -> Option<SourceOrigin> {
+        let index = usize::try_from(identity.get().checked_sub(1)?).ok()?;
+        self.as_compact_slice()
+            .get(index)
+            .map(|entry| entry.into_origin())
+    }
+
+    pub fn row(
+        &self,
+        identity: Id,
+        machine: MachineId,
+        concerns: crate::Construct,
+    ) -> crate::Checked<SourceOrigin> {
+        self.get(identity).ok_or_else(|| crate::Refusal {
+            reason: crate::RefusalReason::ForeignIdentity,
+            site: crate::RefusalSite::Machine(machine, concerns),
+            source_span: None,
+            detail: Box::from("identity is past the end of this machine's table"),
+            obligation: None,
+        })
+    }
+
+    pub fn push(&mut self, origin: SourceOrigin) -> Id {
+        let rows = self.edit();
+        rows.push(CompactSourceOrigin::from_origin(origin));
+        Id::new(u64::try_from(rows.len()).expect("source origin column identity fits in u64"))
+            .expect("pushed identity is nonzero")
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Id, SourceOrigin)> + '_ {
+        self.as_compact_slice()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                (
+                    Id::new(
+                        u64::try_from(index + 1)
+                            .expect("source origin column identity fits in u64"),
+                    )
+                    .expect("identity is nonzero"),
+                    entry.into_origin(),
+                )
+            })
+    }
+
+    pub fn map<U>(&self, mut transform: impl FnMut(Id, SourceOrigin) -> U) -> IdTable<Id, U> {
+        IdTable::from_rows(self.iter().map(|(id, origin)| (id, transform(id, origin))))
+            .expect("source origin column yields dense identities")
+    }
+
+    pub fn compact(&mut self) {
+        if let SourceOriginStorage::Building(rows) = &mut self.storage {
+            let count = rows.len();
+            let cap = rows.capacity();
+            if cap >= 16 && cap > count + count / 8 {
+                rows.shrink_to_fit();
+            }
+        }
+    }
+
+    pub fn pack_wave<'a>(columns: impl Iterator<Item = &'a mut Self>)
+    where
+        Id: 'a,
+    {
+        let mut columns: Vec<_> = columns.collect();
+        if columns.iter().all(|column| column.is_packed()) {
+            return;
+        }
+        let total: usize = columns.iter().map(|column| column.len()).sum();
+        if total == 0 {
+            for column in columns {
+                column.storage = SourceOriginStorage::Building(Vec::new());
+            }
+            return;
+        }
+        let mut rows = Vec::with_capacity(total);
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(columns.len());
+        for column in &mut columns {
+            let slice = column.as_compact_slice();
+            let start = u32::try_from(rows.len()).expect("source origin wave slab fits in u32");
+            let len = u32::try_from(slice.len()).expect("source origin len fits in u32");
+            rows.extend_from_slice(slice);
+            ranges.push((start, len));
+            column.storage = SourceOriginStorage::Building(Vec::new());
+        }
+        let slab = std::sync::Arc::new(rows.into_boxed_slice());
+        for (column, (start, len)) in columns.into_iter().zip(ranges) {
+            if len > 0 {
+                column.storage = SourceOriginStorage::Packed {
+                    slab: std::sync::Arc::clone(&slab),
+                    start,
+                    len,
+                };
+            }
+        }
+    }
+}
+
 /// One machine's source correspondence: one row per lowered identity, indexed
 /// by that identity and minted in lockstep with it.
 #[derive(Debug, Clone, Default)]
 pub struct MachineSources {
-    pub blocks: IdTable<BlockId, SourceOrigin>, // Minted in lockstep with `TerminalMachine::blocks`.
-    pub operations: IdTable<OperationId, SourceOrigin>, // Minted in lockstep with lowered operations.
-    pub edges: IdTable<EdgeId, SourceOrigin>, // Minted in lockstep with `MachineTables::edges`.
-    pub obligations: IdTable<ObligationId, SourceOrigin>, // Minted in lockstep with `MachineTables::obligations`.
+    pub blocks: SourceOriginColumn<BlockId>, // Minted in lockstep with `TerminalMachine::blocks`.
+    pub operations: SourceOriginColumn<OperationId>, // Minted in lockstep with lowered operations.
+    pub edges: SourceOriginColumn<EdgeId>,   // Minted in lockstep with `MachineTables::edges`.
+    pub obligations: SourceOriginColumn<ObligationId>, // Minted in lockstep with `MachineTables::obligations`.
     /// The authored callee token for an emitted call or folded tail call.
     /// Operation and edge origins keep the entire call for other diagnostics.
     pub call_targets: Vec<(terminal_psi::CallSite, source_text::SourceSpan)>,
@@ -151,14 +407,6 @@ fn shrink_vec<T>(vec: &mut Vec<T>) {
     }
 }
 
-fn shrink_table<Id: arena::NumericId, T>(table: &mut IdTable<Id, T>) {
-    let row_count = table.len();
-    let cap = table.capacity();
-    if cap >= 16 && cap > row_count + row_count / 8 {
-        table.shrink_to_fit();
-    }
-}
-
 fn rehome_program_vec<T>(items: &mut Vec<T>) {
     if items.is_empty() {
         if items.capacity() != 0 {
@@ -173,10 +421,10 @@ fn rehome_program_vec<T>(items: &mut Vec<T>) {
 
 impl MachineSources {
     pub fn compact(&mut self) {
-        shrink_table(&mut self.blocks);
-        shrink_table(&mut self.operations);
-        shrink_table(&mut self.edges);
-        shrink_table(&mut self.obligations);
+        self.blocks.compact();
+        self.operations.compact();
+        self.edges.compact();
+        self.obligations.compact();
         shrink_vec(&mut self.call_targets);
         shrink_vec(&mut self.heads);
         shrink_vec(&mut self.predicate_establishments);
@@ -185,11 +433,7 @@ impl MachineSources {
         shrink_vec(&mut self.dead_wildcards);
     }
 
-    pub fn rehome_compact(&mut self) {
-        self.blocks.rehome_exact();
-        self.operations.rehome_exact();
-        self.edges.rehome_exact();
-        self.obligations.rehome_exact();
+    pub fn rehome_auxiliary_vecs(&mut self) {
         rehome_program_vec(&mut self.call_targets);
         rehome_program_vec(&mut self.heads);
         rehome_program_vec(&mut self.predicate_establishments);
@@ -210,6 +454,19 @@ impl MachineSources {
         rehome_program_vec(&mut self.unreachable);
         rehome_program_vec(&mut self.branches);
         rehome_program_vec(&mut self.dead_wildcards);
+    }
+
+    pub fn pack_wave(machines: &mut [Self]) {
+        if machines.is_empty() {
+            return;
+        }
+        SourceOriginColumn::pack_wave(machines.iter_mut().map(|machine| &mut machine.blocks));
+        SourceOriginColumn::pack_wave(machines.iter_mut().map(|machine| &mut machine.operations));
+        SourceOriginColumn::pack_wave(machines.iter_mut().map(|machine| &mut machine.edges));
+        SourceOriginColumn::pack_wave(machines.iter_mut().map(|machine| &mut machine.obligations));
+        for machine in machines {
+            machine.rehome_auxiliary_vecs();
+        }
     }
 }
 
@@ -1149,8 +1406,9 @@ impl Elaboration {
         self.sources
             .rehome_preserving_sharing(&empty_sources, &mut shared_sources);
         if let Some(sources) = self.sources.get_mut_if_unique() {
-            for (_, machine) in sources.iter_mut() {
-                machine.rehome_compact();
+            const SOURCES_PACK_WAVE: usize = 512;
+            for wave in sources.values_mut().chunks_mut(SOURCES_PACK_WAVE) {
+                MachineSources::pack_wave(wave);
             }
         }
         let empty_names = std::sync::Arc::new(IdTable::default());
@@ -1290,7 +1548,7 @@ impl Elaboration {
 /// immutable source slices.
 pub fn authored_machine_sources<'sources>(
     module: &TerminalModule,
-    sources: &'sources IdTable<MachineId, MachineSources>,
+    sources: &'sources crate::CheckingRows<MachineId, MachineSources>,
 ) -> impl Iterator<Item = (MachineId, &'sources MachineSources)> + 'sources {
     let mut generated = sources.map(|_, _| false);
     if !sources.is_empty() {

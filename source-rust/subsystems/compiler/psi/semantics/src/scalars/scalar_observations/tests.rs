@@ -362,13 +362,13 @@ fn inline_alignment_follows_all_forwarding_places_and_stops_on_cycles() {
         vec![],
         Terminator::ReturnUnit {
             edge: id(1),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     );
     let forward = |source| OperationKind::MoveStructuralValue {
         source: StructuralArgument {
             place: id(source),
-            path: vec![],
+            path: vec![].into(),
             access: StructuralAccess::Owned,
         },
     };
@@ -383,15 +383,15 @@ fn inline_alignment_follows_all_forwarding_places_and_stops_on_cycles() {
         });
         block.operations.push(Operation::unsuspended(
             id(n),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: id(n),
                 structural_type: ty.id,
                 multiplicity: ty.multiplicity,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
+                qualifications: vec![].into(),
+                projected_qualifications: vec![].into(),
+                additional_input_qualifications: vec![].into(),
+                qualification_establishments: vec![].into(),
+                claims: vec![].into(),
             })),
             if n == 1 {
                 OperationKind::EstablishStructuralLocal {}

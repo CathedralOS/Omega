@@ -22,15 +22,15 @@ fn structural_op(
 ) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: PlaceId::new(place).unwrap(),
             structural_type,
             multiplicity,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         kind,
     )
@@ -272,7 +272,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         OperationKind::EstablishReference {
             source: StructuralArgument {
                 place: source,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(7))],
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(7))].into(),
                 access: StructuralAccess::SharedBorrow,
             },
             storage: Some(ReferenceStorageView {
@@ -351,7 +351,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
                 unreachable!()
             };
             source.place = descriptor;
-            source.path = vec![StructuralPathSegment::Referent];
+            source.path = vec![StructuralPathSegment::Referent].into();
             *storage = previous;
             descriptor = define(&mut body, view);
         }
@@ -368,7 +368,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             unreachable!()
         };
         source.place = descriptor;
-        source.path = vec![StructuralPathSegment::Referent];
+        source.path = vec![StructuralPathSegment::Referent].into();
         body.blocks[0].operations.push(child.clone());
         check_ref(module, &body, &child)
     };
@@ -459,6 +459,6 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     let OperationKind::EstablishReference { source, .. } = &mut formation.kind else {
         unreachable!()
     };
-    source.path = vec![StructuralPathSegment::Referent];
+    source.path = vec![StructuralPathSegment::Referent].into();
     assert_eq!(check_ref(&module, &machine, &formation), crossing_fence);
 }

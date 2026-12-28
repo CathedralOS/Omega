@@ -770,7 +770,7 @@ mod tests {
             let structural_arguments = (0..arg_count)
                 .map(|index| StructuralArgument {
                     place: PlaceId::new((index + 1) as u64).unwrap(),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::SharedBorrow,
                 })
                 .collect();
@@ -837,7 +837,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             );
             block.operations.push(Operation::unsuspended(
@@ -845,10 +845,10 @@ mod tests {
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
                     boundary: boundary_id,
-                    arguments: Vec::new(),
+                    arguments: Vec::new().into(),
                     structural_arguments,
-                    completion_receipts: Vec::new(),
-                    requirement_obligations: Vec::new(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
                 },
             ));
             module.machines.push(TerminalMachine {

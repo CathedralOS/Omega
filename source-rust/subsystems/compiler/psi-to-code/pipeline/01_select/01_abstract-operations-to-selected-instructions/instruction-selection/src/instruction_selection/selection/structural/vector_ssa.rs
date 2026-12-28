@@ -2970,11 +2970,11 @@ mod chunk_tests {
             place: place(index),
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            claims: Vec::new(),
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            claims: Vec::new().into(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
         };
         let instruction = |index, kind| LegalizedScalarInstruction {
             operation: OperationId::new(index).unwrap(),
@@ -2990,7 +2990,7 @@ mod chunk_tests {
         let input = |index| StructuralArgument {
             place: place(index),
             access: StructuralAccess::SharedBorrow,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let mut instructions: Vec<_> = (1..=2)
             .map(|index| {
@@ -3033,7 +3033,7 @@ mod chunk_tests {
             },
         ));
         let projection = |index| StructuralArgument {
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(index))],
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(index))].into(),
             ..input(11)
         };
         instructions.push(instruction(
@@ -3236,17 +3236,17 @@ mod chunk_tests {
                 source: StructuralArgument {
                     place: PlaceId::new(1).unwrap(),
                     access: StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
                 result: StructuralOperationResult {
                     place: PlaceId::new(2).unwrap(),
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    claims: Vec::new(),
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
+                    claims: Vec::new().into(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
                 },
             };
             assert_eq!(packed_transport_feature(&kind), Some(X86TargetFeature::Avx));

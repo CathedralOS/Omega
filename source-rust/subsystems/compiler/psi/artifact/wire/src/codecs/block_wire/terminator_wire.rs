@@ -29,7 +29,7 @@ impl Field<StructuralCaseSuccessorEdge> for CaseSuccessor {
         let case = Id::read(reader)?;
         let (payload_fields, structural_arguments, cleanup_actions) =
             if reader.consume_zeros::<12>() {
-                (Vec::new(), Vec::new(), Vec::new())
+                (Vec::new(), Vec::new(), terminal_psi::ThinList::new())
             } else {
                 (
                     Ids::read(reader)?,
@@ -132,11 +132,23 @@ pub(crate) fn decode_terminator(reader: &mut Reader<'_>) -> Result<Terminator, C
                 structural_arguments,
                 cleanup_actions,
             ) = if reader.consume_zeros::<20>() {
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                (
+                    terminal_psi::ThinList::new(),
+                    terminal_psi::ThinList::new(),
+                    terminal_psi::ThinList::new(),
+                    terminal_psi::ThinList::new(),
+                    terminal_psi::ThinList::new(),
+                )
             } else {
                 let arguments = Ids::read(reader)?;
                 if reader.consume_zeros::<16>() {
-                    (arguments, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                    (
+                        arguments,
+                        terminal_psi::ThinList::new(),
+                        terminal_psi::ThinList::new(),
+                        terminal_psi::ThinList::new(),
+                        terminal_psi::ThinList::new(),
+                    )
                 } else {
                     let erased_arguments = ScalarTerms::read(reader)?;
                     let erased_proof_arguments = ProofTerms::read(reader)?;
@@ -145,13 +157,13 @@ pub(crate) fn decode_terminator(reader: &mut Reader<'_>) -> Result<Terminator, C
                             arguments,
                             erased_arguments,
                             erased_proof_arguments,
-                            Vec::new(),
-                            Vec::new(),
+                            terminal_psi::ThinList::new(),
+                            terminal_psi::ThinList::new(),
                         )
                     } else {
                         let structural_arguments = Arguments::read(reader)?;
                         let cleanup_actions = if reader.consume_zeros::<4>() {
-                            Vec::new()
+                            terminal_psi::ThinList::new()
                         } else {
                             List::<CleanupAction, 9>::read(reader)?
                         };
@@ -180,7 +192,7 @@ pub(crate) fn decode_terminator(reader: &mut Reader<'_>) -> Result<Terminator, C
             let edge = Id::read(reader)?;
             let value = Id::read(reader)?;
             let cleanup_actions = if reader.consume_zeros::<4>() {
-                Vec::new()
+                terminal_psi::ThinList::new()
             } else {
                 List::<CleanupAction, 9>::read(reader)?
             };
@@ -194,7 +206,7 @@ pub(crate) fn decode_terminator(reader: &mut Reader<'_>) -> Result<Terminator, C
             reader.skip(1);
             let edge = Id::read(reader)?;
             let cleanup_actions = if reader.consume_zeros::<4>() {
-                Vec::new()
+                terminal_psi::ThinList::new()
             } else {
                 List::<CleanupAction, 9>::read(reader)?
             };
@@ -208,11 +220,11 @@ pub(crate) fn decode_terminator(reader: &mut Reader<'_>) -> Result<Terminator, C
             let edge = Id::read(reader)?;
             let source = Id::read(reader)?;
             let (returned_claims, cleanup_actions) = if reader.consume_zeros::<8>() {
-                (Vec::new(), Vec::new())
+                (Vec::new(), terminal_psi::ThinList::new())
             } else {
                 let returned_claims = List::<ClaimBinding, 12>::read(reader)?;
                 let cleanup_actions = if reader.consume_zeros::<4>() {
-                    Vec::new()
+                    terminal_psi::ThinList::new()
                 } else {
                     List::<CleanupAction, 9>::read(reader)?
                 };

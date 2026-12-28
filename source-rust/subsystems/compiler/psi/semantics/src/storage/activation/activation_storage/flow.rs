@@ -44,7 +44,7 @@ impl PlaceExt for Place {
     fn argument(argument: &StructuralArgument) -> Self {
         Self {
             root: argument.place,
-            path: argument.path.clone(),
+            path: argument.path.to_vec(),
         }
     }
     fn under(&self, parent: &Self) -> bool {

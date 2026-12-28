@@ -210,7 +210,7 @@ mod tests {
     fn invocation_mutations_stop_at_the_first_matching_exclusive_borrow() {
         let argument = |place, access| StructuralArgument {
             place: PlaceId::new(place).unwrap(),
-            path: vec![StructuralPathSegment::FixedIndex(place)],
+            path: vec![StructuralPathSegment::FixedIndex(place)].into(),
             access,
         };
         let call = AbstractOperation::InvokeNoNormal {

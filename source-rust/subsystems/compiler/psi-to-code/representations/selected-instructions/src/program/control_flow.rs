@@ -755,7 +755,7 @@ mod tests {
         let claim = terminal_psi::EntryClaim {
             claim: semantic_vocabulary::ClaimId::new(4).unwrap(),
             input: semantic_vocabulary::PlaceId::new(2).unwrap(),
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let empty_structural = target_vocabulary::LegalizedStructuralContract {
             result: None,

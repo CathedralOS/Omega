@@ -290,7 +290,7 @@ mod tests {
             .structural_parameters
             .push(StructuralParameterDeclaration {
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: held,
+                qualifications: held.into(),
                 ..plain_structural_parameter(source, 0, carrier, StructuralAccess::Owned)
             });
         machine
@@ -298,9 +298,9 @@ mod tests {
             .push(BoundaryParameterKind::Structural);
         machine.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: vec![routed],
+                qualifications: vec![routed].into(),
                 ..plain_structural_result(moved, carrier)
             })),
             OperationKind::MoveStructuralValue {

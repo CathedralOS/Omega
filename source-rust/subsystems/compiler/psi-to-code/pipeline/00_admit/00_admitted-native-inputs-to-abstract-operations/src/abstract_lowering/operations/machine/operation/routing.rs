@@ -242,7 +242,7 @@ pub(super) fn lower(
                 psi_operation: operation.id,
                 result: result.into(),
                 source: source.place,
-                path: source.path.clone(),
+                path: source.path.to_vec(),
             })
         }
         OperationKind::BorrowAt {

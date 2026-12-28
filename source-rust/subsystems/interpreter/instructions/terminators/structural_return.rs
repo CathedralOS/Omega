@@ -40,7 +40,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         self.require_owned_value_claims(&StructuralArgument {
             place: *source,
-            path: Vec::new(),
+            path: terminal_psi::ThinList::new(),
             access: StructuralAccess::Owned,
         })?;
         let active_returned_claims = self.active_structural_claims(*source, returned_claims)?;
@@ -92,7 +92,7 @@ impl TerminalExecution<'_> {
             let mut value = self.scalar_array_snapshot(
                 &StructuralArgument {
                     place: *source,
-                    path: Vec::new(),
+                    path: terminal_psi::ThinList::new(),
                     access: StructuralAccess::Owned,
                 },
                 signature.structural_type,
@@ -111,10 +111,8 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             self.validate_scalar_array_qualifications(&value, &signature.qualifications)?;
-            value.qualifications.clone_from(&signature.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&signature.projected_qualifications);
+            value.qualifications = signature.qualifications.to_vec();
+            value.projected_qualifications = signature.projected_qualifications.to_vec();
             if let Some(destination) = &destination {
                 self.validate_scalar_array_qualifications(&value, &destination.qualifications)?;
                 if !destination
@@ -124,10 +122,8 @@ impl TerminalExecution<'_> {
                 {
                     return Err(malformed());
                 }
-                value.qualifications.clone_from(&destination.qualifications);
-                value
-                    .projected_qualifications
-                    .clone_from(&destination.projected_qualifications);
+                value.qualifications = destination.qualifications.to_vec();
+                value.projected_qualifications = destination.projected_qualifications.to_vec();
             }
             CompletedReturn::plain(TerminalExecutionResult::ScalarArray(
                 TerminalScalarArrayResult { value },
@@ -362,8 +358,9 @@ impl TerminalExecution<'_> {
                     crate::engine::execution::ResultClaimOrigin::CalleeReturn
                     | crate::engine::execution::ResultClaimOrigin::CheckedProvider => {
                         let mut active_result = result.clone();
-                        active_result.claims =
-                            self.active_structural_claims(*source, &result.claims)?;
+                        active_result.claims = self
+                            .active_structural_claims(*source, &result.claims)?
+                            .into();
                         rebind_structural_result_claims(
                             live_claims,
                             |id| self.live_claims.get(&id),

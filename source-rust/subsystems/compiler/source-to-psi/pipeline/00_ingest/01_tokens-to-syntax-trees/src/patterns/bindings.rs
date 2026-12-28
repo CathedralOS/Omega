@@ -361,9 +361,6 @@ fn rewrite_expression_filtered(
     // Left-associative operators and repeated postfixes have no grammar
     // nesting limit. Walk their first operand down, then rebuild in source
     // order. Nested scopes and sibling operands own a suffix of the stack.
-    thread_local! {
-        static PARENTS: std::cell::RefCell<Vec<ExpressionHandle>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
     let mut current = expression;
     let base = PARENTS.with_borrow_mut(|parents| {
         let base = parents.len();
@@ -1232,4 +1229,15 @@ mod tests {
         assert_eq!(visible.as_ref(), [2, 3]);
         assert_eq!(visible.as_ptr(), storage);
     }
+}
+
+thread_local! {
+    static PARENTS: std::cell::RefCell<Vec<ExpressionHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = PARENTS.try_with(|cell| {
+        *cell.borrow_mut() = Vec::new();
+    });
 }

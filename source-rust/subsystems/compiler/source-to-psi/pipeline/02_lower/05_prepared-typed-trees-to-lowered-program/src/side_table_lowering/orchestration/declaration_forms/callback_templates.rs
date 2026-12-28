@@ -380,8 +380,8 @@ pub(super) fn lower_open_callback_template_forms(
                 member_path: None,
                 machine: entry_id,
                 origin: Some(SourceOrigin::Authored(machine_def.name.source_span())),
-                name: machine_def.name.as_str(input.syntax),
-                state: "entry",
+                name: std::sync::Arc::from(machine_def.name.as_str(input.syntax)),
+                state: std::sync::Arc::from("entry"),
                 scalar: None,
                 nominal: None,
             });
@@ -391,8 +391,8 @@ pub(super) fn lower_open_callback_template_forms(
                     member_path: None,
                     machine: req_id,
                     origin: None,
-                    name: binder_name.as_str(),
-                    state: "entry",
+                    name: std::sync::Arc::from(binder_name.as_str()),
+                    state: std::sync::Arc::from("entry"),
                     scalar: None,
                     nominal: None,
                 });

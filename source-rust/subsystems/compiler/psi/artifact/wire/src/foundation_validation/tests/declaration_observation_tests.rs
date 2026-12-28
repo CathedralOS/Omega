@@ -69,9 +69,9 @@ fn bodyless_contract_module() -> (TerminalModule, StructuralTypeId, PlaceId, Pla
         place: result,
         structural_type: structural_type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        reference_sources: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        reference_sources: vec![].into(),
     });
     module
         .execution

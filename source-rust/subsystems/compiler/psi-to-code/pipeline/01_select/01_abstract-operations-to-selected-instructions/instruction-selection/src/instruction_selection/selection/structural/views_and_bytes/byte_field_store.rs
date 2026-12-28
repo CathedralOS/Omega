@@ -63,7 +63,7 @@ pub(crate) fn replace(
                 terminal_psi::StructuralArgument {
                     place: *destination,
                     access,
-                    path: Vec::new(),
+                    path: terminal_psi::ThinList::new(),
                 },
                 None,
                 source,

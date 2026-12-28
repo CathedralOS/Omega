@@ -718,7 +718,7 @@ impl<'a> Analysis<'a> {
                     state,
                     &StructuralArgument {
                         place: *source,
-                        path: observed.to_vec(),
+                        path: observed.into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     site,

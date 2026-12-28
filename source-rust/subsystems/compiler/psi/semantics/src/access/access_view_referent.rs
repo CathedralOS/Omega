@@ -215,8 +215,8 @@ mod tests {
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
                 qualifications: Default::default(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
 
         let carrier_declaration = StructuralTypeDeclaration {

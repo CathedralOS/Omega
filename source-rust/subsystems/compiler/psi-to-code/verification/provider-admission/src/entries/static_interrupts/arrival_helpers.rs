@@ -1354,9 +1354,9 @@ mod tests {
                     structural_type: ack_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 }],
                 result: BoundaryMachineResult::Structural(
                     terminal_psi::BoundaryStructuralResultDeclaration {
@@ -1406,16 +1406,18 @@ mod tests {
             });
             ops.push(Operation::unsuspended(
                 forged_op_id,
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: local_place,
-                    structural_type: ack_type,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: local_place,
+                        structural_type: ack_type,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 OperationKind::EstablishRecord { fields: Vec::new() },
             ));
         }
@@ -1428,26 +1430,27 @@ mod tests {
         });
         ops.push(Operation::unsuspended(
             op_id,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: res_place,
                 structural_type: result_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::BoundaryCall {
                 boundary: arrival_boundary,
-                arguments: Vec::new(),
+                arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place: if pass_token { ack_place } else { local_place },
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::SharedBorrow,
-                }],
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                }]
+                .into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
 
@@ -1456,7 +1459,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge_id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block.operations = ops.into();
@@ -1484,9 +1487,9 @@ mod tests {
             structural_type: ack_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
         handler.result = TerminalMachineResult::Unit;
 

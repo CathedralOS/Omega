@@ -1790,8 +1790,8 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                         structural_type: parameter.structural_type,
                         multiplicity: parameter.multiplicity,
                         access: parameter.access,
-                        qualifications: parameter.qualifications.clone(),
-                        projected_qualifications: parameter.projected_qualifications.clone(),
+                        qualifications: parameter.qualifications.to_vec(),
+                        projected_qualifications: parameter.projected_qualifications.to_vec(),
                     })
                     .collect(),
             },

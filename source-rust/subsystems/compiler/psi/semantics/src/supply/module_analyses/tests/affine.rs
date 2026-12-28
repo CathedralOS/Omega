@@ -69,9 +69,9 @@ fn affine_module() -> TerminalModule {
         structural_type: StructuralTypeId::new(REFERENCE).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     root.contract.parameter_order = vec![BoundaryParameterKind::Structural];
     root.structural_places = vec![StructuralPlaceDeclaration {

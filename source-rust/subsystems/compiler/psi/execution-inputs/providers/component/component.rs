@@ -817,7 +817,7 @@ mod tests {
                     Vec::new(),
                     Terminator::ReturnUnit {
                         edge: EdgeId::new(1).unwrap(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 )]
                 .into(),
@@ -1004,10 +1004,10 @@ mod tests {
             edge: EdgeId::new(2).unwrap(),
             boundary: boundary_id,
             kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            requirement_obligations: Vec::new(),
-            frontier_lower_bound: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            frontier_lower_bound: Vec::new().into(),
         };
         assert!(!prove_token_free_entry_progress(
             &with_unreachable_sync,

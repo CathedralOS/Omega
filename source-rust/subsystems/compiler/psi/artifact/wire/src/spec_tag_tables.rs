@@ -285,13 +285,13 @@ fn tag_tables() -> Vec<TagTable> {
         table(
             "record-field-value-tags",
             &["RecordFieldValue"],
-            read::<_, wire_fields::RecordFields>,
+            read::<Vec<_>, wire_fields::RecordFields>,
         )
         .after(&[&ONE, &ID]),
         table(
             "outcome-result-substitution-tags",
             &["bool"],
-            read::<_, wire_fields::Optional<wire_fields::ResultSubstitution>>,
+            read::<Option<_>, wire_fields::Optional<wire_fields::ResultSubstitution>>,
         ),
         table(
             "terminator-tags",
@@ -507,7 +507,7 @@ fn tag_tables() -> Vec<TagTable> {
         table(
             "proposition-evidence-interface-tags",
             &["bool"],
-            read::<_, wire_fields::Optional<proof_declaration::Interface>>,
+            read::<Option<_>, wire_fields::Optional<proof_declaration::Interface>>,
         ),
         table(
             "evidence-lane-kind-tags",

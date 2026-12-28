@@ -104,7 +104,7 @@ impl Field<std::sync::Arc<[terminal_psi::StructuralPathSegment]>> for ArcPath {
     fn read(
         reader: &mut Reader<'_>,
     ) -> Result<std::sync::Arc<[terminal_psi::StructuralPathSegment]>, CodecError> {
-        Path::<{ psi_declaration_encoding::fields::STRUCTURAL_PATH }>::read(reader)
+        <Path<{ psi_declaration_encoding::fields::STRUCTURAL_PATH }> as Field<Vec<_>>>::read(reader)
             .map(std::sync::Arc::from)
     }
 }
@@ -624,6 +624,44 @@ delegated_fields! {
     CleanupAction: terminal_psi::TerminalAffineCleanupAction
         => super::super::structural_place_wire::encode_affine_cleanup_action,
            super::super::structural_place_wire::decode_affine_cleanup_action;
+}
+
+impl Field<terminal_psi::ThinList<StructuralArgument>> for Arguments {
+    fn write(
+        writer: &mut Writer,
+        value: &terminal_psi::ThinList<StructuralArgument>,
+    ) -> Result<(), CodecError> {
+        encode_structural_arguments(writer, value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<terminal_psi::ThinList<StructuralArgument>, CodecError> {
+        decode_structural_arguments(reader).map(terminal_psi::ThinList::from)
+    }
+}
+
+impl Field<terminal_psi::ThinList<ScalarTerm>> for ScalarTerms {
+    fn write(
+        writer: &mut Writer,
+        value: &terminal_psi::ThinList<ScalarTerm>,
+    ) -> Result<(), CodecError> {
+        encode_scalar_terms(writer, value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::ThinList<ScalarTerm>, CodecError> {
+        decode_scalar_terms(reader).map(terminal_psi::ThinList::from)
+    }
+}
+
+impl Field<terminal_psi::ThinList<ProofTerm>> for ProofTerms {
+    fn write(
+        writer: &mut Writer,
+        value: &terminal_psi::ThinList<ProofTerm>,
+    ) -> Result<(), CodecError> {
+        encode_proof_terms(writer, value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::ThinList<ProofTerm>, CodecError> {
+        decode_proof_terms(reader).map(terminal_psi::ThinList::from)
+    }
 }
 
 pub(crate) struct ReachArgument;

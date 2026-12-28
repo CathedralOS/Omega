@@ -8,10 +8,10 @@ void omega_set_mimalloc_defaults(void) {
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
     mi_option_set_default(mi_option_allow_large_os_pages, 1);
+    mi_option_set_default(mi_option_allow_thp, 0);
 #endif
 }
 
 void omega_collect_mimalloc(void) {
-    mi_collect(true);
     mi_collect(true);
 }

@@ -341,8 +341,8 @@ impl CallableNamespace {
                     BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                         structural_type: value.structural_type,
                         multiplicity: value.multiplicity,
-                        qualifications: value.qualifications.clone(),
-                        projected_qualifications: value.projected_qualifications.clone(),
+                        qualifications: value.qualifications.to_vec(),
+                        projected_qualifications: value.projected_qualifications.to_vec(),
                     })
                 }
             };

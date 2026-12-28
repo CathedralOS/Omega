@@ -171,14 +171,14 @@ fn build_fixture() -> Fixture {
     value.blocks[0].operations[0].id = OperationId::new(3).unwrap();
     module.machines[1].blocks[0].operations[0].kind = OperationKind::BoundaryCall {
         boundary: BoundaryMachineId::new(2).unwrap(),
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     module.machines[1].blocks[0].terminator = Terminator::ReturnUnit {
         edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     module.machines[1].contract.result = TerminalMachineResult::Unit;
     module.machines[1].contract.declaration = Some(declaration.clone());

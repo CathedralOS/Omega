@@ -1056,7 +1056,7 @@ pub(crate) fn publish_routes(
                 | Terminator::PrivilegeExit { .. } => unreachable!("indexed no-normal call"),
             },
         };
-        *continuations = routes;
+        *continuations = routes.into();
     }
     Ok(())
 }

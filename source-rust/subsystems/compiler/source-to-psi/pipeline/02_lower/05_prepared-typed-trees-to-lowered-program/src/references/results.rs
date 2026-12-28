@@ -528,7 +528,10 @@ fn publish_retained_call_loans(
     analyses: &ModuleAnalyses<'_>,
     shared_graph: Option<&DescriptorRows<'_>>,
     tables: &mut terminal_check_tables::CheckTables,
-    sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    sources: &mut terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >,
     slots: &[usize],
     caller_flags: &[bool],
     dynamic_roots: &[MachineId],
@@ -727,19 +730,15 @@ fn publish_retained_call_loans(
                         "retained call loan lost its argument row",
                     ));
                 };
-                let origin = sources
-                    .obligations
-                    .get(argument_loan)
-                    .copied()
-                    .ok_or_else(|| {
-                        identity(machine.id, "retained call loan has no source origin")
-                    })?;
+                let origin = sources.obligations.get(argument_loan).ok_or_else(|| {
+                    identity(machine.id, "retained call loan has no source origin")
+                })?;
                 inserts.push(RetainedLoanInsert {
                     parent_view: retained_item
                         .upgraded_view_descriptor_indexed(types, machine, argument),
                     captured_arg: terminal_psi::StructuralArgument {
                         place: argument.place,
-                        path: retained_item.path.clone(),
+                        path: (retained_item.path.clone()).into(),
                         access: argument.access,
                     },
                     access: if retained_item.upgraded_mutability {
@@ -863,7 +862,10 @@ fn publish_successor_loans(
     module: &TerminalModule,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     check_tables: &mut terminal_check_tables::CheckTables,
-    all_sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    all_sources: &mut terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >,
     slots: &[usize],
     finished_slots: &[bool],
     parallel: bool,
@@ -1006,7 +1008,7 @@ fn publish_successor_loans(
                 },
                 created_at: ProgramPoint::Edge(item.edge),
             });
-            let origin = sources.edges.get(item.edge).copied().ok_or_else(|| {
+            let origin = sources.edges.get(item.edge).ok_or_else(|| {
                 identity(machine_id, "successor loan has no selected source edge")
             })?;
             let emitted = sources.obligations.push(origin);
@@ -1205,7 +1207,6 @@ fn publish_results(
                                                         machine_sources
                                                             .obligations
                                                             .get(obligation_id)
-                                                            .copied()
                                                     })
                                                     .flatten()
                                                     .and_then(|origin| origin.span())
@@ -1226,7 +1227,6 @@ fn publish_results(
                                                     machine_sources
                                                         .operations
                                                         .get(operation.id)
-                                                        .copied()
                                                 })
                                                 .flatten()
                                                 .and_then(|origin| origin.span())
@@ -1274,7 +1274,6 @@ fn publish_results(
                                             machine_sources
                                                 .operations
                                                 .get(operation.id)
-                                                .copied()
                                         })
                                         .flatten()
                                         .and_then(|origin| origin.span())
@@ -1397,7 +1396,7 @@ fn publish_results(
             return Err(identity(id, "reference result changed before publication"));
         };
         if result.reference_sources != mappings {
-            result.reference_sources = mappings;
+            result.reference_sources = (mappings).into();
             mutated_slots.push(slot);
         }
     }
@@ -1467,8 +1466,11 @@ fn publish_parents(
     shared_graph: Option<&DescriptorRows<'_>>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     check_tables: &mut terminal_check_tables::CheckTables,
-    sources_ref: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
-    names_ref: &arena::IdTable<MachineId, crate::MachineNames>,
+    sources_ref: &terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >,
+    names_ref: &terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
     mut precomputed_retained_calls: Vec<PrecomputedRetainedCalls>,
@@ -1923,7 +1925,7 @@ fn publish_parents(
                             })?;
                             let region = terminal_psi::StructuralArgument {
                                 place: argument.place,
-                                path: retained.path,
+                                path: (retained.path).into(),
                                 access: argument.access,
                             };
                             let id = retained_loan_row_indexed(
@@ -2492,7 +2494,7 @@ mod tests {
             .machines
             .push(super::super::empty_machine(machine_id));
         let mut tables = terminal_check_tables::CheckTables::default();
-        let mut sources = arena::IdTable::default();
+        let mut sources = terminal_check_tables::CheckingRows::default();
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );

@@ -1456,14 +1456,6 @@ impl CheckedIntegerPrefix {
         Self::seal_frozen(arena.into_frozen_prefix(), signature, theory)
     }
 
-    fn snapshot_flat(arena: &TermArena, signature: &Signature, theory: IntegerTheory) -> Self {
-        Self::seal_frozen(
-            arena.snapshot_flat_frozen_prefix(),
-            signature.clone(),
-            theory,
-        )
-    }
-
     fn build_stages(
         stages: impl FnOnce(
             &mut IntegerTheory,
@@ -1589,6 +1581,23 @@ fn emit_standard_stage(
 static CORE_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
 static ORDER_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
 static STANDARD_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+static DIV_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+
+fn emit_div_stage(
+    theory: &mut IntegerTheory,
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+) {
+    theory
+        .ensure_div_laws(arena, declarations)
+        .expect("emit integer div laws");
+    theory
+        .ensure_wrap_laws(arena, declarations)
+        .expect("emit integer wrap laws");
+    theory
+        .ensure_floor_div_laws(arena, declarations)
+        .expect("emit integer floor div laws");
+}
 
 fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
     CORE_PREFIX.get_or_init(|| {
@@ -1622,8 +1631,6 @@ fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
                 },
             )
         } else {
-            // If `Order` is requested before `Core`, snapshot `CORE_PREFIX` mid-build so
-            // a later `Core` lookup reuses the already-checked prefix instead of rebuilding it.
             CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
                 check_prefix_stage(
                     theory,
@@ -1633,9 +1640,6 @@ fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
                     scratch,
                     emit_core_stage,
                 );
-                let _ = CORE_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
-                    arena, signature, *theory,
-                ));
                 check_prefix_stage(
                     theory,
                     arena,
@@ -1688,8 +1692,6 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
                 },
             )
         } else {
-            // Snapshot `CORE_PREFIX` and `ORDER_PREFIX` as we pass them so lower tiers
-            // never re-run kernel checking if requested after `Standard`.
             CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
                 check_prefix_stage(
                     theory,
@@ -1699,9 +1701,6 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
                     scratch,
                     emit_core_stage,
                 );
-                let _ = CORE_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
-                    arena, signature, *theory,
-                ));
                 check_prefix_stage(
                     theory,
                     arena,
@@ -1710,9 +1709,6 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
                     scratch,
                     emit_order_stage,
                 );
-                let _ = ORDER_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
-                    arena, signature, *theory,
-                ));
                 check_prefix_stage(
                     theory,
                     arena,
@@ -1727,8 +1723,7 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
 }
 
 fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
-    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
-    PREFIX.get_or_init(|| {
+    DIV_PREFIX.get_or_init(|| {
         CheckedIntegerPrefix::extend_stages(
             checked_standard_prefix(),
             |theory, arena, declarations, signature, scratch| {
@@ -1738,17 +1733,7 @@ fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
                     declarations,
                     signature,
                     scratch,
-                    |theory, arena, declarations| {
-                        theory
-                            .ensure_div_laws(arena, declarations)
-                            .expect("emit integer div laws");
-                        theory
-                            .ensure_wrap_laws(arena, declarations)
-                            .expect("emit integer wrap laws");
-                        theory
-                            .ensure_floor_div_laws(arena, declarations)
-                            .expect("emit integer floor div laws");
-                    },
+                    emit_div_stage,
                 );
             },
         )
@@ -1758,9 +1743,25 @@ fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
 fn checked_div_bitwise_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
+        let base = if let Some(div) = DIV_PREFIX.get() {
+            div
+        } else {
+            checked_standard_prefix()
+        };
+        let needs_div = DIV_PREFIX.get().is_none();
         CheckedIntegerPrefix::extend_stages(
-            checked_div_prefix(),
+            base,
             |theory, arena, declarations, signature, scratch| {
+                if needs_div {
+                    check_prefix_stage(
+                        theory,
+                        arena,
+                        declarations,
+                        signature,
+                        scratch,
+                        emit_div_stage,
+                    );
+                }
                 check_prefix_stage(
                     theory,
                     arena,

@@ -91,7 +91,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     claim: claim.identity,
                     argument_index: u32::try_from(ordinal)
                         .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
-                    path: claim.path.clone(),
+                    path: claim.path.clone().into(),
                 });
                 if let FieldCustody::Resident { installed, .. } = &mut backing {
                     installed.get_or_insert_with(Vec::new).push(Binding {
@@ -261,7 +261,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     claim: claim.identity,
                     argument_index: u32::try_from(ordinal)
                         .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
-                    path: claim.path,
+                    path: claim.path.into(),
                 });
             }
         }

@@ -522,7 +522,7 @@ pub(super) fn publish_entry_claims(
             entries.push(EntryClaim {
                 claim: fresh(&mut next)?,
                 input: formal.place,
-                path: path.to_vec(),
+                path: path.as_ref().into(),
             });
         }
     }
@@ -635,7 +635,7 @@ pub(super) fn prepare_loan_completions(
         completions.push(terminal_psi::LoanCompletion {
             operation,
             place,
-            path,
+            path: path.into_vec(),
             multiplicity,
             claims,
         });

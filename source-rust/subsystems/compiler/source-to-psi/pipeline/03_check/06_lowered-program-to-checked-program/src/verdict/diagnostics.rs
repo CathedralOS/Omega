@@ -803,7 +803,6 @@ pub(super) fn site_of(
         | Construct::Place(_)
         | Construct::Invocation(_) => None,
     }
-    .copied()
 }
 
 /// Machine names and source map for one compilation unit, used to locate
@@ -813,9 +812,14 @@ pub(super) fn site_of(
 /// elaboration.
 #[derive(Clone, Copy)]
 pub(crate) struct Roster<'a> {
-    pub(super) names: &'a arena::IdTable<MachineId, terminal_check_tables::names::MachineNames>, // Unit-local; valid only for the elaboration that owns these `MachineId`s.
-    pub(super) sources:
-        &'a arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>, // Unit-local; valid only for the same elaboration.
+    pub(super) names: &'a terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::names::MachineNames,
+    >, // Unit-local; valid only for the elaboration that owns these `MachineId`s.
+    pub(super) sources: &'a terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >, // Unit-local; valid only for the same elaboration.
 }
 
 impl<'a> Roster<'a> {

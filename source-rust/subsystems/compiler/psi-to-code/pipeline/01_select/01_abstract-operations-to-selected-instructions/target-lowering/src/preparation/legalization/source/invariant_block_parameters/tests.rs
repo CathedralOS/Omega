@@ -109,9 +109,9 @@ fn param_decl(
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -149,7 +149,7 @@ fn structural_binding(
             parameter,
             argument: StructuralArgument {
                 place: argument_place,
-                path,
+                path: path.into(),
                 access,
             },
         },
@@ -263,7 +263,7 @@ fn make_structural_call(
             arguments: vec![LegalizedScalarArgument::Structural {
                 semantic: StructuralArgument {
                     place,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access,
                 },
                 target: TargetStructuralArgument {
@@ -553,11 +553,11 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                 place: dst,
                 structural_type: view_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                claims: Vec::new(),
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
+                claims: Vec::new().into(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
             },
             source: src,
             path: StructuralCopyPath::Ordinary(Vec::new()),
@@ -664,7 +664,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                         kind: Kind::ByteSequenceLength {
                             source: StructuralArgument {
                                 place: p_b1,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::SharedBorrow,
                             },
                             length_byte_offset: 8,
@@ -778,11 +778,11 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                                 place: p_home,
                                 structural_type: rec_type,
                                 multiplicity: StructuralMultiplicity::Unrestricted,
-                                claims: Vec::new(),
-                                qualifications: Vec::new(),
-                                projected_qualifications: Vec::new(),
-                                additional_input_qualifications: Vec::new(),
-                                qualification_establishments: Vec::new(),
+                                claims: Vec::new().into(),
+                                qualifications: Vec::new().into(),
+                                projected_qualifications: Vec::new().into(),
+                                additional_input_qualifications: Vec::new().into(),
+                                qualification_establishments: Vec::new().into(),
                             },
                             shape: ValueShape::integer(8, 8),
                         },
@@ -824,7 +824,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                         kind: Kind::StructuralScalarFieldRead {
                             source: StructuralArgument {
                                 place: p_loop,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::SharedBorrow,
                             },
                             case: None,
@@ -1760,7 +1760,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                     kind: Kind::StructuralScalarFieldRead {
                         source: StructuralArgument {
                             place: p_dead_ref,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         case: None,
@@ -1853,11 +1853,11 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                             place: p_tmp,
                             structural_type: view_type,
                             multiplicity: StructuralMultiplicity::Unrestricted,
-                            claims: Vec::new(),
-                            qualifications: Vec::new(),
-                            projected_qualifications: Vec::new(),
-                            additional_input_qualifications: Vec::new(),
-                            qualification_establishments: Vec::new(),
+                            claims: Vec::new().into(),
+                            qualifications: Vec::new().into(),
+                            projected_qualifications: Vec::new().into(),
+                            additional_input_qualifications: Vec::new().into(),
+                            qualification_establishments: Vec::new().into(),
                         },
                         source: p_entry,
                         path: StructuralCopyPath::Ordinary(Vec::new()),
@@ -1922,7 +1922,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
     }];
     let indexed_argument = StructuralArgument {
         place: id::<PlaceId>(1),
-        path: runtime_index_path.clone(),
+        path: runtime_index_path.clone().into(),
         access: StructuralAccess::SharedBorrow,
     };
 
@@ -1942,7 +1942,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
             right: terminal_psi::control_flow::ByteSequenceOperand::Whole {
                 source: StructuralArgument {
                     place: id::<PlaceId>(2),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::SharedBorrow,
                 },
                 length: id::<ValueId>(3),
@@ -2307,7 +2307,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             path: vec![StructuralPathSegment::RuntimeIndex {
                 index: v_ext,
                 obligation: id(1),
-            }],
+            }]
+            .into(),
             access: StructuralAccess::SharedBorrow,
         }]
         .into(),

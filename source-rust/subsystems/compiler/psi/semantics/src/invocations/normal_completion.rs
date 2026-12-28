@@ -443,9 +443,9 @@ mod tests {
                 structural_type: id(1),
                 access: StructuralAccess::Owned,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         contract
             .parameter_order
@@ -454,9 +454,9 @@ mod tests {
             place: PlaceId::new(2).unwrap(),
             structural_type: id(1),
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         });
         let entry = BlockId::new(1).unwrap();
         TerminalMachine {
@@ -489,7 +489,7 @@ mod tests {
                     edge: EdgeId::new(1).unwrap(),
                     source: place,
                     returned_claims: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -506,7 +506,7 @@ mod tests {
         let place = machine.structural_parameters[0].place;
         let terminator = Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)],
+            cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)].into(),
         };
         let check = |machine: &TerminalMachine, types: &[StructuralTypeDeclaration]| {
             let mut actual = machine.clone();
@@ -559,16 +559,16 @@ mod tests {
             .operations
             .push(terminal_psi::Operation::unsuspended(
                 operation,
-                terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+                terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
                     terminal_psi::StructuralOperationResult {
                         place: fresh,
                         structural_type: id(3),
                         multiplicity: StructuralMultiplicity::Affine,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
-                        qualification_establishments: Vec::new(),
-                        claims: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
                     },
                 )),
                 terminal_psi::OperationKind::EstablishReference {
@@ -595,21 +595,22 @@ mod tests {
         machine.blocks[0].terminator = Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![terminal_psi::StructuralArgument::whole(
                 fresh,
                 StructuralAccess::Owned,
-            )],
-            cleanup_actions: Vec::new(),
+            )]
+            .into(),
+            cleanup_actions: Vec::new().into(),
         };
         let mut block = Block::plain(
             target,
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(2).unwrap(),
-                cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)],
+                cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)].into(),
             },
         );
         block.structural_parameters.push(parameter);
@@ -660,21 +661,22 @@ mod tests {
             machine.blocks[0].terminator = Terminator::Jump {
                 edge: EdgeId::new(1).unwrap(),
                 target,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![terminal_psi::StructuralArgument::whole(
                     input,
                     StructuralAccess::Owned,
-                )],
-                cleanup_actions: Vec::new(),
+                )]
+                .into(),
+                cleanup_actions: Vec::new().into(),
             };
             let mut block = Block::plain(
                 target,
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(2).unwrap(),
-                    cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)],
+                    cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place)].into(),
                 },
             );
             block.structural_parameters.push(parameter);
@@ -782,7 +784,7 @@ mod tests {
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         let sources = ReturnSources::new(&machine).unwrap();
         assert_eq!(
@@ -810,7 +812,7 @@ mod tests {
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(2).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         machine.erased_scalar_formals.push(scalar(2));
         let sources = ReturnSources::new(&machine).unwrap();
@@ -822,7 +824,7 @@ mod tests {
         );
         machine.blocks[0].terminator = Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         assert!(
             ReturnSources::new(&machine)
@@ -851,7 +853,7 @@ mod tests {
             edge: EdgeId::new(1).unwrap(),
             source: PlaceId::new(u64::MAX).unwrap(),
             returned_claims: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         assert!(
             ReturnSources::new(&machine)

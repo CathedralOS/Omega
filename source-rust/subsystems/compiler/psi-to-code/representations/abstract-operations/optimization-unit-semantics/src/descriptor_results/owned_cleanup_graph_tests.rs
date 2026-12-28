@@ -39,9 +39,9 @@ fn parameter(value: u64, position: u32) -> StructuralParameterDeclaration {
         structural_type: ty(3),
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 fn function(
@@ -399,9 +399,9 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             structural_type: ty(2),
             multiplicity: StructuralMultiplicity::Linear,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }],
         result: BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
             structural_type: ty(4),
@@ -439,11 +439,11 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         place: place(place_id),
         structural_type: ty(type_id),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
 
     let callee = AbstractFunction {
@@ -457,17 +457,17 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             structural_type: ty(3),
             multiplicity: StructuralMultiplicity::Linear,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }]),
         result: AbstractFunctionResult::Structural(StructuralResultDeclaration {
             place: place(3),
             structural_type: ty(4),
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         }),
         entry_claims: std::sync::Arc::from([]),
         block_entry_claims: std::sync::Arc::from([]),
@@ -482,7 +482,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
                     arguments: Vec::new(),
                     structural_arguments: vec![StructuralArgument {
                         place: place(1),
-                        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(101))],
+                        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(101))].into(),
                         access: StructuralAccess::SharedBorrow,
                     }],
                     result: AbstractBoundaryResult::Structural(op_result(2, 4)),
@@ -513,9 +513,9 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             structural_type: ty(3),
             multiplicity: StructuralMultiplicity::Linear,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }]),
         result: AbstractFunctionResult::Unit,
         entry_claims: std::sync::Arc::from([]),
@@ -672,9 +672,9 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
             structural_type: ty(type_id),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }
     };
 
@@ -741,7 +741,8 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
                             path: vec![StructuralPathSegment::RuntimeIndex {
                                 index: index_value,
                                 obligation: ObligationId::new(1).unwrap(),
-                            }],
+                            }]
+                            .into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         StructuralArgument::whole(place(2), StructuralAccess::MutableBorrow),

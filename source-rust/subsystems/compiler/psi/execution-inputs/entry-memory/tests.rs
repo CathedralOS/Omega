@@ -440,9 +440,9 @@ fn private_entry_ram_rejects_additional_input_qualifications_and_ambiguous_schem
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: terminal_psi::StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     assert!(parameter_allows_private_entry_ram(&parameter));
 

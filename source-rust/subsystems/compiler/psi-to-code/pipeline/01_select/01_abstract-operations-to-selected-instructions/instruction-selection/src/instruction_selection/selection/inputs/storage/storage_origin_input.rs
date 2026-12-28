@@ -468,7 +468,7 @@ fn access_coordinates(
             if selected.uses_borrowed_backing {
                 vec![StructuralArgument {
                     place: *source,
-                    path: path.to_vec(),
+                    path: path.as_ref().into(),
                     access: StructuralAccess::SharedBorrow,
                 }]
             } else {
@@ -496,7 +496,7 @@ fn access_coordinates(
             } else {
                 vec![StructuralArgument {
                     place: *source,
-                    path: path.to_vec(),
+                    path: path.as_ref().into(),
                     access: StructuralAccess::SharedBorrow,
                 }]
             }
@@ -811,7 +811,7 @@ fn collect_calls(
                     };
                     let parent = terminal_psi::StructuralArgument {
                         place: *parent,
-                        path: prefix,
+                        path: prefix.into(),
                         access: coordinate.access,
                     };
                     collect_calls(
@@ -1324,7 +1324,7 @@ fn stored_sources(
             } => (
                 terminal_psi::StructuralArgument {
                     place: destination.place(),
-                    path: path.to_vec(),
+                    path: path.as_ref().into(),
                     access: coordinate.access,
                 },
                 *field,

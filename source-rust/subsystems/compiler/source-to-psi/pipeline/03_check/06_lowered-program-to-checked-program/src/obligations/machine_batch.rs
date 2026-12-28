@@ -126,43 +126,66 @@ pub(crate) fn check_wave_with_scratch<T: Send>(
         .collect();
     let jobs = wave_entries.into_iter().zip(&mut slots).collect();
     // A single difficult proof can outlast the rest of a worker's queue.
-    // Offer short ranked runs to the budget so another worker can take the
-    // following run. Only one scratch per worker survives the wave.
-    let persistent = workers.min(count);
-    if lane_scratches.len() < persistent {
-        lane_scratches.resize_with(persistent, crate::CheckingScratch::default);
-    }
-    let runs = if workers == 1 {
-        1
+    // Give the heaviest machines standalone tasks so stragglers never block
+    // sibling jobs, and split the remainder into short dynamic runs while
+    // keeping at most one reusable `CheckingScratch` per OS worker thread via TLS.
+    lane_scratches.clear();
+    let mut jobs: Vec<_> = jobs;
+    let lanes: Vec<Vec<_>> = if workers >= 4 && count >= 64 {
+        // Cap simultaneous monster machines to `workers / 4` lanes so 16
+        // workers never peak simultaneously on the top 16 heaviest machines
+        // while the remaining workers immediately execute the rest of the wave.
+        let heavy_count = workers.min(count / 4);
+        let heavy_lanes = (workers / 4).max(2);
+        let rest = jobs.split_off(heavy_count);
+        let mut combined = ranked_lanes(jobs, heavy_lanes);
+        combined.extend(ranked_lanes(rest, workers.saturating_mul(4)));
+        combined
     } else {
-        workers.saturating_mul(4)
+        let solo_heavy = if workers == 1 {
+            0
+        } else {
+            workers.min(count / 2)
+        };
+        let rest = jobs.split_off(solo_heavy);
+        let mut combined: Vec<Vec<_>> = jobs.into_iter().map(|job| vec![job]).collect();
+        if !rest.is_empty() {
+            let runs = if workers == 1 {
+                1
+            } else {
+                workers.saturating_mul(4)
+            };
+            combined.extend(ranked_lanes(rest, runs));
+        }
+        combined
     };
-    let lanes = ranked_lanes(jobs, runs);
-    let mut retained = lane_scratches[..persistent].iter_mut();
     let activity_view = &*activity;
     let check = &check;
     let failure_limit = &first_failure;
     worker_budget::scope(|tasks| {
         for lane in lanes {
-            let saved = retained.next();
             tasks.spawn(move |_| {
-                let mut temporary = crate::CheckingScratch::default();
-                let lane_scratch = saved.unwrap_or(&mut temporary);
+                let mut lane_scratch = crate::CheckingScratch::default();
                 for ((id, tables), slot) in lane {
                     if id.get() > failure_limit.load(Ordering::Relaxed) {
                         continue;
                     }
-                    let mut local =
-                        activity_view.independent_scope_with_scratch(std::mem::take(lane_scratch));
+                    let is_heavy = tables.obligations.len() >= 64 || tables.knowledge.len() >= 256;
+                    let scratch = std::mem::take(&mut lane_scratch);
+                    let mut local = activity_view.independent_scope_with_scratch(scratch);
                     let verdict = check(id, tables, slot.formed.take(), &mut local);
-                    *lane_scratch = std::mem::take(&mut local.scratch);
+                    let mut returned_scratch = std::mem::take(&mut local.scratch);
+                    if is_heavy {
+                        returned_scratch.finish_wave();
+                        drop(returned_scratch);
+                    } else {
+                        lane_scratch = returned_scratch;
+                    }
                     if verdict.is_err() {
                         failure_limit.fetch_min(id.get(), Ordering::Relaxed);
                     }
                     slot.completed = Some((verdict, local));
                 }
-                // Nothing in the projection borrows a lane's knowledge or goal
-                // interner. Free them on the worker as soon as its run ends.
                 lane_scratch.finish_wave();
             });
         }

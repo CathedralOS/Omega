@@ -579,8 +579,7 @@ pub(super) fn conclude(
             let concerns = Construct::Obligation(obligation);
             let row =
                 terminal_check_tables::row(&tables.obligations, obligation, machine, concerns)?;
-            let site =
-                *terminal_check_tables::row(&sources.obligations, obligation, machine, concerns)?;
+            let site = sources.obligations.row(obligation, machine, concerns)?;
             // The return edge identifies the failing path. The authored
             // equality identifies the exact claim to underline on that path.
             let claim_site = match row.kind {
@@ -699,12 +698,9 @@ pub(super) fn conclude(
                 machine,
                 concerns,
             )?;
-            let site = *terminal_check_tables::row(
-                &sources.obligations,
-                consumed.opened_by,
-                machine,
-                concerns,
-            )?;
+            let site = sources
+                .obligations
+                .row(consumed.opened_by, machine, concerns)?;
             unproved.push(UnprovedObligation {
                 machine,
                 source: ObligationSource::Lowered(consumed.opened_by),
@@ -728,12 +724,11 @@ pub(super) fn conclude(
         }
         for conflict in &result.conflicts {
             let site = match conflict.at {
-                Construct::Obligation(_) => *terminal_check_tables::row(
-                    &sources.obligations,
-                    conflict.loan,
-                    machine,
-                    conflict.at,
-                )?,
+                Construct::Obligation(_) => {
+                    sources
+                        .obligations
+                        .row(conflict.loan, machine, conflict.at)?
+                }
                 at @ Construct::Machine
                 | at @ Construct::Block(_)
                 | at @ Construct::Operation(_)
@@ -748,7 +743,7 @@ pub(super) fn conclude(
                 conflict: conflict.conflict,
                 site: conflict_diagnostic_site(
                     site,
-                    sources.obligations.get(conflict.loan).copied(),
+                    sources.obligations.get(conflict.loan),
                     elaboration
                         .names
                         .get(machine)
@@ -778,13 +773,9 @@ pub(super) fn conclude(
             let declared = refused
                 .obligation
                 .map(|opening| {
-                    terminal_check_tables::row(
-                        &sources.obligations,
-                        opening,
-                        machine,
-                        Construct::Obligation(opening),
-                    )
-                    .copied()
+                    sources
+                        .obligations
+                        .row(opening, machine, Construct::Obligation(opening))
                 })
                 .transpose()?;
             unestablished.push(UnestablishedUse {

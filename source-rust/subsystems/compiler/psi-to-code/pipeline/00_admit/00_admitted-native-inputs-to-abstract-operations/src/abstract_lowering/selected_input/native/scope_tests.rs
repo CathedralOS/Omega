@@ -37,8 +37,8 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             assembly_exit: None,
             id: BlockId::new(1).unwrap(),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -49,7 +49,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
@@ -57,7 +57,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -66,7 +66,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             content_entry_claims: Vec::new(),
             result: TerminalMachineResult::Scalar(result),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(ContractId::new(identity).unwrap())
@@ -79,11 +79,11 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
 fn call(callee: u64) -> OperationKind {
     OperationKind::Call {
         callee: machine_id(callee),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
     }
 }
 
@@ -414,9 +414,9 @@ fn byte_record(field: terminal_psi::StructuralFieldType) -> TerminalModule {
             structural_type: array,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
         });
     entry.structural_places = vec![
         StructuralPlaceDeclaration {
@@ -434,15 +434,15 @@ fn byte_record(field: terminal_psi::StructuralFieldType) -> TerminalModule {
     .into();
     entry.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: copied,
             structural_type: record,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
+            qualification_establishments: vec![].into(),
+            claims: vec![].into(),
         })),
         OperationKind::StructuralLeafCopy {
             source,

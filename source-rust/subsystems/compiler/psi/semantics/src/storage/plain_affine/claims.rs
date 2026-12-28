@@ -451,12 +451,12 @@ mod claims_plan_table_tests {
         let first_transfer = ClaimTransfer {
             claim: first_claim,
             argument_index: 0,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let second_transfer = ClaimTransfer {
             claim: second_claim,
             argument_index: 1,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         plan.record_call_transfers(op1, vec![first_transfer.clone()]);
         plan.record_call_transfers(op5, vec![second_transfer.clone()]);
@@ -479,12 +479,12 @@ mod claims_plan_table_tests {
         let first_receipt = CompletionReceipt {
             claim: first_claim,
             argument_index: 0,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let second_receipt = CompletionReceipt {
             claim: second_claim,
             argument_index: 2,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         plan.record_completion_receipts(op5, vec![first_receipt.clone()]);
         plan.record_completion_receipts(op1, vec![second_receipt.clone()]);
@@ -513,7 +513,7 @@ mod claims_plan_table_tests {
                 vec![ClaimTransfer {
                     claim,
                     argument_index: u32::try_from(raw_id).unwrap(),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 }],
             );
             plan.record_frontier(site, &ClaimsState::default());
@@ -773,7 +773,7 @@ mod claims_plan_table_tests {
                 .relocate_from(
                     &StructuralArgument {
                         place: place(2),
-                        path: vec![field(5)],
+                        path: vec![field(5)].into(),
                         access: StructuralAccess::Owned,
                     },
                     place(3),

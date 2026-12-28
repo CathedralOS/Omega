@@ -1278,11 +1278,11 @@ mod tests {
             place: PlaceId::new(1).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
-            claims: Vec::new(),
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            claims: Vec::new().into(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
         }
     }
 
@@ -1290,7 +1290,7 @@ mod tests {
         StructuralArgument {
             place: PlaceId::new(id).unwrap(),
             access: StructuralAccess::SharedBorrow,
-            path: Vec::new(),
+            path: Vec::new().into(),
         }
     }
 

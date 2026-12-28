@@ -664,10 +664,10 @@ mod tests {
                 edge: EdgeId::new(1).unwrap(),
                 boundary: exit_boundary.id,
                 kind: ExternalCompletionKind::ProcessExit,
-                arguments: vec![status.id],
-                structural_arguments: vec![],
-                requirement_obligations: vec![],
-                frontier_lower_bound: vec![],
+                arguments: vec![status.id].into(),
+                structural_arguments: vec![].into(),
+                requirement_obligations: vec![].into(),
+                frontier_lower_bound: vec![].into(),
             },
         );
         entry_block.operations.push(Operation::unsuspended(
@@ -675,10 +675,10 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: log_boundary.id,
-                arguments: vec![flag.id],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![flag.id].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
         ));
         let mut module = TerminalModule::for_entry(entry_id);

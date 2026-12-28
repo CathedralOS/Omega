@@ -70,7 +70,7 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
     let address = semantic_vocabulary::ValueId::new(8).unwrap();
     let descriptor = StructuralArgument {
         place: PlaceId::new(3).unwrap(),
-        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(5))],
+        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(5))].into(),
         access: StructuralAccess::SharedBorrow,
     };
     for (tag, operation) in [
@@ -135,7 +135,7 @@ fn placed_reference_wire_preserves_owner_roles_and_backing_kind() {
     let source = StructuralArgument {
         place: PlaceId::new(2).unwrap(),
         access: StructuralAccess::MutableBorrow,
-        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))],
+        path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))].into(),
     };
     let resident = terminal_psi::ResidentReferenceSource {
         base: semantic_vocabulary::StructuralFieldId::new(7).unwrap(),
@@ -176,7 +176,7 @@ fn consuming_decomposition_has_its_own_tag_and_exact_subject() {
     ] {
         let subject = StructuralArgument {
             place: PlaceId::new(2).unwrap(),
-            path,
+            path: path.into(),
             access: StructuralAccess::Owned,
         };
         let bytes = round_trip_kind(
@@ -202,23 +202,25 @@ fn owned_value_wire_preserves_projected_source_and_claim_identity() {
     let path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))];
     let operation = Operation::unsuspended(
         OperationId::new(9).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             multiplicity: StructuralMultiplicity::Linear,
-            qualifications: vec![StructuralDomainId::new(5).unwrap()],
+            qualifications: vec![StructuralDomainId::new(5).unwrap()].into(),
             projected_qualifications: vec![StructuralPathQualification {
                 path: [StructuralPathSegment::Field(TerminalIdentityIndex(6))].into(),
                 domain: StructuralDomainId::new(7).unwrap(),
-            }],
+            }]
+            .into(),
             claims: vec![StructuralResultClaimBinding {
                 claim: ClaimId::new(8).unwrap(),
                 path: [].into(),
-            }],
+            }]
+            .into(),
             ..plain_structural_result(PlaceId::new(3).unwrap(), StructuralTypeId::new(1).unwrap())
         })),
         OperationKind::MoveStructuralValue {
             source: StructuralArgument {
                 place: PlaceId::new(2).unwrap(),
-                path,
+                path: path.into(),
                 access: StructuralAccess::Owned,
             },
         },

@@ -186,7 +186,7 @@ mod tests {
             entry: Some(terminal_psi::EntryClaim {
                 claim: ClaimId::new(claim).unwrap(),
                 input: PlaceId::new(input).unwrap(),
-                path: Vec::new(),
+                path: Vec::new().into(),
             }),
             content: None,
         }
@@ -196,7 +196,7 @@ mod tests {
         CompletionReceipt {
             claim: ClaimId::new(claim).unwrap(),
             argument_index: argument,
-            path: Vec::new(),
+            path: Vec::new().into(),
         }
     }
 

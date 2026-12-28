@@ -64,9 +64,10 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
                         .expect("nonzero result place id"),
                         structural_type: structural.structural_type,
                         multiplicity: structural.multiplicity,
-                        qualifications: structural.qualifications.clone(),
-                        projected_qualifications: structural.projected_qualifications.clone(),
-                        reference_sources: Vec::new(),
+                        qualifications: (structural.qualifications.clone()).into(),
+                        projected_qualifications: (structural.projected_qualifications.clone())
+                            .into(),
+                        reference_sources: terminal_psi::ThinList::new(),
                     },
                 )
             }
@@ -96,7 +97,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
         let mut contract = terminal_psi::MachineContract {
             id: contract_id,
             declaration: Some(boundary_decl.source.clone()),
-            selected_application: None,
+            selected_application: Default::default(),
             parameters: scalar_parameters,
             parameter_order: boundary.parameter_order.clone(),
             structural_parameters: boundary.structural_parameters.clone(),
@@ -113,7 +114,7 @@ pub(in crate::side_table_lowering) fn publish_boundary_declaration_contracts(
             declared_must_crash: false,
             published_may_suspend: boundary_decl.source.published_may_suspend,
             published_may_block: boundary_decl.source.published_may_block,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_service_ceiling: boundary.published_service_ceiling.clone(),
             published_synchronous_entries: boundary.published_synchronous_entries.clone(),
             published_writes: None,
@@ -1322,8 +1323,8 @@ pub fn build_side_table_entry_arrival_witnesses(
             callee: Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(
                 *callee_id,
             )),
-            actuals,
-            requirements: Vec::new(),
+            actuals: actuals.into(),
+            requirements: Default::default(),
         });
         let mut req_obligations = Vec::with_capacity(clause_count);
         for clause in 0..clause_count {
@@ -1337,12 +1338,12 @@ pub fn build_side_table_entry_arrival_witnesses(
             req_obligations.push(ob);
         }
         if let Some(row) = caller_tables.invocations.get_mut(invocation_id) {
-            row.requirements = req_obligations.clone();
+            row.requirements = req_obligations.clone().into();
         }
         let _ = caller_tables.edges.push(EdgeRow {
             source: block_id,
             destination: Destination::Return,
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
 
         let (op_result, op_kind) = match callee_machine.contract.result {
@@ -1360,11 +1361,11 @@ pub fn build_side_table_entry_arrival_witnesses(
                     }),
                     terminal_psi::OperationKind::Call {
                         callee: *callee_id,
-                        arguments: argument_values,
-                        erased_arguments: Vec::new(),
-                        erased_proof_arguments: Vec::new(),
-                        requirement_obligations: req_obligations,
-                        crash_continuations: Vec::new(),
+                        arguments: (argument_values).into(),
+                        erased_arguments: terminal_psi::ThinList::new(),
+                        erased_proof_arguments: terminal_psi::ThinList::new(),
+                        requirement_obligations: (req_obligations).into(),
+                        crash_continuations: terminal_psi::ThinList::new(),
                     },
                 )
             }
@@ -1373,13 +1374,13 @@ pub fn build_side_table_entry_arrival_witnesses(
                 terminal_psi::OperationResult::Unit,
                 terminal_psi::OperationKind::CallUnit {
                     callee: *callee_id,
-                    arguments: argument_values,
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: req_obligations,
-                    crash_continuations: Vec::new(),
+                    arguments: (argument_values).into(),
+                    erased_arguments: terminal_psi::ThinList::new(),
+                    erased_proof_arguments: terminal_psi::ThinList::new(),
+                    structural_arguments: terminal_psi::ThinList::new(),
+                    claim_transfers: terminal_psi::ThinList::new(),
+                    requirement_obligations: (req_obligations).into(),
+                    crash_continuations: terminal_psi::ThinList::new(),
                 },
             ),
         };
@@ -1389,7 +1390,7 @@ pub fn build_side_table_entry_arrival_witnesses(
             formal_decls,
             terminal_psi::Terminator::ReturnUnit {
                 edge: edge_id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: terminal_psi::ThinList::new(),
             },
         );
         block.operations.push(terminal_psi::Operation {

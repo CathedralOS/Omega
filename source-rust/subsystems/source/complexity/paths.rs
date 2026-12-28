@@ -577,11 +577,11 @@ mod tests {
         SuccessorEdge {
             edge: EdgeId::new(id).unwrap(),
             target: BlockId::new(target).unwrap(),
-            arguments,
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: arguments.into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         }
     }
 
@@ -628,11 +628,11 @@ mod tests {
             Terminator::Jump {
                 edge: EdgeId::new(1).unwrap(),
                 target: BlockId::new(2).unwrap(),
-                arguments: vec![zero_val],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: entry_structural_transfer,
-                cleanup_actions: Vec::new(),
+                arguments: vec![zero_val].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: entry_structural_transfer.into(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         entry.operations = entry_ops.into();
@@ -642,8 +642,8 @@ mod tests {
             vec![val_decl(2, u64_type())],
             Terminator::Conditional {
                 condition: cond_val,
-                when_true: edge(2, 3, Vec::new()),
-                when_false: edge(3, 4, Vec::new()),
+                when_true: edge(2, 3, Vec::new()).into(),
+                when_false: edge(3, 4, Vec::new()).into(),
             },
         );
         header.operations = vec![
@@ -691,11 +691,11 @@ mod tests {
             Terminator::Jump {
                 edge: EdgeId::new(4).unwrap(),
                 target: BlockId::new(2).unwrap(),
-                arguments: vec![next_counter_val],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
+                arguments: vec![next_counter_val].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         body.operations = body_ops.into();
@@ -705,7 +705,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(5).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
 
@@ -734,7 +734,7 @@ mod tests {
             contract: MachineContract {
                 id: ContractId::new(1).unwrap(),
                 declaration: None,
-                selected_application: None,
+                selected_application: Default::default(),
                 parameters: Vec::new(),
                 parameter_order: Vec::new(),
                 structural_parameters: Vec::new(),
@@ -751,7 +751,7 @@ mod tests {
                 declared_must_crash: false,
                 published_may_suspend: false,
                 published_may_block: false,
-                closed_reach_application: None,
+                closed_reach_application: Default::default(),
                 published_service_ceiling: Vec::new(),
                 published_synchronous_entries: Vec::new(),
                 published_writes: None,

@@ -26,7 +26,7 @@ fn index(value: u64) -> StructuralPathSegment {
 fn byte_accesses_visit_the_descriptor_index_without_substituting_the_byte_index() {
     let descriptor = |access| StructuralArgument {
         place: PlaceId::new(1).unwrap(),
-        path: vec![StructuralPathSegment::FixedIndex(0), index(2)],
+        path: vec![StructuralPathSegment::FixedIndex(0), index(2)].into(),
         access,
     };
     let byte = ValueId::new(3).unwrap();
@@ -89,7 +89,7 @@ fn mutable_paths_visit_every_runtime_index_in_order() {
             parameter: PlaceId::new(2).unwrap(),
             argument: StructuralArgument {
                 place,
-                path: vec![index(binding)],
+                path: vec![index(binding)].into(),
                 access: StructuralAccess::SharedBorrow,
             },
         }],

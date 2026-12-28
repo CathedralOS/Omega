@@ -30,24 +30,35 @@ use crate::module_analyses::{DescriptorRows, ModuleAnalyses};
 #[cfg(test)]
 mod tests;
 
+enum RowBundle<'a, 'm> {
+    Shared(&'a ModuleAnalyses<'m>),
+    Mutable(&'a mut ModuleAnalyses<'m>),
+    Owned(OnceLock<Result<ModuleAnalyses<'m>, DescriptorGraphError>>),
+}
+
 pub(crate) struct DescriptorRowSource<'a, 'm> {
     module: &'m TerminalModule,
-    given: Option<&'a ModuleAnalyses<'m>>, // Caller-owned bundle; when `Some`, `built` is never populated.
-    /// The bundle built on the first closure when no caller supplied one,
-    /// or why the module has none.
-    built: OnceLock<Result<ModuleAnalyses<'m>, DescriptorGraphError>>,
+    bundle: RowBundle<'a, 'm>,
     /// Standalone structural-type index when `ModuleAnalyses` is unavailable
     /// (for example on a malformed module with duplicate machine IDs).
     fallback_types: OnceLock<crate::descriptor_lifetimes::StructuralTypeIndex<'m>>,
 }
 
 impl<'a, 'm> DescriptorRowSource<'a, 'm> {
-    /// Reads rows from the caller's bundle.
+    /// Reads rows from the caller's shared bundle.
     pub(crate) fn of(analyses: &'a ModuleAnalyses<'m>) -> Self {
         Self {
             module: analyses.module(),
-            given: Some(analyses),
-            built: OnceLock::new(),
+            bundle: RowBundle::Shared(analyses),
+            fallback_types: OnceLock::new(),
+        }
+    }
+
+    /// Reads and evicts wave rows from the caller's mutable bundle.
+    pub(crate) fn of_mut(analyses: &'a mut ModuleAnalyses<'m>) -> Self {
+        Self {
+            module: analyses.module(),
+            bundle: RowBundle::Mutable(analyses),
             fallback_types: OnceLock::new(),
         }
     }
@@ -56,8 +67,7 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
     pub(crate) fn new(module: &'m TerminalModule) -> Self {
         Self {
             module,
-            given: None,
-            built: OnceLock::new(),
+            bundle: RowBundle::Owned(OnceLock::new()),
             fallback_types: OnceLock::new(),
         }
     }
@@ -67,11 +77,14 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
     }
 
     pub(crate) fn type_index(&self) -> &crate::descriptor_lifetimes::StructuralTypeIndex<'m> {
-        if let Some(analyses) = self.given {
-            return analyses.types();
-        }
-        if let Some(Ok(analyses)) = self.built.get() {
-            return analyses.types();
+        match &self.bundle {
+            RowBundle::Shared(analyses) => return analyses.types(),
+            RowBundle::Mutable(analyses) => return analyses.types(),
+            RowBundle::Owned(built) => {
+                if let Some(Ok(analyses)) = built.get() {
+                    return analyses.types();
+                }
+            }
         }
         self.fallback_types.get_or_init(|| {
             crate::descriptor_lifetimes::StructuralTypeIndex::new(
@@ -81,13 +94,30 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
     }
 
     pub(crate) fn analyses(&self) -> Result<&ModuleAnalyses<'m>, DescriptorGraphError> {
-        match self.given {
-            Some(analyses) => Ok(analyses),
-            None => self
-                .built
+        match &self.bundle {
+            RowBundle::Shared(analyses) => Ok(analyses),
+            RowBundle::Mutable(analyses) => Ok(analyses),
+            RowBundle::Owned(built) => built
                 .get_or_init(|| ModuleAnalyses::new(self.module))
                 .as_ref()
                 .map_err(|error| *error),
+        }
+    }
+
+    pub(crate) fn analyses_mut(
+        &mut self,
+    ) -> Result<Option<&mut ModuleAnalyses<'m>>, DescriptorGraphError> {
+        match &mut self.bundle {
+            RowBundle::Shared(_) => Ok(None),
+            RowBundle::Mutable(analyses) => Ok(Some(analyses)),
+            RowBundle::Owned(built) => {
+                let _ = built.get_or_init(|| ModuleAnalyses::new(self.module));
+                match built.get_mut() {
+                    Some(Ok(analyses)) => Ok(Some(analyses)),
+                    Some(Err(error)) => Err(*error),
+                    None => unreachable!("OnceLock was just initialized"),
+                }
+            }
         }
     }
 
@@ -136,9 +166,10 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
     /// its machine lookup and type index; without one the list is built as
     /// `terminal_graph_for` builds it.
     pub(crate) fn module_graph(&self, kind: DescriptorSlotKind) -> Option<Vec<DescriptorMachine>> {
-        match self.given {
-            Some(analyses) => analyses.module_rows(kind, &[]),
-            None => terminal_graph_for(self.module, kind, &[]),
+        match &self.bundle {
+            RowBundle::Shared(analyses) => analyses.module_rows(kind, &[]),
+            RowBundle::Mutable(analyses) => analyses.module_rows(kind, &[]),
+            RowBundle::Owned(_) => terminal_graph_for(self.module, kind, &[]),
         }
     }
 }

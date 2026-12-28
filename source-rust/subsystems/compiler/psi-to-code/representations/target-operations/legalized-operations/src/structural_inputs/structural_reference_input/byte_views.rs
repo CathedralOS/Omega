@@ -123,9 +123,9 @@ pub fn bounded_byte_view(
         structural_type: view_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         access: terminal_psi::StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: terminal_psi::ThinList::new(),
+        projected_qualifications: terminal_psi::ThinList::new(),
+        additional_input_qualifications: terminal_psi::ThinList::new(),
     };
     let capacity = terminal_semantics::shared_boundary_buffer_capacity(
         declarations.indexed(),

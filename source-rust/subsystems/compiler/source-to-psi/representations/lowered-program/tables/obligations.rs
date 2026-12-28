@@ -850,9 +850,9 @@ mod width_inventory_tests {
                     structural_type: root,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
         }
         TerminalMachine {
@@ -873,7 +873,7 @@ mod width_inventory_tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),

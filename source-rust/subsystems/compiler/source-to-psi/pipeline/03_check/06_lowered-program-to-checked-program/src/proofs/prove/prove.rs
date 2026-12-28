@@ -1775,12 +1775,17 @@ pub(crate) struct ProverScratchPool {
     pub(in crate::proofs::prove) scoped_failed_nodes: Vec<(u8, PropId, u32)>,
 }
 
-pub(crate) const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 4;
-const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 2048;
+pub(crate) const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 2;
+const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 512;
+const MAX_RETAINED_PROVER_VEC_CAPACITY: usize = 1024;
 
 impl ProverScratchPool {
     pub(crate) fn clear_for_reuse(&mut self) {
-        self.exact_facts.clear();
+        if self.exact_facts.positions.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.exact_facts = ExactFacts::default();
+        } else {
+            self.exact_facts.clear();
+        }
         if self.scoped_bounds.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
             self.scoped_bounds = CandidateMap::default();
         } else {
@@ -1800,12 +1805,38 @@ impl ProverScratchPool {
                 map.clear();
             }
         }
-        self.failed_goals.clear();
-        self.active_cuts.clear();
-        self.active_goals.clear();
-        self.unit_disjunction_state.clear();
-        self.scoped_failed_head.clear();
-        self.scoped_failed_nodes.clear();
+        if self.failed_goals.positions.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY
+            || self.failed_goals.entries.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY
+        {
+            self.failed_goals = FailedGoals::default();
+        } else {
+            self.failed_goals.clear();
+        }
+        if self.active_cuts.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.active_cuts = Vec::new();
+        } else {
+            self.active_cuts.clear();
+        }
+        if self.active_goals.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.active_goals = Vec::new();
+        } else {
+            self.active_goals.clear();
+        }
+        if self.unit_disjunction_state.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.unit_disjunction_state = Vec::new();
+        } else {
+            self.unit_disjunction_state.clear();
+        }
+        if self.scoped_failed_head.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.scoped_failed_head = Vec::new();
+        } else {
+            self.scoped_failed_head.clear();
+        }
+        if self.scoped_failed_nodes.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+            self.scoped_failed_nodes = Vec::new();
+        } else {
+            self.scoped_failed_nodes.clear();
+        }
     }
 }
 

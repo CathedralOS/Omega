@@ -137,7 +137,7 @@ impl SlotEvictor {
                 }
             }
         }
-        const PURGE_EVICTED_THRESHOLD: usize = 2048;
+        const PURGE_EVICTED_THRESHOLD: usize = 512;
         if !self.dead_slots.is_empty() {
             reusable.evict_slots(&self.dead_slots);
             self.evicted_since_purge += self.dead_slots.len();
@@ -561,6 +561,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                         }
                     }
                 }
+                wave_plans.clear();
             }
             pending.clear();
             if any_mutated {
@@ -831,6 +832,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 }
             }
         }
+        wave_plans.clear();
     }
     Ok((
         carried,
@@ -890,8 +892,8 @@ impl WalkRefusal {
     pub(crate) fn origin(&self, sources: Option<&MachineSources>) -> Option<SourceOrigin> {
         let sources = sources?;
         match self.concerns {
-            Construct::Operation(at) => sources.operations.get(at).copied(),
-            Construct::Edge(at) => sources.edges.get(at).copied(),
+            Construct::Operation(at) => sources.operations.get(at),
+            Construct::Edge(at) => sources.edges.get(at),
             _ => None,
         }
     }

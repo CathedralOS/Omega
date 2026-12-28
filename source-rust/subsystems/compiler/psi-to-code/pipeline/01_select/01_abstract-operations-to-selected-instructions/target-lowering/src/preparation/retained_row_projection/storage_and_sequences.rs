@@ -24,7 +24,8 @@ fn retained_byte_view_store_projects_and_audits_exact_operands() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: val(4),
             obligation,
-        }],
+        }]
+        .into(),
     };
     let index_source = TargetUnitScalarArgumentSource::IntegerImmediate {
         defining_operation: op(1),
@@ -234,7 +235,8 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: val(1),
             obligation,
-        }],
+        }]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     let index = TargetStructuralRuntimeIndex {

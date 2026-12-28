@@ -377,7 +377,7 @@ impl Analysis<'_> {
         } else {
             Owner {
                 place: source.place,
-                path: source.path.clone(),
+                path: source.path.to_vec(),
             }
         };
         Ok(Some(Location {
@@ -541,10 +541,10 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: BoundaryMachineId::new(1).unwrap(),
-                arguments: vec![ValueId::new(1).unwrap()],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![ValueId::new(1).unwrap()].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
         );
         let accessor = placed::StableAccessor {

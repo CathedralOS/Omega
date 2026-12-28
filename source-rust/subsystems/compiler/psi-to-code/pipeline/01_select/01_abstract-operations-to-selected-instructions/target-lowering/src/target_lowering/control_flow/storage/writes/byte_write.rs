@@ -217,7 +217,7 @@ pub(crate) fn replace_view_descriptor(
             terminal_psi::StructuralArgument {
                 place: *destination,
                 access: StructuralAccess::Owned,
-                path: Vec::new(),
+                path: terminal_psi::ThinList::new(),
             }
         }
     };
@@ -362,7 +362,7 @@ fn writable_byte_field(
     Ok(terminal_psi::StructuralArgument {
         place: root,
         access,
-        path: path.to_vec(),
+        path: (path.to_vec()).into(),
     })
 }
 

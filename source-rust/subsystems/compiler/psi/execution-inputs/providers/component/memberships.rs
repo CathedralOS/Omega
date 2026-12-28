@@ -901,9 +901,9 @@ mod tests {
                         structural_type: carrier,
                         multiplicity,
                         access,
-                        qualifications: vec![domain],
-                        projected_qualifications: projected,
-                        additional_input_qualifications: additional,
+                        qualifications: vec![domain].into(),
+                        projected_qualifications: projected.into(),
+                        additional_input_qualifications: additional.into(),
                     }],
                     result: BoundaryMachineResult::Structural(
                         BoundaryStructuralResultDeclaration {

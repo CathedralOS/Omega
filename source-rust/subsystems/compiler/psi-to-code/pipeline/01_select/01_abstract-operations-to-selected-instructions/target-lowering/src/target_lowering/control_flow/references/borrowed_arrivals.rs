@@ -188,7 +188,7 @@ pub(crate) fn storage_sources(
             let (place, path) = copies::storage_cursor(function, types, live, origin, referent)?;
             Ok(StructuralArgument {
                 place,
-                path,
+                path: path.into(),
                 access: source.access,
             })
         })

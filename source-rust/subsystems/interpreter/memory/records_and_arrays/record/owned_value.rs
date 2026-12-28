@@ -132,8 +132,8 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 }
                 (
-                    result.qualifications.clone(),
-                    result.projected_qualifications.clone(),
+                    result.qualifications.to_vec(),
+                    result.projected_qualifications.to_vec(),
                 )
             };
         if let ConstructorValue::Access(value) = &child
@@ -182,10 +182,10 @@ impl TerminalExecution<'_> {
             place: source.place,
             structural_type,
             multiplicity,
-            qualifications: retained.qualifications.clone(),
-            projected_qualifications: retained.projected_qualifications.clone(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: (retained.qualifications.clone()).into(),
+            projected_qualifications: (retained.projected_qualifications.clone()).into(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
             claims: claims
                 .into_iter()
                 .map(|(identity, claim)| StructuralResultClaimBinding {

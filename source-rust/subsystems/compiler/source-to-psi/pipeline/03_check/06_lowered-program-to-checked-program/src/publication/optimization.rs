@@ -1027,7 +1027,7 @@ pub(super) fn classify_changes(
 
 fn classify_changes_detailed(
     mut before: TerminalMachine,
-    before_obligations: &IdTable<
+    before_obligations: &terminal_check_tables::CheckingRows<
         semantic_vocabulary::ObligationId,
         terminal_check_tables::obligations::ObligationRow,
     >,
@@ -1404,21 +1404,34 @@ pub(super) fn apply_closure(
             }
             classify_changes_detailed(before, &obligations, machine, tables, scalar_qualifications)
         };
-        let machines = closure
-            .module
-            .machines
-            .iter_mut()
-            .zip(closure.tables.machines.iter_mut().map(|(_, tables)| tables));
-        if worker_budget::current_workers() > 1 && machine_count >= 16 {
-            use worker_budget::prelude::*;
-            machines
-                .collect::<Vec<_>>()
-                .into_par_iter()
-                .map(optimize)
-                .collect::<Vec<_>>()
-        } else {
-            machines.map(optimize).collect()
+        const OPTIMIZE_WAVE_MACHINES: usize = 256;
+        let parallel = worker_budget::current_workers() > 1 && machine_count >= 16;
+        let mut all_changes = Vec::with_capacity(machine_count);
+        let mut wave_start = 0usize;
+        while wave_start < machine_count {
+            let wave_end = (wave_start + OPTIMIZE_WAVE_MACHINES).min(machine_count);
+            let machine_wave = &mut closure.module.machines[wave_start..wave_end];
+            let table_wave = &mut closure.tables.machines.values_mut()[wave_start..wave_end];
+            let wave_changes: Vec<DetailedChange> = if parallel && wave_end - wave_start >= 16 {
+                use worker_budget::prelude::*;
+                machine_wave
+                    .iter_mut()
+                    .zip(table_wave.iter_mut())
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(optimize)
+                    .collect()
+            } else {
+                machine_wave
+                    .iter_mut()
+                    .zip(table_wave.iter_mut())
+                    .map(optimize)
+                    .collect()
+            };
+            all_changes.extend(wave_changes);
+            wave_start = wave_end;
         }
+        all_changes
     };
     let _phase = monitor.phase("refresh_suspension_frontiers");
     if refresh_suspension_frontiers(&mut closure.module)? {

@@ -450,7 +450,7 @@ fn entry_claim_is_retired(
             vec![ClaimLocation {
                 identity: input,
                 place: declaration.input,
-                path: declaration.path.clone(),
+                path: declaration.path.to_vec(),
             }],
         )];
         let mut entered: super::TraversalTable<BlockId, Vec<ClaimLocation>> =

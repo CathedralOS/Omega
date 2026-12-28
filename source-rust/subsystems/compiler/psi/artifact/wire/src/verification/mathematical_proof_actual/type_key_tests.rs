@@ -224,11 +224,11 @@ fn verify_module_mathematical_actuals_rejects_unproved_call_structural_case_and_
             OperationResult::Unit,
             OperationKind::CallStructural {
                 callee: MachineId::new(1).unwrap(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: Vec::new(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: Vec::new().into(),
             },
         ));
     assert!(matches!(
@@ -253,23 +253,24 @@ fn verify_module_mathematical_actuals_rejects_unproved_call_structural_case_and_
             case: StructuralCaseId::new(1).unwrap(),
             payload_fields: Vec::new(),
             structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         }],
     };
     case_dispatch.machines[1].blocks.push(Block {
         assembly_exit: None,
         id: target_block_id,
         parameters: Default::default(),
-        erased_scalar_formals: Vec::new(),
+        erased_scalar_formals: Vec::new().into(),
         erased_proof_formals: vec![ErasedProofFormal {
             type_identity: carrier_id,
             source: ProofFormalSource::GenericParameter(0),
-        }],
+        }]
+        .into(),
         structural_parameters: Default::default(),
         operations: Default::default(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(3).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     });
     assert!(matches!(
@@ -297,7 +298,8 @@ fn verify_module_mathematical_actuals_rejects_unproved_call_structural_case_and_
                 claim_transfers: Vec::new(),
                 requirement_obligations: Vec::new(),
             },
-        )],
+        )]
+        .into(),
     };
     assert!(matches!(
         verify_module_mathematical_actuals(
@@ -359,13 +361,13 @@ fn verify_module_mathematical_actuals_rejects_tampered_carrier_key_on_forwarded_
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(1).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }],
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }].into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
     verify_module_mathematical_actuals(

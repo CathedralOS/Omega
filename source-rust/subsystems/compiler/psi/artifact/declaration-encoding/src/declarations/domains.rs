@@ -230,7 +230,7 @@ mod observation_tests {
                 ]
             );
             assert_eq!(
-                DomainObservation::read(&mut Reader::new(&bytes)).unwrap(),
+                <DomainObservation as Field<Option<_>>>::read(&mut Reader::new(&bytes)).unwrap(),
                 observation
             );
         }
@@ -260,11 +260,16 @@ mod observation_tests {
             DomainObservation::write(&mut writer, &row).unwrap();
             assert_eq!(writer.finish(), expected);
             assert_eq!(
-                DomainObservation::read(&mut Reader::new(&expected)).unwrap(),
+                <DomainObservation as Field<Option<_>>>::read(&mut Reader::new(&expected)).unwrap(),
                 row
             );
             for len in 0..expected.len() {
-                assert!(DomainObservation::read(&mut Reader::new(&expected[..len])).is_err());
+                assert!(
+                    <DomainObservation as Field<Option<_>>>::read(&mut Reader::new(
+                        &expected[..len]
+                    ))
+                    .is_err()
+                );
             }
         }
         for invalid in [
@@ -273,7 +278,9 @@ mod observation_tests {
             &[1, 1, 3, 1, 0],
             &[1, 1, 1, 0, 2],
         ] {
-            assert!(DomainObservation::read(&mut Reader::new(invalid)).is_err());
+            assert!(
+                <DomainObservation as Field<Option<_>>>::read(&mut Reader::new(invalid)).is_err()
+            );
         }
     }
 }

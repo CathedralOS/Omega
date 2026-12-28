@@ -4,7 +4,6 @@
 // (`SharedRowSet`), while keeping row identities machine-local.
 
 use std::hash::{BuildHasher, Hash};
-use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use arena::{FlatFnvMap, IdTable, InlineProbeTable};
@@ -88,12 +87,23 @@ impl<T: Eq + Hash> SharedRowSet<T> {
 }
 
 #[derive(Debug, Clone)]
-pub struct CheckingRows<Id, T>(Arc<IdTable<Id, T>>);
+enum CheckingRowsStorage<Id, T> {
+    Owned(Arc<IdTable<Id, T>>),
+    Packed {
+        slab: Arc<Box<[T]>>,
+        first: u64,
+        start: u32,
+        len: u32,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckingRows<Id, T>(CheckingRowsStorage<Id, T>);
 
 impl<Id: arena::NumericId + Copy + Eq + Hash, T: Hash> Hash for CheckingRows<Id, T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.len().hash(state);
-        for (id, row) in self.0.iter() {
+        self.len().hash(state);
+        for (id, row) in self.iter() {
             id.hash(state);
             row.hash(state);
         }
@@ -102,30 +112,124 @@ impl<Id: arena::NumericId + Copy + Eq + Hash, T: Hash> Hash for CheckingRows<Id,
 
 impl<Id, T> Default for CheckingRows<Id, T> {
     fn default() -> Self {
-        Self(Arc::default())
+        Self(CheckingRowsStorage::Owned(Arc::default()))
     }
 }
 
 impl<Id, T> From<IdTable<Id, T>> for CheckingRows<Id, T> {
     fn from(table: IdTable<Id, T>) -> Self {
-        Self(Arc::new(table))
+        Self(CheckingRowsStorage::Owned(Arc::new(table)))
     }
 }
 
 impl<Id, T> CheckingRows<Id, T> {
-    /// Returns mutable access only when this table is not shared with another
-    /// machine, allowing in-place compaction without triggering copy-on-write.
+    /// Returns mutable access only when this table is uniquely owned (not
+    /// shared or packed into a wave slab).
     pub fn get_mut_if_unique(&mut self) -> Option<&mut IdTable<Id, T>> {
-        Arc::get_mut(&mut self.0)
+        match &mut self.0 {
+            CheckingRowsStorage::Owned(table) => Arc::get_mut(table),
+            CheckingRowsStorage::Packed { .. } => None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = CheckingRowsStorage::Owned(Arc::default());
+    }
+}
+
+impl<Id: arena::NumericId, T> CheckingRows<Id, T> {
+    pub fn is_packed(&self) -> bool {
+        match &self.0 {
+            CheckingRowsStorage::Packed { .. } => true,
+            CheckingRowsStorage::Owned(table) => table.is_empty() && table.capacity() == 0,
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            CheckingRowsStorage::Owned(table) => table.len(),
+            CheckingRowsStorage::Packed { len, .. } => *len as usize,
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
+        match &self.0 {
+            CheckingRowsStorage::Owned(table) => table.as_slice(),
+            CheckingRowsStorage::Packed {
+                slab, start, len, ..
+            } => {
+                let start = *start as usize;
+                &slab[start..start + *len as usize]
+            }
+        }
+    }
+
+    #[inline]
+    pub fn values(&self) -> std::slice::Iter<'_, T> {
+        self.as_slice().iter()
+    }
+
+    #[inline]
+    pub fn first_raw(&self) -> u64 {
+        match &self.0 {
+            CheckingRowsStorage::Owned(table) => table.first_raw(),
+            CheckingRowsStorage::Packed { first, .. } => *first,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, identity: Id) -> Option<&T> {
+        let offset = identity.get().checked_sub(self.first_raw())?;
+        let index = usize::try_from(offset).ok()?;
+        self.as_slice().get(index)
+    }
+
+    #[inline]
+    pub fn identity_at(&self, slot: usize) -> Option<Id> {
+        if slot >= self.len() {
+            return None;
+        }
+        let raw = self.first_raw().checked_add(u64::try_from(slot).ok()?)?;
+        Id::new(raw)
+    }
+
+    pub fn map<U>(&self, mut transform: impl FnMut(Id, &T) -> U) -> IdTable<Id, U> {
+        IdTable::from_rows(self.iter().map(|(id, row)| (id, transform(id, row))))
+            .expect("checking rows yields dense identities")
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = Id> + '_ {
+        let first = self.first_raw();
+        let count = self.len();
+        (0..count).map(move |offset| {
+            Id::new(first + offset as u64).expect("checking row id must be non-zero")
+        })
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Id, &T)> + '_ {
+        let first = self.first_raw();
+        self.as_slice().iter().enumerate().map(move |(index, row)| {
+            let raw = first
+                .checked_add(u64::try_from(index).expect("checking rows index fits in u64"))
+                .expect("checking rows identity fits in u64");
+            (
+                Id::new(raw).expect("checking rows identity is nonzero"),
+                row,
+            )
+        })
     }
 
     /// Reclaims excess backing-vector capacity when this table is uniquely
     /// owned and carries at least 12.5% spare capacity.
-    pub fn compact(&mut self)
-    where
-        Id: arena::NumericId,
-    {
-        if let Some(table) = Arc::get_mut(&mut self.0) {
+    pub fn compact(&mut self) {
+        if let Some(table) = self.get_mut_if_unique() {
             let table_count = table.len();
             let cap = table.capacity();
             if cap >= 16 && cap > table_count + table_count / 8 {
@@ -134,42 +238,38 @@ impl<Id, T> CheckingRows<Id, T> {
         }
     }
 
-    /// Re-homes the backing `IdTable` onto a fresh exact-fit allocation owned
-    /// by the current thread while preserving `Arc` sharing across machines and
-    /// collapsing all empty tables onto a single shared empty `Arc`.
     pub fn rehome_preserving_sharing(
         &mut self,
         empty: &Arc<IdTable<Id, T>>,
         shared: &mut FlatFnvMap<usize, Arc<IdTable<Id, T>>>,
     ) where
-        Id: arena::NumericId,
         T: Clone,
     {
         self.rehome_preserving_sharing_with_rows(empty, shared, |_| {});
     }
 
-    /// Re-homes the backing `IdTable` and applies `rehome_row` to each row's
-    /// inner heap buffers on the current thread while preserving `Arc` sharing.
     pub fn rehome_preserving_sharing_with_rows(
         &mut self,
         empty: &Arc<IdTable<Id, T>>,
         shared: &mut FlatFnvMap<usize, Arc<IdTable<Id, T>>>,
         mut rehome_row: impl FnMut(&mut T),
     ) where
-        Id: arena::NumericId,
         T: Clone,
     {
-        if self.0.is_empty() {
-            self.0 = Arc::clone(empty);
+        let CheckingRowsStorage::Owned(arc) = &mut self.0 else {
+            return;
+        };
+        if arc.is_empty() {
+            *arc = Arc::clone(empty);
             return;
         }
-        let source_ptr = Arc::as_ptr(&self.0) as usize;
+        let source_ptr = Arc::as_ptr(arc) as usize;
         if let Some(existing) = shared.get(source_ptr) {
-            self.0 = Arc::clone(existing);
+            *arc = Arc::clone(existing);
             return;
         }
-        if Arc::strong_count(&self.0) == 1 {
-            let taken = std::mem::replace(&mut self.0, Arc::clone(empty));
+        if Arc::strong_count(arc) == 1 {
+            let taken = std::mem::replace(arc, Arc::clone(empty));
             let mut owned = match Arc::try_unwrap(taken) {
                 Ok(owned) => owned,
                 Err(still_shared) => {
@@ -181,31 +281,154 @@ impl<Id, T> CheckingRows<Id, T> {
             for row in owned.values_mut() {
                 rehome_row(row);
             }
-            self.0 = Arc::new(owned);
+            *arc = Arc::new(owned);
             return;
         }
-        let mut cloned = IdTable::from_rows(self.0.iter().map(|(id, row)| (id, row.clone())))
+        let mut cloned = IdTable::from_rows(arc.iter().map(|(id, row)| (id, row.clone())))
             .expect("dense checking rows");
         for row in cloned.values_mut() {
             rehome_row(row);
         }
         let rehomed = Arc::new(cloned);
         shared.insert(source_ptr, Arc::clone(&rehomed));
-        self.0 = rehomed;
+        *arc = rehomed;
     }
 }
 
-impl<Id, T> Deref for CheckingRows<Id, T> {
-    type Target = IdTable<Id, T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl<Id: arena::NumericId, T: Clone> CheckingRows<Id, T> {
+    fn edit(&mut self) -> &mut IdTable<Id, T> {
+        if let CheckingRowsStorage::Packed {
+            slab,
+            first,
+            start,
+            len,
+        } = &self.0
+        {
+            let first = *first;
+            let start = *start as usize;
+            let end = start + *len as usize;
+            let owned =
+                IdTable::from_rows(slab[start..end].iter().enumerate().map(|(index, row)| {
+                    let raw = first
+                        .checked_add(u64::try_from(index).expect("checking rows index fits in u64"))
+                        .expect("checking rows identity fits in u64");
+                    (
+                        Id::new(raw).expect("checking rows id is nonzero"),
+                        row.clone(),
+                    )
+                }))
+                .expect("dense packed checking rows");
+            self.0 = CheckingRowsStorage::Owned(Arc::new(owned));
+        }
+        let CheckingRowsStorage::Owned(table) = &mut self.0 else {
+            unreachable!("detached checking rows")
+        };
+        Arc::make_mut(table)
     }
-}
 
-impl<Id: Clone, T: Clone> DerefMut for CheckingRows<Id, T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
+    pub fn push(&mut self, value: T) -> Id {
+        self.edit().push(value)
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        self.edit().pop()
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, identity: Id) -> Option<&mut T> {
+        self.edit().get_mut(identity)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Id, &mut T)> + '_ {
+        self.edit().iter_mut()
+    }
+
+    pub fn values_mut(&mut self) -> &mut [T] {
+        self.edit().values_mut()
+    }
+
+    pub fn pack_wave_with<'a>(
+        tables: impl Iterator<Item = &'a mut Self>,
+        mut prepare_row: impl FnMut(&mut T),
+    ) where
+        Id: 'a,
+        T: 'a,
+    {
+        let mut tables: Vec<_> = tables.collect();
+        if tables.iter().all(|table| table.is_packed()) {
+            return;
+        }
+        let total: usize = tables.iter().map(|table| table.len()).sum();
+        if total == 0 {
+            for table in tables {
+                table.0 = CheckingRowsStorage::Owned(Arc::default());
+            }
+            return;
+        }
+        let mut rows = Vec::with_capacity(total);
+        let mut ranges: Vec<(u64, u32, u32)> = Vec::with_capacity(tables.len());
+        for table in &mut tables {
+            let first = table.first_raw();
+            let start = u32::try_from(rows.len()).expect("checking wave slab offset fits in u32");
+            let count = table.len();
+            let len = u32::try_from(count).expect("checking wave slab len fits in u32");
+            if count > 0 {
+                let taken =
+                    std::mem::replace(&mut table.0, CheckingRowsStorage::Owned(Arc::default()));
+                match taken {
+                    CheckingRowsStorage::Owned(arc) => match Arc::try_unwrap(arc) {
+                        Ok(owned) => {
+                            for mut row in owned.into_values() {
+                                prepare_row(&mut row);
+                                rows.push(row);
+                            }
+                        }
+                        Err(shared) => {
+                            for row in shared.as_slice() {
+                                let mut cloned = row.clone();
+                                prepare_row(&mut cloned);
+                                rows.push(cloned);
+                            }
+                        }
+                    },
+                    CheckingRowsStorage::Packed {
+                        slab,
+                        start: old_start,
+                        len: old_len,
+                        ..
+                    } => {
+                        let s = old_start as usize;
+                        for row in &slab[s..s + old_len as usize] {
+                            let mut cloned = row.clone();
+                            prepare_row(&mut cloned);
+                            rows.push(cloned);
+                        }
+                    }
+                }
+            } else {
+                table.0 = CheckingRowsStorage::Owned(Arc::default());
+            }
+            ranges.push((first, start, len));
+        }
+        let slab = Arc::new(rows.into_boxed_slice());
+        for (table, (first, start, len)) in tables.into_iter().zip(ranges) {
+            if len > 0 {
+                table.0 = CheckingRowsStorage::Packed {
+                    slab: Arc::clone(&slab),
+                    first,
+                    start,
+                    len,
+                };
+            }
+        }
+    }
+
+    pub fn pack_wave<'a>(tables: impl Iterator<Item = &'a mut Self>)
+    where
+        Id: 'a,
+        T: 'a,
+    {
+        Self::pack_wave_with(tables, |_| {});
     }
 }
 

@@ -808,11 +808,11 @@ mod tests {
             place,
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         }
     }
 
@@ -853,7 +853,7 @@ mod tests {
                         result: structural_result(ref_place, ref_type),
                         source: StructuralArgument {
                             place: borrowed_place,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         storage: None,
@@ -866,12 +866,12 @@ mod tests {
                         structural_arguments: vec![
                             StructuralArgument {
                                 place: owned_place,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::Owned,
                             },
                             StructuralArgument {
                                 place: ref_place,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::Owned,
                             },
                         ],
@@ -1118,7 +1118,8 @@ mod tests {
                         result: structural_result(local_field_ref, vector_ref_type),
                         source: StructuralArgument {
                             place: local_record,
-                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)],
+                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)]
+                                .into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         storage: None,
@@ -1132,7 +1133,8 @@ mod tests {
                         result: structural_result(escaped_field_ref, vector_ref_type),
                         source: StructuralArgument {
                             place: escaped_record,
-                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)],
+                            path: vec![terminal_psi::StructuralPathSegment::Field(plane1_name)]
+                                .into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         storage: None,
@@ -1144,7 +1146,7 @@ mod tests {
                         arguments: Vec::new(),
                         structural_arguments: vec![StructuralArgument {
                             place: escaped_field_ref,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::Owned,
                         }],
                         result: AbstractStructuralCallResult::Unit,
@@ -1162,7 +1164,8 @@ mod tests {
                         result: structural_result(float_field_ref, float_ref_type),
                         source: StructuralArgument {
                             place: float_wrapper,
-                            path: vec![terminal_psi::StructuralPathSegment::Field(inner_name)],
+                            path: vec![terminal_psi::StructuralPathSegment::Field(inner_name)]
+                                .into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                         storage: None,

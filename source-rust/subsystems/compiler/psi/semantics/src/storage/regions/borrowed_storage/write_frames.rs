@@ -31,9 +31,9 @@ impl std::fmt::Display for WriteFrameError {
     }
 }
 
-const WRITE_FRAME_WAVE_MACHINES: usize = 256;
-const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 2048;
-const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
+const WRITE_FRAME_WAVE_MACHINES: usize = 512;
+const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 512;
+const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 512;
 
 fn frame_analyses(
     module: &terminal_psi::TerminalModule,
@@ -453,7 +453,7 @@ fn derive_write_frames(
                 cache.evict_slots(&members);
             }
             if module.machines.len() >= 1024
-                && (!keep_warm_module && (wave_index + 1).is_multiple_of(4)
+                && (!keep_warm_module && (wave_index + 1).is_multiple_of(2)
                     || wave_index + 1 == wave_count)
             {
                 worker_budget::purge_phase_memory();
@@ -1271,7 +1271,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -1320,7 +1320,7 @@ mod tests {
                     Vec::new(),
                     Terminator::ReturnUnit {
                         edge: EdgeId::new(1).unwrap(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 )]
                 .into(),
@@ -1485,9 +1485,9 @@ mod tests {
             structural_type: struct_type_id,
             multiplicity: StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let checked_source = CheckedMachineDeclaration {
             crypto_round: None,
@@ -1572,7 +1572,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: edge_id,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -1587,7 +1587,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge_id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         caller_block.operations.push(Operation::unsuspended(
@@ -1595,14 +1595,15 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: boundary_id,
-                arguments: Vec::new(),
+                arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place: place_id,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::Owned,
-                }],
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                }]
+                .into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
         module.machines.push(TerminalMachine {
@@ -1719,7 +1720,7 @@ mod tests {
             completion_receipts.push(CompletionReceipt {
                 claim: claim_id,
                 argument_index: 0,
-                path: Vec::new(),
+                path: Vec::new().into(),
             });
         }
         let mut rebound =
@@ -1771,13 +1772,13 @@ mod tests {
                     OperationResult::Unit,
                     OperationKind::CallUnit {
                         callee: MachineId::new(ordinal - 1).unwrap(),
-                        arguments: Vec::new(),
-                        erased_arguments: Vec::new(),
-                        erased_proof_arguments: Vec::new(),
-                        structural_arguments: Vec::new(),
-                        claim_transfers: Vec::new(),
-                        requirement_obligations: Vec::new(),
-                        crash_continuations: Vec::new(),
+                        arguments: Vec::new().into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        structural_arguments: Vec::new().into(),
+                        claim_transfers: Vec::new().into(),
+                        requirement_obligations: Vec::new().into(),
+                        crash_continuations: Vec::new().into(),
                     },
                 ));
             }
@@ -1786,7 +1787,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             );
             block.operations = operations.into();
@@ -1794,6 +1795,7 @@ mod tests {
             contract.published_writes = Some(Vec::new());
             module.machines.push(TerminalMachine {
                 assembly_target_requirement: RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
                 id: machine_id,
                 attachment: None,
                 ranked_scc: None,

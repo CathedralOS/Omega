@@ -47,10 +47,10 @@ fn process_exit_rechecks_program_domain_and_requirement_before_work() {
         edge: EdgeId::new(1).unwrap(),
         boundary,
         kind,
-        arguments: vec![status.id],
-        structural_arguments: vec![],
-        requirement_obligations: vec![],
-        frontier_lower_bound: vec![],
+        arguments: vec![status.id].into(),
+        structural_arguments: vec![].into(),
+        requirement_obligations: vec![].into(),
+        frontier_lower_bound: vec![].into(),
     };
     let program = publish_fixture(body);
     let arguments = [TerminalScalarValue::Integer {

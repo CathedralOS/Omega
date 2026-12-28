@@ -157,7 +157,10 @@ impl MachineCleanupSiteIndex {
     fn prepare_for_machine(
         &mut self,
         machine: semantic_vocabulary::MachineId,
-        invocations: &arena::IdTable<terminal_check_tables::InvocationId, InvocationRow>,
+        invocations: &terminal_check_tables::CheckingRows<
+            terminal_check_tables::InvocationId,
+            InvocationRow,
+        >,
     ) {
         if self.active_machine == Some(machine) {
             return;
@@ -411,8 +414,8 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                 cleanup.cleanup_machine,
             )),
             required_contract: None,
-            actuals: vec![Actual::Place(actual)],
-            requirements: Vec::new(),
+            actuals: vec![Actual::Place(actual)].into(),
+            requirements: Default::default(),
         });
         let sources = elaboration.sources.get_mut(id).ok_or_else(|| {
             crate::refusal(
@@ -422,7 +425,7 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                 "cleanup caller has no source correspondence",
             )
         })?;
-        let source = *terminal_check_tables::row(&sources.edges, edge, id, Construct::Edge(edge))?;
+        let source = sources.edges.row(edge, id, Construct::Edge(edge))?;
         let mut requirements = Vec::new();
         for clause in 0..clauses {
             let obligation = tables.obligations.push(ObligationRow {
@@ -449,8 +452,7 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
             .invocations
             .get_mut(invocation)
             .expect("the invocation was minted")
-            .requirements
-            .clone_from(&requirements);
+            .requirements = requirements.clone().into();
         let caller = &mut elaboration.module.machines[machine_index];
         let actions = caller.blocks[block]
             .terminator
@@ -1697,7 +1699,6 @@ mod tests {
     #[test]
     fn machine_cleanup_site_index_tracks_existing_and_minted_sites_across_machines() {
         use super::{Callee, InvocationRow, InvocationSite, MachineCleanupSiteIndex};
-        use arena::IdTable;
         use semantic_vocabulary::{EdgeId, MachineId, TargetMachineCallable};
         use terminal_check_tables::InvocationId;
 
@@ -1714,11 +1715,12 @@ mod tests {
             },
             callee: Callee::Declared(TargetMachineCallable::Machine(machine_2)),
             required_contract: None,
-            actuals: Vec::new(),
-            requirements: Vec::new(),
+            actuals: Default::default(),
+            requirements: Default::default(),
         };
 
-        let mut inv1: IdTable<InvocationId, InvocationRow> = IdTable::default();
+        let mut inv1: terminal_check_tables::CheckingRows<InvocationId, InvocationRow> =
+            terminal_check_tables::CheckingRows::default();
         inv1.push(make_row(edge_11, 0));
         inv1.push(make_row(edge_10, 0));
         inv1.push(make_row(edge_11, 0));
@@ -1752,7 +1754,8 @@ mod tests {
         assert!(!index.record_minted(edge_12.get(), 1));
 
         // Switching machines clears both existing counts and minted sites cleanly.
-        let inv2: IdTable<InvocationId, InvocationRow> = IdTable::default();
+        let inv2: terminal_check_tables::CheckingRows<InvocationId, InvocationRow> =
+            terminal_check_tables::CheckingRows::default();
         index.prepare_for_machine(machine_2, &inv2);
         assert_eq!(
             index.existing_count(InvocationSite::Cleanup {
@@ -1772,7 +1775,7 @@ mod dirty_reset_tests {
     #[test]
     fn cleanup_site_index_resets_dirty_minted_slots_across_machines() {
         let mut index = MachineCleanupSiteIndex::default();
-        let empty_invocations = arena::IdTable::default();
+        let empty_invocations = terminal_check_tables::CheckingRows::default();
         let machine_a = semantic_vocabulary::MachineId::new(1).expect("nonzero");
         let machine_b = semantic_vocabulary::MachineId::new(2).expect("nonzero");
 

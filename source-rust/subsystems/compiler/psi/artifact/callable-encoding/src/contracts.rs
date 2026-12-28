@@ -57,7 +57,10 @@ impl Field<MachineContract> for Contract {
         } = value;
         Id::write(writer, id)?;
         Optional::<MachineDeclaration>::write(writer, declaration)?;
-        Optional::<crate::signatures::Dispatch>::write(writer, selected_application)?;
+        Optional::<crate::signatures::Dispatch>::write(
+            writer,
+            &selected_application.as_ref().cloned(),
+        )?;
         List::<Declaration>::write(writer, parameters)?;
         List::<ParameterKind>::write(writer, parameter_order)?;
         List::<crate::signatures::StructuralParameter>::write(writer, structural_parameters)?;
@@ -74,7 +77,7 @@ impl Field<MachineContract> for Contract {
         Flag::write(writer, declared_must_crash)?;
         Flag::write(writer, published_may_suspend)?;
         Flag::write(writer, published_may_block)?;
-        ReachApplication::write(writer, closed_reach_application)?;
+        ReachApplication::write(writer, &closed_reach_application.as_ref().cloned())?;
         Ids::write(writer, published_service_ceiling)?;
         Ids::write(writer, published_synchronous_entries)?;
         Optional::<List<(U32, Ids)>>::write(writer, published_writes)?;
@@ -260,7 +263,7 @@ impl Field<MachineContract> for Contract {
             declared_must_crash,
             published_may_suspend,
             published_may_block,
-            closed_reach_application,
+            closed_reach_application: closed_reach_application.into(),
             published_service_ceiling,
             published_synchronous_entries,
             published_writes,

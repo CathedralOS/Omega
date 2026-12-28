@@ -225,7 +225,7 @@ impl TerminalExecution<'_> {
                             .retained_byte_descriptor_binding(
                                 &StructuralArgument {
                                     place: parameter.place,
-                                    path: path.to_vec(),
+                                    path: (path.to_vec()).into(),
                                     access: source.access,
                                 },
                                 &expected,

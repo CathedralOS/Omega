@@ -556,7 +556,7 @@ impl LoanGraph {
                             if arg_borrows {
                                 inputs.push(CompletedCallInput {
                                     argument: arg.clone(),
-                                    retained_path: arg.path.clone(),
+                                    retained_path: arg.path.to_vec(),
                                     upgraded_mutability: false,
                                 });
                             }
@@ -1123,7 +1123,7 @@ impl LoanEmitter<'_, '_> {
                     backing: TerminalSuspensionLoanBacking::IncomingReferent {
                         argument: StructuralArgument {
                             place: *param,
-                            path: leaf_path.clone(),
+                            path: leaf_path.clone().into(),
                             access: *access,
                         },
                     },
@@ -1442,7 +1442,7 @@ impl LoanEmitter<'_, '_> {
                         call: *operation,
                         argument: StructuralArgument {
                             place: *result_place,
-                            path: leaf_path.clone(),
+                            path: leaf_path.clone().into(),
                             access: *leaf_access,
                         },
                         path: HandleSpan::empty(),

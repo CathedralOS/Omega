@@ -1063,9 +1063,9 @@ mod tests {
                 structural_type: atomic_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
 
         let mut operations = vec![Operation::unsuspended(
@@ -1090,10 +1090,10 @@ mod tests {
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
                     boundary: id::<BoundaryMachineId>(2),
-                    arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    completion_receipts: Vec::new(),
-                    requirement_obligations: Vec::new(),
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
                 },
             ));
         }
@@ -1102,13 +1102,14 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: id::<BoundaryMachineId>(1),
-                arguments: vec![id::<ValueId>(1)],
+                arguments: vec![id::<ValueId>(1)].into(),
                 structural_arguments: vec![StructuralArgument::whole(
                     word_place,
                     StructuralAccess::SharedBorrow,
-                )],
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                )]
+                .into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
 
@@ -1132,18 +1133,18 @@ mod tests {
             blocks: vec![Block {
                 id: id::<BlockId>(1),
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: operations.into(),
                 terminator: Terminator::Jump {
                     edge: id::<EdgeId>(1),
                     target: id::<BlockId>(1),
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
                 },
                 assembly_exit: None,
             }]
@@ -1212,16 +1213,18 @@ mod tests {
             .operations
             .push(Operation::unsuspended(
                 id::<OperationId>(4),
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: outcome_place,
-                    structural_type: outcome_type,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: outcome_place,
+                        structural_type: outcome_type,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 OperationKind::AtomicAccess {
                     place: word_place,
                     path: Vec::new(),
@@ -1244,7 +1247,7 @@ mod tests {
                     case: id::<StructuralCaseId>(1), // Mismatched
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
                 StructuralCaseSuccessorEdge {
                     edge: id::<EdgeId>(2),
@@ -1252,7 +1255,7 @@ mod tests {
                     case: id::<StructuralCaseId>(2), // Exchanged
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             ],
         };
@@ -1343,35 +1346,35 @@ mod tests {
         let empty_edge = |eid: u64, target: u64| terminal_psi::SuccessorEdge {
             edge: id::<EdgeId>(eid),
             target: id::<BlockId>(target),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         };
         machine.blocks[0].terminator = Terminator::Conditional {
             condition: id::<ValueId>(3),
-            when_true: empty_edge(1, 2),
-            when_false: empty_edge(2, 3),
+            when_true: empty_edge(1, 2).into(),
+            when_false: empty_edge(2, 3).into(),
         };
         let plain_res = |place: PlaceId| {
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place,
                 structural_type: outcome_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             }))
         };
         // Block 2 (Exchanged branch) -> Jump B4(yes_place)
         machine.blocks.push(Block {
             id: id::<BlockId>(2),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 id::<OperationId>(6),
@@ -1385,14 +1388,15 @@ mod tests {
             terminator: Terminator::Jump {
                 edge: id::<EdgeId>(3),
                 target: id::<BlockId>(4),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument::whole(
                     yes_place,
                     StructuralAccess::Owned,
-                )],
-                cleanup_actions: Vec::new(),
+                )]
+                .into(),
+                cleanup_actions: Vec::new().into(),
             },
             assembly_exit: None,
         });
@@ -1400,8 +1404,8 @@ mod tests {
         machine.blocks.push(Block {
             id: id::<BlockId>(3),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 id::<OperationId>(7),
@@ -1415,14 +1419,15 @@ mod tests {
             terminator: Terminator::Jump {
                 edge: id::<EdgeId>(4),
                 target: id::<BlockId>(4),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument::whole(
                     no_place,
                     StructuralAccess::Owned,
-                )],
-                cleanup_actions: Vec::new(),
+                )]
+                .into(),
+                cleanup_actions: Vec::new().into(),
             },
             assembly_exit: None,
         });
@@ -1430,17 +1435,17 @@ mod tests {
         machine.blocks.push(Block {
             id: id::<BlockId>(4),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: vec![StructuralParameterDeclaration {
                 place: join_place,
                 position: 0,
                 structural_type: outcome_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             }]
             .into(),
             operations: Default::default(),
@@ -1454,7 +1459,7 @@ mod tests {
                         case: id::<StructuralCaseId>(1), // Mismatched -> retry B1
                         payload_fields: Vec::new(),
                         structural_arguments: Vec::new(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                     StructuralCaseSuccessorEdge {
                         edge: id::<EdgeId>(6),
@@ -1462,7 +1467,7 @@ mod tests {
                         case: id::<StructuralCaseId>(2), // Exchanged -> exit B5
                         payload_fields: Vec::new(),
                         structural_arguments: Vec::new(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 ],
             },

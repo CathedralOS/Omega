@@ -345,13 +345,31 @@ pub type Checked<T> = Result<T, Refusal>;
 /// structurally: every checking function accepts one `MachineTables` and only
 /// IDs from it, and cross-machine calls go through `InvocationRow` (which
 /// stores `MachineId` and positions, never callee-local IDs).
-pub fn row<Id: NumericId, T>(
-    table: &IdTable<Id, T>,
+pub trait RowLookup<Id: NumericId, T> {
+    fn lookup_row(&self, identity: Id) -> Option<&T>;
+}
+
+impl<Id: NumericId, T> RowLookup<Id, T> for IdTable<Id, T> {
+    #[inline]
+    fn lookup_row(&self, identity: Id) -> Option<&T> {
+        self.get(identity)
+    }
+}
+
+impl<Id: NumericId, T> RowLookup<Id, T> for CheckingRows<Id, T> {
+    #[inline]
+    fn lookup_row(&self, identity: Id) -> Option<&T> {
+        self.get(identity)
+    }
+}
+
+pub fn row<Id: NumericId, T, Table: RowLookup<Id, T> + ?Sized>(
+    table: &Table,
     identity: Id,
     machine: MachineId,
     concerns: Construct,
 ) -> Checked<&T> {
-    checked_row(table.get(identity), machine, concerns)
+    checked_row(table.lookup_row(identity), machine, concerns)
 }
 
 fn checked_row<T>(value: Option<T>, machine: MachineId, concerns: Construct) -> Checked<T> {
@@ -813,55 +831,112 @@ impl CheckTables {
         }
     }
 
+    /// Wave-packs the checking-table columns that stay read-only across Stage 05b
+    /// (`places`, `roots`, `invocations`, `collection_contracts`) right inside Stage 05a
+    /// so Stage 05a/05b never stack hundreds of thousands of unpacked per-machine vecs,
+    /// while leaving `obligations`, `edges`, and `values` mutable until `pack_for_checking`.
+    pub fn pack_stage05a_immutable_wave(wave: &mut [MachineTables]) {
+        if wave.is_empty() {
+            return;
+        }
+        let mut shared_places = arena::FlatFnvMap::default();
+        PlaceRows::pack_wave(wave, &mut shared_places);
+        CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.roots));
+        if !wave.iter().all(|machine| machine.invocations.is_packed()) {
+            terminal_psi::pack_slab_ranges(
+                wave.iter_mut()
+                    .flat_map(|machine| machine.invocations.values_mut())
+                    .map(|invocation| &mut invocation.actuals),
+            );
+            terminal_psi::pack_slab_ranges(
+                wave.iter_mut()
+                    .flat_map(|machine| machine.invocations.values_mut())
+                    .map(|invocation| &mut invocation.requirements),
+            );
+            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.invocations));
+        }
+        CheckingRows::pack_wave(
+            wave.iter_mut()
+                .map(|machine| &mut machine.collection_contracts),
+        );
+    }
+
+    /// True when every machine's core checking rows are already wave-packed.
+    pub fn is_packed_for_checking(&self) -> bool {
+        self.machines.values().all(|machine| {
+            machine.roots.is_packed()
+                && machine.obligations.is_packed()
+                && machine.edges.is_packed()
+                && machine.invocations.is_packed()
+                && machine.collection_contracts.is_packed()
+        })
+    }
+
     /// Wave-packs `PlaceRows` and re-homes all per-machine checking tables onto
     /// clean coordinator pages so Stage 05 worker pages can be purged before
     /// Stage 06 checking begins.
     pub fn pack_for_checking(&mut self) {
+        self.pack_for_checking_with_wave_hook(|_| {});
+    }
+
+    /// Like [`Self::pack_for_checking`], invoking `on_wave` after each wave so
+    /// callers can purge freed thread-local allocator pages incrementally.
+    pub fn pack_for_checking_with_wave_hook(&mut self, mut on_wave: impl FnMut(usize)) {
         const PLACE_PACK_WAVE: usize = 512;
         self.machines.rehome_exact();
         rehome_vec(&mut self.evidence_field_citations);
 
         let mut shared_places = arena::FlatFnvMap::default();
         let mut value_state = machine_values::MachineValueRehomeState::default();
-        let empty_roots = std::sync::Arc::new(IdTable::default());
-        let empty_obligations = std::sync::Arc::new(IdTable::default());
-        let empty_edges = std::sync::Arc::new(IdTable::default());
-        let empty_invocations = std::sync::Arc::new(IdTable::default());
-        let empty_contracts = std::sync::Arc::new(IdTable::default());
-        let mut shared_roots = arena::FlatFnvMap::default();
-        let mut shared_obligations = arena::FlatFnvMap::default();
-        let mut shared_edges = arena::FlatFnvMap::default();
-        let mut shared_invocations = arena::FlatFnvMap::default();
-        let mut shared_contracts = arena::FlatFnvMap::default();
 
-        for wave in self.machines.values_mut().chunks_mut(PLACE_PACK_WAVE) {
+        for (wave_index, wave) in self
+            .machines
+            .values_mut()
+            .chunks_mut(PLACE_PACK_WAVE)
+            .enumerate()
+        {
+            if wave.iter().all(|machine| {
+                machine.roots.is_packed()
+                    && machine.obligations.is_packed()
+                    && machine.edges.is_packed()
+                    && machine.invocations.is_packed()
+                    && machine.collection_contracts.is_packed()
+            }) {
+                continue;
+            }
             PlaceRows::pack_wave(wave, &mut shared_places);
+            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.roots));
+            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.obligations));
+            if !wave.iter().all(|machine| machine.edges.is_packed()) {
+                terminal_psi::pack_slab_ranges(
+                    wave.iter_mut()
+                        .flat_map(|machine| machine.edges.values_mut())
+                        .map(|edge| &mut edge.dispositions),
+                );
+                CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.edges));
+            }
+            if !wave.iter().all(|machine| machine.invocations.is_packed()) {
+                terminal_psi::pack_slab_ranges(
+                    wave.iter_mut()
+                        .flat_map(|machine| machine.invocations.values_mut())
+                        .map(|invocation| &mut invocation.actuals),
+                );
+                terminal_psi::pack_slab_ranges(
+                    wave.iter_mut()
+                        .flat_map(|machine| machine.invocations.values_mut())
+                        .map(|invocation| &mut invocation.requirements),
+                );
+                CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.invocations));
+            }
+            CheckingRows::pack_wave(
+                wave.iter_mut()
+                    .map(|machine| &mut machine.collection_contracts),
+            );
             for machine in wave.iter_mut() {
                 machine.values.rehome_preserving_sharing(&mut value_state);
-                machine
-                    .roots
-                    .rehome_preserving_sharing(&empty_roots, &mut shared_roots);
-                machine
-                    .obligations
-                    .rehome_preserving_sharing(&empty_obligations, &mut shared_obligations);
-                machine.edges.rehome_preserving_sharing_with_rows(
-                    &empty_edges,
-                    &mut shared_edges,
-                    |edge| rehome_vec(&mut edge.dispositions),
-                );
-                machine.invocations.rehome_preserving_sharing_with_rows(
-                    &empty_invocations,
-                    &mut shared_invocations,
-                    |invocation| {
-                        rehome_vec(&mut invocation.actuals);
-                        rehome_vec(&mut invocation.requirements);
-                    },
-                );
-                machine
-                    .collection_contracts
-                    .rehome_preserving_sharing(&empty_contracts, &mut shared_contracts);
                 machine.rehome_auxiliary_vecs();
             }
+            on_wave(wave_index);
         }
     }
 }

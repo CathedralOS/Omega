@@ -427,12 +427,12 @@ pub fn verify_module_mathematical_actuals(
                     )?;
                     let (caller, trusted_caller) = match formal_scope {
                         semantic_vocabulary::ProofFormalScope::Block => (
-                            &actual.block.erased_proof_formals,
-                            &trusted.block.erased_proof_formals,
+                            actual.block.erased_proof_formals.as_slice(),
+                            trusted.block.erased_proof_formals.as_slice(),
                         ),
                         semantic_vocabulary::ProofFormalScope::Invocation => (
-                            &actual.owner.contract.erased_proof_formals,
-                            &trusted.owner.contract.erased_proof_formals,
+                            actual.owner.contract.erased_proof_formals.as_slice(),
+                            trusted.owner.contract.erased_proof_formals.as_slice(),
                         ),
                     };
                     let ProofTerm::MathematicalApplication {

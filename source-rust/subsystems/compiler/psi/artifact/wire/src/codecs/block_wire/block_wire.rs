@@ -92,20 +92,34 @@ fn encode_operation_kind(writer: &mut Writer, kind: OperationKind) -> Result<(),
     encode_operation_kind_ref(writer, &kind)
 }
 
+impl Field<terminal_psi::ThinList<terminal_psi::ErasedProofFormal>> for ProofFormalsField {
+    fn write(
+        writer: &mut Writer,
+        value: &terminal_psi::ThinList<terminal_psi::ErasedProofFormal>,
+    ) -> Result<(), CodecError> {
+        encode_proof_formals(writer, value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<terminal_psi::ThinList<terminal_psi::ErasedProofFormal>, CodecError> {
+        decode_proof_formals(reader).map(terminal_psi::ThinList::from)
+    }
+}
+
 struct SharedStructuralResultField;
-impl Field<std::sync::Arc<terminal_psi::StructuralOperationResult>>
+impl Field<terminal_psi::SlabItem<terminal_psi::StructuralOperationResult>>
     for SharedStructuralResultField
 {
     fn write(
         writer: &mut Writer,
-        value: &std::sync::Arc<terminal_psi::StructuralOperationResult>,
+        value: &terminal_psi::SlabItem<terminal_psi::StructuralOperationResult>,
     ) -> Result<(), CodecError> {
         StructuralResultField::write(writer, value)
     }
     fn read(
         reader: &mut Reader<'_>,
-    ) -> Result<std::sync::Arc<terminal_psi::StructuralOperationResult>, CodecError> {
-        StructuralResultField::read(reader).map(std::sync::Arc::new)
+    ) -> Result<terminal_psi::SlabItem<terminal_psi::StructuralOperationResult>, CodecError> {
+        StructuralResultField::read(reader).map(terminal_psi::SlabItem::new)
     }
 }
 

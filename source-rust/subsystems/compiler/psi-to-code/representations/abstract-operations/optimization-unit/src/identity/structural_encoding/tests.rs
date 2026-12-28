@@ -128,9 +128,9 @@ fn owned_cleanup_identity_distinguishes_sources_paths_and_claim_transfers() {
                 claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
                 argument_index: 0,
                 path: if change == 5 {
-                    vec![StructuralPathSegment::FixedIndex(1)]
+                    vec![StructuralPathSegment::FixedIndex(1)].into()
                 } else {
-                    Vec::new()
+                    Vec::new().into()
                 },
             }),
             _ => unreachable!(),

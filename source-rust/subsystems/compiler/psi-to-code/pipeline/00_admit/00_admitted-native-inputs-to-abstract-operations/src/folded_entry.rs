@@ -386,8 +386,8 @@ mod tests {
             assembly_exit: None,
             id: BlockId::new(1).unwrap(),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -400,7 +400,7 @@ mod tests {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]));
         let record = build_identity_optimization_execution_record(&executable).unwrap();

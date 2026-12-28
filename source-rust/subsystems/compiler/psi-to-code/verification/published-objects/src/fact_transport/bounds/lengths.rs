@@ -508,9 +508,9 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
     };
     let root = parameter(1);
     let header = BlockId::new(2).unwrap();
@@ -557,7 +557,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     let value = |number| ValueId::new(number + 3).unwrap();
     let read = |place| StructuralArgument {
         place,
-        path: vec![],
+        path: vec![].into(),
         access: StructuralAccess::SharedBorrow,
     };
     for number in [1_u64, 2] {
@@ -571,15 +571,16 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
             Terminator::Jump {
                 edge,
                 target: header,
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
                 structural_arguments: vec![StructuralArgument {
                     place,
-                    path: vec![],
+                    path: vec![].into(),
                     access: root.access,
-                }],
-                cleanup_actions: vec![],
+                }]
+                .into(),
+                cleanup_actions: vec![].into(),
             },
         );
         if id == header {
@@ -778,8 +779,8 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
 fn jump_term_mut(
     terminator: &mut Terminator,
 ) -> (
-    &mut Vec<StructuralArgument>,
-    &mut Vec<terminal_psi::TerminalAffineCleanupAction>,
+    &mut terminal_psi::ThinList<StructuralArgument>,
+    &mut terminal_psi::ThinList<terminal_psi::TerminalAffineCleanupAction>,
 ) {
     let Terminator::Jump {
         structural_arguments,
@@ -815,22 +816,22 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
         place: temporary,
         structural_type: root.structural_type,
         multiplicity: root.multiplicity,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     };
     let mut copy = header.operations[0].clone();
     copy.id = OperationId::new(3).unwrap();
-    copy.result = OperationResult::Structural(std::sync::Arc::new(result.clone()));
+    copy.result = OperationResult::Structural(terminal_psi::SlabItem::new(result.clone()));
     copy.kind = OperationKind::StructuralLeafCopy {
         source: header.structural_parameters[0].place,
         path: vec![],
     };
     let temporary_read = StructuralArgument {
         place: temporary,
-        path: vec![],
+        path: vec![].into(),
         access: shared,
     };
     header.operations[0].kind = OperationKind::ElementViewLength {
@@ -919,7 +920,7 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
             .0
             .push(StructuralArgument {
                 place: extra,
-                path: vec![],
+                path: vec![].into(),
                 access: second_root.access,
             });
     }

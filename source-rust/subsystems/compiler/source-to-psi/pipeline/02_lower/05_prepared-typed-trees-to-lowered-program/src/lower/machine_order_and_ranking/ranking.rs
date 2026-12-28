@@ -482,7 +482,7 @@ impl Lowering<'_> {
                         Some(scalar_type),
                         OperationKind::PrimitiveScalarRead {
                             source: argument.place,
-                            path: argument.path.clone(),
+                            path: argument.path.to_vec(),
                         },
                     )?
                 }
@@ -556,7 +556,7 @@ impl Lowering<'_> {
                     Some(scalar_type),
                     OperationKind::PrimitiveScalarRead {
                         source: argument.place,
-                        path: argument.path,
+                        path: (argument.path).to_vec(),
                     },
                 )?
             }
@@ -604,7 +604,7 @@ impl Lowering<'_> {
                     Some(scalar_type),
                     OperationKind::PrimitiveScalarRead {
                         source: argument.place,
-                        path: argument.path,
+                        path: (argument.path).to_vec(),
                     },
                 )?
             }
@@ -681,11 +681,11 @@ impl Lowering<'_> {
                     Some(scalar_type),
                     OperationKind::Call {
                         callee,
-                        arguments: scalars,
-                        erased_arguments: Vec::new(),
-                        erased_proof_arguments: Vec::new(),
-                        requirement_obligations: requirements,
-                        crash_continuations: Vec::new(),
+                        arguments: (scalars).into(),
+                        erased_arguments: terminal_psi::ThinList::new(),
+                        erased_proof_arguments: terminal_psi::ThinList::new(),
+                        requirement_obligations: (requirements).into(),
+                        crash_continuations: terminal_psi::ThinList::new(),
                     },
                 )?
             }
@@ -702,7 +702,7 @@ impl Lowering<'_> {
                     argument.path.pop();
                     OperationKind::StructuralByteSequenceFieldLength {
                         source: argument.place,
-                        path: argument.path,
+                        path: (argument.path).to_vec(),
                         field,
                     }
                 } else {

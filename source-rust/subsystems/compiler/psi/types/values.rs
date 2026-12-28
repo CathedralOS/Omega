@@ -1075,8 +1075,8 @@ pub(crate) mod places {
             }
         }
 
-        pub fn structural_projection_paths_mut(&mut self) -> Vec<&mut Vec<StructuralPathSegment>> {
-            let mut paths = Vec::new();
+        pub fn structural_projection_paths_mut(&mut self) -> Vec<&mut [StructuralPathSegment]> {
+            let mut paths: Vec<&mut [StructuralPathSegment]> = Vec::new();
             match self {
                 Self::ActivateTaskRegister {
                     gdt,
@@ -1162,7 +1162,7 @@ pub(crate) mod places {
                     source, parents, ..
                 } => {
                     paths.push(&mut source.path);
-                    paths.extend(parents.iter_mut().map(|parent| &mut parent.path));
+                    paths.extend(parents.iter_mut().map(|parent| &mut *parent.path));
                 }
                 Self::ElementViewWrite { destination, .. }
                 | Self::ByteSequenceWrite { destination, .. } => {
@@ -1180,20 +1180,22 @@ pub(crate) mod places {
                 | Self::StructuralByteSequenceFieldByteStore { path, .. }
                 | Self::StructuralByteSequenceFieldStore { path, .. }
                 | Self::StructuralByteViewFieldStore { path, .. }
-                | Self::StructuralScalarFieldStore { path, .. } => paths.push(path),
+                | Self::StructuralScalarFieldStore { path, .. } => paths.push(path.as_mut_slice()),
                 Self::StoreStructuralField { path, value, .. } => {
-                    paths.push(path);
+                    paths.push(path.as_mut_slice());
                     paths.push(&mut value.path);
                 }
                 Self::EstablishStructuralArray { elements } => {
-                    paths.extend(elements.iter_mut().map(|argument| &mut argument.path));
+                    paths.extend(elements.iter_mut().map(|argument| &mut *argument.path));
                 }
                 Self::EstablishRecord { fields } | Self::EstablishStructuralCase { fields, .. } => {
                     paths.extend(
                         fields
                             .iter_mut()
                             .filter_map(|field| match &mut field.value {
-                                crate::RecordFieldValue::Structural(value) => Some(&mut value.path),
+                                crate::RecordFieldValue::Structural(value) => {
+                                    Some(&mut *value.path)
+                                }
                                 crate::RecordFieldValue::Uninitialized
                                 | crate::RecordFieldValue::Scalar { .. }
                                 | crate::RecordFieldValue::PendingScalar { .. } => None,
@@ -1203,7 +1205,7 @@ pub(crate) mod places {
                 crate::call_structural_argument_variants!(structural_arguments) => paths.extend(
                     structural_arguments
                         .iter_mut()
-                        .map(|argument| &mut argument.path),
+                        .map(|argument| &mut *argument.path),
                 ),
                 Self::EstablishNativeCodeLayout { .. }
                 | Self::MachineAddress { .. }
@@ -1297,7 +1299,7 @@ pub(crate) mod places {
         fn argument(identity: u64) -> StructuralArgument {
             StructuralArgument {
                 place: place(identity),
-                path: vec![runtime()],
+                path: vec![runtime()].into(),
                 access: StructuralAccess::SharedBorrow,
             }
         }
@@ -1335,7 +1337,7 @@ pub(crate) mod places {
             assert_eq!(uses[0].1, Some(Read));
             let source = StructuralArgument {
                 place: place(1),
-                path: vec![StructuralPathSegment::Referent],
+                path: vec![StructuralPathSegment::Referent].into(),
                 access: StructuralAccess::SharedBorrow,
             };
             let borrow = OperationKind::EstablishReference {
@@ -1349,7 +1351,7 @@ pub(crate) mod places {
             );
             let read = OperationKind::PrimitiveScalarRead {
                 source: place(1),
-                path: source.path,
+                path: source.path.to_vec(),
             };
             assert_eq!(read.storage_uses()[0].1, Some(Read));
             for (event, expected) in [
@@ -1386,7 +1388,7 @@ pub(crate) mod places {
             let bytes = ByteSequenceOperand::Field {
                 source: StructuralArgument {
                     place: place(1),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::SharedBorrow,
                 },
                 field,
@@ -1412,7 +1414,7 @@ pub(crate) mod places {
                     operation: action,
                     source: StructuralArgument {
                         place: place(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::MutableBorrow,
                     },
                 };
@@ -1442,7 +1444,7 @@ pub(crate) mod places {
             let mut operation = OperationKind::MoveStructuralValue {
                 source: StructuralArgument {
                     place: place(1),
-                    path: path.clone(),
+                    path: path.clone().into(),
                     access: StructuralAccess::Owned,
                 },
             };
@@ -1489,13 +1491,13 @@ pub(crate) mod places {
             let evidence = ScalarTerm::boolean_field(place(1), StructuralFieldId::new(1).unwrap());
             let mut operation = OperationKind::CallStructuralScalar {
                 callee: MachineId::new(1).unwrap(),
-                arguments: vec![scalar],
-                erased_arguments: vec![evidence.clone()],
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: vec![argument(1), argument(2)],
-                claim_transfers: Vec::new(),
-                requirement_obligations: vec![ObligationId::new(1).unwrap()],
-                crash_continuations: Vec::new(),
+                arguments: vec![scalar].into(),
+                erased_arguments: vec![evidence.clone()].into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: vec![argument(1), argument(2)].into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: vec![ObligationId::new(1).unwrap()].into(),
+                crash_continuations: Vec::new().into(),
             };
             let mut expected = operation.clone();
             if let OperationKind::CallStructuralScalar {
@@ -1793,9 +1795,9 @@ pub(crate) mod signatures {
         pub structural_type: StructuralTypeId,
         pub multiplicity: StructuralMultiplicity,
         pub access: StructuralAccess,
-        pub qualifications: Vec<StructuralDomainId>,
-        pub projected_qualifications: Vec<StructuralPathQualification>,
-        pub additional_input_qualifications: Vec<StructuralPathQualification>,
+        pub qualifications: crate::ThinList<StructuralDomainId>,
+        pub projected_qualifications: crate::ThinList<StructuralPathQualification>,
+        pub additional_input_qualifications: crate::ThinList<StructuralPathQualification>,
     }
 
     impl StructuralParameterDeclaration {
@@ -1819,9 +1821,9 @@ pub(crate) mod signatures {
         pub place: PlaceId,
         pub structural_type: StructuralTypeId,
         pub multiplicity: StructuralMultiplicity,
-        pub qualifications: Vec<StructuralDomainId>,
-        pub projected_qualifications: Vec<StructuralPathQualification>,
-        pub reference_sources: Vec<StructuralReferenceResultSource>,
+        pub qualifications: crate::ThinList<StructuralDomainId>,
+        pub projected_qualifications: crate::ThinList<StructuralPathQualification>,
+        pub reference_sources: crate::ThinList<StructuralReferenceResultSource>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1887,7 +1889,7 @@ pub(crate) mod signatures {
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct StructuralArgument {
         pub place: PlaceId,
-        pub path: Vec<StructuralPathSegment>, // Empty when passing the whole place without projection.
+        pub path: crate::ThinList<StructuralPathSegment>, // Empty when passing the whole place without projection.
         pub access: StructuralAccess,
     }
 
@@ -1895,7 +1897,7 @@ pub(crate) mod signatures {
         pub const fn whole(place: PlaceId, access: StructuralAccess) -> Self {
             Self {
                 place,
-                path: Vec::new(),
+                path: crate::ThinList::new(),
                 access,
             }
         }

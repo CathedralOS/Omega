@@ -268,11 +268,11 @@ mod tests {
                 Terminator::Jump {
                     edge: edge_1,
                     target: target_id,
-                    arguments: vec![formal],
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    arguments: vec![formal].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
                 },
             ),
             Block::plain(
@@ -282,10 +282,10 @@ mod tests {
                     edge: edge_2,
                     boundary: BoundaryMachineId::new(1).unwrap(),
                     kind: ExternalCompletionKind::ProcessExit,
-                    arguments: vec![forwarded],
-                    structural_arguments: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    frontier_lower_bound: Vec::new(),
+                    arguments: vec![forwarded].into(),
+                    structural_arguments: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                    frontier_lower_bound: Vec::new().into(),
                 },
             ),
         ]
@@ -299,7 +299,7 @@ mod tests {
             vec![scalar_decl(2)],
             Terminator::ReturnUnit {
                 edge: EdgeId::new(3).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ));
         assert_eq!(received_value(&dup_block, forwarded, 3), None);
@@ -317,11 +317,11 @@ mod tests {
             Terminator::Jump {
                 edge: edge_1,
                 target: entry_id,
-                arguments: vec![formal],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
+                arguments: vec![formal].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into();

@@ -262,9 +262,9 @@ fn storage_view_function(
         structural_type: type_id(4),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let row = LegalizedScalarInstruction {
         operation,
@@ -274,15 +274,15 @@ fn storage_view_function(
                 place: result_place,
                 structural_type: type_id(9),
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             },
             source: StructuralArgument {
                 place: source_place,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(8))],
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(8))].into(),
                 access: StructuralAccess::SharedBorrow,
             },
             storage: Some(ReferenceStorageView {
@@ -593,7 +593,8 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
             StructuralPathSegment::FixedIndex(1),
             StructuralPathSegment::Field(TerminalIdentityIndex(21)),
             StructuralPathSegment::Referent,
-        ],
+        ]
+        .into(),
     };
     let destination = evaluate_call_plan(
         CallingPolicy::native_for_target(target),
@@ -747,7 +748,8 @@ fn resident_address_retains_indices_before_pointer_crossings() {
             },
             StructuralPathSegment::Field(TerminalIdentityIndex(21)),
             StructuralPathSegment::Referent,
-        ],
+        ]
+        .into(),
     };
     let physical = backing().address_source(&source, &types).unwrap();
     assert_eq!(&physical.path[..source.path.len()], source.path.as_slice());
@@ -846,7 +848,8 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
             StructuralPathSegment::Case(case_id(1)),
             StructuralPathSegment::Field(TerminalIdentityIndex(17)),
             StructuralPathSegment::Referent,
-        ],
+        ]
+        .into(),
     };
     let plan = |shape| {
         evaluate_call_plan(
@@ -1032,7 +1035,8 @@ fn slice_field_loan_rejects_an_inline_address_or_a_changed_selector() {
         path: vec![
             StructuralPathSegment::Field(TerminalIdentityIndex(14)),
             StructuralPathSegment::RuntimeIndex { index, obligation },
-        ],
+        ]
+        .into(),
     };
     let shape = ValueShape::borrowed_reference(96, 8);
     let plan = evaluate_call_plan(

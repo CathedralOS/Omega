@@ -652,10 +652,10 @@ fn unit_machine(
                 terminal_psi::OperationResult::Unit,
                 terminal_psi::OperationKind::BoundaryCall {
                     boundary: semantic_vocabulary::BoundaryMachineId::new(*boundary).unwrap(),
-                    arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    completion_receipts: Vec::new(),
-                    requirement_obligations: Vec::new(),
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
                 },
             )
         })
@@ -665,7 +665,7 @@ fn unit_machine(
         Vec::new(),
         terminal_psi::Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations = operations;

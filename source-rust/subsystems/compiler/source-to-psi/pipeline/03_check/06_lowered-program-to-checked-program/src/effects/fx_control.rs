@@ -168,7 +168,7 @@ fn resolve_storage_location(
         }
         match &producer.kind {
             OperationKind::MoveStructuralValue { source } => {
-                let mut next_path = source.path.clone();
+                let mut next_path = source.path.to_vec();
                 next_path.extend(current_path);
                 current_place = source.place;
                 current_path = next_path;
@@ -177,7 +177,7 @@ fn resolve_storage_location(
                 source,
                 storage: None,
             } => {
-                let mut next_path = source.path.clone();
+                let mut next_path = source.path.to_vec();
                 if matches!(current_path.first(), Some(StructuralPathSegment::Referent)) {
                     next_path.extend_from_slice(&current_path[1..]);
                 } else {

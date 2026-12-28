@@ -122,9 +122,9 @@ fn window_origins_keep_full_place_identity() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::MutableBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let admits = |origins: &[PlaceId], live| {
         structural_window_origins(

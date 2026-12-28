@@ -995,7 +995,7 @@ mod normal_return_shape_tests {
             edge: EdgeId::new(1).unwrap(),
             source: place,
             returned_claims: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
     }
 
@@ -1004,9 +1004,9 @@ mod normal_return_shape_tests {
             place: PlaceId::new(2).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         })
     }
 
@@ -1021,7 +1021,7 @@ mod normal_return_shape_tests {
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         validate_normal_return_shapes(&machine, &query).unwrap();
         machine.result = TerminalMachineResult::Unit;
@@ -1106,18 +1106,18 @@ mod normal_return_shape_tests {
         for terminator in [
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: bad_discard.clone(),
+                cleanup_actions: bad_discard.clone().into(),
             },
             Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: ValueId::new(1).unwrap(),
-                cleanup_actions: bad_discard.clone(),
+                cleanup_actions: bad_discard.clone().into(),
             },
             Terminator::ReturnStructural {
                 edge: EdgeId::new(1).unwrap(),
                 source: shared_place,
                 returned_claims: Vec::new(),
-                cleanup_actions: bad_discard,
+                cleanup_actions: bad_discard.into(),
             },
         ] {
             machine.blocks[0].terminator = terminator;

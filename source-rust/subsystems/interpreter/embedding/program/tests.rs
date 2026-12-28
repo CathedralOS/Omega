@@ -38,7 +38,7 @@ mod assembly_return_tests {
         body.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: value.id,
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         body.blocks[0].assembly_exit = Some(AssemblyExitConstraint::ScalarReturn(returned));
         let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();

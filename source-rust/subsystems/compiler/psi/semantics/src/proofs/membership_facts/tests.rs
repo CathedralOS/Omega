@@ -340,11 +340,11 @@ fn scalar_successor_module() -> TerminalModule {
                 Terminator::Jump {
                     edge: cast,
                     target,
-                    arguments: vec![source.id],
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    arguments: vec![source.id].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
                 },
             ),
             Block::plain(
@@ -352,7 +352,7 @@ fn scalar_successor_module() -> TerminalModule {
                 vec![destination],
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(2).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             ),
         ]
@@ -397,11 +397,11 @@ fn loop_observations_meet_the_first_arrival_and_the_back_edge() {
     header.terminator = terminal_psi::Terminator::Jump {
         edge: back_edge,
         target: header.id,
-        arguments: vec![carried],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![carried].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let test = MembershipTest {
         position: (header.id, 0),
@@ -681,9 +681,9 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         place: PlaceId::new(11).unwrap(),
         structural_type: structural_type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     assert_eq!(
         declared_scalar_domains(

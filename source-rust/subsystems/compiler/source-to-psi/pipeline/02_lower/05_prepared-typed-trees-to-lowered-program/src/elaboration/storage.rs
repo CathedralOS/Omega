@@ -775,6 +775,14 @@ fn finish_storage_inner(
         Some(claim_type_flags),
         &claims_installed,
     )?;
+    // Pack immutable machine columns and checking tables BEFORE write-frame
+    // inference so `publish_write_frames` runs on the compact wave-packed module
+    // instead of overlapping with unpacked Stage 05 worker pages.
+    if module.machines.len() >= 256 {
+        module.pack_machine_columns_in_waves(crate::MACHINE_WAVE);
+        tables.pack_for_checking();
+        worker_budget::purge_phase_memory();
+    }
     // Reuse the module analyses for write-frame inference.
     let retained_analyses = lower::publish_write_frames(
         module,
@@ -807,6 +815,9 @@ fn finish_storage_inner(
         retained_analyses
     } else {
         drop(retained_analyses);
+        if module.machines.len() >= 256 {
+            worker_budget::purge_phase_memory();
+        }
         None
     };
     finish_tail(module)?;
@@ -819,8 +830,8 @@ fn finish_storage_inner(
 fn storage_plan(
     walks: &lower::machine_order::ModuleWalks<'_>,
     machine: &terminal_psi::TerminalMachine,
-    names: &IdTable<MachineId, MachineNames>,
-    sources: &IdTable<MachineId, MachineSources>,
+    names: &terminal_check_tables::CheckingRows<MachineId, MachineNames>,
+    sources: &terminal_check_tables::CheckingRows<MachineId, MachineSources>,
     with_claims: bool,
     allow_sum_expansion: bool,
     displaced_candidates: &[Displacement],
@@ -1771,7 +1782,7 @@ fn apply_displaced_stores_for_machine(
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     machine: &mut terminal_psi::TerminalMachine,
     tables: &mut terminal_check_tables::CheckTables,
-    sources: &mut IdTable<MachineId, MachineSources>,
+    sources: &mut terminal_check_tables::CheckingRows<MachineId, MachineSources>,
     mut displacements: Vec<Displacement>,
 ) -> Checked<bool> {
     use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
@@ -1829,13 +1840,11 @@ fn apply_displaced_stores_for_machine(
                     ));
                 };
                 let (destination, field) = (*destination, *field);
-                let origin = machine_sources
-                    .operations
-                    .get(operation.id)
-                    .copied()
-                    .unwrap_or(terminal_check_tables::program::SourceOrigin::Unpositioned(
+                let origin = machine_sources.operations.get(operation.id).unwrap_or(
+                    terminal_check_tables::program::SourceOrigin::Unpositioned(
                         terminal_check_tables::program::Unpositioned::ReferenceLastUse,
-                    ));
+                    ),
+                );
                 let move_op_id = machine_sources.operations.push(origin);
                 let next_place = u64::try_from(machine.structural_places.len() + 1)
                     .ok()
@@ -1865,16 +1874,18 @@ fn apply_displaced_stores_for_machine(
                 debug_assert_eq!(pushed_root, next_place);
                 operations.push(Operation::unsuspended(
                     move_op_id,
-                    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                        place: next_place,
-                        structural_type,
-                        multiplicity,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
-                        qualification_establishments: Vec::new(),
-                        claims: Vec::new(),
-                    })),
+                    OperationResult::Structural(terminal_psi::SlabItem::new(
+                        StructuralOperationResult {
+                            place: next_place,
+                            structural_type,
+                            multiplicity,
+                            qualifications: terminal_psi::ThinList::new(),
+                            projected_qualifications: terminal_psi::ThinList::new(),
+                            additional_input_qualifications: terminal_psi::ThinList::new(),
+                            qualification_establishments: terminal_psi::ThinList::new(),
+                            claims: terminal_psi::ThinList::new(),
+                        },
+                    )),
                     if borrowed_window {
                         OperationKind::MoveStructuralField {
                             source: destination,
@@ -1897,7 +1908,7 @@ fn apply_displaced_stores_for_machine(
                         OperationKind::MoveStructuralValue {
                             source: StructuralArgument {
                                 place: destination,
-                                path: source_path,
+                                path: (source_path).into(),
                                 access: StructuralAccess::Owned,
                             },
                         }
@@ -2007,15 +2018,15 @@ mod cleanup_tests {
         let op3 = OperationId::new(3).unwrap();
 
         let make_res = |place| {
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place,
                 structural_type: ty_borr,
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                claims: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                claims: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
             }))
         };
         let make_op = |id, kind, result| Operation {
@@ -2036,9 +2047,9 @@ mod cleanup_tests {
                 structural_type: ty_borr,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::MutableBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
 
         let mut machine = TerminalMachine {
@@ -2085,8 +2096,8 @@ mod cleanup_tests {
                 Block {
                     id: block_1,
                     parameters: Default::default(),
-                    erased_scalar_formals: Vec::new(),
-                    erased_proof_formals: Vec::new(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
                     structural_parameters: Default::default(),
                     assembly_exit: None,
                     operations: vec![
@@ -2107,7 +2118,7 @@ mod cleanup_tests {
                                     value: terminal_psi::RecordFieldValue::Structural(
                                         StructuralArgument {
                                             place: p_lit,
-                                            path: Vec::new(),
+                                            path: Vec::new().into(),
                                             access: StructuralAccess::Owned,
                                         },
                                     ),
@@ -2120,7 +2131,7 @@ mod cleanup_tests {
                             OperationKind::EstablishReference {
                                 source: StructuralArgument {
                                     place: p_param,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                     access: StructuralAccess::SharedBorrow,
                                 },
                                 storage: None,
@@ -2132,24 +2143,24 @@ mod cleanup_tests {
                     terminator: Terminator::Jump {
                         edge: edge_1,
                         target: block_2,
-                        arguments: Vec::new(),
-                        erased_arguments: Vec::new(),
-                        erased_proof_arguments: Vec::new(),
-                        structural_arguments: Vec::new(),
-                        cleanup_actions: Vec::new(),
+                        arguments: Vec::new().into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        structural_arguments: Vec::new().into(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 },
                 Block {
                     id: block_2,
                     parameters: Default::default(),
-                    erased_scalar_formals: Vec::new(),
-                    erased_proof_formals: Vec::new(),
+                    erased_scalar_formals: Vec::new().into(),
+                    erased_proof_formals: Vec::new().into(),
                     structural_parameters: Default::default(),
                     assembly_exit: None,
                     operations: Default::default(),
                     terminator: Terminator::ReturnUnit {
                         edge: edge_2,
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 },
             ]
@@ -2186,7 +2197,7 @@ mod cleanup_tests {
             edge: edge_2,
             source: p_rec,
             returned_claims: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         assert!(!successor_cleanup_places_all_dead_after_target(
             &machine,

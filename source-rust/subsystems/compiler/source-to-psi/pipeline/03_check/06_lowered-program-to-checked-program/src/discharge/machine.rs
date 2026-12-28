@@ -162,7 +162,9 @@ pub(super) fn machine(
             "knowledge rows already present",
         ));
     }
-    let reused_pass_one_prepared = pass_one_prepared.is_some();
+    let pass_one_prepared_context = pass_one_prepared
+        .as_ref()
+        .map(|reused| std::sync::Arc::clone(&reused.context));
     let pass_one_loans_clean = pass_one_prepared
         .as_ref()
         .and_then(|reused| reused.loans_clean.clone());
@@ -188,6 +190,9 @@ pub(super) fn machine(
             minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
         },
         |prepared, tables| {
+            let prepared_context_matches = pass_one_prepared_context
+                .as_deref()
+                .is_some_and(|p1_ctx| p1_ctx == prepared.context);
             check_prepared_machine(
                 proofs.clone(),
                 prepared,
@@ -205,8 +210,8 @@ pub(super) fn machine(
                 retention,
                 allow_nested_parallel,
                 pass_one_joins,
-                reused_pass_one_prepared,
-                pass_one_context,
+                prepared_context_matches,
+                pass_one_prepared_context.as_deref().or(pass_one_context),
                 pass_one_loans_clean.as_ref(),
                 pass_one_storage_clean,
                 capture_join_witness,

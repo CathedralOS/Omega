@@ -346,7 +346,7 @@ impl OperationKind {
         }
     }
 
-    pub fn structural_arguments_mut(&mut self) -> Option<&mut Vec<StructuralArgument>> {
+    pub fn structural_arguments_mut(&mut self) -> Option<&mut crate::ThinList<StructuralArgument>> {
         if let crate::call_structural_argument_variants!(structural_arguments) = self {
             Some(structural_arguments)
         } else {

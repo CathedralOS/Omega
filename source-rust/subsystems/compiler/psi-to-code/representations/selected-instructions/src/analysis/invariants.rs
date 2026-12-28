@@ -1026,9 +1026,9 @@ mod tests {
                 structural_type: semantic_vocabulary::StructuralTypeId::new(1)
                     .expect("nonzero structural type"),
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                reference_sources: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                reference_sources: Vec::new().into(),
             }),
             structural_types: Vec::new().into(),
             parameters: std::sync::Arc::from([]),

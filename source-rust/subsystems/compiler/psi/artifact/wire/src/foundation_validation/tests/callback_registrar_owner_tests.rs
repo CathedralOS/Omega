@@ -17,10 +17,10 @@ fn callback_registrar_is_scoped_to_its_machine_even_when_operation_ids_repeat() 
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     ));
     let mut unrelated = crate::semantic_module::entry_tests::unit_machine(other);

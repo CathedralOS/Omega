@@ -400,5 +400,6 @@ pub fn purge_thread_local_scratch() {
     machine_arena::purge_thread_local_scratch();
     proofs::membership_facts::purge_thread_local_scratch();
     storage::purge_thread_local_scratch();
+    supply::purge_thread_local_scratch();
     proof_admission::purge_thread_local_scratch();
 }

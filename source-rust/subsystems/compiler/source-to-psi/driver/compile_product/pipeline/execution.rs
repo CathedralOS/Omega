@@ -28,7 +28,8 @@ use super::super::{
 
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    SideTableFinishRequest, finish_lowered_side_table_compilation, lower_side_table_bodies,
+    SideTableFinishRequest, extract_side_table_bodies, finish_extracted_side_table_bodies,
+    finish_lowered_side_table_compilation,
 };
 use prepared_typed_trees_to_lowered_program::{
     SideTableEntryScope, SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
@@ -1789,56 +1790,10 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter(|file| is_subject_root_file(file, source.product.subject, false))
         .map(|file| file.source_id)
         .collect();
-    // Stage 05a: lower bodies and pre-extract post-storage metadata while
-    // frontend tables are still open, collect all frontend-reading Product
-    // metadata (`declaration_forms`, `runtime_declarations`, service IDs, and
-    // `exported_data`), then drop `prepared_side_table`, `root_index`, and
-    // `typed` BEFORE Stage 05b storage elaboration runs.
-    let lower_a_start = Instant::now();
-    let lowered_bodies = lower_side_table_bodies(
-        SideTableLoweringInput {
-            syntax: &typed.ast,
-            dense_index: &typed.dense_index,
-            resolved: &typed.resolved,
-            typed: &typed.typed,
-            prepared: &prepared_side_table,
-            entry_specialization,
-        },
-        SideTableLoweringRequest {
-            sources: Some(&source.parsed.files),
-            target: product_target,
-            entry_scope: if declaration_only && source.product.policy.include_core_runtime {
-                SideTableEntryScope::StdlibInventory
-            } else {
-                SideTableEntryScope::ProductOrPrimaryFile
-            },
-            extra_root_symbols: &extra_root_symbols,
-            provider_conformance_symbols: &provider_conformance_symbols,
-            calling_policy_specs: &calling_policy_specs,
-            prepared_provider_selections: &prepared_provider_selections,
-            closed_native_specializations: &closed_native_specializations,
-            collect_mathematics: true,
-            ..Default::default()
-        },
-    )
-    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
-    let lower_a_elapsed = lower_a_start.elapsed();
-    let lowered_bodies = match lowered_bodies {
-        Ok(bodies) => bodies,
-        Err(diagnostics) => {
-            if timings.is_enabled() {
-                timings.add_completed_with_counts(
-                    stages::LOWER,
-                    lower_a_elapsed.as_micros(),
-                    artifacts::compile_timings::BoundaryCounts::input(
-                        prepared_bodies,
-                        "prepared_bodies",
-                    ),
-                );
-            }
-            return Err(diagnostics);
-        }
-    };
+    // Collect frontend-reading Product metadata (`declaration_forms` and
+    // `runtime_declarations`) BEFORE Stage 05a extracts bodies so we can drop
+    // expression/statement body arenas prior to allocating `TerminalModule` and
+    // `CheckTables`.
     let (declaration_forms, declaration_time) = {
         let started = Instant::now();
         let forms = lower_side_table_declaration_forms_for_sources(
@@ -1876,6 +1831,84 @@ pub(in super::super) fn compile_product_for_extent_target(
         &source.parsed.files,
         &authored_grants,
     );
+    // Stage 05a: extract bodies, release frontend body arenas/tables before
+    // canonical `TerminalModule` + `CheckTables` elaboration, then drop the
+    // remaining declaration tables BEFORE Stage 05b storage elaboration runs.
+    let lower_a_start = Instant::now();
+    let lowering_request = SideTableLoweringRequest {
+        sources: Some(&source.parsed.files),
+        target: product_target,
+        entry_scope: if declaration_only && source.product.policy.include_core_runtime {
+            SideTableEntryScope::StdlibInventory
+        } else {
+            SideTableEntryScope::ProductOrPrimaryFile
+        },
+        extra_root_symbols: &extra_root_symbols,
+        provider_conformance_symbols: &provider_conformance_symbols,
+        calling_policy_specs: &calling_policy_specs,
+        prepared_provider_selections: &prepared_provider_selections,
+        closed_native_specializations: &closed_native_specializations,
+        collect_mathematics: true,
+        ..Default::default()
+    };
+    let extracted_bodies = extract_side_table_bodies(
+        SideTableLoweringInput {
+            syntax: &typed.ast,
+            dense_index: &typed.dense_index,
+            resolved: &typed.resolved,
+            typed: &typed.typed,
+            prepared: &prepared_side_table,
+            entry_specialization,
+        },
+        &lowering_request,
+    )
+    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+    let lowered_bodies = match extracted_bodies {
+        Ok(extracted) => {
+            if review_declarations.is_none()
+                && prepared_product.policy.native_export_constants.is_empty()
+            {
+                typed.ast.release_body_arenas();
+                typed.resolved.release_body_tables();
+                typed.typed.release_body_tables();
+                prepared_side_table.release_body_tables();
+                if prepared_bodies >= 256 {
+                    worker_budget::purge_phase_memory();
+                }
+            }
+            finish_extracted_side_table_bodies(
+                extracted,
+                SideTableLoweringInput {
+                    syntax: &typed.ast,
+                    dense_index: &typed.dense_index,
+                    resolved: &typed.resolved,
+                    typed: &typed.typed,
+                    prepared: &prepared_side_table,
+                    entry_specialization,
+                },
+                &lowering_request,
+            )
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+        }
+        Err(diagnostics) => Err(diagnostics),
+    };
+    let lower_a_elapsed = lower_a_start.elapsed();
+    let lowered_bodies = match lowered_bodies {
+        Ok(bodies) => bodies,
+        Err(diagnostics) => {
+            if timings.is_enabled() {
+                timings.add_completed_with_counts(
+                    stages::LOWER,
+                    lower_a_elapsed.as_micros(),
+                    artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                );
+            }
+            return Err(diagnostics);
+        }
+    };
     // Resolve deferred-service symbol -> `ServiceId` mappings before dropping
     // `typed` and `root_index`; ceiling applications are read after Stage 05b.
     let (description_services, dependency_services_result) = {
@@ -2319,7 +2352,9 @@ pub(in super::super) fn compile_product_for_extent_target(
     }
 
     if elaboration.module.machines.len() >= 256 {
-        elaboration.pack_for_checking();
+        if !elaboration.tables.is_packed_for_checking() {
+            elaboration.pack_for_checking();
+        }
         worker_budget::purge_phase_memory();
     }
     let lowered_instructions = elaboration.lowered_instruction_count();
@@ -2578,6 +2613,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         Err(_) => Vec::new(),
     };
     let admission_time = started_admission.elapsed();
+    if lowered_instructions >= 50_000 {
+        worker_budget::purge_phase_memory();
+    }
     if !settled_admissions.is_empty() && timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(

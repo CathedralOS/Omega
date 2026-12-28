@@ -344,17 +344,18 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         }
                     }
                 }
+                let changed_non_scalar = shared_analyses
+                    .as_ref()
+                    .and(pass_one_reuse)
+                    .map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref());
                 validate_generic_shape_consuming(
                     memberships,
-                    shared_analyses.as_ref(),
+                    shared_analyses.as_mut(),
                     &elaboration.static_reach_parameters,
                     &elaboration.witness_boundary_conformances,
                     &elaboration.private_helpers,
                     &review_members,
-                    shared_analyses
-                        .as_ref()
-                        .and(pass_one_reuse)
-                        .map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
+                    changed_non_scalar,
                 )
             };
             match generic_shape_result {
@@ -605,7 +606,10 @@ impl ContractCheckingScope<'_> {
     ) -> (
         FormedModule<'_>,
         &mut terminal_check_tables::CheckTables,
-        &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+        &terminal_check_tables::CheckingRows<
+            MachineId,
+            terminal_check_tables::program::MachineSources,
+        >,
         &[MachineId],
     ) {
         // Test consumers may replace value or edge rows when constructing

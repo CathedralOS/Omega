@@ -46,7 +46,7 @@ impl TerminalExecution<'_> {
         if home.depth == self.call_stack.current()
             && let Some(element) = self.byte_element_storage(&StructuralArgument {
                 place,
-                path: path.to_vec(),
+                path: (path.to_vec()).into(),
                 access: if writing {
                     StructuralAccess::MutableBorrow
                 } else {

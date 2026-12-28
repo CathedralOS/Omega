@@ -309,16 +309,16 @@ fn exclusive_branches_can_observe_an_unchanged_input_and_its_copy() {
     let arm = |id| SuccessorEdge {
         edge: EdgeId::new(id).unwrap(),
         target: BlockId::new(id).unwrap(),
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     machine.blocks[0].terminator = Terminator::Conditional {
         condition: ValueId::new(1).unwrap(),
-        when_true: arm(2),
-        when_false: arm(3),
+        when_true: arm(2).into(),
+        when_false: arm(3).into(),
     };
     for (id, ops) in [(2, vec![first]), (3, vec![copy, second])] {
         let mut block = Block::plain(
@@ -326,7 +326,7 @@ fn exclusive_branches_can_observe_an_unchanged_input_and_its_copy() {
             vec![],
             Terminator::ReturnUnit {
                 edge: EdgeId::new(id + 2).unwrap(),
-                cleanup_actions: vec![],
+                cleanup_actions: vec![].into(),
             },
         );
         block.operations = ops.into();

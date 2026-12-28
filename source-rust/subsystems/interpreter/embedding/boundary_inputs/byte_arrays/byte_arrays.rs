@@ -742,9 +742,7 @@ impl TerminalExecution<'_> {
         }
         let mut presented = value.clone();
         presented.structural_type = parameter.structural_type;
-        presented
-            .qualifications
-            .clone_from(&parameter.qualifications);
+        presented.qualifications = parameter.qualifications.to_vec();
         let borrowed =
             ByteSequenceBinding::Immutable(bytes.with_descriptor_home(presented.clone()));
         Ok(Some((presented, borrowed)))
@@ -801,7 +799,7 @@ impl TerminalExecution<'_> {
         .ok_or(malformed())?;
         let backing_argument = StructuralArgument {
             place: argument.place,
-            path: window.backing_path.to_vec(),
+            path: (window.backing_path.to_vec()).into(),
             access: argument.access,
         };
         let backing = self.element_collection_storage(&backing_argument)?;
@@ -813,7 +811,7 @@ impl TerminalExecution<'_> {
             let start = usize::try_from(window.offset).map_err(|_| malformed())?;
             let slice_length = usize::try_from(window.length).map_err(|_| malformed())?;
             referent.structural_type = parameter.structural_type;
-            referent.qualifications = parameter.qualifications.clone();
+            referent.qualifications = parameter.qualifications.to_vec();
             if let Some(segment @ StructuralPathSegment::FixedRange { .. }) = argument.path.last() {
                 referent.path.push(segment.clone());
             }
@@ -840,7 +838,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         referent.structural_type = parameter.structural_type;
-        referent.qualifications = parameter.qualifications.clone();
+        referent.qualifications = parameter.qualifications.to_vec();
         if let Some(segment @ StructuralPathSegment::FixedRange { .. }) = argument.path.last() {
             referent.path.push(segment.clone());
         }

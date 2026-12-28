@@ -14,7 +14,7 @@ fn field(raw: u32) -> Path {
 fn argument(home: u64, path: Vec<Path>) -> StructuralArgument {
     StructuralArgument {
         place: PlaceId::new(home).unwrap(),
-        path,
+        path: path.into(),
         access: StructuralAccess::Owned,
     }
 }

@@ -41,7 +41,7 @@ impl<'a> Lowering<'a> {
                     continuation,
                     StructuralArgument {
                         place: value.root,
-                        path,
+                        path: path.into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     value.record,
@@ -108,7 +108,7 @@ impl<'a> Lowering<'a> {
             OperationKind::DecomposeStructuralValue {
                 subject: StructuralArgument {
                     place: root,
-                    path,
+                    path: path.into(),
                     access: StructuralAccess::Owned,
                 },
             },
@@ -892,11 +892,13 @@ impl<'a> Lowering<'a> {
             );
             let source = StructuralArgument {
                 place: lent.argument.0,
-                path: self.storage_path(
-                    &lent.argument.1,
-                    ExecutionSite::Operation(operation),
-                    expression.source,
-                )?,
+                path: self
+                    .storage_path(
+                        &lent.argument.1,
+                        ExecutionSite::Operation(operation),
+                        expression.source,
+                    )?
+                    .into(),
                 access: lent.argument.2,
             };
             let (root, exact_view) = self.root(
@@ -908,7 +910,7 @@ impl<'a> Lowering<'a> {
             )?;
             self.draft()?.operations.push(Operation::unsuspended(
                 operation,
-                OperationResult::Structural(std::sync::Arc::new(owned_result(
+                OperationResult::Structural(terminal_psi::SlabItem::new(owned_result(
                     root,
                     before_record,
                     StructuralMultiplicity::Affine,
@@ -945,9 +947,9 @@ impl<'a> Lowering<'a> {
             structural_type: record,
             multiplicity: self.held_multiplicity(value, record)?,
             access: StructuralAccess::Owned,
-            qualifications: whole,
-            projected_qualifications: projected,
-            additional_input_qualifications: Vec::new(),
+            qualifications: (whole).into(),
+            projected_qualifications: (projected).into(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
         };
         let id = self.id;
         self.blocks
@@ -1163,9 +1165,9 @@ impl<'a> Lowering<'a> {
             structural_type: record,
             multiplicity: self.held_multiplicity(value, record)?,
             access: StructuralAccess::Owned,
-            qualifications: whole,
-            projected_qualifications: projected,
-            additional_input_qualifications: Vec::new(),
+            qualifications: (whole).into(),
+            projected_qualifications: (projected).into(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
         };
         let id = self.id;
         self.blocks

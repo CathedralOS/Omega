@@ -38,7 +38,7 @@ fn only_the_checked_borrow_stops_at_its_stored_reference() {
     };
     let argument = StructuralArgument {
         place,
-        path: path.to_vec(),
+        path: path.to_vec().into(),
         access: StructuralAccess::MutableBorrow,
     };
     assert_eq!(projected(projection, &argument, true), stored);

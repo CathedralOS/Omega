@@ -18,10 +18,10 @@ fn invariant_input(function: &AbstractFunction, operation: &AbstractOperation) -
         | AbstractOperation::ElementViewLength { source, .. }
             if source.access == StructuralAccess::SharedBorrow =>
         {
-            (source.place, &source.path)
+            (source.place, source.path.as_slice())
         }
         AbstractOperation::StructuralByteSequenceFieldLength { source, path, .. } => {
-            (*source, path)
+            (*source, path.as_slice())
         }
         _ => return false,
     };

@@ -481,7 +481,7 @@ impl<'program> BackingAnalysis<'program> {
             }
             let coordinate = semantic.cloned().unwrap_or_else(|| StructuralArgument {
                 place: argument.place,
-                path: argument.path.to_vec(),
+                path: argument.path.as_ref().into(),
                 access: argument.access,
             });
             let result = self.matches(index, &coordinate, width);
@@ -1133,9 +1133,9 @@ mod coordinate_bucket_tests {
                     structural_type: ty,
                     access: StructuralAccess::SharedBorrow,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 },
                 target: TargetStructuralParameter {
                     place,
@@ -1171,11 +1171,11 @@ mod coordinate_bucket_tests {
                         place: PlaceId::new(2).unwrap(),
                         structural_type: ty,
                         multiplicity: StructuralMultiplicity::Unrestricted,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
-                        qualification_establishments: Vec::new(),
-                        claims: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
                     },
                     shape: ValueShape::integer(8, 8),
                 },

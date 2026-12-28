@@ -227,10 +227,8 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             value.structural_type = concrete.structural_type;
-            value.qualifications.clone_from(&concrete.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&concrete.projected_qualifications);
+            value.qualifications = concrete.qualifications.to_vec();
+            value.projected_qualifications = concrete.projected_qualifications.to_vec();
         }
         let mut prepared = boundary
             .into_call_arguments(

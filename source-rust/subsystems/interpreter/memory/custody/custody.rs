@@ -178,7 +178,7 @@ pub(crate) mod windows {
                 .to_vec();
             Ok(Some(StructuralArgument {
                 place: root,
-                path,
+                path: path.into(),
                 access: StructuralAccess::Owned,
             }))
         }
@@ -199,7 +199,9 @@ pub(crate) mod windows {
                 path: hole.path.clone(),
             };
             let mut active_result = result.clone();
-            active_result.claims = self.active_claims_in_value(&selected, &result.claims)?;
+            active_result.claims = self
+                .active_claims_in_value(&selected, &result.claims)?
+                .into();
             let result = &active_result;
             let case_membership = |current: &StructuralAffineDiscard| {
                 self.stored_case_at_value(&selected, &current.path)
@@ -813,7 +815,7 @@ pub(crate) fn decompose_owned_subject(
             ));
         }
         if let Some(structural_type) = cleanup_field_type(types, field)? {
-            let mut path = subject.path.clone();
+            let mut path = subject.path.to_vec();
             path.push(StructuralPathSegment::Field(field.identity));
             let component = StructuralAffineDiscard {
                 place: subject.place,
@@ -979,7 +981,7 @@ pub(crate) fn bind_entry_claims(
                     entry_claim.claim,
                     LiveClaim::at(
                         parameter.place,
-                        entry_claim.path.clone(),
+                        entry_claim.path.to_vec(),
                         parameter.multiplicity,
                     ),
                 )
@@ -1293,7 +1295,7 @@ pub(crate) fn transfer_claims(
                     entry_claim.claim,
                     LiveClaim::at(
                         parameter.place,
-                        entry_claim.path.clone(),
+                        entry_claim.path.to_vec(),
                         parameter.multiplicity,
                     ),
                 )

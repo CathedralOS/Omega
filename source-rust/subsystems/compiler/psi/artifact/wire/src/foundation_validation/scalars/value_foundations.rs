@@ -999,7 +999,7 @@ mod packed_integer_tests {
         let right = StructuralArgument::whole(places[1], StructuralAccess::SharedBorrow);
         let mut operation = Operation::unsuspended(
             producer,
-            OperationResult::Structural(std::sync::Arc::new(plain_structural_result(
+            OperationResult::Structural(terminal_psi::SlabItem::new(plain_structural_result(
                 places[2], array,
             ))),
             OperationKind::PackedIntegerBinary {
@@ -1104,11 +1104,13 @@ mod packed_integer_tests {
                        multiplicity: StructuralMultiplicity| {
             Operation::unsuspended(
                 producer,
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    multiplicity,
-                    projected_qualifications: projected,
-                    ..plain_structural_result(result_place, sum_id)
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        multiplicity,
+                        projected_qualifications: projected.into(),
+                        ..plain_structural_result(result_place, sum_id)
+                    },
+                )),
                 OperationKind::EstablishScalarCase {
                     result_case: active_case,
                     fields: Vec::new(),

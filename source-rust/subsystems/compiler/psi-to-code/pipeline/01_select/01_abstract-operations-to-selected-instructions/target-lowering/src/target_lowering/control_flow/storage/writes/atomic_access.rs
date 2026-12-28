@@ -217,7 +217,7 @@ pub(crate) fn lower<'a>(
         location: terminal_psi::StructuralArgument {
             place: location.root,
             access: root_access,
-            path: location.path.clone(),
+            path: (location.path.clone()).into(),
         },
         indices: indices.into(),
         scalar_type: integer,

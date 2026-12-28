@@ -121,7 +121,7 @@ fn two_machine_module() -> TerminalModule {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: v4,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
             assembly_exit: None,
         }]
@@ -175,7 +175,7 @@ fn two_machine_module() -> TerminalModule {
             terminator: Terminator::Return {
                 edge: EdgeId::new(2).unwrap(),
                 value: v12,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
             assembly_exit: None,
         }]
@@ -549,10 +549,10 @@ fn win64_private_tail_jump_requires_the_call_operation_for_argument_homes() {
     caller.blocks[0].operations[1].kind = OperationKind::Call {
         callee,
         arguments,
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        requirement_obligations: vec![].into(),
+        crash_continuations: vec![].into(),
     };
     let optimization = build_identity_optimization_execution_record(&module).unwrap();
     let artifact = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();

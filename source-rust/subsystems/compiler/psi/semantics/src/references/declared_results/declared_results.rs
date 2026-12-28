@@ -752,8 +752,8 @@ fn public_result(contract: &MachineContract) -> BoundaryMachineResult {
             BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                 structural_type: result.structural_type,
                 multiplicity: result.multiplicity,
-                qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                qualifications: result.qualifications.to_vec(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
             })
         }
     }

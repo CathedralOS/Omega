@@ -12,11 +12,11 @@ fn result() -> StructuralOperationResult {
         place: PlaceId::new(1).unwrap(),
         structural_type: StructuralTypeId::new(2).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     }
 }
 
@@ -29,7 +29,7 @@ fn structural_result_lookup_preserves_the_declared_result_without_admission() {
         indices: std::sync::Arc::from([]),
         source: StructuralArgument {
             place: PlaceId::new(3).unwrap(),
-            path: vec![],
+            path: vec![].into(),
             access: StructuralAccess::MutableBorrow,
         },
         shape: ValueShape::integer(8, 8),
@@ -99,12 +99,12 @@ fn lifecycle_result_lookup_retains_custody_and_does_not_become_a_scalar() {
         operands: operation_operands::access_lifecycles::AccessLifecycleOperands::View {
             storage: StructuralArgument {
                 place: PlaceId::new(8).expect("original owner"),
-                path: vec![],
+                path: vec![].into(),
                 access: StructuralAccess::SharedBorrow,
             },
             profile: StructuralArgument {
                 place: PlaceId::new(9).expect("original profile"),
-                path: vec![],
+                path: vec![].into(),
                 access: StructuralAccess::SharedBorrow,
             },
         },

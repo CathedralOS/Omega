@@ -166,9 +166,9 @@ pub(crate) fn establish(
             structural_type: *structural_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: terminal_psi::ThinList::new(),
+            projected_qualifications: terminal_psi::ThinList::new(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
         })
     } else {
         None

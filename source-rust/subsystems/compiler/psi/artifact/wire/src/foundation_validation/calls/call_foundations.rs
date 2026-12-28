@@ -1047,13 +1047,13 @@ mod no_normal_result_tests {
             static_reach_binding: None,
             required_contract,
             callee: MachineId::new(1).unwrap(),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         };
         block
     }
@@ -1092,7 +1092,8 @@ mod no_normal_result_tests {
             realization_identity: Default::default(),
             realization_callable_identity: Default::default(),
             realization: callee.id,
-        });
+        })
+        .into();
         public
     }
 
@@ -1164,11 +1165,11 @@ mod no_normal_result_tests {
         callee.blocks[0].terminator = Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: callee.entry,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         };
         let public = selected_contract(&callee);
         module.execution.declaration_contracts.push(public);
@@ -1205,9 +1206,9 @@ mod no_normal_result_tests {
     fn invoke_no_normal_mut(
         caller: &mut TerminalMachine,
     ) -> (
-        &mut Vec<ValueId>,
-        &mut Vec<ScalarTerm>,
-        &mut Vec<StructuralArgument>,
+        &mut terminal_psi::ThinList<ValueId>,
+        &mut terminal_psi::ThinList<ScalarTerm>,
+        &mut terminal_psi::ThinList<StructuralArgument>,
     ) {
         let Terminator::InvokeNoNormal {
             arguments,
@@ -1344,9 +1345,9 @@ mod no_normal_result_tests {
             place: PlaceId::new(2).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         });
         callee.structural_places.push(StructuralPlaceDeclaration {
             id: PlaceId::new(2).unwrap(),
@@ -1356,7 +1357,7 @@ mod no_normal_result_tests {
             edge: EdgeId::new(1).unwrap(),
             source: parameter.place,
             returned_claims: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         let callee_id = callee.id;
         module.machines.push(callee);

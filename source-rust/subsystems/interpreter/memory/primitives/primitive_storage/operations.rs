@@ -46,7 +46,7 @@ impl TerminalExecution<'_> {
         let view = TerminalStructuralValue::minted(
             identity,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let storage_key = StructuralRuntimePlace::from(&view);
         let mut staged_value = crate::storage::runtime_rows::DensePlaceRows::from_rows(

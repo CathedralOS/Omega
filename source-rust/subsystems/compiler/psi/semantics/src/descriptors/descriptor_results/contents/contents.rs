@@ -2725,8 +2725,8 @@ pub fn terminal_payload_contract(
             scalar_observations: Vec::new(),
             scalar_requirements: Vec::new(),
             carrier: parameter.structural_type,
-            qualifications: parameter.qualifications.clone(),
-            projected_qualifications: parameter.projected_qualifications.clone(),
+            qualifications: parameter.qualifications.to_vec(),
+            projected_qualifications: parameter.projected_qualifications.to_vec(),
         });
     }
     if let Some(declaration) = machine.structural_place(place)
@@ -2740,8 +2740,8 @@ pub fn terminal_payload_contract(
             scalar_observations: Vec::new(),
             scalar_requirements: Vec::new(),
             carrier: result.structural_type,
-            qualifications: result.qualifications.clone(),
-            projected_qualifications: result.projected_qualifications.clone(),
+            qualifications: result.qualifications.to_vec(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
         });
     }
     for operation in machine.operations() {
@@ -2752,8 +2752,8 @@ pub fn terminal_payload_contract(
                 scalar_observations: Vec::new(),
                 scalar_requirements: Vec::new(),
                 carrier: result.structural_type,
-                qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                qualifications: result.qualifications.to_vec(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
             });
         }
         if let OperationKind::EstablishByteSequenceLiteral {
@@ -2790,8 +2790,8 @@ pub fn terminal_payload_contract_canonical(
             scalar_observations: Vec::new(),
             scalar_requirements: Vec::new(),
             carrier: parameter.structural_type,
-            qualifications: parameter.qualifications.clone(),
-            projected_qualifications: parameter.projected_qualifications.clone(),
+            qualifications: parameter.qualifications.to_vec(),
+            projected_qualifications: parameter.projected_qualifications.to_vec(),
         });
     }
     let declaration = machine.structural_place(place)?;
@@ -2802,8 +2802,8 @@ pub fn terminal_payload_contract_canonical(
                 scalar_observations: Vec::new(),
                 scalar_requirements: Vec::new(),
                 carrier: result.structural_type,
-                qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                qualifications: result.qualifications.to_vec(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
             })
         }
         semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {

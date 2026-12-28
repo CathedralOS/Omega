@@ -21,7 +21,7 @@ fn machine(identity: u64, boundary: BoundaryMachineId) -> TerminalMachine {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations.push(Operation::unsuspended(
@@ -29,10 +29,10 @@ fn machine(identity: u64, boundary: BoundaryMachineId) -> TerminalMachine {
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     ));
     TerminalMachine {
@@ -209,9 +209,9 @@ fn work_helper_accepts_proved_empty_result_and_rejects_inhabited_empty_record() 
                 structural_type: context_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         body.parameter_order.push(BoundaryParameterKind::Structural);
         body.result = result;
@@ -223,9 +223,9 @@ fn work_helper_accepts_proved_empty_result_and_rejects_inhabited_empty_record() 
             place: PlaceId::new(2).unwrap(),
             structural_type: never_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         }),
     );
     let ordinary_work = work_machine(
@@ -234,9 +234,9 @@ fn work_helper_accepts_proved_empty_result_and_rejects_inhabited_empty_record() 
             place: PlaceId::new(2).unwrap(),
             structural_type: ordinary_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         }),
     );
     let never_id = never_work.id;
@@ -568,50 +568,50 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             id: block_1,
             parameters: Default::default(),
             structural_parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             assembly_exit: None,
             operations: Default::default(),
             terminator: Terminator::Jump {
                 target: block_3,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 edge,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         },
         Block {
             id: block_2,
             parameters: Default::default(),
             structural_parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             assembly_exit: None,
             operations: vec![Operation::unsuspended(
                 install_op,
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
                     boundary: installer_boundary,
-                    arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    completion_receipts: Vec::new(),
-                    requirement_obligations: Vec::new(),
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    completion_receipts: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
                 },
             )]
             .into(),
             terminator: Terminator::ReturnUnit {
                 edge,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         },
         Block {
             id: block_3,
             parameters: Default::default(),
             structural_parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             assembly_exit: None,
             operations: vec![Operation::unsuspended(
                 early_sti_op,
@@ -626,12 +626,12 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
             .into(),
             terminator: Terminator::Jump {
                 target: block_2,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 edge,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         },
     ]
@@ -713,7 +713,7 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
             operation: AsmGlobalDescriptorTableOperation::Load,
             source: StructuralArgument {
                 place: PlaceId::new(1).unwrap(),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::SharedBorrow,
             },
         },
@@ -730,7 +730,7 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
         Vec::new(),
         Terminator::ReturnUnit {
             edge,
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     b2_block.operations = vec![Operation::unsuspended(
@@ -738,10 +738,10 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary: installer_boundary_id,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     )]
     .into();
@@ -756,21 +756,23 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
                 when_true: SuccessorEdge {
                     edge,
                     target: block_2,
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
-                },
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
                 when_false: SuccessorEdge {
                     edge: EdgeId::new(2).unwrap(),
                     target: block_3,
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
-                },
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
             },
         ),
         b2_block,
@@ -1167,9 +1169,9 @@ fn work_with_state_enforces_shared_context_and_exclusive_state_borrows() {
             structural_type: ty,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }
     };
 

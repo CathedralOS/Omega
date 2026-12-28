@@ -188,10 +188,6 @@ pub(crate) fn check_file_aliases(
     }
     // File roots can include other declarations between imports. Keep only
     // handles in scratch so the next file can reuse it with a new text owner.
-    thread_local! {
-        static ALIASES: std::cell::RefCell<Vec<syntax_trees::item::ItemHandle>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
     ALIASES.with_borrow_mut(|ordered| {
         ordered.clear();
         ordered.extend(roots.items[roots.import_range.clone()].iter().copied()
@@ -255,4 +251,15 @@ pub(crate) fn mark_product_operand_imports(
             trees.items.set_import_qualifiers(*handle, span);
         }
     }
+}
+
+thread_local! {
+    static ALIASES: std::cell::RefCell<Vec<syntax_trees::item::ItemHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = ALIASES.try_with(|cell| {
+        *cell.borrow_mut() = Vec::new();
+    });
 }

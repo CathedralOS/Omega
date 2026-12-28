@@ -155,9 +155,9 @@ fn primitive_utf8_store_validates_the_resulting_bytes_before_writing() {
             structural_type: root,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            qualifications: vec![domain],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: vec![domain].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     let storage = array(&mut execution, 17);
     execution
@@ -272,9 +272,9 @@ fn produced_programs_plan_each_primitive_store_once() {
             structural_type: root,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            qualifications: vec![domain],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: vec![domain].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     module.machines[0].blocks[0]
         .operations
@@ -429,9 +429,9 @@ fn publication_identity_follows_the_loan_not_its_handle() {
                 structural_type: handle_ty,
                 multiplicity: terminal_psi::StructuralMultiplicity::Linear,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             },
         );
     }
@@ -459,7 +459,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
     }
     let source = |id| StructuralArgument {
         place: PlaceId::new(id).unwrap(),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     };
     let request = crate::activation::publication_slot(&mut execution, &source(1), anchor).unwrap();
@@ -496,7 +496,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         let receipt = terminal_psi::CompletionReceipt {
             claim: semantic_vocabulary::ClaimId::new(2).unwrap(),
             argument_index: 0,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let remaining = crate::engine::custody::complete_claims(
             &sender.live_claims,
@@ -557,7 +557,7 @@ fn publication_identity_follows_the_loan_not_its_handle() {
     let receipt = terminal_psi::CompletionReceipt {
         claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
         argument_index: 0,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let operation = terminal_psi::Operation::unsuspended(
         site.operation,
@@ -568,10 +568,10 @@ fn publication_identity_follows_the_loan_not_its_handle() {
         }),
         terminal_psi::OperationKind::BoundaryCall {
             boundary: site.boundary,
-            arguments: Vec::new(),
-            structural_arguments: vec![input.clone()],
-            completion_receipts: vec![receipt.clone()],
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: vec![input.clone()].into(),
+            completion_receipts: vec![receipt.clone()].into(),
+            requirement_obligations: Vec::new().into(),
         },
     );
     execution
@@ -601,7 +601,7 @@ fn two_identical_publication_slots_do_not_identify_the_same_borrow() {
     let structural_type_id = StructuralTypeId::new(2).unwrap();
     let borrowed = |index| StructuralArgument {
         place: slot,
-        path: vec![StructuralPathSegment::FixedIndex(index)],
+        path: vec![StructuralPathSegment::FixedIndex(index)].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let mut first = execution();
@@ -618,9 +618,9 @@ fn two_identical_publication_slots_do_not_identify_the_same_borrow() {
                 structural_type: structural_type_id,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         publish_packed(owner, slot, structural_type_id, &[0; 4]);
     }

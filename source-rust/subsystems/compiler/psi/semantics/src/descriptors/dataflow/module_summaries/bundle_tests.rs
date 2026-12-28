@@ -28,7 +28,7 @@ fn machine(identity: u64, operations: Vec<Operation>) -> TerminalMachine {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations = operations.into();
@@ -59,13 +59,13 @@ fn call(operation: u64, callee: u64) -> Operation {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: id(callee),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     )
 }
@@ -286,9 +286,9 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
             structural_type: view_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
 
         let callee = TerminalMachine {
@@ -315,7 +315,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
                     edge: EdgeId::new(1).unwrap(),
                     source: p_in,
                     returned_claims: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -324,9 +324,9 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
                     place: p_in,
                     structural_type: view_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    reference_sources: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    reference_sources: Vec::new().into(),
                 }),
                 parameters: Vec::new(),
                 structural_parameters: vec![view_parameter.clone()],
@@ -340,32 +340,33 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         caller_entry.operations = vec![Operation::unsuspended(
             op_call,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: p_res,
                 structural_type: view_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::CallStructural {
                 callee: callee_target,
                 structural_arguments: vec![StructuralArgument {
                     place: p_in,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::Owned,
-                }],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: Vec::new(),
+                }]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: Vec::new().into(),
             },
         )]
         .into();

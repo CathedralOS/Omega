@@ -218,10 +218,11 @@ pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
     debug_assert_eq!(packed.len(), 0);
 }
 
-const MAX_STREAM_BATCH_PAGES: usize = 12;
+const MAX_STREAM_BATCH_PAGES: usize = 4;
 
 /// Number of completed `1 MiB` pages to accumulate before running one parallel
-/// compression wave, bounding live uncompressed streaming buffers to `<= 12 MiB`.
+/// compression wave, bounding live uncompressed streaming buffers to `<= 4 MiB`
+/// and page-dictionary scratch pools to `<= 4` workers.
 #[inline]
 pub(crate) fn parallel_page_batch_limit() -> usize {
     std::thread::available_parallelism()

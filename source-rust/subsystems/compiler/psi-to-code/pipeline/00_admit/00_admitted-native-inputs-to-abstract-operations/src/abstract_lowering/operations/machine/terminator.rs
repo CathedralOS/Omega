@@ -65,11 +65,11 @@ pub(super) fn lower_terminator<'machine>(
         } => operations.push(AbstractOperation::InvokeNoNormal {
             psi_edge: *edge,
             callee: *callee,
-            arguments: arguments.clone(),
-            structural_arguments: structural_arguments.clone(),
-            claim_transfers: claim_transfers.clone(),
-            requirement_obligations: requirement_obligations.clone(),
-            crash_continuations: crash_continuations.clone(),
+            arguments: arguments.to_vec(),
+            structural_arguments: structural_arguments.to_vec(),
+            claim_transfers: claim_transfers.to_vec(),
+            requirement_obligations: requirement_obligations.to_vec(),
+            crash_continuations: crash_continuations.to_vec(),
         }),
         Terminator::Jump {
             edge,
@@ -305,10 +305,10 @@ pub(super) fn lower_terminator<'machine>(
             psi_edge: *edge,
             boundary: *boundary,
             kind: *kind,
-            arguments: arguments.clone(),
-            structural_arguments: structural_arguments.clone(),
-            requirement_obligations: requirement_obligations.clone(),
-            frontier_lower_bound: frontier_lower_bound.clone(),
+            arguments: arguments.to_vec(),
+            structural_arguments: structural_arguments.to_vec(),
+            requirement_obligations: requirement_obligations.to_vec(),
+            frontier_lower_bound: frontier_lower_bound.to_vec(),
         }),
         Terminator::Crash {
             edge,
@@ -510,8 +510,8 @@ mod return_structural_tests {
             blocks: vec![Block {
                 id: entry,
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: Default::default(),
                 assembly_exit: None,
@@ -519,7 +519,7 @@ mod return_structural_tests {
                     edge,
                     source: place,
                     returned_claims: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             }]
             .into(),
@@ -536,9 +536,9 @@ mod return_structural_tests {
                 structural_type: source_type,
                 access,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         machine
     }
@@ -548,9 +548,9 @@ mod return_structural_tests {
             place: PlaceId::new(2).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         })
     }
 

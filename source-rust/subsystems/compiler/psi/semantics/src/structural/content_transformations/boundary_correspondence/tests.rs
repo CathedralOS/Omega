@@ -42,9 +42,9 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Linear,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let entry = |id, root| ContentEntryClaim {
         claim: claim(id),
@@ -85,7 +85,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
@@ -145,7 +145,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
     callee.contract.entry_claims = vec![terminal_psi::EntryClaim {
         claim: claim(1),
         input: formal.place,
-        path: Vec::new(),
+        path: Vec::new().into(),
     }];
     callee.contract.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
     callee.contract.result = terminal_psi::TerminalMachineResult::Structural(
@@ -154,8 +154,8 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
             structural_type: formal.structural_type,
             multiplicity: formal.multiplicity,
             qualifications: formal.qualifications.clone(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         },
     );
     let returned = |id| terminal_psi::StructuralResultClaimBinding {
@@ -166,20 +166,20 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
         edge: EdgeId::new(1).unwrap(),
         source: formal.place,
         returned_claims: vec![returned(1)],
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(
+        OperationResult::Structural(terminal_psi::SlabItem::new(
             terminal_psi::StructuralOperationResult {
                 place: binding(3).subject.root,
                 structural_type: formal.structural_type,
                 multiplicity: formal.multiplicity,
                 qualifications: formal.qualifications.clone(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: vec![returned(3)],
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: vec![returned(3)].into(),
             },
         )),
         OperationKind::CallStructural {
@@ -187,15 +187,17 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
             structural_arguments: vec![StructuralArgument::whole(
                 formal.place,
                 StructuralAccess::Owned,
-            )],
+            )]
+            .into(),
             claim_transfers: vec![terminal_psi::ClaimTransfer {
                 claim: claim(1),
                 argument_index: 0,
-                path: Vec::new(),
-            }],
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
-            selected_evidence: Vec::new(),
+                path: Vec::new().into(),
+            }]
+            .into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
+            selected_evidence: Vec::new().into(),
         },
     ));
     module.machines.push(callee);

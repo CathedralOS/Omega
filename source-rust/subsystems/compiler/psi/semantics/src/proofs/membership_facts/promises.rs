@@ -192,7 +192,7 @@ pub(super) fn prepare_promises(
         )?;
     }
     for header in &module.execution.declaration_contracts {
-        let Some(selected) = &header.selected_application else {
+        let Some(selected) = header.selected_application.as_ref() else {
             continue;
         };
         let machine = module.machine(selected.realization).ok_or_else(|| {

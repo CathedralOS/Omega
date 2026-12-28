@@ -160,7 +160,7 @@ mod tests {
     fn decomposition_keeps_its_instruction_slot_and_annotations() {
         let subject = StructuralArgument {
             place: id::<PlaceId>(7),
-            path: vec![],
+            path: vec![].into(),
             access: StructuralAccess::Owned,
         };
         let operation = id::<OperationId>(2);

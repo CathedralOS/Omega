@@ -323,7 +323,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge_id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         caller_block.operations.push(Operation::unsuspended(
@@ -331,11 +331,11 @@ mod tests {
             OperationResult::Unit,
             OperationKind::Call {
                 callee: callee_id,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
         caller.blocks.push(caller_block);
@@ -360,7 +360,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge_id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ));
         module.machines.push(callee);

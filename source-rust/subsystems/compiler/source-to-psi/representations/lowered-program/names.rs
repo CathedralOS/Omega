@@ -635,7 +635,7 @@ impl MachineNames {
     /// Consolidates one wave of machines' diagnostic lookup tables into a
     /// single contiguous `PackedMachineNamesSlab` on the current thread,
     /// collapsing tens of thousands of tiny per-machine vectors into one slab.
-    pub(crate) fn pack_wave(machines: &mut [MachineNames]) {
+    pub fn pack_wave(machines: &mut [MachineNames]) {
         let mut total_text = 0usize;
         let mut total_bindings = 0usize;
         let mut total_call_args = 0usize;

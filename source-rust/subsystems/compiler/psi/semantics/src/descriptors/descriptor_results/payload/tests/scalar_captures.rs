@@ -39,12 +39,12 @@ fn machine(id: u64) -> TerminalMachine {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -52,7 +52,7 @@ fn machine(id: u64) -> TerminalMachine {
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             content_entry_claims: Vec::new(),
@@ -94,9 +94,9 @@ fn sequence_capture_module() -> TerminalModule {
                 structural_type: bytes,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         body.structural_places
             .push(terminal_psi::StructuralPlaceDeclaration {
@@ -172,16 +172,16 @@ fn sequence_result(
 ) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(
+        OperationResult::Structural(terminal_psi::SlabItem::new(
             terminal_psi::StructuralOperationResult {
                 place: PlaceId::new(place).unwrap(),
                 structural_type: type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             },
         )),
         kind,
@@ -249,9 +249,9 @@ fn reference_flow_module(record: bool) -> TerminalModule {
                 StructuralMultiplicity::Unrestricted
             },
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     body.structural_places
         .push(terminal_psi::StructuralPlaceDeclaration {
@@ -294,18 +294,18 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
     body.blocks[0].terminator = Terminator::Jump {
         edge,
         target,
-        arguments: vec![actual],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![actual].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let mut arrival = Block::plain(
         target,
         vec![],
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     );
     arrival.parameters.push(ValueDeclaration {
@@ -400,16 +400,17 @@ fn nonreturning_call_to_a_header_retains_its_borrow_and_unknown_writes() {
         static_reach_binding: None,
         required_contract: None,
         callee: header.id,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
         structural_arguments: vec![terminal_psi::StructuralArgument::whole(
             actual,
             StructuralAccess::MutableBorrow,
-        )],
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        )]
+        .into(),
+        claim_transfers: vec![].into(),
+        requirement_obligations: vec![].into(),
+        crash_continuations: vec![].into(),
     };
     module.machines.push(header);
 
@@ -510,9 +511,9 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
             static_reach_binding: None,
             required_contract: None,
             callee: helper.id,
-            arguments: vec![],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
+            arguments: vec![].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
             structural_arguments: vec![terminal_psi::StructuralArgument::whole(
                 actual,
                 if indirect {
@@ -520,10 +521,11 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
                 } else {
                     StructuralAccess::MutableBorrow
                 },
-            )],
-            claim_transfers: vec![],
-            requirement_obligations: vec![],
-            crash_continuations: vec![],
+            )]
+            .into(),
+            claim_transfers: vec![].into(),
+            requirement_obligations: vec![].into(),
+            crash_continuations: vec![].into(),
         };
         module.machines = vec![caller, helper];
         let caller = module.machines[0].id;
@@ -1173,9 +1175,9 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
                 structural_type: value_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         body.structural_places
             .push(terminal_psi::StructuralPlaceDeclaration {
@@ -1282,11 +1284,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 structural_arguments: vec![terminal_psi::StructuralArgument::whole(
                     PlaceId::new(4).unwrap(),
                     StructuralAccess::Owned,
-                )],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: Vec::new(),
+                )]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: Vec::new().into(),
             },
         ));
     let mut reader = machine(2);
@@ -1298,9 +1301,9 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         structural_type: sequence,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     reader.structural_places = vec![
         terminal_psi::StructuralPlaceDeclaration {
@@ -1356,15 +1359,15 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         place: PlaceId::new(3).unwrap(),
         structural_type: bytes,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     reader.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(3).unwrap(),
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     module.machines.push(reader);
     let caller = module.machines[0].id;
@@ -1437,15 +1440,15 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         place: PlaceId::new(4).unwrap(),
         structural_type: sequence,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     body.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(4).unwrap(),
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&escaping, [caller], &[])
@@ -1468,15 +1471,15 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         place: PlaceId::new(3).unwrap(),
         structural_type: sequence,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     body.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(3).unwrap(),
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&moved, [caller], &[])
@@ -1523,10 +1526,10 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                 )
             })
             .collect(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-        selected_evidence: Vec::new(),
+        claim_transfers: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
+        selected_evidence: Vec::new().into(),
     };
     receiver.blocks[0].operations[1].kind = OperationKind::MoveStructuralField {
         source: PlaceId::new(3).unwrap(),
@@ -1644,11 +1647,11 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             outer,
             OperationKind::CallStructural {
                 callee: reader_id,
-                structural_arguments: vec![argument(4, StructuralAccess::Owned)],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: Vec::new(),
+                structural_arguments: vec![argument(4, StructuralAccess::Owned)].into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: Vec::new().into(),
             },
         ),
     ]);
@@ -1765,16 +1768,16 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         edge: EdgeId::new(4).unwrap(),
         source: PlaceId::new(5).unwrap(),
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let edge = |number, target| SuccessorEdge {
         edge: EdgeId::new(number).unwrap(),
         target: BlockId::new(target).unwrap(),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     body.blocks[0].operations = (1..=2)
         .map(|number| {
@@ -1791,8 +1794,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         .collect();
     body.blocks[0].terminator = Terminator::Conditional {
         condition: body.parameters[0].id,
-        when_true: edge(2, 2),
-        when_false: edge(3, 3),
+        when_true: edge(2, 2).into(),
+        when_false: edge(3, 3).into(),
     };
     body.blocks.extend([long, short]);
     let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
@@ -1852,14 +1855,14 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         sequence,
         OperationKind::CallStructuralWithScalarArguments {
             callee: caller,
-            arguments: vec![receiver.parameters[0].id],
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
-            selected_evidence: Vec::new(),
+            arguments: vec![receiver.parameters[0].id].into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
+            selected_evidence: Vec::new().into(),
         },
     )]
     .into();
@@ -2151,9 +2154,9 @@ fn decomposition_observes_contained_descriptors_without_consuming_them() {
             structural_type: carrier,
             multiplicity: StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     body.structural_places
         .push(terminal_psi::StructuralPlaceDeclaration {
@@ -2256,9 +2259,9 @@ fn moving_sequence_values_does_not_write_their_backing() {
                 structural_type: sequence,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         body.structural_places = vec![
             terminal_psi::StructuralPlaceDeclaration {
@@ -2286,16 +2289,16 @@ fn moving_sequence_values_does_not_write_their_backing() {
         ] {
             body.blocks[0].operations = vec![Operation::unsuspended(
                 operation,
-                OperationResult::Structural(std::sync::Arc::new(
+                OperationResult::Structural(terminal_psi::SlabItem::new(
                     terminal_psi::StructuralOperationResult {
                         place: destination,
                         structural_type: sequence,
                         multiplicity: StructuralMultiplicity::Unrestricted,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
-                        qualification_establishments: Vec::new(),
-                        claims: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
                     },
                 )),
                 kind,
@@ -2600,7 +2603,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
         destination.path = vec![StructuralPathSegment::RuntimeIndex {
             index,
             obligation: semantic_vocabulary::ObligationId::new(2).unwrap(),
-        }];
+        }]
+        .into();
         module.machines = vec![body.clone()];
         let graph = terminal_borrowed_storage_graph(&module);
         assert_eq!(graph.len(), 1);
@@ -2656,9 +2660,9 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
             structural_type: carrier,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::WriteOnlyBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     machine
         .structural_places
@@ -2690,23 +2694,23 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
     let edge = |id, actual| SuccessorEdge {
         edge: EdgeId::new(id).unwrap(),
         target,
-        arguments: vec![actual],
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: vec![actual].into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].terminator = Terminator::Conditional {
         condition: original.id,
-        when_true: edge(1, saved.id),
-        when_false: edge(2, original.id),
+        when_true: edge(1, saved.id).into(),
+        when_false: edge(2, original.id).into(),
     };
     machine.blocks.push(Block::plain(
         target,
         vec![formal],
         Terminator::ReturnUnit {
             edge: EdgeId::new(3).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
     let captures = TerminalScalarCaptures::new(&module, &machine).unwrap();
@@ -2849,9 +2853,9 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
                     structural_type: unit_type,
                     access: StructuralAccess::SharedBorrow,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
             vec![terminal_psi::StructuralArgument::whole(
                 place,
@@ -2864,10 +2868,10 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
             edge: EdgeId::new(1).unwrap(),
             boundary: boundary_id,
             kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-            arguments: vec![code.id],
-            structural_arguments,
-            requirement_obligations: Vec::new(),
-            frontier_lower_bound: Vec::new(),
+            arguments: vec![code.id].into(),
+            structural_arguments: structural_arguments.into(),
+            requirement_obligations: Vec::new().into(),
+            frontier_lower_bound: Vec::new().into(),
         };
         let done_id = done.id;
         module.machines.push(done);

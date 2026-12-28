@@ -387,10 +387,10 @@ impl TerminalExecution<'_> {
             place: source.place,
             structural_type: result.structural_type,
             multiplicity: result.multiplicity,
-            qualifications: value.qualifications.clone(),
-            projected_qualifications: value.projected_qualifications.clone(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: (value.qualifications.clone()).into(),
+            projected_qualifications: (value.projected_qualifications.clone()).into(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
+            qualification_establishments: terminal_psi::ThinList::new(),
             claims: owned_claims
                 .into_iter()
                 .map(
@@ -424,16 +424,14 @@ impl TerminalExecution<'_> {
                     projected: value.projected_qualifications.clone(),
                 },
                 &terminal_semantics::structural_qualifications::Memberships {
-                    whole: result.qualifications.clone(),
-                    projected: result.projected_qualifications.clone(),
+                    whole: result.qualifications.to_vec(),
+                    projected: result.projected_qualifications.to_vec(),
                 },
             ) {
                 return Err(malformed());
             }
-            value.qualifications.clone_from(&result.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&result.projected_qualifications);
+            value.qualifications = result.qualifications.to_vec();
+            value.projected_qualifications = result.projected_qualifications.to_vec();
         }
         if matches!(operation.kind, OperationKind::TransformContent { .. }) {
             terminal_semantics::content_transformations::validate_memberships(
@@ -446,10 +444,8 @@ impl TerminalExecution<'_> {
                 &value.projected_qualifications,
             )
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
-            value.qualifications.clone_from(&result.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&result.projected_qualifications);
+            value.qualifications = result.qualifications.to_vec();
+            value.projected_qualifications = result.projected_qualifications.to_vec();
         } else {
             if result
                 .qualifications
@@ -672,16 +668,14 @@ impl TerminalExecution<'_> {
                     projected: value.projected_qualifications.clone(),
                 },
                 &terminal_semantics::structural_qualifications::Memberships {
-                    whole: result.qualifications.clone(),
-                    projected: result.projected_qualifications.clone(),
+                    whole: result.qualifications.to_vec(),
+                    projected: result.projected_qualifications.to_vec(),
                 },
             ) {
                 return Err(malformed());
             }
-            value.qualifications.clone_from(&result.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&result.projected_qualifications);
+            value.qualifications = result.qualifications.to_vec();
+            value.projected_qualifications = result.projected_qualifications.to_vec();
         }
         if matches!(operation.kind, OperationKind::TransformContent { .. }) {
             terminal_semantics::content_transformations::validate_memberships(
@@ -694,10 +688,8 @@ impl TerminalExecution<'_> {
                 &value.projected_qualifications,
             )
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
-            value.qualifications.clone_from(&result.qualifications);
-            value
-                .projected_qualifications
-                .clone_from(&result.projected_qualifications);
+            value.qualifications = result.qualifications.to_vec();
+            value.projected_qualifications = result.projected_qualifications.to_vec();
         } else {
             // A base-typed parameter can hold a more qualified value. An intact
             // move carries its memberships along with its storage and claims.
@@ -1036,7 +1028,7 @@ impl TerminalExecution<'_> {
             let home = TerminalStructuralValue::minted(
                 self.local_structural_identities.allocate()?,
                 structural_type,
-                qualifications,
+                qualifications.into_vec(),
             );
             if reserved && multiplicity == StructuralMultiplicity::Linear {
                 self.linear_homes.insert(destination, home)?;
@@ -1179,7 +1171,7 @@ impl TerminalExecution<'_> {
                 &mut frontier,
                 &terminal_psi::StructuralAffineDiscard {
                     place: owner.place,
-                    path: owner.path.clone(),
+                    path: owner.path.to_vec(),
                     structural_type: field_type,
                 },
                 constructor,
@@ -1761,7 +1753,7 @@ impl TerminalExecution<'_> {
             let base = self
                 .resolve_reference_call_arguments(&[StructuralArgument {
                     place: root,
-                    path: path[..prefix_length].to_vec(),
+                    path: (path[..prefix_length].to_vec()).into(),
                     access: required_access,
                 }])?
                 .pop()

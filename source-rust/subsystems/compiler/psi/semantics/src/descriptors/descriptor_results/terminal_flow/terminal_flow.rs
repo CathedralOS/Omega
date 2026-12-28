@@ -158,7 +158,7 @@ fn block_lookup_borrows_ordered_rows_and_refuses_ambiguous_blocks() {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )
     });

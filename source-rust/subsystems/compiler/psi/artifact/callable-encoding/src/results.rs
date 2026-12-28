@@ -184,9 +184,9 @@ pub fn decode_function_result(
         place,
         structural_type,
         multiplicity,
-        qualifications,
-        projected_qualifications,
-        reference_sources,
+        qualifications: qualifications.into(),
+        projected_qualifications: projected_qualifications.into(),
+        reference_sources: reference_sources.into(),
     };
     validate_reference_source_order(&result)?;
     Ok(result)
@@ -232,12 +232,13 @@ mod native_borrow_tests {
             place: PlaceId::new(3).unwrap(),
             structural_type: StructuralTypeId::new(2).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
             reference_sources: vec![StructuralReferenceResultSource {
                 path: Vec::new(),
                 sources: vec![origin],
-            }],
+            }]
+            .into(),
         };
         let encoded = |result: &StructuralResultDeclaration| {
             let mut writer = Writer::default();

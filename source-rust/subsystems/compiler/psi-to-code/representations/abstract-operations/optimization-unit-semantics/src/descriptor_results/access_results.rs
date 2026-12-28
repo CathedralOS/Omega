@@ -115,7 +115,7 @@ pub fn summarize<'operation>(
                         }
                         Some(Some(Source::Incoming(StructuralArgument {
                             place: parameter.place,
-                            path: Vec::new(),
+                            path: terminal_psi::ThinList::new(),
                             access,
                         })))
                     }
@@ -140,7 +140,7 @@ pub fn summarize<'operation>(
                         path.push(StructuralPathSegment::Referent);
                         Some(Some(Source::Incoming(StructuralArgument {
                             place: parameter.place,
-                            path,
+                            path: path.into(),
                             access,
                         })))
                     }

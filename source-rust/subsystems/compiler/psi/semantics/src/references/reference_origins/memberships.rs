@@ -188,8 +188,8 @@ fn preserve_call_memberships_indexed<'input>(
                 scalar_observations: Vec::new(),
                 scalar_requirements: Vec::new(),
                 carrier: declaration.structural_type,
-                qualifications: declaration.qualifications.clone(),
-                projected_qualifications: declaration.projected_qualifications.clone(),
+                qualifications: declaration.qualifications.to_vec(),
+                projected_qualifications: declaration.projected_qualifications.to_vec(),
             })
         } else {
             source(place)

@@ -496,7 +496,7 @@ mod tests {
             machine.blocks[0].id = block_id;
             machine.blocks[0].terminator = terminal_psi::Terminator::ReturnUnit {
                 edge: EdgeId::new(raw_id).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             };
             machine.contract.id = ContractId::new(raw_id).unwrap();
             module.machines.push(machine);

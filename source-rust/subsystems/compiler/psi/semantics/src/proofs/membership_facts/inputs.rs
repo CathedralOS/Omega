@@ -496,9 +496,9 @@ mod tests {
             structural_type: StructuralTypeId::new(1).unwrap(),
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
 
         // Unique formals succeed.

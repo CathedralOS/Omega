@@ -179,7 +179,7 @@ pub fn call_source<'a>(
     path.extend_from_slice(&formal.path);
     Some(Cow::Owned(StructuralArgument {
         place: argument.place,
-        path,
+        path: path.into(),
         access: formal.access,
     }))
 }

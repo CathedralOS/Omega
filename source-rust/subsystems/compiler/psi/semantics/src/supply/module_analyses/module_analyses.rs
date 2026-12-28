@@ -1957,6 +1957,7 @@ impl<'m> ModuleAnalyses<'m> {
     /// Retain the pre-receipt provider effects once, until the owning slot
     /// changes. This lets every adapted row go before the next wave.
     pub fn evict_storage_wave(&mut self) {
+        let mut evicted_rows = 0usize;
         for family in self.rows.iter_mut().filter_map(OnceLock::get_mut) {
             if family.slot_kind != DescriptorSlotKind::BorrowedStorage {
                 family.evict_rows();
@@ -1966,15 +1967,19 @@ impl<'m> ModuleAnalyses<'m> {
                 family.provider_checks = (0..family.by_slot.len()).map(|_| None).collect();
             }
             for (cell, checks) in family.by_slot.iter_mut().zip(&mut family.provider_checks) {
-                if let Some(Ok(row)) = cell.take()
-                    && checks.is_none()
-                {
-                    *checks = Some(provider_frame_checks(&row.machine).collect());
+                if let Some(Ok(row)) = cell.take() {
+                    evicted_rows += 1;
+                    if checks.is_none() {
+                        *checks = Some(provider_frame_checks(&row.machine).collect());
+                    }
                 }
             }
         }
         if let Some(summaries) = self.descriptor_summaries.get_mut() {
             summaries.evict_validated_graphs();
+        }
+        if evicted_rows >= 64 {
+            worker_budget::purge_phase_memory();
         }
     }
 
@@ -2538,6 +2543,123 @@ impl<'m> ModuleAnalyses<'m> {
     /// The rows are shared unless a reached body with a successful row calls
     /// dynamically. Then the dynamic callers are adapted against the initial
     /// closure and the full set is returned as `DescriptorRows::Owned`.
+    /// Construct a lazy shared closure view over already-validated member slots
+    /// without eagerly re-adapting evicted `DescriptorMachine` rows.
+    pub(crate) fn shared_rows_from_members(
+        &self,
+        kind: DescriptorSlotKind,
+        members: Vec<usize>,
+    ) -> DescriptorRows<'_> {
+        DescriptorRows::Shared {
+            analyses: self,
+            family: self.family(kind),
+            machine_slots: &self.machine_slots,
+            members,
+        }
+    }
+
+    /// Validate the `BorrowedStorage` closure of `roots` in bounded waves of
+    /// `wave_size` machines, invoking `on_row` for each reached row before
+    /// immediately evicting that wave's adapted `DescriptorMachine` rows while
+    /// retaining `callees_by_slot`. Returns `Ok(Some(sorted_member_slots))` on
+    /// the shared path or `Ok(None)` when dynamic slots require owned rows.
+    pub(crate) fn stream_borrowed_storage_closure<E>(
+        &mut self,
+        roots: impl IntoIterator<Item = MachineId>,
+        wave_size: usize,
+        mut on_row: impl FnMut(&DescriptorMachine) -> Result<(), E>,
+    ) -> Result<Result<Option<Vec<usize>>, DescriptorGraphError>, E> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let dynamic_slots = self.dynamic_slots().to_vec();
+        let machine_count = self.module.machines.len();
+        let mut visited = vec![false; machine_count];
+        let mut queue = std::collections::VecDeque::new();
+        let mut missing: Option<MachineId> = None;
+        for root in roots {
+            if let Some(slot) = self.machine_slots.slot(root) {
+                if !visited[slot] {
+                    visited[slot] = true;
+                    queue.push_back(slot);
+                }
+            } else {
+                missing = Some(missing.map_or(root, |previous| previous.min(root)));
+            }
+        }
+        let wave_limit = wave_size.max(1);
+        let mut batch = Vec::with_capacity(wave_limit);
+        let mut pending_callees: Vec<MachineId> = Vec::new();
+        let mut reached_slots: Vec<usize> = Vec::new();
+        let mut first_error: Option<(usize, DescriptorGraphError)> = None;
+        let mut batch_index = 0usize;
+
+        while !queue.is_empty() {
+            batch.clear();
+            while batch.len() < wave_limit {
+                let Some(slot) = queue.pop_front() else {
+                    break;
+                };
+                batch.push(slot);
+            }
+            if !dynamic_slots.is_empty()
+                && batch
+                    .iter()
+                    .any(|&slot| members_contains(&dynamic_slots, slot))
+            {
+                self.evict_descriptor_rows();
+                return Ok(Ok(None));
+            }
+            pending_callees.clear();
+            {
+                let family = self.family(kind);
+                self.prepare_root_rows(kind, family, batch.iter().copied());
+                for &slot in &batch {
+                    match self.shared_row(kind, family, slot) {
+                        Ok(row) => {
+                            reached_slots.push(slot);
+                            pending_callees.extend_from_slice(&row.callees);
+                            on_row(&row.machine)?;
+                        }
+                        Err(error) => {
+                            first_error = Some(match first_error {
+                                Some(previous) if previous.0 <= slot => previous,
+                                Some(_) | None => (slot, *error),
+                            });
+                        }
+                    }
+                }
+            }
+            for &callee in &pending_callees {
+                if let Some(callee_slot) = self.machine_slots.slot(callee) {
+                    if !visited[callee_slot] {
+                        visited[callee_slot] = true;
+                        queue.push_back(callee_slot);
+                    }
+                } else {
+                    missing = Some(missing.map_or(callee, |previous| previous.min(callee)));
+                }
+            }
+            self.evict_borrowed_storage_slots(&batch);
+            batch_index += 1;
+            if machine_count >= 1024 && batch_index.is_multiple_of(4) {
+                worker_budget::purge_phase_memory();
+            }
+        }
+        if machine_count >= 1024 {
+            worker_budget::purge_phase_memory();
+        }
+        if let Some((_, error)) = first_error {
+            return Ok(Err(error));
+        }
+        if let Some(machine) = missing {
+            return Ok(Err(DescriptorGraphError::MissingOrAmbiguousMachine(
+                machine,
+            )));
+        }
+        reached_slots.sort_unstable();
+        reached_slots.dedup();
+        Ok(Ok(Some(reached_slots)))
+    }
+
     pub fn descriptor_closure(
         &self,
         kind: DescriptorSlotKind,
@@ -3367,10 +3489,6 @@ impl<'m> ModuleAnalyses<'m> {
         roots: impl IntoIterator<Item = MachineId>,
         mut visit: impl FnMut(usize, &mut Vec<MachineId>),
     ) -> ReachedMachines {
-        thread_local! {
-            static REACH_EPOCHS: std::cell::RefCell<arena::EpochMarks> =
-                std::cell::RefCell::new(arena::EpochMarks::new(0));
-        }
         let mut pending = roots.into_iter().collect::<Vec<_>>();
         let mut reached = ReachedMachines {
             slots: Vec::new(),
@@ -3452,4 +3570,15 @@ impl<'m> ModuleAnalyses<'m> {
         }
         rows
     }
+}
+
+thread_local! {
+    static REACH_EPOCHS: std::cell::RefCell<arena::EpochMarks> =
+        std::cell::RefCell::new(arena::EpochMarks::new(0));
+}
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = REACH_EPOCHS.try_with(|cell| {
+        *cell.borrow_mut() = arena::EpochMarks::new(0);
+    });
 }

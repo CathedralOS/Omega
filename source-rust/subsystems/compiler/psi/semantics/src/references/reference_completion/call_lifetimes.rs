@@ -248,7 +248,7 @@ fn retain_result_dependencies(
         retain_call_lifetime(
             retained,
             position,
-            argument.path.clone(),
+            argument.path.to_vec(),
             false,
             crate::descriptor_lifetimes::DescriptorLifetime {
                 returned_origin: None,
@@ -508,7 +508,7 @@ fn retain_stored_effect_loans(
                             retain_call_lifetime(
                                 retained,
                                 *position,
-                                argument.path.clone(),
+                                argument.path.to_vec(),
                                 false,
                                 copy_lifetime(),
                             );
@@ -538,7 +538,7 @@ fn retain_stored_effect_loans(
                             retain_call_lifetime(
                                 retained,
                                 *position,
-                                argument.path.clone(),
+                                argument.path.to_vec(),
                                 false,
                                 copy_lifetime(),
                             );
@@ -747,7 +747,7 @@ fn reference_call_lifetimes_with_index(
                     multiplicity: result.multiplicity,
                     qualifications: result.qualifications.clone(),
                     projected_qualifications: result.projected_qualifications.clone(),
-                    reference_sources: Vec::new(),
+                    reference_sources: terminal_psi::ThinList::new(),
                 },
             ),
         ) {
@@ -1323,7 +1323,7 @@ fn reference_call_lifetimes_with_index(
                         retain_call_lifetime(
                             &mut retained,
                             *position,
-                            argument.path.clone(),
+                            argument.path.to_vec(),
                             false,
                             lifetime,
                         );

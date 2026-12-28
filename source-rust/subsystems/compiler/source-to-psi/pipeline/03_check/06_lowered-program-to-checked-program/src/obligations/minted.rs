@@ -1073,7 +1073,9 @@ impl Minted<'_> {
         // Bodyless declarations keep crash routes on their header; substituted
         // routes still require coverage at each call site.
         let clauses = call.contract.requires.len();
-        if inputs.requirements.len() != clauses || row.requirements != inputs.requirements {
+        if inputs.requirements.len() != clauses
+            || row.requirements.as_slice() != inputs.requirements
+        {
             return Err(self.foreign(
                 concerns,
                 "a call does not owe one requirement per requires clause of its callee",

@@ -318,10 +318,9 @@ impl TerminalExecution<'_> {
                                 )?);
                             }
                             value.structural_type = public.structural_type;
-                            value.qualifications.clone_from(&public.qualifications);
-                            value
-                                .projected_qualifications
-                                .clone_from(&public.projected_qualifications);
+                            value.qualifications = public.qualifications.to_vec();
+                            value.projected_qualifications =
+                                public.projected_qualifications.to_vec();
                         }
                         if self.structural_values.contains_key(&result.place)
                             || (completed.byte_sequence.is_some()
@@ -459,11 +458,11 @@ pub(crate) mod tests {
             place: PlaceId::new(1).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: claims.clone(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: claims.clone().into(),
         };
         execution
             .suspend_with(
@@ -577,11 +576,11 @@ pub(crate) mod tests {
             place,
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         };
         let mut outgoing = CompletedReturn::plain(TerminalExecutionResult::Structural(
             TerminalStructuralResult {

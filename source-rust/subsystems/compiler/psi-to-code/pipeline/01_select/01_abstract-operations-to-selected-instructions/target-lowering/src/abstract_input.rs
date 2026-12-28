@@ -1143,7 +1143,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: edge(1),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations.push(Operation::unsuspended(
@@ -1368,7 +1368,7 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge(1),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
@@ -1392,41 +1392,41 @@ fn retain_obligation_origins_keeps_surviving_inlined_callee_call_requirements_an
             static_reach_binding: None,
             required_contract: None,
             callee: caller_id,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: vec![inlined_edge_obligation],
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: vec![inlined_edge_obligation].into(),
+            crash_continuations: Vec::new().into(),
         },
     );
     pruned_block.operations.push(Operation::unsuspended(
         op(10),
         OperationResult::Unit,
         OperationKind::CallUnit {
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            arguments: Vec::new(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            arguments: Vec::new().into(),
             callee: caller_id,
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: vec![inlined_operation_obligation],
-            crash_continuations: Vec::new(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: vec![inlined_operation_obligation].into(),
+            crash_continuations: Vec::new().into(),
         },
     ));
     pruned_block.operations.push(Operation::unsuspended(
         op(12),
         OperationResult::Unit,
         OperationKind::CallUnit {
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            arguments: Vec::new(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            arguments: Vec::new().into(),
             callee: caller_id,
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: vec![dropped_operation_obligation],
-            crash_continuations: Vec::new(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: vec![dropped_operation_obligation].into(),
+            crash_continuations: Vec::new().into(),
         },
     ));
     let pruned_machine = TerminalMachine {

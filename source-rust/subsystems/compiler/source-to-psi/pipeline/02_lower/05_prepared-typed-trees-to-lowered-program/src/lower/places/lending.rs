@@ -206,7 +206,7 @@ impl<'a> Lowering<'a> {
             };
             let subject = StructuralArgument {
                 place: at.root,
-                path: subject_path.to_vec(),
+                path: (subject_path.to_vec()).into(),
                 access: StructuralAccess::SharedBorrow,
             };
             self.package_projection_site(projection, subject, owner, field, operation, None)?;
@@ -224,7 +224,7 @@ impl<'a> Lowering<'a> {
                 OperationKind::MoveStructuralValue {
                     source: StructuralArgument {
                         place: at.root,
-                        path,
+                        path: path.into(),
                         access: StructuralAccess::Owned,
                     },
                 }

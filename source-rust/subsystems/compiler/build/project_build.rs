@@ -622,6 +622,11 @@ const BUILD_INTERPRET: artifacts::compile_timings::StageMeta =
         "ReturnedBuild",
     );
 
+/// Release freed allocator pages across worker threads after dependency Build stages.
+pub fn purge_phase_memory() {
+    compiler::purge_phase_memory();
+}
+
 pub fn interpret(
     stage: PreparedPlanningStage,
     services: &mut impl PlanningServices,

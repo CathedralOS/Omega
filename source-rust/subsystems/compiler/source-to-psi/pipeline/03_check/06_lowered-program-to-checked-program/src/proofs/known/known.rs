@@ -226,6 +226,44 @@ pub(crate) struct KnownScratch {
     family_members: Vec<ValueId>,
 }
 
+impl KnownScratch {
+    pub(crate) fn trim_for_reuse(&mut self) {
+        const RETAIN_LIMIT: usize = 1024;
+        macro_rules! trim_vec_cap {
+            ($field:expr) => {
+                if $field.capacity() > RETAIN_LIMIT {
+                    $field = Vec::new();
+                } else {
+                    $field.clear();
+                }
+            };
+        }
+        trim_vec_cap!(self.conjuncts);
+        trim_vec_cap!(self.pending_implications);
+        trim_vec_cap!(self.discharged_implications);
+        trim_vec_cap!(self.next_pending);
+        trim_vec_cap!(self.new_implications);
+        trim_vec_cap!(self.fact_hash_slots);
+        trim_vec_cap!(self.fact_hash_dirty);
+        trim_vec_cap!(self.queued);
+        if self.pending_queue.capacity() > RETAIN_LIMIT {
+            self.pending_queue = VecDeque::new();
+        } else {
+            self.pending_queue.clear();
+        }
+        trim_vec_cap!(self.user_nodes);
+        trim_vec_cap!(self.user_drain);
+        trim_vec_cap!(self.undefined_ids);
+        trim_vec_cap!(self.deferred_storage_aliases);
+        trim_vec_cap!(self.application_equations);
+        trim_vec_cap!(self.selected_applications);
+        trim_vec_cap!(self.bool_states);
+        trim_vec_cap!(self.inactive_implications);
+        trim_vec_cap!(self.fast_eq_map);
+        trim_vec_cap!(self.fast_child_equations);
+    }
+}
+
 struct FactHashIndex<'scratch> {
     slots: &'scratch mut Vec<FactHashSlot>,
     dirty: &'scratch mut Vec<u32>,

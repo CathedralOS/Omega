@@ -75,18 +75,18 @@ pub(crate) fn unit_machine(machine: MachineId) -> TerminalMachine {
             assembly_exit: None,
             id: block,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: Some(terminal_psi::CheckedMachineDeclaration {
                 crypto_round: None,
                 semantic_declaration: Default::default(),
@@ -106,7 +106,7 @@ pub(crate) fn unit_machine(machine: MachineId) -> TerminalMachine {
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             content_entry_claims: Vec::new(),
@@ -212,9 +212,9 @@ pub(crate) fn plain_structural_parameter(
         structural_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn plain_boundary_machine(
 pub(crate) fn plain_return_unit(edge: u64) -> Terminator {
     Terminator::ReturnUnit {
         edge: EdgeId::new(edge).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     }
 }
 
@@ -286,11 +286,11 @@ pub(crate) fn plain_structural_result(
         place,
         structural_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     }
 }
 

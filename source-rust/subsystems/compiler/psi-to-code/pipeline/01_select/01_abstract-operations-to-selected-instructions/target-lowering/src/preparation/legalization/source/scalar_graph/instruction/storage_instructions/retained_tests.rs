@@ -58,9 +58,9 @@ fn scalar_storage_operands_need_only_target_rows_and_admitted_facts() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         access: terminal_psi::StructuralAccess::MutableBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let value = TargetUnitScalarArgumentSource::Parameter {
         parameter_index: 1,

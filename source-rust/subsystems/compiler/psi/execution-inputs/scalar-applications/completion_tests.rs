@@ -293,7 +293,7 @@ fn target_context_binds_artifact_without_selecting_an_entry_body() {
             Vec::new(),
             terminal_psi::Terminator::ReturnUnit {
                 edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
@@ -748,7 +748,7 @@ fn entry_result_conflicting_carriers_are_rejected() {
             Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result_val,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),

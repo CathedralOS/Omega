@@ -37,9 +37,9 @@ fn parameter(raw: u64, position: u32, access: StructuralAccess) -> StructuralPar
         structural_type: StructuralTypeId::new(1).unwrap(),
         access,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 fn argument(raw: u64) -> StructuralArgument {
@@ -49,14 +49,15 @@ fn jump(edge: u64, source: u64) -> Terminator {
     Terminator::Jump {
         edge: EdgeId::new(edge).unwrap(),
         target: block(4),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         structural_arguments: vec![StructuralArgument::whole(
             place(source),
             StructuralAccess::Owned,
-        )],
-        cleanup_actions: Vec::new(),
+        )]
+        .into(),
+        cleanup_actions: Vec::new().into(),
     }
 }
 fn required(root: u64) -> Vec<Proposition> {
@@ -117,19 +118,19 @@ fn fixture(second_arrival: u64) -> TerminalModule {
     let successor = |edge, target| SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),
         target: block(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     let entry = Block::plain(
         block(1),
         Vec::new(),
         Terminator::Conditional {
             condition: ValueId::new(1).unwrap(),
-            when_true: successor(1, 2),
-            when_false: successor(2, 3),
+            when_true: successor(1, 2).into(),
+            when_false: successor(2, 3).into(),
         },
     );
     let left = Block::plain(block(2), Vec::new(), jump(3, 1));
@@ -139,7 +140,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(5).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     join.structural_parameters
@@ -170,15 +171,15 @@ fn fixture(second_arrival: u64) -> TerminalModule {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: place(4),
                 structural_type: byte_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::ByteSequenceSubslice {
                 source: argument(3),

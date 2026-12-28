@@ -85,11 +85,11 @@ fn empty_successor(edge: u64, target: u64) -> SuccessorEdge {
     SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),
         target: BlockId::new(target).unwrap(),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     }
 }
 
@@ -120,8 +120,8 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 assembly_exit: None,
                 id: BlockId::new(1).unwrap(),
                 parameters: vec![factorial_input].into(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: vec![
                     op(
@@ -143,16 +143,16 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 .into(),
                 terminator: Terminator::Conditional {
                     condition: base_condition.id,
-                    when_true: empty_successor(1, 2),
-                    when_false: empty_successor(2, 3),
+                    when_true: empty_successor(1, 2).into(),
+                    when_false: empty_successor(2, 3).into(),
                 },
             },
             Block {
                 assembly_exit: None,
                 id: BlockId::new(2).unwrap(),
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: vec![op(
                     3,
@@ -165,15 +165,15 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 terminator: Terminator::Return {
                     edge: EdgeId::new(3).unwrap(),
                     value: base_result.id,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             },
             Block {
                 assembly_exit: None,
                 id: BlockId::new(3).unwrap(),
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: vec![
                     op(
@@ -191,11 +191,11 @@ fn build_recursive_factorial_module() -> TerminalModule {
                         recursive_result,
                         OperationKind::Call {
                             callee: entry_id,
-                            arguments: vec![decremented_input.id],
-                            erased_arguments: Vec::new(),
-                            erased_proof_arguments: Vec::new(),
-                            requirement_obligations: Vec::new(),
-                            crash_continuations: Vec::new(),
+                            arguments: vec![decremented_input.id].into(),
+                            erased_arguments: Vec::new().into(),
+                            erased_proof_arguments: Vec::new().into(),
+                            requirement_obligations: Vec::new().into(),
+                            crash_continuations: Vec::new().into(),
                         },
                     ),
                     op(
@@ -213,7 +213,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
                 terminator: Terminator::Return {
                     edge: EdgeId::new(4).unwrap(),
                     value: factorial_product.id,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             },
         ]
@@ -222,7 +222,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: vec![factorial_input],
             parameter_order: vec![BoundaryParameterKind::Scalar],
@@ -231,7 +231,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
             content_entry_claims: Vec::new(),
             result: TerminalMachineResult::Scalar(val_decl(0x100, i64_ty())),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(ContractId::new(1).unwrap())

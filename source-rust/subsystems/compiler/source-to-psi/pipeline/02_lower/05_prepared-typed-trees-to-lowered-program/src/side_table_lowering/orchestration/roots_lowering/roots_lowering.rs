@@ -217,12 +217,47 @@ pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
     pub closed_native_specializations: &'a [ClosedNativeSpecialization],
 }
 
-pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
+/// Frontend-borrow-free handoff between body extraction and canonical
+/// `TerminalModule` / `CheckTables` elaboration.
+///
+/// Returning this value releases all borrows of `SyntaxTrees` and Stages 02–04
+/// side-tables so the product driver can drop expression/statement body arenas
+/// before `lower_side_table_program` allocates the lowered IR.
+pub struct ExtractedSideTableBodies {
+    context: context::DetachedSideTableContext,
+    owned_defaults: Vec<context::TraitDefault>,
+    has_prelude_snapshot: bool,
+    bodies: arena::IdTable<MachineId, crate::body::Body>,
+    signatures: arena::IdTable<MachineId, crate::body::Signature>,
+    declarations: Vec<PlannedDeclaration>,
+    binder_crash_relaxations: arena::IdTable<MachineId, [bool; 2]>,
+    record_declarations: Vec<RecordDeclarationIdentity>,
+    projected_record_invocations: Vec<(
+        MachineId,
+        Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
+    )>,
+    names: terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
+    domains: Vec<access::IssuedDomain>,
+    mathematics: MathematicalSignature,
+    wasm_members: Vec<wasm_providers::Member>,
+    collected_calls: Vec<SideTableCallSite>,
+    scratch_stats: SideTableScratchStats,
+    program_entry_present: bool,
+    is_declaration_product: bool,
+    entry: MachineId,
+    publication: terminal_codec::TerminalPublication,
+    frozen_tail_hit: Option<std::sync::Arc<prelude_declarations::FrozenPreludeTail>>,
+    pending_tail_plan: Option<prelude_declarations::PendingTailPlanRecord>,
+    captured_tail_names: Vec<crate::MachineNames>,
+    captured_tail_calls: Vec<SideTableCallSite>,
+}
+
+pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
     input: SideTableLoweringInput<'_>,
     lowering_context: SideTableLoweringContext<'_>,
     selections: SideTableRootSelections<'_>,
     collect_mathematics: bool,
-) -> Checked<LoweredSideTableBodies> {
+) -> Checked<ExtractedSideTableBodies> {
     let mut mathematics = MathematicalSignature::default();
     let SideTableLoweringContext {
         sources,
@@ -263,7 +298,11 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
     let matched_prelude_declarations = prelude_reuse.declarations.filter(|snapshot| {
         snapshot.matches_appended_prefix(input.syntax, input.dense_index, input.resolved)
     });
-    let owned_defaults;
+    let owned_defaults = if matched_prelude_declarations.is_some() {
+        Vec::new()
+    } else {
+        self::context::trait_defaults(input.syntax, input.dense_index, input.resolved, input.typed)
+    };
     let mut context = if let Some(snapshot) = matched_prelude_declarations {
         SideTableContext::from_prelude_snapshot(
             input.syntax,
@@ -274,12 +313,6 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             snapshot,
         )
     } else {
-        owned_defaults = self::context::trait_defaults(
-            input.syntax,
-            input.dense_index,
-            input.resolved,
-            input.typed,
-        );
         let mut context = SideTableContext::new(
             input.syntax,
             input.dense_index,
@@ -428,9 +461,12 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
         }),
     )?;
     if let Some(table) = names.get_mut_if_unique() {
-        for (_, entry) in table.iter_mut() {
-            entry.compact();
+        for wave in table.values_mut().chunks_mut(crate::MACHINE_WAVE) {
+            crate::MachineNames::pack_wave(wave);
         }
+    }
+    if bodies.len() >= 256 {
+        worker_budget::purge_phase_memory();
     }
 
     let mut deferred_const_declarations = Vec::new();
@@ -472,7 +508,11 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
         if let Some(slot) = context.layout_observations.get_mut(obs_index) {
             *slot = context::ScalarAppEntry::Evaluate(init_id);
         }
-        deferred_const_declarations.push((init_id, name, constant.name.source_span()));
+        deferred_const_declarations.push((
+            init_id,
+            std::sync::Arc::<str>::from(name),
+            constant.name.source_span(),
+        ));
     }
 
     let (entry, initializer_name) = if let EntryScope::Initializer(item) = scope {
@@ -513,7 +553,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             declared: Some(constant.name.source_span()),
             ..Default::default()
         });
-        (caller, Some(name))
+        (caller, Some(std::sync::Arc::<str>::from(name)))
     } else {
         (entry, None)
     };
@@ -548,7 +588,8 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
         declarations::qualify_cleanup_owners(&mut context, entry)?;
     }
     access::separate_boundary_grants(&context, &domains, &mut signatures)?;
-    let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
+    let mut unused_domain_checks: Vec<(MachineId, std::sync::Arc<str>, source_text::SourceSpan)> =
+        Vec::new();
     let domain_check_slice: &[syntax_trees::item::ItemHandle] = match matched_prelude_declarations {
         Some(snapshot) => &snapshot.domain_root_items,
         None => input.syntax.root_item_handles(),
@@ -625,7 +666,11 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
                 declared: Some(domain_def.name.source_span()),
                 ..Default::default()
             });
-            unused_domain_checks.push((check_id, short_name, domain_def.name.source_span()));
+            unused_domain_checks.push((
+                check_id,
+                std::sync::Arc::<str>::from(short_name),
+                domain_def.name.source_span(),
+            ));
         }
     }
 
@@ -760,8 +805,8 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             scalar,
             origin: Some(crate::SourceOrigin::of(machine.name.source_span())),
             machine: plan.machine_id,
-            name,
-            state,
+            name: std::sync::Arc::from(name),
+            state: std::sync::Arc::from(state),
             nominal,
         });
     }
@@ -771,7 +816,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             machine: init_id,
             origin: Some(crate::SourceOrigin::of(span)),
             name,
-            state: "initializer",
+            state: std::sync::Arc::from("initializer"),
             scalar: None,
             nominal: None,
         });
@@ -782,7 +827,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             machine: entry,
             origin: None,
             name,
-            state: "initializer",
+            state: std::sync::Arc::from("initializer"),
             scalar: None,
             nominal: None,
         });
@@ -794,7 +839,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             machine: check_id,
             origin: Some(crate::SourceOrigin::of(span)),
             name: short_name,
-            state: "entry",
+            state: std::sync::Arc::from("entry"),
             scalar: None,
             nominal: None,
         });
@@ -825,10 +870,6 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
     {
         pending_tail_plan = None;
     }
-    let mut captured_tail_identities: Option<(
-        terminal_psi::TerminalIdentityTable,
-        Vec<std::sync::Arc<str>>,
-    )> = None;
     let record_declarations = collect_record_declaration_identities(&context);
     // Precompute projected record-parameter invocations before `lower_side_table_program`
     // streams and frees each `Body`'s `slots` and `statements` arenas.
@@ -862,24 +903,99 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             Some((machine_id, result))
         })
         .collect();
+    let detached = context.into_detached();
+    Ok(ExtractedSideTableBodies {
+        context: detached,
+        owned_defaults,
+        has_prelude_snapshot: matched_prelude_declarations.is_some(),
+        bodies,
+        signatures,
+        declarations,
+        binder_crash_relaxations,
+        record_declarations,
+        projected_record_invocations,
+        names,
+        domains,
+        mathematics,
+        wasm_members,
+        collected_calls,
+        scratch_stats,
+        program_entry_present: program_entry.is_some()
+            || matches!(scope, EntryScope::Initializer(_)),
+        is_declaration_product,
+        entry,
+        publication,
+        frozen_tail_hit,
+        pending_tail_plan,
+        captured_tail_names,
+        captured_tail_calls,
+    })
+}
+
+pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_internal(
+    extracted: ExtractedSideTableBodies,
+    input: SideTableLoweringInput<'_>,
+    lowering_context: SideTableLoweringContext<'_>,
+    selections: SideTableRootSelections<'_>,
+) -> Checked<LoweredSideTableBodies> {
+    let ExtractedSideTableBodies {
+        context: detached,
+        owned_defaults,
+        has_prelude_snapshot,
+        mut bodies,
+        mut signatures,
+        mut declarations,
+        binder_crash_relaxations,
+        record_declarations,
+        projected_record_invocations,
+        names,
+        domains,
+        mathematics,
+        wasm_members,
+        collected_calls,
+        scratch_stats,
+        program_entry_present,
+        is_declaration_product,
+        entry,
+        publication,
+        frozen_tail_hit,
+        pending_tail_plan,
+        captured_tail_names,
+        captured_tail_calls,
+    } = extracted;
+    let SideTableLoweringContext {
+        sources,
+        target,
+        prelude_reuse,
+        ..
+    } = lowering_context;
+    let SideTableRootSelections {
+        extra_root_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        ..
+    } = selections;
+    let mut captured_tail_identities: Option<(
+        terminal_psi::TerminalIdentityTable,
+        Vec<std::sync::Arc<str>>,
+    )> = None;
     let mut elaboration = crate::elaboration::lower_side_table_program(
         &mut bodies,
         &mut signatures,
         crate::elaboration::SideTableProgramOptions {
-            entry: (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_)))
-                .then_some(entry),
+            entry: program_entry_present.then_some(entry),
             declarations: &mut declarations,
-            domains: &context.scalar_applications,
-            theorems: &context.theorem_parameters,
-            records: Some(&context.records),
+            domains: &detached.scalar_applications,
+            theorems: &detached.theorem_parameters,
+            records: Some(&detached.records),
             binder_crash_relaxations: Some(&binder_crash_relaxations),
-            callables: Some(&context.callables),
-            boundaries: Some(&context.boundaries),
-            field_openings: Some(&context.field_openings),
-            schemas: &context.package_schemas,
-            nominal: &context.nominal,
+            callables: Some(&detached.callables),
+            boundaries: Some(&detached.boundaries),
+            field_openings: Some(&detached.field_openings),
+            schemas: &detached.package_schemas,
+            nominal: &detached.nominal,
             issued_domains: &domains,
-            build_selections: &context.build_selections,
+            build_selections: &detached.build_selections,
             record_declarations: &record_declarations,
             publication,
             prelude_ledger: prelude_reuse.finished_storage,
@@ -904,6 +1020,24 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
     if elaboration.module.machines.len() >= 256 {
         worker_budget::purge_phase_memory();
     }
+    let matched_prelude = if has_prelude_snapshot {
+        prelude_reuse.declarations
+    } else {
+        None
+    };
+    let mut context = SideTableContext::from_detached(
+        detached,
+        input.syntax,
+        input.dense_index,
+        input.resolved,
+        input.typed,
+        input.prepared,
+        sources,
+        target,
+        prepared_provider_selections,
+        matched_prelude,
+        &owned_defaults,
+    );
     elaboration.names = names;
     for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
         let machine_id = group[0].0;
@@ -958,7 +1092,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             prepared_provider_selections,
             publication,
             entry,
-            has_prelude_snapshot: matched_prelude_declarations.is_some(),
+            has_prelude_snapshot,
             frozen_tail_hit,
         },
         context,

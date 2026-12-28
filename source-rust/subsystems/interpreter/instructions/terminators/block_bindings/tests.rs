@@ -16,16 +16,16 @@ fn entry_claims_follow_active_paths_and_preserve_unbound_identities() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let parameters = [parameter(1), parameter(2), parameter(3)];
     let id = |raw| ClaimId::new(raw).unwrap();
     let binding = |raw, index| EntryClaim {
         claim: id(raw),
         input: parameters[0].place,
-        path: vec![FixedIndex(index)],
+        path: vec![FixedIndex(index)].into(),
     };
     let first = binding(4, 1);
     let second = binding(5, 2);
@@ -248,25 +248,25 @@ fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure
     let jump = |cleanup_actions| Terminator::Jump {
         edge: EdgeId::new(1).unwrap(),
         target,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
         cleanup_actions,
     };
     let mut meter = WorkMeter::with_budget(0);
     assert!(matches!(
         execution.settle_jump(
-            &jump(vec![RetireHome(first), RetireHome(second)]),
+            &jump(vec![RetireHome(first), RetireHome(second)].into()),
             &mut meter
         ),
         Err(TerminalInterpretError::Storage(_))
     ));
     assert!(matches!(
-        execution.settle_jump(&jump(vec![RetireHome(first), RetireHome(first)]), &mut meter),
+        execution.settle_jump(&jump(vec![RetireHome(first), RetireHome(first)].into()), &mut meter),
         Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(place)) if place == first
     ));
-    let edge = jump(vec![RetireHome(linear)]);
+    let edge = jump(vec![RetireHome(linear)].into());
     assert!(matches!(
         execution.settle_jump(&edge, &mut meter).unwrap(),
         TerminatorFlow::Yield(crate::TerminalExecutionStatus::SponsorExhausted(_))
@@ -279,7 +279,7 @@ fn cleanup_preflight_reserves_only_changes_and_releases_them_on_yield_or_failure
     // A duplicate outside an empty schedule must still refuse the edge.
     execution.linear_homes.insert(first, value).unwrap();
     assert!(matches!(
-        execution.settle_jump(&jump(vec![]), &mut meter),
+        execution.settle_jump(&jump(vec![].into()), &mut meter),
         Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
     ));
     execution.linear_homes.remove(&first);
@@ -324,9 +324,13 @@ fn byte_arrival(
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::Owned,
-        qualifications: if erase { Vec::new() } else { vec![domain] },
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: if erase {
+            Vec::new().into()
+        } else {
+            vec![domain].into()
+        },
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     module
         .types
@@ -386,18 +390,18 @@ fn byte_arrival(
     machine.blocks[0].terminator = Terminator::Jump {
         edge,
         target,
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: vec![argument.clone()],
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: vec![argument.clone()].into(),
+        cleanup_actions: Vec::new().into(),
     };
     let mut block = Block::plain(
         target,
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.structural_parameters.push(parameter.clone());
@@ -495,7 +499,7 @@ fn arrival_cast_preserves_storage_and_presents_the_parameter_domains() {
             path: [FixedIndex(1)].into(),
             domain: StructuralDomainId::new(2).unwrap(),
         });
-    parameter.projected_qualifications = value.projected_qualifications.clone();
+    parameter.projected_qualifications = value.projected_qualifications.clone().into();
     let present = |parameter: &StructuralParameterDeclaration, argument: &StructuralArgument| {
         execution.present_arrival_memberships(edge, parameter, argument, value.clone())
     };
@@ -704,17 +708,17 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
     machine.blocks[0].terminator = Terminator::Jump {
         edge: EdgeId::new(1).unwrap(),
         target: header_block,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     machine.blocks.push(Block {
         id: header_block,
         parameters: vec![].into(),
-        erased_scalar_formals: vec![],
-        erased_proof_formals: vec![],
+        erased_scalar_formals: vec![].into(),
+        erased_proof_formals: vec![].into(),
         structural_parameters: vec![].into(),
         operations: vec![Operation {
             id: OperationId::new(1).unwrap(),
@@ -722,52 +726,54 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             required_contract: None,
             suspension_crossing: None,
             kind: OperationKind::EstablishScalarArray { elements: vec![] },
-            result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: array_place,
-                structural_type: array_type,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
-            })),
+            result: OperationResult::Structural(terminal_psi::SlabItem::new(
+                StructuralOperationResult {
+                    place: array_place,
+                    structural_type: array_type,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: vec![].into(),
+                    projected_qualifications: vec![].into(),
+                    additional_input_qualifications: vec![].into(),
+                    qualification_establishments: vec![].into(),
+                    claims: vec![].into(),
+                },
+            )),
         }]
         .into(),
         terminator: Terminator::Jump {
             edge: EdgeId::new(2).unwrap(),
             target: body_block,
-            arguments: vec![],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: vec![].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         },
         assembly_exit: None,
     });
     let back_edge = Terminator::Jump {
         edge: EdgeId::new(3).unwrap(),
         target: header_block,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     machine.blocks.push(Block {
         id: body_block,
         parameters: vec![].into(),
-        erased_scalar_formals: vec![],
-        erased_proof_formals: vec![],
+        erased_scalar_formals: vec![].into(),
+        erased_proof_formals: vec![].into(),
         structural_parameters: vec![StructuralParameterDeclaration {
             place: borrow_place,
             position: 0,
             structural_type: array_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
         }]
         .into(),
         operations: vec![].into(),

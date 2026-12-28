@@ -446,7 +446,7 @@ pub(crate) fn consume_affine_discard<'a>(
         frontier,
         &StructuralArgument {
             place: discard.place,
-            path: discard.path.clone(),
+            path: (discard.path.clone()).into(),
             access: StructuralAccess::Owned,
         },
     )
@@ -517,7 +517,7 @@ pub(crate) fn validate_complete_affine_frontier<'claims>(
     )?
     .into_iter()
     .map(|mut entry| {
-        let mut path = subject.path.clone();
+        let mut path = subject.path.to_vec();
         path.extend(entry.path);
         entry.path = path;
         entry

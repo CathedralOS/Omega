@@ -329,7 +329,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
             operation: language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
             token: terminal_psi::StructuralArgument {
                 place: place(1),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::Owned,
             },
             indices: Vec::new().into(),
@@ -516,9 +516,9 @@ fn function_storage_contract_projects_without_source_and_audits_every_field() {
                         place: place(99),
                         structural_type: ty(1),
                         multiplicity: StructuralMultiplicity::Unrestricted,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        reference_sources: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        reference_sources: Vec::new().into(),
                     })
                 }
                 6 => {
@@ -531,7 +531,7 @@ fn function_storage_contract_projects_without_source_and_audits_every_field() {
                     claims.push(terminal_psi::EntryClaim {
                         claim: semantic_vocabulary::ClaimId::new(9).unwrap(),
                         input: place(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     });
                     contract.entry_claims = claims.into();
                 }
@@ -669,7 +669,7 @@ fn cleanup_passes_its_owned_claim_to_the_selected_call() {
     let transfer = terminal_psi::ClaimTransfer {
         claim: semantic_vocabulary::ClaimId::new(3).unwrap(),
         argument_index: 0,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let owner = target_operations::CallSiteOwner::CleanupAction {
         edge: edge(1),
@@ -763,9 +763,9 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
         place: place(3),
         structural_type: ty(1),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     };
     let result = structural_result(place(2), ty(1));
     let callee = MachineId::new(2).unwrap();
@@ -782,7 +782,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
                     arguments: Vec::new(),
                     structural_arguments: vec![terminal_psi::StructuralArgument {
                         place: place(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     }],
                     claim_transfers: Vec::new(),
@@ -820,7 +820,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
     let expected = vec![TargetDescriptorOrigin::Argument {
         source: terminal_psi::StructuralArgument {
             place: place(1),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::SharedBorrow,
         },
         exact: true,

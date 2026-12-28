@@ -75,7 +75,7 @@ pub fn encode_crash_route_buckets(
 pub fn decode_crash_route_buckets(
     bytes: &[u8],
 ) -> Result<Vec<terminal_psi::CrashRouteBucket>, CodecError> {
-    decode_canonical(bytes, List::<Bucket>::read, |routes| {
+    decode_canonical(bytes, <List<Bucket> as Field<Vec<_>>>::read, |routes| {
         encode_crash_route_buckets(routes)
     })
 }

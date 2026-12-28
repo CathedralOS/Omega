@@ -141,9 +141,9 @@ fn structural_parameter(
         structural_type: StructuralTypeId::new(40 + place).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -152,7 +152,8 @@ fn field_argument(place: u64, field_index: u32, access: StructuralAccess) -> Str
         place: PlaceId::new(place).unwrap(),
         path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(
             field_index,
-        ))],
+        ))]
+        .into(),
         access,
     }
 }
@@ -378,14 +379,14 @@ fn structural_boundary_settlement_identity_binds_the_complete_result_declaration
     let original = machine_code::BoundaryStructuralResultRecord {
         defining_operation: OperationId::new(3).unwrap(),
         result: StructuralOperationResult {
-            qualification_establishments: Vec::new(),
+            qualification_establishments: Vec::new().into(),
             place: PlaceId::new(1).unwrap(),
             structural_type,
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            claims: Vec::new().into(),
         },
         declaration: structural_sum_declaration(
             structural_type,
@@ -494,14 +495,14 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
         entry: Some(EntryClaim {
             claim,
             input: argument.place,
-            path: Vec::new(),
+            path: Vec::new().into(),
         }),
         content: None,
     };
     let receipt = CompletionReceipt {
         claim,
         argument_index: 0,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let byte_sequence = machine_code::BoundaryByteSequenceArgumentRecord {
@@ -690,7 +691,7 @@ fn admitted_provider_settlement_identity_binds_the_complete_retained_row() {
                 rows.push(CompletionReceipt {
                     claim: ClaimId::new(61).unwrap(),
                     argument_index: 1,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 });
                 changed.completion_receipts = rows.into();
             }
@@ -1163,7 +1164,10 @@ fn normalized_foreign_parent_identity_binds_the_structural_call_custody() {
         let mut changed = structural_arguments.clone();
         match mutation {
             0 => changed[0].place = PlaceId::new(103).unwrap(),
-            1 => changed[0].path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(10))],
+            1 => {
+                changed[0].path =
+                    vec![StructuralPathSegment::Field(TerminalIdentityIndex(10))].into()
+            }
             2 => changed[0].access = StructuralAccess::Owned,
             3 => changed[0].path.push(StructuralPathSegment::FixedIndex(0)),
             4 => changed.swap(0, 1),

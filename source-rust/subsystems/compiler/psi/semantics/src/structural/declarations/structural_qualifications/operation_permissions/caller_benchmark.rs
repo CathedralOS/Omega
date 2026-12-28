@@ -17,7 +17,7 @@ fn forwarding_machine(identity: u64, targets: std::ops::Range<u64>) -> TerminalM
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     for (index, target) in targets.enumerate() {
@@ -26,17 +26,18 @@ fn forwarding_machine(identity: u64, targets: std::ops::Range<u64>) -> TerminalM
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(target).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place: body.contract.structural_parameters[0].place,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::MutableBorrow,
-                }],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                }]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
     }
@@ -70,7 +71,7 @@ fn caller_graph(width: u64, depth: u64, leaves: u64) -> TerminalModule {
 
 fn with_permissions<ResultValue>(
     module: &TerminalModule,
-    check: impl FnOnce(&mut Permissions<'_, '_>) -> ResultValue,
+    check: impl FnOnce(&mut Permissions<'_, '_, '_>) -> ResultValue,
 ) -> ResultValue {
     let analyses = ModuleAnalyses::new(module).unwrap();
     let kind = DescriptorSlotKind::BorrowedStorage;
@@ -87,7 +88,6 @@ fn with_permissions<ResultValue>(
         routed_providers: Vec::new(),
         review_members: Vec::new(),
         private_helpers: Vec::new(),
-        by_id: graph.iter().collect(),
         declarations: module
             .machines
             .iter()
@@ -95,15 +95,16 @@ fn with_permissions<ResultValue>(
             .collect(),
         incoming: Vec::new(),
     };
-    context.by_id.sort_unstable_by_key(|row| row.id);
-    for caller in &context.by_id {
+    let mut callers: Vec<_> = graph.iter().collect();
+    callers.sort_unstable_by_key(|row| row.id);
+    for caller in callers {
         for (position, call) in caller.known_invocations() {
             context.incoming.push((
                 call.callee().unwrap(),
                 caller.id,
                 *position,
                 call.owner,
-                IncomingAccess::Direct(Ok(None), call.actual_inputs()),
+                IncomingAccess::Direct(Ok(None), None),
             ));
         }
     }

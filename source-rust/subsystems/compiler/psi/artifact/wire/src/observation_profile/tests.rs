@@ -69,11 +69,11 @@ fn plain_successor(edge: u64, target: BlockId) -> SuccessorEdge {
     SuccessorEdge {
         edge: EdgeId::new(edge).unwrap(),
         target,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     }
 }
 
@@ -112,8 +112,8 @@ fn rich_module() -> TerminalModule {
         vec![],
         Terminator::Conditional {
             condition: flag.id,
-            when_true: plain_successor(10, block2),
-            when_false: plain_successor(11, block2),
+            when_true: plain_successor(10, block2).into(),
+            when_false: plain_successor(11, block2).into(),
         },
     );
     entry_block.operations = vec![
@@ -121,10 +121,10 @@ fn rich_module() -> TerminalModule {
             11,
             OperationKind::BoundaryCall {
                 boundary: call.id,
-                arguments: vec![flag.id],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![flag.id].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
             OperationResult::Unit,
         ),
@@ -184,10 +184,10 @@ fn rich_module() -> TerminalModule {
             edge: EdgeId::new(19).unwrap(),
             boundary: exit.id,
             kind: ExternalCompletionKind::ProcessExit,
-            arguments: vec![status.id],
-            structural_arguments: vec![],
-            requirement_obligations: vec![],
-            frontier_lower_bound: vec![],
+            arguments: vec![status.id].into(),
+            structural_arguments: vec![].into(),
+            requirement_obligations: vec![].into(),
+            frontier_lower_bound: vec![].into(),
         },
     );
 
@@ -271,7 +271,7 @@ fn trapping_conversions_and_non_finite_floats_keep_exact_wire_denotations() {
         ],
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
         vec![source, raw, eligible],
     );
@@ -544,7 +544,7 @@ fn unsupported_operations_and_invalid_shifts_refuse_profile_derivation() {
     let count = plain_value(2, fixed_int(IntegerSign::Unsigned, 8));
     let unit_return = || Terminator::ReturnUnit {
         edge: EdgeId::new(1).unwrap(),
-        cleanup_actions: vec![],
+        cleanup_actions: vec![].into(),
     };
     let module = single_block_module(
         vec![operation(

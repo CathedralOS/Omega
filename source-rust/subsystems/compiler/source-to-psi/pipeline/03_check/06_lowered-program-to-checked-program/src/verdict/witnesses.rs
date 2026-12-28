@@ -794,7 +794,10 @@ mod unsupported_tests {
             unsupported.note(MachineId::new(machine).unwrap(), refused(machine, detail));
         }
         let mut further = Vec::new();
-        let (names, sources) = (arena::IdTable::default(), arena::IdTable::default());
+        let (names, sources) = (
+            terminal_check_tables::CheckingRows::default(),
+            terminal_check_tables::CheckingRows::default(),
+        );
         let roster = Roster {
             names: &names,
             sources: &sources,

@@ -618,9 +618,9 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
             structural_type: box_id,
             multiplicity: StructuralMultiplicity::Affine,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }],
         result: BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
             structural_type: opaque_id,
@@ -767,7 +767,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
                 contract: MachineContract {
                     id: semantic_vocabulary::ContractId::new(id.get()).unwrap(),
                     declaration: Some(make_checked_decl(name)),
-                    selected_application: None,
+                    selected_application: Default::default(),
                     parameters: Vec::new(),
                     parameter_order: vec![
                         BoundaryParameterKind::Structural;
@@ -787,7 +787,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
                     declared_must_crash: false,
                     published_may_suspend: false,
                     published_may_block: false,
-                    closed_reach_application: None,
+                    closed_reach_application: Default::default(),
                     published_service_ceiling: Vec::new(),
                     published_synchronous_entries: Vec::new(),
                     published_writes: Default::default(),
@@ -888,9 +888,9 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         structural_type: table_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: vec![domain_id],
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: vec![domain_id].into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let projected_gate_parameter = StructuralParameterDeclaration {
         place: PlaceId::new(1).unwrap(),
@@ -898,12 +898,13 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         structural_type: wrapper_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
         projected_qualifications: vec![StructuralPathQualification {
             path: [StructuralPathSegment::Field(low_field)].into(),
             domain: domain_id,
-        }],
-        additional_input_qualifications: Vec::new(),
+        }]
+        .into(),
+        additional_input_qualifications: Vec::new().into(),
     };
 
     let selector = FunctionFieldBinding {

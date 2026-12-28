@@ -1548,11 +1548,11 @@ mod tests {
                 place: PlaceId::new(2).unwrap(),
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             };
             let mut row = row.clone();
             row.kind = LegalizedScalarInstructionKind::PackedFloatUnary {
@@ -1561,7 +1561,7 @@ mod tests {
                 source: StructuralArgument {
                     place: source,
                     access: StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
             };
             let settlement = WorkSettlement {

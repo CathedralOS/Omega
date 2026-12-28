@@ -77,10 +77,10 @@ impl Lowering<'_> {
             edge,
             boundary,
             kind,
-            arguments: arguments.scalars,
-            structural_arguments,
-            requirement_obligations: requirements,
-            frontier_lower_bound: Vec::new(),
+            arguments: (arguments.scalars).into(),
+            structural_arguments: structural_arguments.into(),
+            requirement_obligations: (requirements).into(),
+            frontier_lower_bound: terminal_psi::ThinList::new(),
         })
     }
 }

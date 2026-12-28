@@ -444,7 +444,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                 if !active.is_empty() || !reply.completed.returned_claims.is_empty() {
                     let source = reply.source_claims.take().ok_or(malformed())?;
                     let mut destination = (**dest).clone();
-                    destination.claims = active;
+                    destination.claims = (active).into();
                     // The sender has to transfer the real claims at the original
                     // paths, exactly as on return from a checked machine.
                     reply.completed.rebound_claims =

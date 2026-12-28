@@ -23,7 +23,7 @@ fn nominal_cleanup_identity_distinguishes_owned_subtrees() {
         let action = TerminalAffineCleanupAction::InvokeOwned(OwnedCleanupInvocation {
             subject: StructuralArgument {
                 place: PlaceId::new(1).unwrap(),
-                path,
+                path: path.into(),
                 access: StructuralAccess::Owned,
             },
             structural_type: StructuralTypeId::new(2).unwrap(),
@@ -58,25 +58,26 @@ fn reference_result_identity_retains_exact_origin_and_leaf_path() {
         place: PlaceId::new(1).unwrap(),
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
         reference_sources: vec![StructuralReferenceResultSource {
             path: Vec::new(),
             sources: vec![
                 StructuralArgument {
                     place: PlaceId::new(2).unwrap(),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::MutableBorrow,
                 }
                 .into(),
                 StructuralArgument {
                     place: PlaceId::new(4).unwrap(),
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::MutableBorrow,
                 }
                 .into(),
             ],
-        }],
+        }]
+        .into(),
     };
     let identity = |result: &StructuralResultDeclaration| {
         let mut bytes = Vec::new();

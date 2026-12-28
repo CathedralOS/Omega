@@ -926,10 +926,10 @@ impl FlowAdapter<'_> {
             }
             rows.push(RestoredMutableArgument {
                 root: actual.place,
-                exact_path,
+                exact_path: exact_path.map(|path| path.into_vec()),
                 fixed_array_prefix,
-                qualifications: formal.qualifications.clone(),
-                projected_qualifications: formal.projected_qualifications.clone(),
+                qualifications: formal.qualifications.to_vec(),
+                projected_qualifications: formal.projected_qualifications.to_vec(),
             });
         }
         if !rows.is_empty() {

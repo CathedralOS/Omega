@@ -58,7 +58,7 @@ fn packed_integer_wire_preserves_both_operand_paths_and_refuses_unknown_arithmet
         right: StructuralArgument {
             place: PlaceId::new(2).unwrap(),
             access: StructuralAccess::SharedBorrow,
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))],
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))].into(),
         },
     };
     let mut writer = Writer::default();

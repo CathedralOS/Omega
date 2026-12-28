@@ -48,8 +48,8 @@ impl Field<NativeLayoutCatalog> for Catalog {
             let data = Index::read(reader)?;
             let policy = Index::read(reader)?;
             let semantic = Index::read(reader)?;
-            let fields = List::<NominalField>::read(reader)?;
-            let realizations = List::<Realization>::read(reader)?;
+            let fields: Vec<_> = List::<NominalField>::read(reader)?;
+            let realizations: Vec<_> = List::<Realization>::read(reader)?;
             catalog.insert(record, data, policy, semantic, fields, realizations);
         }
         Ok(catalog)

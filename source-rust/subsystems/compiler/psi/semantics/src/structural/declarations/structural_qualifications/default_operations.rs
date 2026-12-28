@@ -1199,7 +1199,7 @@ impl<'a> DefaultRequirements<'a> {
                         ) {
                             path.pop();
                         }
-                        path.pop().map(|_| (argument.place, path))
+                        path.pop().map(|_| (argument.place, path.into_vec()))
                     })
                     .collect();
             }

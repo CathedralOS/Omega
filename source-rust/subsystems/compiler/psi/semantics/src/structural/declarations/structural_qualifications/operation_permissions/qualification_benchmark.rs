@@ -127,9 +127,9 @@ fn fixture(count: u64, depth: u64) -> TerminalModule {
             place,
             structural_type: outer,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         });
         body.blocks.push(Block::plain(
             body.entry,
@@ -138,7 +138,7 @@ fn fixture(count: u64, depth: u64) -> TerminalModule {
                 source,
                 edge: EdgeId::new(1).unwrap(),
                 returned_claims: Vec::new(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ));
         module.machines.push(body);

@@ -1143,7 +1143,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -1206,37 +1206,41 @@ mod tests {
             ),
             Operation::unsuspended(
                 OperationId::new(3).unwrap(),
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: p_array,
-                    structural_type: StructuralTypeId::new(2).unwrap(),
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: p_array,
+                        structural_type: StructuralTypeId::new(2).unwrap(),
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 O::EstablishScalarArray {
                     elements: vec![v_f1, v_f2],
                 },
             ),
             Operation::unsuspended(
                 OperationId::new(4).unwrap(),
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: p_view,
-                    structural_type: StructuralTypeId::new(3).unwrap(),
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: p_view,
+                        structural_type: StructuralTypeId::new(3).unwrap(),
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 O::EstablishElementView {
                     destination: p_view,
                     source: StructuralArgument {
                         place: p_array,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     element: StructuralTypeId::new(1).unwrap(),
@@ -1253,7 +1257,7 @@ mod tests {
                 O::ElementViewLength {
                     source: StructuralArgument {
                         place: p_view,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                 },
@@ -1279,7 +1283,7 @@ mod tests {
                 O::ElementViewRead {
                     source: StructuralArgument {
                         place: p_view,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     index: v_idx,

@@ -72,11 +72,11 @@ pub(super) fn lower(
                     callee: *callee,
                     contract: *contract,
                 },
-                arguments: arguments.clone(),
-                structural_arguments: structural_arguments.clone(),
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                arguments: arguments.to_vec(),
+                structural_arguments: structural_arguments.to_vec(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
                 result: match &operation.result {
                     terminal_psi::OperationResult::Unit => AbstractStructuralCallResult::Unit,
                     terminal_psi::OperationResult::Scalar(result) => {
@@ -105,11 +105,11 @@ pub(super) fn lower(
             psi_operation: operation.id,
             suspension_crossing: operation.suspension_crossing,
             callee: (*callee).into(),
-            arguments: arguments.clone(),
-            structural_arguments: structural_arguments.clone(),
-            claim_transfers: claim_transfers.clone(),
-            requirement_obligations: requirement_obligations.clone(),
-            crash_continuations: crash_continuations.clone(),
+            arguments: arguments.to_vec(),
+            structural_arguments: structural_arguments.to_vec(),
+            claim_transfers: claim_transfers.to_vec(),
+            requirement_obligations: requirement_obligations.to_vec(),
+            crash_continuations: crash_continuations.to_vec(),
             result: AbstractStructuralCallResult::Unit,
         },
         OperationKind::CallStructuralScalar {
@@ -129,11 +129,11 @@ pub(super) fn lower(
                 suspension_crossing: operation.suspension_crossing,
                 result: AbstractStructuralCallResult::Scalar(result.into()),
                 callee: (*callee).into(),
-                arguments: arguments.clone(),
-                structural_arguments: structural_arguments.clone(),
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                arguments: arguments.to_vec(),
+                structural_arguments: structural_arguments.to_vec(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
             }
         }
         OperationKind::CallStructural {
@@ -153,14 +153,14 @@ pub(super) fn lower(
                 suspension_crossing: operation.suspension_crossing,
                 result: AbstractStructuralCallResult::Structural {
                     result,
-                    selected_evidence: selected_evidence.clone(),
+                    selected_evidence: selected_evidence.to_vec(),
                 },
                 callee: (*callee).into(),
                 arguments: Vec::new(),
-                structural_arguments: structural_arguments.clone(),
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                structural_arguments: structural_arguments.to_vec(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
             }
         }
         OperationKind::CallStructuralWithScalarArguments {
@@ -182,14 +182,14 @@ pub(super) fn lower(
                 suspension_crossing: operation.suspension_crossing,
                 result: AbstractStructuralCallResult::Structural {
                     result,
-                    selected_evidence: selected_evidence.clone(),
+                    selected_evidence: selected_evidence.to_vec(),
                 },
                 callee: (*callee).into(),
-                arguments: arguments.clone(),
-                structural_arguments: structural_arguments.clone(),
-                claim_transfers: claim_transfers.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                arguments: arguments.to_vec(),
+                structural_arguments: structural_arguments.to_vec(),
+                claim_transfers: claim_transfers.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
             }
         }
         OperationKind::BoundaryCall {
@@ -249,10 +249,10 @@ pub(super) fn lower(
                     }
                 },
                 boundary: *boundary,
-                arguments: arguments.clone(),
-                structural_arguments: structural_arguments.clone(),
+                arguments: arguments.to_vec(),
+                structural_arguments: structural_arguments.to_vec(),
                 completion_claim_sources,
-                completion_receipts: completion_receipts.clone(),
+                completion_receipts: completion_receipts.to_vec(),
             }
         }
         OperationKind::Call {
@@ -270,9 +270,9 @@ pub(super) fn lower(
                 result: result.id,
                 scalar_type: result.scalar_type,
                 callee: *callee,
-                arguments: arguments.clone(),
-                requirement_obligations: requirement_obligations.clone(),
-                crash_continuations: crash_continuations.clone(),
+                arguments: arguments.to_vec(),
+                requirement_obligations: requirement_obligations.to_vec(),
+                crash_continuations: crash_continuations.to_vec(),
             }
         }
         _ => unreachable!("call router is exhaustive"),

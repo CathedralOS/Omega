@@ -684,9 +684,9 @@ mod tests {
             structural_type: record_id,
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
         let structural_types =
             crate::embedding::program::ProgramDeclarations::new(&module.types.structural_types);

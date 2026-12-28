@@ -1158,6 +1158,19 @@ pub struct BodyChunkWrites<'a> {
 }
 
 impl ResolvedSideTable {
+    /// Releases expression/local body-resolution tables once Stage 05 has
+    /// extracted all machine bodies, keeping item, type, trait, boundary, and
+    /// conformance tables intact for post-lowering assembly.
+    pub fn release_body_tables(&mut self) {
+        self.expr_syms = DenseSentinelTable::default();
+        self.local_syms = DenseSentinelTable::default();
+        self.call_routes = CallRoutes::default();
+        self.machine_overloads = Vec::new();
+        self.cast_domains = Vec::new();
+        self.proof_memberships = Vec::new();
+        self.parameter_symbols = Vec::new();
+    }
+
     /// Pre-sizes all dense sentinel tables in O(1) from frozen syntax arena counts.
     pub fn from_counts(counts: SyntaxTableCounts) -> Self {
         Self {
