@@ -585,10 +585,20 @@ pub(crate) fn stream_physical_body(
                 .selections()
                 .contains(optimization_core::Optimization::InterproceduralRegisterAllocation)
             && function_count >= 2);
-    let (call_summaries, mut stage05_summaries) = if selection_session.needs_selection_prepass()
-        || run_stage05_observer
+    let map_prepass_error =
+        |outcome: Result<OptimizedSelectionPipelineError, SelectedInstructionOptimizationError>| {
+            match outcome {
+                Ok(sel_error) => map_selection_error(sel_error),
+                Err(opt_error) => {
+                    OptimizedVerifiedPhysicalPipelineError::SelectedOptimization(opt_error).into()
+                }
+            }
+        };
+    let force_full_prepass = selection_session.needs_caller_ranges()
         || need_call_summaries
-    {
+        || opt_session.pass0_needs_materialized_contracts();
+    let mut sparse_observed: Option<Vec<bool>> = None;
+    let (call_summaries, mut stage05_summaries) = if force_full_prepass {
         selection_session
             .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                 run_stage05_observer,
@@ -599,12 +609,99 @@ pub(crate) fn stream_physical_body(
                     opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
                 },
             )
-            .map_err(|outcome| match outcome {
-                Ok(sel_error) => map_selection_error(sel_error),
-                Err(opt_error) => {
-                    OptimizedVerifiedPhysicalPipelineError::SelectedOptimization(opt_error).into()
+            .map_err(map_prepass_error)?
+    } else if selection_session.has_dispatch() || run_stage05_observer {
+        let check_encoded_scalar = run_stage05_observer && opt_session.has_packed_vector();
+        let check_x86_probe_or_wide = selection_session.has_dispatch()
+            || (run_stage05_observer && opt_session.needs_x86_probe_pass0());
+        let prescan = selection_session
+            .prescan_sparse_pass0::<super::RegisterWorkers>(
+                check_encoded_scalar,
+                check_x86_probe_or_wide,
+            )
+            .map_err(map_selection_error)?;
+        let need_full_for_closed_encoded_scalar = check_encoded_scalar
+            && !opt_session.encoded_scalar_all_externally_callable()
+            && prescan.may_emit_encoded_scalar.iter().any(|&flag| flag);
+        if need_full_for_closed_encoded_scalar {
+            selection_session
+                .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                    run_stage05_observer,
+                    false,
+                    false,
+                    || Ok(opt_session.new_pass0_worker()),
+                    |worker, sorted_index, function, ranges| {
+                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                    },
+                )
+                .map_err(map_prepass_error)?
+        } else {
+            let mut seed_indices = Vec::new();
+            for index in 0..function_count {
+                if (check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index])
+                    || (check_encoded_scalar && prescan.may_emit_encoded_scalar[index])
+                {
+                    seed_indices.push(index);
                 }
-            })?
+            }
+            let initial_observed = selection_session
+                .run_sparse_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                    &seed_indices,
+                    &prescan,
+                    run_stage05_observer,
+                    || Ok(opt_session.new_pass0_worker()),
+                    |worker, sorted_index, function, ranges| {
+                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                    },
+                )
+                .map_err(map_prepass_error)?;
+            let mut summaries = if run_stage05_observer {
+                (0..function_count)
+                    .map(|index| {
+                        opt_session.synthetic_sparse_pass0_summary(
+                            index,
+                            prescan.direct_callees(index),
+                            prescan.has_indirect_call[index],
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let mut observed = vec![false; function_count];
+            for (index, summary) in initial_observed {
+                summaries[index] = summary;
+                observed[index] = true;
+            }
+            if check_encoded_scalar {
+                let mut tracked_enc_callees = vec![false; function_count];
+                loop {
+                    let enc_callees = opt_session.pass0_encoded_scalar_callee_indices(
+                        &summaries,
+                        &observed,
+                        &mut tracked_enc_callees,
+                    );
+                    if enc_callees.is_empty() {
+                        break;
+                    }
+                    let updates = selection_session
+                        .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                            &enc_callees,
+                            || Ok(opt_session.new_pass0_worker()),
+                            |worker, sorted_index, function, ranges| {
+                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                            },
+                        )
+                        .map_err(map_prepass_error)?;
+                    for (index, summary) in updates {
+                        summaries[index] = summary;
+                        observed[index] = true;
+                    }
+                }
+            }
+            sparse_observed = Some(observed);
+            (Vec::new(), summaries)
+        }
     } else {
         (Vec::new(), Vec::new())
     };
@@ -619,14 +716,30 @@ pub(crate) fn stream_physical_body(
                         opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
                     },
                 )
-                .map_err(|outcome| match outcome {
-                    Ok(sel_error) => map_selection_error(sel_error),
-                    Err(opt_error) => {
-                        OptimizedVerifiedPhysicalPipelineError::SelectedOptimization(opt_error)
-                            .into()
-                    }
-                })?;
+                .map_err(map_prepass_error)?;
             opt_session.apply_pass0_promotion_updates(&mut stage05_summaries, updates);
+        }
+        if let Some(observed) = sparse_observed.as_mut() {
+            loop {
+                let missing = opt_session
+                    .pass0_sparse_vzeroupper_observation_indices(&stage05_summaries, observed);
+                if missing.is_empty() {
+                    break;
+                }
+                let updates = selection_session
+                    .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                        &missing,
+                        || Ok(opt_session.new_pass0_worker()),
+                        |worker, sorted_index, function, ranges| {
+                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                        },
+                    )
+                    .map_err(map_prepass_error)?;
+                for (index, summary) in updates {
+                    stage05_summaries[index] = summary;
+                    observed[index] = true;
+                }
+            }
         }
         let followup_indices = opt_session.pass0_vzeroupper_followup_indices(&stage05_summaries);
         if !followup_indices.is_empty() {

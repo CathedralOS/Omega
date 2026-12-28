@@ -117,6 +117,17 @@ impl FromFlowScratch {
         flow: &FunctionFlow,
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
     ) -> Result<FunctionLiveRanges, LiveRangeError> {
+        self.compute_function_with_unit_filter(function_index, selected, flow, abi, None)
+    }
+
+    pub(crate) fn compute_function_with_unit_filter(
+        &mut self,
+        function_index: usize,
+        selected: &SelectedFunction,
+        flow: &FunctionFlow,
+        abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+        unit_filter: Option<RegisterMask>,
+    ) -> Result<FunctionLiveRanges, LiveRangeError> {
         let scratch = self;
         if selected.blocks.len() != flow.blocks.len() {
             return Err(LiveRangeError::FunctionMismatch {
@@ -648,7 +659,7 @@ impl FromFlowScratch {
         };
 
         let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
-            scratch.architectural_units(selected, flow, &block_domains)?;
+            scratch.architectural_units(selected, flow, &block_domains, unit_filter)?;
 
         let raw_interference =
             scratch
@@ -1014,7 +1025,13 @@ impl FromFlowScratch {
         selected: &SelectedFunction,
         flow: &FunctionFlow,
         block_domains: &[BlockPointDomain],
+        unit_filter: Option<RegisterMask>,
     ) -> Result<ArchitecturalUnitLiveRanges, LiveRangeError> {
+        if unit_filter == Some(RegisterMask::EMPTY) {
+            return Ok((Vec::new(), Box::new([]), Box::new([]), Box::new([])));
+        }
+        let active_unit_mask = unit_filter.unwrap_or(RegisterMask::ALL);
+        let filter_drops_high = unit_filter.is_some();
         let block_first_pos = &self.block_first_pos;
         let unit_indices = &mut self.arch_unit_indices;
         let open_unit_end = &mut self.open_end;
@@ -1130,8 +1147,10 @@ impl FromFlowScratch {
                     for &used in unit_uses {
                         let index = usize::from(used.0);
                         if index < RegisterMask::CAPACITY {
-                            use_low_words[index >> 6] |= 1u64 << (index & 63);
-                        } else {
+                            if active_unit_mask.contains(index) {
+                                use_low_words[index >> 6] |= 1u64 << (index & 63);
+                            }
+                        } else if !filter_drops_high {
                             use_has_high = true;
                         }
                     }
@@ -1149,6 +1168,9 @@ impl FromFlowScratch {
                         &[unit] => {
                             let unit_idx = usize::from(unit.0);
                             let slot = if unit_idx < RegisterMask::CAPACITY {
+                                if !active_unit_mask.contains(unit_idx) {
+                                    continue;
+                                }
                                 let existing = unit_indices[unit_idx];
                                 if existing != u32::MAX {
                                     let slot = existing as usize;
@@ -1181,6 +1203,9 @@ impl FromFlowScratch {
                                     ensure_row(unit, unit_indices, &mut rows, open_unit_end)
                                 }
                             } else {
+                                if filter_drops_high {
+                                    continue;
+                                }
                                 let slot = ensure_row(unit, unit_indices, &mut rows, open_unit_end);
                                 if live_high_count != 0
                                     && open_unit_end[slot] != u32::MAX
@@ -1223,6 +1248,9 @@ impl FromFlowScratch {
                                 let unit = values[rev_idx];
                                 let unit_idx = usize::from(unit.0);
                                 let slot = if unit_idx < RegisterMask::CAPACITY {
+                                    if !active_unit_mask.contains(unit_idx) {
+                                        continue;
+                                    }
                                     let word = unit_idx >> 6;
                                     let bit = 1u64 << (unit_idx & 63);
                                     if (seen_low_words[word] & bit) != 0 {
@@ -1258,7 +1286,7 @@ impl FromFlowScratch {
                                         ensure_row(unit, unit_indices, &mut rows, open_unit_end)
                                     }
                                 } else {
-                                    if values[rev_idx + 1..].contains(&unit) {
+                                    if filter_drops_high || values[rev_idx + 1..].contains(&unit) {
                                         continue;
                                     }
                                     let slot =
@@ -1306,32 +1334,40 @@ impl FromFlowScratch {
                     &[used] => {
                         let index = usize::from(used.0);
                         let slot = if index < RegisterMask::CAPACITY {
-                            let word = index >> 6;
-                            let bit = 1u64 << (index & 63);
-                            let slot = ensure_row(used, unit_indices, &mut rows, open_unit_end);
-                            if (live_low_words[word] & bit) == 0 {
-                                live_low_words[word] |= bit;
-                                open_unit_end[slot] = after.0;
+                            if !active_unit_mask.contains(index) {
+                                None
+                            } else {
+                                let word = index >> 6;
+                                let bit = 1u64 << (index & 63);
+                                let slot = ensure_row(used, unit_indices, &mut rows, open_unit_end);
+                                if (live_low_words[word] & bit) == 0 {
+                                    live_low_words[word] |= bit;
+                                    open_unit_end[slot] = after.0;
+                                }
+                                Some(slot)
                             }
-                            slot
+                        } else if filter_drops_high {
+                            None
                         } else {
                             let slot = ensure_row(used, unit_indices, &mut rows, open_unit_end);
                             if open_unit_end[slot] == u32::MAX {
                                 open_unit_end[slot] = after.0;
                                 live_high_count += 1;
                             }
-                            slot
+                            Some(slot)
                         };
-                        action_events.push((
-                            slot as u32,
-                            ArchitecturalUnitAction {
-                                block: block.id,
-                                position,
-                                point: before,
-                                instruction: sel_inst.id,
-                                kind: ArchitecturalUnitActionKind::Use,
-                            },
-                        ));
+                        if let Some(slot) = slot {
+                            action_events.push((
+                                slot as u32,
+                                ArchitecturalUnitAction {
+                                    block: block.id,
+                                    position,
+                                    point: before,
+                                    instruction: sel_inst.id,
+                                    kind: ArchitecturalUnitActionKind::Use,
+                                },
+                            ));
+                        }
                     }
                     _ => {
                         let mut seen_low_words = [0u64; 4];
@@ -1340,6 +1376,9 @@ impl FromFlowScratch {
                             let used = unit_uses[rev_idx];
                             let index = usize::from(used.0);
                             let slot = if index < RegisterMask::CAPACITY {
+                                if !active_unit_mask.contains(index) {
+                                    continue;
+                                }
                                 let word = index >> 6;
                                 let bit = 1u64 << (index & 63);
                                 if (seen_low_words[word] & bit) != 0 {
@@ -1353,7 +1392,7 @@ impl FromFlowScratch {
                                 }
                                 slot
                             } else {
-                                if unit_uses[rev_idx + 1..].contains(&used) {
+                                if filter_drops_high || unit_uses[rev_idx + 1..].contains(&used) {
                                     continue;
                                 }
                                 let slot = ensure_row(used, unit_indices, &mut rows, open_unit_end);

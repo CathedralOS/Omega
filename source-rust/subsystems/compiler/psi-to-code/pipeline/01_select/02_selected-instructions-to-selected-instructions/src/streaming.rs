@@ -27,6 +27,7 @@ use crate::selected_rewrites::vector_promotion::{
     normalize_baseline_addressing_one, observe_encoded_scalar_function,
     promote_and_simplify_one_function, select_x86_forms_for_function, solve_encoded_scalar_plan,
     summarize_vzeroupper_function, vzeroupper_followup_promotion_indices,
+    vzeroupper_sparse_observation_indices,
 };
 use crate::selected_rewrites::{
     CompactLiveRangeStageError, MachineContexts, SelectedOptimizationInput,
@@ -363,6 +364,189 @@ impl PreparedSelectedOptimization {
     pub fn needs_pass0(&self) -> bool {
         self.has_packed_vector
             || (self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe)
+    }
+
+    pub fn has_packed_vector(&self) -> bool {
+        self.has_packed_vector
+    }
+
+    pub fn needs_x86_probe_pass0(&self) -> bool {
+        self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe
+    }
+
+    /// True when `solve_encoded_scalar_plan` marks every function externally
+    /// callable before inspecting call sites, so cross-function parameter
+    /// codec propagation is unconditionally `Top` and Pass 0 only needs to
+    /// select functions that may emit `LoadEncodedScalar`/`StoreEncodedScalar`
+    /// plus their forward `local_passed_to_call` callee closure.
+    pub fn encoded_scalar_all_externally_callable(&self) -> bool {
+        let Some(execution) = self.base_contracts.execution() else {
+            return true;
+        };
+        execution
+            .callable_invocations()
+            .invocations
+            .iter()
+            .any(|reached| !reached.targets_are_resolved())
+    }
+
+    /// Synthesizes an exact Pass-0 summary for a function statically proved to
+    /// have neither encoded-scalar ops nor local x86 feature probes/wide ops.
+    pub fn synthetic_sparse_pass0_summary(
+        &self,
+        sorted_index: usize,
+        direct_callees: &[usize],
+        has_indirect_call: bool,
+    ) -> Stage05Pass0Summary {
+        let machine = self.ordered_machines[sorted_index];
+        let encoded_scalar = self.has_packed_vector.then(EncodedScalarObservation::empty);
+        let x86_pre_dispatch = (self.target.architecture == Architecture::X86_64
+            && self.has_any_x86_probe)
+            .then(|| X86FunctionDispatchSummary {
+                machine,
+                probes: X86FeatureSet::EMPTY,
+                entry_proof: false,
+                outgoing: direct_callees
+                    .iter()
+                    .map(|&callee_idx| {
+                        (
+                            self.ordered_machines[callee_idx],
+                            X86FeatureSet::EMPTY,
+                            false,
+                        )
+                    })
+                    .collect(),
+            });
+        let vzeroupper = (self.pass0_x86_promotion == Pass0X86PromotionMode::DeferredUntilSeed)
+            .then(|| VZeroUpperFunctionSummary {
+                machine,
+                directly_dirty: false,
+                direct_callees: direct_callees.to_vec(),
+                tail_callees: Vec::new(),
+                has_indirect_call,
+                external_win64: false,
+                touches_non_gpr: false,
+                saves_xmm_for_call: false,
+                has_vzeroupper_barrier_inst: false,
+            });
+        Stage05Pass0Summary {
+            encoded_scalar,
+            x86_pre_dispatch,
+            x86_post_avx_dispatch: None,
+            vzeroupper,
+            needs_late_x86: false,
+            promoted_in_pass0: false,
+        }
+    }
+
+    /// One exact fixpoint step of unobserved callees reachable along
+    /// `local_passed_to_call -> param_forwarded*` edges from observed
+    /// `has_encoded_scalar` functions, keeping `param_mutated_at_8` and
+    /// `local_safe` bit-exact without walking unrelated call-graph subtrees.
+    pub fn pass0_encoded_scalar_callee_indices(
+        &self,
+        summaries: &[Stage05Pass0Summary],
+        observed: &[bool],
+        tracked_callees: &mut [bool],
+    ) -> Vec<usize> {
+        if !self.has_packed_vector {
+            return Vec::new();
+        }
+        let function_count = summaries.len();
+        let mut stack = Vec::new();
+        for (index, summary) in summaries.iter().enumerate() {
+            if !observed[index] {
+                continue;
+            }
+            let Some(obs) = summary.encoded_scalar.as_ref() else {
+                continue;
+            };
+            obs.direct_local_passed_callees(&mut stack);
+            if tracked_callees[index] {
+                obs.direct_param_forwarded_callees(&mut stack);
+            }
+        }
+        let mut needed = Vec::new();
+        while let Some(callee) = stack.pop() {
+            if callee >= function_count || tracked_callees[callee] {
+                continue;
+            }
+            tracked_callees[callee] = true;
+            if !observed[callee] {
+                needed.push(callee);
+            } else if let Some(obs) = summaries[callee].encoded_scalar.as_ref() {
+                obs.direct_param_forwarded_callees(&mut stack);
+            }
+        }
+        needed.sort_unstable();
+        needed
+    }
+
+    /// Exact unobserved functions whose `VZeroUpperFunctionSummary` can still
+    /// influence `VZeroUpperPlan::solve` after seed promotion.
+    pub fn pass0_sparse_vzeroupper_observation_indices(
+        &self,
+        summaries: &[Stage05Pass0Summary],
+        observed: &[bool],
+    ) -> Vec<usize> {
+        if self.pass0_x86_promotion != Pass0X86PromotionMode::DeferredUntilSeed {
+            return Vec::new();
+        }
+        if !summaries.iter().any(|summary| {
+            summary
+                .vzeroupper
+                .as_ref()
+                .is_some_and(|upper| upper.directly_dirty)
+        }) {
+            return Vec::new();
+        }
+        let function_count = summaries.len();
+        let mut post_avx_dispatch = Vec::with_capacity(function_count);
+        let mut vzu_summaries = Vec::with_capacity(function_count);
+        for summary in summaries {
+            if let Some(dispatch) = summary
+                .x86_post_avx_dispatch
+                .as_ref()
+                .or(summary.x86_pre_dispatch.as_ref())
+            {
+                post_avx_dispatch.push(dispatch);
+            }
+            let Some(vzu) = summary.vzeroupper.as_ref() else {
+                return Vec::new();
+            };
+            vzu_summaries.push(vzu);
+        }
+        let deployment = self.base_contracts.x86_deployment_features().with_implied();
+        let entry_avx_proven = if deployment.contains(X86TargetFeature::Avx) {
+            vec![true; function_count]
+        } else {
+            let after = DispatchProofs::new(&post_avx_dispatch, &self.base_contracts);
+            if after.graph.entry_vector.is_empty() {
+                vec![false; function_count]
+            } else {
+                after.into_frame_avx()
+            }
+        };
+        let owned_summaries: Vec<VZeroUpperFunctionSummary> = vzu_summaries
+            .into_iter()
+            .map(|summary| VZeroUpperFunctionSummary {
+                machine: summary.machine,
+                directly_dirty: summary.directly_dirty,
+                direct_callees: summary.direct_callees.clone(),
+                tail_callees: summary.tail_callees.clone(),
+                has_indirect_call: summary.has_indirect_call,
+                external_win64: summary.external_win64,
+                touches_non_gpr: summary.touches_non_gpr,
+                saves_xmm_for_call: summary.saves_xmm_for_call,
+                has_vzeroupper_barrier_inst: summary.has_vzeroupper_barrier_inst,
+            })
+            .collect();
+        vzeroupper_sparse_observation_indices(
+            &owned_summaries,
+            observed,
+            &entry_avx_proven,
+            Some(&self.base_contracts),
+        )
     }
 
     /// True if the initial whole-body Pass 0 scan needs materialized

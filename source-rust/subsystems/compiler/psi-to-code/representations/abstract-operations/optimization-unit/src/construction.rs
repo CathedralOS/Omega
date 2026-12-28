@@ -2244,7 +2244,7 @@ fn install_inlined_function(
     *previous = rebuilt;
 }
 
-fn refresh_inlined_identity(unit: &mut PsiOptimizationUnit) {
+pub fn refresh_inlined_identity(unit: &mut PsiOptimizationUnit) {
     unit.functions.digest =
         super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
     unit.identity = recompute_psi_optimization_unit_identity(unit);
@@ -2293,6 +2293,26 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
     plan: &mut AbstractOperationPlan,
     keep: &[bool],
 ) {
+    prune_unreachable_functions_after_abstract_inlining_inner(unit, plan, keep, true);
+}
+
+/// Prunes unreachable functions without recomputing `unit.identity` when the
+/// caller will immediately run `refresh_functions_after_abstract_inlining_taking`,
+/// avoiding rebuilding and hashing dead functions and computing the unit digest twice.
+pub fn prune_unreachable_functions_before_refresh(
+    unit: &mut PsiOptimizationUnit,
+    plan: &mut AbstractOperationPlan,
+    keep: &[bool],
+) -> bool {
+    prune_unreachable_functions_after_abstract_inlining_inner(unit, plan, keep, false)
+}
+
+fn prune_unreachable_functions_after_abstract_inlining_inner(
+    unit: &mut PsiOptimizationUnit,
+    plan: &mut AbstractOperationPlan,
+    keep: &[bool],
+    recompute_identity: bool,
+) -> bool {
     assert_eq!(
         plan.functions.len(),
         unit.functions.rows.len(),
@@ -2304,7 +2324,7 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
         "reachability mask length must match function count when pruning unreachable functions"
     );
     if keep.iter().all(|&flag| flag) {
-        return;
+        return false;
     }
     let mut plan_cursor = 0usize;
     plan.functions.retain(|_| {
@@ -2325,8 +2345,10 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
         }
     }
     unit.functions.row_digests = surviving_digests.into_boxed_slice();
-    unit.functions.digest =
-        super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
+    if recompute_identity {
+        unit.functions.digest =
+            super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
+    }
     if !unit.accepted_obligation_facts.is_empty() {
         let mut surviving_machines: Vec<MachineId> = plan
             .functions
@@ -2406,5 +2428,8 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
             }
         });
     }
-    unit.identity = recompute_psi_optimization_unit_identity(unit);
+    if recompute_identity {
+        unit.identity = recompute_psi_optimization_unit_identity(unit);
+    }
+    true
 }

@@ -79,8 +79,15 @@ pub(super) enum CallSiteHotness {
     Hot,
 }
 
+pub(super) struct CompletedInline {
+    pub(super) function: AbstractFunction,
+    pub(super) facts: CalleeInlineFacts,
+    changed: bool,
+    became_verbatim: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
-struct CalleeInlineFacts {
+pub(super) struct CalleeInlineFacts {
     op_count: Option<usize>,
     local_frame_bytes: Option<u64>,
     is_simd_or_bitop: Option<bool>,
@@ -431,42 +438,18 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             scc_of[member] = scc_index;
         }
     }
-    let mut scc_height = vec![0usize; sccs.len()];
-    for (scc_index, component) in sccs.iter().enumerate() {
-        let mut max_child_height: Option<usize> = None;
-        for &member in component {
-            for &callee_idx in edges.row(member as u32) {
-                let callee_scc = scc_of[callee_idx];
-                if callee_scc != scc_index {
-                    max_child_height =
-                        Some(max_child_height.map_or(scc_height[callee_scc], |height| {
-                            height.max(scc_height[callee_scc])
-                        }));
-                }
-            }
-        }
-        scc_height[scc_index] = max_child_height.map_or(0, |height| height + 1);
-    }
-    let max_height = scc_height.iter().copied().max().unwrap_or(0);
-    let mut waves: Vec<Vec<usize>> = vec![Vec::new(); max_height + 1];
-    for component in &sccs {
-        for &member in component {
-            waves[scc_height[scc_of[member]]].push(member);
-        }
-    }
-
     let structural_types = plan.structural_types.as_slice();
     let type_index =
         terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
     let pgo_profile = optimization_core::PgoProfile::from_env();
-    let mut callee_facts: Vec<CalleeInlineFacts> =
-        vec![CalleeInlineFacts::default(); machine_count];
     let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
+    let completed: Vec<std::sync::OnceLock<CompletedInline>> = (0..machine_count)
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
 
     let inline_one_caller = |caller_idx: usize,
                              caller: &mut AbstractFunction,
-                             read_slots: &[Option<AbstractFunction>],
-                             read_facts: &[CalleeInlineFacts],
+                             completed: &[std::sync::OnceLock<CompletedInline>],
                              layouts: &StructuralLayoutResolver<'_>,
                              lowering_facts: &AdmittedLoweringFacts|
      -> (Option<CalleeInlineFacts>, bool) {
@@ -482,8 +465,9 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         let has_eligible_callee = edges.row(caller_idx as u32).iter().any(|&callee_idx| {
             callee_idx != caller_idx
                 && !is_cyclic[callee_idx]
-                && read_slots[callee_idx].as_ref().is_some_and(|callee| {
-                    let facts = read_facts[callee_idx];
+                && completed[callee_idx].get().is_some_and(|done| {
+                    let callee = &done.function;
+                    let facts = done.facts;
                     if facts.sound == Some(false) {
                         return false;
                     }
@@ -522,12 +506,11 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             let next_site = find_next_inline_site(
                 caller,
                 InlineSearchContext {
-                    read_slots,
+                    completed,
                     caller_idx,
                     machine_index: &machine_index,
                     is_cyclic: &is_cyclic,
                     call_site_counts: &call_site_counts,
-                    callee_facts: read_facts,
                     excluded_machines: &excluded_machines,
                     lowering_facts,
                     slice_borrows: &slice_borrows,
@@ -549,7 +532,10 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             let Some(site) = next_site else {
                 break;
             };
-            let Some(callee_ref) = read_slots[site.callee_index].as_ref() else {
+            let Some(callee_ref) = completed[site.callee_index]
+                .get()
+                .map(|done| &done.function)
+            else {
                 break;
             };
             let callee_is_verbatim = lowering_facts.is_assembly_verbatim(callee_ref.machine);
@@ -621,115 +607,265 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         )
     };
 
-    struct WaveCaller {
-        index: usize,
-        function: AbstractFunction,
-        facts: CalleeInlineFacts,
-        changed: bool,
-        became_verbatim: bool,
-    }
-
-    // Layout queries memoize storage shapes. Give each worker its own resolver
-    // over the same immutable declarations and reuse it at every SCC height.
-    let worker_count = Workers::workers().min(waves.iter().map(Vec::len).max().unwrap_or(0));
-    let mut worker_layouts = Vec::with_capacity(worker_count);
-    worker_layouts.push(layouts);
-    for _ in 1..worker_count {
-        worker_layouts.push(
-            StructuralLayoutResolver::with_storage_inputs(
-                structural_types.iter(),
-                plan.structural_types.storage_inputs(),
-            )
-            .expect("the same structural declarations were validated before inlining"),
-        );
-    }
-    let mut wave_items = Vec::new();
-    for wave_indices in waves {
-        wave_items.extend(wave_indices.into_iter().map(|index| {
-            WaveCaller {
-                index,
-                function: slots[index]
-                    .take()
-                    .expect("each function exists in exactly one SCC wave"),
-                facts: CalleeInlineFacts::default(),
-                changed: false,
-                became_verbatim: false,
-            }
-        }));
-        let ranges = optimization_core::function_ranges::instruction_ranges(
-            wave_items
-                .iter()
-                .map(|item| function_op_count(&item.function).max(1)),
-            worker_count,
-        );
-        let mut remaining = wave_items.as_mut_slice();
-        let mut jobs = Vec::with_capacity(ranges.len());
-        for (resolver, (range, _)) in worker_layouts.iter_mut().zip(ranges) {
-            let (chunk, tail) = remaining.split_at_mut(range.len());
-            jobs.push((resolver, chunk));
-            remaining = tail;
-        }
+    let finish_one_function = |index: usize,
+                               mut function: AbstractFunction,
+                               resolver: &StructuralLayoutResolver<'_>,
+                               facts_ref: &AdmittedLoweringFacts|
+     -> CompletedInline {
+        let (updated, became_verbatim) =
+            inline_one_caller(index, &mut function, &completed, resolver, facts_ref);
+        let mut facts = CalleeInlineFacts::default();
+        let mut changed = false;
+        if let Some(updated) = updated {
+            changed = true;
+            facts = updated;
+        } else if call_site_counts[index] != 0
+            && !is_cyclic[index]
+            && facts.op_count(&function) <= SINGLE_SITE_CALLEE_MAX_OPS
+            && function.blocks.len() <= SINGLE_SITE_CALLEE_MAX_BLOCKS
+            && facts.local_frame_bytes(&function, resolver) <= MAX_INLINED_CALLEE_FRAME_BYTES
         {
-            let facts_ref: &AdmittedLoweringFacts = lowering_facts;
-            Workers::map(jobs, |(resolver, chunk)| {
-                for item in chunk {
-                    let index = item.index;
-                    let function = &mut item.function;
-                    let (updated, became_verbatim) = inline_one_caller(
-                        index,
-                        function,
-                        &slots,
-                        &callee_facts,
-                        resolver,
-                        facts_ref,
-                    );
-                    item.became_verbatim = became_verbatim;
-                    if let Some(updated) = updated {
-                        item.changed = true;
-                        item.facts = updated;
-                    } else if call_site_counts[index] != 0 && !is_cyclic[index] {
-                        // Compute this callee's facts once while it is local. All
-                        // eligible callers are in later waves.
-                        let facts = &mut item.facts;
-                        if facts.op_count(function) <= SINGLE_SITE_CALLEE_MAX_OPS
-                            && function.blocks.len() <= SINGLE_SITE_CALLEE_MAX_BLOCKS
-                            && facts.local_frame_bytes(function, resolver)
-                                <= MAX_INLINED_CALLEE_FRAME_BYTES
-                        {
-                            facts.is_simd_or_bitop(function);
-                            facts.has_cfg_loop(function);
-                            facts.local_bytes(function, resolver);
-                            facts.is_sound(
-                                function,
-                                facts_ref,
-                                &excluded_machines,
-                                &slice_borrows,
-                                &type_index,
-                            );
+            facts.is_simd_or_bitop(&function);
+            facts.has_cfg_loop(&function);
+            facts.local_bytes(&function, resolver);
+            facts.is_sound(
+                &function,
+                facts_ref,
+                &excluded_machines,
+                &slice_borrows,
+                &type_index,
+            );
+        }
+        CompletedInline {
+            function,
+            facts,
+            changed,
+            became_verbatim,
+        }
+    };
+
+    let worker_count = Workers::workers().min(machine_count);
+    if worker_count <= 1 {
+        let facts_ref: &AdmittedLoweringFacts = lowering_facts;
+        for component in &sccs {
+            for &index in component {
+                let function = slots[index]
+                    .take()
+                    .expect("each function exists in exactly one SCC");
+                let done = finish_one_function(index, function, &layouts, facts_ref);
+                let _ = completed[index].set(done);
+            }
+        }
+        drop(layouts);
+    } else {
+        // Bottom-up function DAG scheduler: every caller waits only on its
+        // distinct acyclic non-same-SCC callees, eliminating all 70+ serial
+        // wave join barriers while keeping zero-lock reads of completed
+        // callees via `OnceLock` and 100% deterministic output.
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        use std::sync::{Condvar, Mutex};
+
+        let mut dep_counts = vec![0u32; machine_count];
+        let mut rev_builder = arena::CsrBuilder::new(machine_count as u32);
+        for caller_idx in 0..machine_count {
+            let caller_scc = scc_of[caller_idx];
+            let mut deps = 0u32;
+            for &callee_idx in edges.row(caller_idx as u32) {
+                if scc_of[callee_idx] != caller_scc && !is_cyclic[callee_idx] {
+                    rev_builder
+                        .count(callee_idx as u32)
+                        .expect("callee row within machine count");
+                    deps += 1;
+                }
+            }
+            dep_counts[caller_idx] = deps;
+        }
+        let mut rev_fill = rev_builder
+            .start_fill::<usize>()
+            .expect("reverse call graph edge count fits in u32");
+        for caller_idx in 0..machine_count {
+            let caller_scc = scc_of[caller_idx];
+            for &callee_idx in edges.row(caller_idx as u32) {
+                if scc_of[callee_idx] != caller_scc && !is_cyclic[callee_idx] {
+                    rev_fill
+                        .push(callee_idx as u32, caller_idx)
+                        .expect("reverse CSR scatter matches count pass");
+                }
+            }
+        }
+        let dependents = rev_fill
+            .finish()
+            .expect("reverse CSR scatter fills every counted edge");
+
+        let op_weights: Vec<usize> = slots
+            .iter()
+            .map(|slot| function_op_count(slot.as_ref().expect("slot populated")).max(1))
+            .collect();
+        let mut critical_weight = vec![0usize; machine_count];
+        for component in sccs.iter().rev() {
+            for &idx in component {
+                let mut max_caller_chain = 0usize;
+                for &caller_idx in dependents.row(idx as u32) {
+                    max_caller_chain = max_caller_chain.max(critical_weight[caller_idx]);
+                }
+                critical_weight[idx] = op_weights[idx].saturating_add(max_caller_chain);
+            }
+        }
+
+        const LEAF_OP_LIMIT: usize = 64;
+        const LEAF_BATCH: usize = 8;
+        struct InlineQueue {
+            critical: BinaryHeap<(usize, Reverse<usize>)>,
+            leaves: Box<[usize]>,
+            leaves_cursor: usize,
+            input_slots: Box<[Option<AbstractFunction>]>,
+            remaining_deps: Box<[u32]>,
+            remaining: usize,
+        }
+        let mut init_critical = BinaryHeap::with_capacity(machine_count);
+        let mut init_leaves = Vec::with_capacity(machine_count);
+        for index in 0..machine_count {
+            if dep_counts[index] == 0 {
+                if dependents.row(index as u32).is_empty() && op_weights[index] <= LEAF_OP_LIMIT {
+                    init_leaves.push(index);
+                } else {
+                    init_critical.push((critical_weight[index], Reverse(index)));
+                }
+            }
+        }
+        let queue = Mutex::new(InlineQueue {
+            critical: init_critical,
+            leaves: init_leaves.into_boxed_slice(),
+            leaves_cursor: 0,
+            input_slots: slots.into_boxed_slice(),
+            remaining_deps: dep_counts.into_boxed_slice(),
+            remaining: machine_count,
+        });
+        let queue_ready = Condvar::new();
+
+        let mut worker_layouts = Vec::with_capacity(worker_count);
+        worker_layouts.push(layouts);
+        for _ in 1..worker_count {
+            worker_layouts.push(
+                StructuralLayoutResolver::with_storage_inputs(
+                    structural_types.iter(),
+                    plan.structural_types.storage_inputs(),
+                )
+                .expect("the same structural declarations were validated before inlining"),
+            );
+        }
+        let heavy_workers = (worker_count / 2).clamp(1, 8);
+        let facts_ref: &AdmittedLoweringFacts = lowering_facts;
+        let jobs: Vec<(usize, StructuralLayoutResolver<'_>)> =
+            worker_layouts.into_iter().enumerate().collect();
+        Workers::map(jobs, |(worker_id, resolver)| {
+            let prefer_critical = worker_id < heavy_workers;
+            let mut local_batch: Vec<(usize, AbstractFunction)> = Vec::with_capacity(LEAF_BATCH);
+            let mut finished_with_dependents: Vec<usize> = Vec::with_capacity(1);
+            let mut done_count = 0usize;
+            loop {
+                {
+                    let mut guard = queue
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if done_count > 0 {
+                        guard.remaining -= done_count;
+                        done_count = 0;
+                    }
+                    let mut pushed_ready = false;
+                    for finished_index in finished_with_dependents.drain(..) {
+                        for &caller_idx in dependents.row(finished_index as u32) {
+                            guard.remaining_deps[caller_idx] -= 1;
+                            if guard.remaining_deps[caller_idx] == 0 {
+                                guard
+                                    .critical
+                                    .push((critical_weight[caller_idx], Reverse(caller_idx)));
+                                pushed_ready = true;
+                            }
                         }
                     }
+                    if pushed_ready {
+                        queue_ready.notify_all();
+                    }
+                    loop {
+                        if prefer_critical {
+                            if let Some((_, Reverse(idx))) = guard.critical.pop() {
+                                let func = guard.input_slots[idx]
+                                    .take()
+                                    .expect("each function dequeued once");
+                                local_batch.push((idx, func));
+                                break;
+                            }
+                            while local_batch.len() < LEAF_BATCH
+                                && guard.leaves_cursor < guard.leaves.len()
+                            {
+                                let idx = guard.leaves[guard.leaves_cursor];
+                                guard.leaves_cursor += 1;
+                                let func = guard.input_slots[idx]
+                                    .take()
+                                    .expect("each leaf dequeued once");
+                                local_batch.push((idx, func));
+                            }
+                            if !local_batch.is_empty() {
+                                break;
+                            }
+                        } else {
+                            while local_batch.len() < LEAF_BATCH
+                                && guard.leaves_cursor < guard.leaves.len()
+                            {
+                                let idx = guard.leaves[guard.leaves_cursor];
+                                guard.leaves_cursor += 1;
+                                let func = guard.input_slots[idx]
+                                    .take()
+                                    .expect("each leaf dequeued once");
+                                local_batch.push((idx, func));
+                            }
+                            if !local_batch.is_empty() {
+                                break;
+                            }
+                            if let Some((_, Reverse(idx))) = guard.critical.pop() {
+                                let func = guard.input_slots[idx]
+                                    .take()
+                                    .expect("each function dequeued once");
+                                local_batch.push((idx, func));
+                                break;
+                            }
+                        }
+                        if guard.remaining == 0 {
+                            queue_ready.notify_all();
+                            return;
+                        }
+                        guard = queue_ready
+                            .wait(guard)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
                 }
-            });
-        }
-
-        // A caller can only read completed, immutable earlier waves.
-        for item in wave_items.drain(..) {
-            if item.became_verbatim {
-                lowering_facts.mark_assembly_verbatim(item.function.machine);
+                while let Some((index, function)) = local_batch.pop() {
+                    let done = finish_one_function(index, function, &resolver, facts_ref);
+                    let _ = completed[index].set(done);
+                    done_count += 1;
+                    if !dependents.row(index as u32).is_empty() {
+                        finished_with_dependents.push(index);
+                    }
+                }
             }
-            if item.changed {
-                modified_machines.push(item.function.machine);
-            }
-            callee_facts[item.index] = item.facts;
-            slots[item.index] = Some(item.function);
-        }
+        });
     }
-    drop(worker_layouts);
 
-    plan.functions = slots
-        .into_iter()
-        .map(|slot| slot.expect("every function restored after SCC waves"))
-        .collect();
+    plan.functions = Vec::with_capacity(machine_count);
+    for slot in completed {
+        let item = slot
+            .into_inner()
+            .expect("every function restored after DAG inlining");
+        if item.became_verbatim {
+            lowering_facts.mark_assembly_verbatim(item.function.machine);
+        }
+        if item.changed {
+            modified_machines.push(item.function.machine);
+        }
+        plan.functions.push(item.function);
+    }
 
     if modified_machines.is_empty() {
         if take_blocks {
@@ -747,6 +883,23 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     }
     modified_machines.dedup();
     let keep = compute_reachable_machines(plan, lowering_facts, &excluded_machines);
+    let mut pruned_any = false;
+    if let Some(keep) = keep
+        && keep.iter().any(|&flag| !flag)
+    {
+        let mut pruned_machines = Vec::new();
+        for (index, function) in plan.functions.iter().enumerate() {
+            if !keep[index] {
+                pruned_machines.push(function.machine);
+            }
+        }
+        pruned_any =
+            optimization_unit::prune_unreachable_functions_before_refresh(unit, plan, &keep);
+        if !pruned_machines.is_empty() {
+            pruned_machines.sort_unstable();
+            modified_machines.retain(|machine| pruned_machines.binary_search(machine).is_err());
+        }
+    }
     if take_blocks {
         optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
             unit,
@@ -760,20 +913,8 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             &modified_machines,
         )?;
     }
-    if let Some(keep) = keep
-        && keep.iter().any(|&flag| !flag)
-    {
-        let mut pruned_machines = Vec::new();
-        for (index, function) in plan.functions.iter().enumerate() {
-            if !keep[index] {
-                pruned_machines.push(function.machine);
-            }
-        }
-        optimization_unit::prune_unreachable_functions_after_abstract_inlining(unit, plan, &keep);
-        if !pruned_machines.is_empty() {
-            pruned_machines.sort_unstable();
-            modified_machines.retain(|machine| pruned_machines.binary_search(machine).is_err());
-        }
+    if pruned_any && modified_machines.is_empty() {
+        optimization_unit::refresh_inlined_identity(unit);
     }
     Ok(modified_machines)
 }

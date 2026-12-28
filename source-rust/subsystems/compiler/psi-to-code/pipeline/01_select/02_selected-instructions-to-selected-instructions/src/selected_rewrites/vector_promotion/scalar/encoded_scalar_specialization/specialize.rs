@@ -16,8 +16,35 @@ pub(crate) struct EncodedScalarObservation {
 }
 
 impl EncodedScalarObservation {
+    pub(crate) fn empty() -> Self {
+        Self {
+            analysis: FuncAnalysis::default(),
+            taken_indices: Vec::new(),
+            take_all: false,
+        }
+    }
+
     pub(crate) fn has_encoded_scalar(&self) -> bool {
         self.analysis.has_encoded_scalar
+    }
+
+    pub(crate) fn direct_local_passed_callees(&self, out: &mut Vec<usize>) {
+        if !self.analysis.has_encoded_scalar {
+            return;
+        }
+        for (_, calls) in self.analysis.local_passed_to_call.iter() {
+            for &(callee_idx, _) in calls {
+                out.push(callee_idx);
+            }
+        }
+    }
+
+    pub(crate) fn direct_param_forwarded_callees(&self, out: &mut Vec<usize>) {
+        for (_, calls) in self.analysis.param_forwarded.iter() {
+            for &(callee_idx, _) in calls {
+                out.push(callee_idx);
+            }
+        }
     }
 }
 
@@ -234,13 +261,17 @@ pub(crate) fn solve_encoded_scalar_plan(
         }
     }
 
-    let lattices = propagate_interprocedural_const_lattices(
-        &analyses,
-        &externally_callable,
-        &local_safe,
-        &param_mutated_at_8,
-        MAX_INTERPROCEDURAL_WORKLIST_POPS,
-    );
+    let lattices = if externally_callable.iter().all(|&is_ext| is_ext) {
+        InterproceduralCodecLattices::new(0, false)
+    } else {
+        propagate_interprocedural_const_lattices(
+            &analyses,
+            &externally_callable,
+            &local_safe,
+            &param_mutated_at_8,
+            MAX_INTERPROCEDURAL_WORKLIST_POPS,
+        )
+    };
 
     Some(EncodedScalarPlan {
         analyses,
@@ -655,13 +686,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     }
 
     // 3. Inter-procedural fixed-point for uniform constant codecs on internal function parameters.
-    let lattices = propagate_interprocedural_const_lattices(
-        &analyses,
-        &externally_callable,
-        &local_safe,
-        &param_mutated_at_8,
-        MAX_INTERPROCEDURAL_WORKLIST_POPS,
-    );
+    let lattices = if externally_callable.iter().all(|&is_ext| is_ext) {
+        InterproceduralCodecLattices::new(0, false)
+    } else {
+        propagate_interprocedural_const_lattices(
+            &analyses,
+            &externally_callable,
+            &local_safe,
+            &param_mutated_at_8,
+            MAX_INTERPROCEDURAL_WORKLIST_POPS,
+        )
+    };
 
     // 4. Rewrite: materialize resolved constant codecs directly before LoadEncodedScalar / StoreEncodedScalar.
     for f_idx in 0..function_count {

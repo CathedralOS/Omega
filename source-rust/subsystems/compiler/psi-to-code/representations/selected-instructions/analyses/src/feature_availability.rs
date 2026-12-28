@@ -899,6 +899,24 @@ impl X86DispatchSummary {
     pub fn machine(&self) -> MachineId {
         self.machine
     }
+
+    /// Exact summary for a function statically proved to have neither x86 CPUID
+    /// feature probes nor 256-bit vector operations when AVX is not globally
+    /// enabled by deployment features.
+    pub fn without_probes_or_wide(
+        machine: MachineId,
+        direct_callees: impl IntoIterator<Item = MachineId>,
+    ) -> Self {
+        Self {
+            machine,
+            probes: X86FeatureSet::EMPTY,
+            entry_proof: false,
+            outgoing: direct_callees
+                .into_iter()
+                .map(|callee| (callee, X86FeatureSet::EMPTY, false))
+                .collect(),
+        }
+    }
 }
 
 pub struct X86DispatchAnalysis {

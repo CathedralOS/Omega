@@ -172,7 +172,7 @@ pub(crate) fn compute_function_flow_compact(
 ) -> Result<flow::FunctionFlow, LivenessError> {
     let mut scratch = FlowScratch::default();
     let mut flow = scratch.take_flow();
-    compute_function_flow_compact_into(&mut flow, function_index, function, &mut scratch)?;
+    compute_function_flow_compact_into(&mut flow, function_index, function, None, &mut scratch)?;
     Ok(flow)
 }
 
@@ -180,6 +180,7 @@ pub(crate) fn compute_function_flow_compact_into(
     flow: &mut flow::FunctionFlow,
     function_index: usize,
     function: &SelectedFunction,
+    unit_filter: Option<RegisterMask>,
     scratch: &mut FlowScratch,
 ) -> Result<(), LivenessError> {
     reject_unsupported_constraints(function_index, function)?;
@@ -190,7 +191,7 @@ pub(crate) fn compute_function_flow_compact_into(
         &mut scratch.operations_buf,
         &mut scratch.calls_buf,
     )?;
-    flow::FunctionFlow::compute_compact_into(flow, function_index, function, scratch)
+    flow::FunctionFlow::compute_compact_into(flow, function_index, function, unit_filter, scratch)
 }
 
 pub(crate) fn recycle_function_flow(scratch: &mut FlowScratch, flow: flow::FunctionFlow) {

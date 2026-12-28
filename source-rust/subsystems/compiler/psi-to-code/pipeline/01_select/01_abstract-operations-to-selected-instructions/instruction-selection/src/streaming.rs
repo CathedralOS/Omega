@@ -41,7 +41,9 @@ use legalized_operations::{
 };
 use optimization_core::{Optimization, OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
-use selected_instruction_analyses::feature_availability::{X86DispatchAnalysis, dispatch_entries};
+use selected_instruction_analyses::feature_availability::{
+    X86DispatchAnalysis, X86DispatchSummary, dispatch_entries,
+};
 use selected_instructions::{
     SelectedCallSummary, SelectedFunction, SelectedInstruction, SelectedProgramContracts,
     SelectedValueRanges, StagedOptimizedCustodyCore, terminator_instruction,
@@ -103,6 +105,27 @@ impl WaveSources {
 pub enum WaveFunctionSource {
     Owned(LegalizedScalarFunction),
     Retained(usize), // Canonical sorted index into `PreparedSelectionSession`.
+}
+
+/// Lightweight Pass-0 prescan facts extracted directly from
+/// `LegalizedScalarFunction` without running Stage 04 instruction selection.
+/// Direct callees are packed in a flat CSR array (`direct_callee_offsets` +
+/// `direct_callee_items`) to avoid per-function heap allocations.
+pub struct SparsePass0Prescan {
+    direct_callee_offsets: Box<[u32]>,
+    direct_callee_items: Box<[usize]>,
+    pub has_indirect_call: Box<[bool]>,
+    pub has_x86_probe_or_wide: Box<[bool]>,
+    pub may_emit_encoded_scalar: Box<[bool]>,
+}
+
+impl SparsePass0Prescan {
+    #[inline]
+    pub fn direct_callees(&self, index: usize) -> &[usize] {
+        let start = self.direct_callee_offsets[index] as usize;
+        let end = self.direct_callee_offsets[index + 1] as usize;
+        &self.direct_callee_items[start..end]
+    }
 }
 
 /// Output of streaming Stage 04 for one function.
@@ -602,6 +625,10 @@ impl PreparedSelectionSession {
         self.flags.x86_deployment_features
     }
 
+    pub fn needs_caller_ranges(&self) -> bool {
+        !self.expected_caller_sites.is_empty()
+    }
+
     pub fn needs_selection_prepass(&self) -> bool {
         !self.expected_caller_sites.is_empty() || self.dispatch
     }
@@ -890,6 +917,421 @@ impl PreparedSelectionSession {
                 )?;
         }
         Ok((call_summaries, observations))
+    }
+
+    /// Scans all `LegalizedScalarFunction` bodies in parallel to extract exact
+    /// reachable call edges, x86 CPUID probe / wide-vector seeds, and an exact
+    /// sound set of functions that can emit `LoadEncodedScalar` /
+    /// `StoreEncodedScalar`, letting sparse Pass 0 skip full Stage 04 selection
+    /// on ~98.5% of functions.
+    pub fn prescan_sparse_pass0<Workers: FunctionRanges>(
+        &self,
+        check_encoded_scalar: bool,
+        check_x86_probe_or_wide: bool,
+    ) -> Result<SparsePass0Prescan, OptimizedSelectionPipelineError> {
+        let function_count = self.function_count();
+        let ordered_machines = &self.ordered_machines;
+        let catalog_has_noncanonical: Vec<bool> = if check_encoded_scalar {
+            self.unique_catalogs
+                .iter()
+                .map(|catalog| {
+                    catalog
+                        .as_ref()
+                        .is_some_and(|cat| catalog_has_noncanonical_or_odd_scalar(cat.as_slice()))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let parts = map_selection_ranges::<Workers, _>(
+            self.operation_counts.iter().map(|&count| count.max(1)),
+            |range| {
+                let geometries = if check_encoded_scalar {
+                    Some(build_geometries(&self.unique_catalogs, self.target())?)
+                } else {
+                    None
+                };
+                let mut rows = Vec::with_capacity(range.len());
+                let mut visited = Vec::new();
+                let mut stack = Vec::new();
+                for sorted_index in range {
+                    let source = self.source_ref(sorted_index);
+                    let row = prescan_one_legalized_function(
+                        source,
+                        ordered_machines,
+                        check_encoded_scalar,
+                        check_x86_probe_or_wide,
+                        geometries.as_ref(),
+                        &self.unique_catalogs,
+                        &catalog_has_noncanonical,
+                        &mut visited,
+                        &mut stack,
+                    )?;
+                    rows.push(row);
+                }
+                Ok::<_, SelectedInstructionError>(rows)
+            },
+        );
+        let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
+        let mut direct_callee_items = Vec::new();
+        let mut has_indirect_call = Vec::with_capacity(function_count);
+        let mut has_x86_probe_or_wide = Vec::with_capacity(function_count);
+        let mut may_emit_encoded_scalar = Vec::with_capacity(function_count);
+        direct_callee_offsets.push(0u32);
+        for part in parts {
+            for (callees, indirect, x86_wide, enc) in
+                part.map_err(OptimizedSelectionPipelineError::Selection)?
+            {
+                direct_callee_items.extend_from_slice(&callees);
+                direct_callee_offsets.push(u32::try_from(direct_callee_items.len()).map_err(
+                    |_| {
+                        OptimizedSelectionPipelineError::Selection(
+                            SelectedInstructionError::custody(),
+                        )
+                    },
+                )?);
+                has_indirect_call.push(indirect);
+                has_x86_probe_or_wide.push(x86_wide);
+                may_emit_encoded_scalar.push(enc);
+            }
+        }
+        Ok(SparsePass0Prescan {
+            direct_callee_offsets: direct_callee_offsets.into_boxed_slice(),
+            direct_callee_items: direct_callee_items.into_boxed_slice(),
+            has_indirect_call: has_indirect_call.into_boxed_slice(),
+            has_x86_probe_or_wide: has_x86_probe_or_wide.into_boxed_slice(),
+            may_emit_encoded_scalar: may_emit_encoded_scalar.into_boxed_slice(),
+        })
+    }
+
+    /// Runs sparse Pass 0: executes `scalar_graph::build` ONLY on `seed_indices`
+    /// (plus any `needs_wide_reselect` functions proved by x86 dispatch), while
+    /// synthesizing exact dispatch summaries for every remaining function from
+    /// `prescan.direct_callees`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_sparse_prepass<Workers, WorkerState, Summary, E>(
+        &mut self,
+        seed_indices: &[usize],
+        prescan: &SparsePass0Prescan,
+        run_observer: bool,
+        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
+        observe_function: impl Fn(
+            &mut WorkerState,
+            usize,
+            SelectedFunction,
+            Option<Arc<SelectedValueRanges>>,
+        ) -> Result<Summary, E>
+        + Sync,
+    ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>>
+    where
+        Workers: FunctionRanges,
+        Summary: Send,
+        E: Send,
+    {
+        debug_assert!(self.expected_caller_sites.is_empty());
+        let function_count = self.function_count();
+        let bound = self.bound_plan();
+        let mut selection = bound;
+        selection.allow_auto_vectorize &= !self.defer_loops;
+        let pass0_defer = ContractDeferral {
+            provenance: true,
+            structural: !self.defer_loops,
+        };
+        let constraints = self.register_environment.selected_keys_ref();
+        let environment = &self.register_environment;
+        let base_contracts = &self.base_contracts;
+        let call_key_index = &self.call_key_index;
+        let target_facts = self.target_facts;
+        let proofs = &self.proofs;
+        let dispatch = self.dispatch;
+        let deployment_features = self.flags.x86_deployment_features;
+        let dispatch_analysis =
+            dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
+        type WideProofs<'a> = (
+            &'a [target::X86FeatureSet],
+            &'a [Option<Vec<target::X86FeatureSet>>],
+        );
+        let select = |indices: &[usize], proved: Option<WideProofs<'_>>| {
+            if indices.is_empty() {
+                return Vec::new();
+            }
+            map_selection_ranges::<Workers, _>(
+                indices.iter().map(|&index| self.selection_work(index)),
+                |range| {
+                    let mut scratch = self.new_worker_scratch().map_err(Ok)?;
+                    let mut worker_state = if run_observer {
+                        Some(init_worker().map_err(Err)?)
+                    } else {
+                        None
+                    };
+                    let mut rows = Vec::with_capacity(range.len());
+                    for &sorted_index in &indices[range] {
+                        let source = self.source_ref(sorted_index);
+                        let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                        let (declarations, inputs) = source.native_layout_inputs();
+                        let wide_features = proved.map(|(entries, local)| WideFeatures {
+                            entry: entries[sorted_index],
+                            blocks: local[sorted_index].as_deref().unwrap_or(&[]),
+                        });
+                        let bundle = scalar_graph::build(
+                            sorted_index,
+                            source,
+                            scratch
+                                .geometries
+                                .get(declarations, inputs)
+                                .ok_or_else(|| {
+                                    Ok(OptimizedSelectionPipelineError::Selection(
+                                        SelectedInstructionError::custody(),
+                                    ))
+                                })?,
+                            SelectionContext {
+                                constraints,
+                                environment,
+                                call_key_index,
+                                backings: &backings,
+                                input: &selection,
+                                wide_features,
+                                normalize_entry_integers: base_contracts
+                                    .requires_entry_integer_normalization(source.machine),
+                                defer_contracts: pass0_defer,
+                                target_facts,
+                            },
+                            &mut scratch.cleanup,
+                            &mut scratch.instructions,
+                        )
+                        .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+                        let guards = if proved.is_none() {
+                            dispatch_analysis
+                                .as_ref()
+                                .map(|analysis| analysis.summarize(&bundle.function))
+                        } else {
+                            None
+                        };
+                        let observed = worker_state.as_mut().map(|state| {
+                            observe_function(
+                                state,
+                                sorted_index,
+                                bundle.function,
+                                bundle.transport.selected_value_ranges,
+                            )
+                        });
+                        let observed = match observed {
+                            Some(Err(error)) => {
+                                if guards.is_none()
+                                    || !needs_wide_reselect(source, deployment_features, None)
+                                {
+                                    return Err(Err(error));
+                                }
+                                worker_state = Some(init_worker().map_err(Err)?);
+                                Some(Err(error))
+                            }
+                            other => other,
+                        };
+                        rows.push((sorted_index, guards, bundle.local_wide_features, observed));
+                    }
+                    Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
+                },
+            )
+        };
+
+        let mut dispatch_summaries: Vec<Option<X86DispatchSummary>> = if dispatch {
+            (0..function_count).map(|_| None).collect()
+        } else {
+            Vec::new()
+        };
+        let mut local_features: Vec<Option<Vec<target::X86FeatureSet>>> = if dispatch {
+            vec![None; function_count]
+        } else {
+            Vec::new()
+        };
+        let mut observed_by_index: Vec<Option<Result<Summary, E>>> = if run_observer {
+            (0..function_count).map(|_| None).collect()
+        } else {
+            Vec::new()
+        };
+
+        for part in select(seed_indices, None) {
+            for (index, guards, features, observed) in part? {
+                if let Some(guards) = guards {
+                    dispatch_summaries[index] = Some(guards);
+                    local_features[index] = Some(features);
+                }
+                if let Some(obs) = observed {
+                    observed_by_index[index] = Some(obs);
+                }
+            }
+        }
+
+        if dispatch {
+            let ordered_machines = &self.ordered_machines;
+            let full_summaries: Vec<X86DispatchSummary> = dispatch_summaries
+                .into_iter()
+                .enumerate()
+                .map(|(index, summary)| {
+                    summary.unwrap_or_else(|| {
+                        X86DispatchSummary::without_probes_or_wide(
+                            ordered_machines[index],
+                            prescan
+                                .direct_callees(index)
+                                .iter()
+                                .map(|&callee| ordered_machines[callee]),
+                        )
+                    })
+                })
+                .collect();
+            let entries = dispatch_entries(&full_summaries, base_contracts);
+            drop(full_summaries);
+            let mut reselect_indices = Vec::new();
+            for index in 0..function_count {
+                let blocks_slice = local_features[index].as_deref().unwrap_or(&[]);
+                let proof = WideFeatures {
+                    entry: entries[index],
+                    blocks: blocks_slice,
+                };
+                let needed =
+                    needs_wide_reselect(self.source_ref(index), deployment_features, Some(&proof));
+                if needed {
+                    if local_features[index].is_none() {
+                        local_features[index] = Some(Vec::new());
+                    }
+                    reselect_indices.push(index);
+                } else {
+                    local_features[index] = None;
+                }
+            }
+            if run_observer
+                && let Some(first) =
+                    observed_by_index
+                        .iter()
+                        .enumerate()
+                        .position(|(index, obs)| {
+                            local_features[index].is_none() && matches!(obs, Some(Err(_)))
+                        })
+            {
+                reselect_indices.truncate(reselect_indices.partition_point(|&index| index < first));
+            }
+            if !reselect_indices.is_empty() && run_observer {
+                for part in select(&reselect_indices, Some((&entries, &local_features))) {
+                    for (index, _, _, observed) in part? {
+                        if let Some(obs) = observed {
+                            observed_by_index[index] = Some(obs);
+                        }
+                    }
+                }
+            }
+            self.dispatch_entries = entries;
+            self.local_wide_features = local_features;
+        }
+
+        let mut results = Vec::new();
+        for (index, observed) in observed_by_index.into_iter().enumerate() {
+            if let Some(obs) = observed {
+                results.push((index, obs.map_err(Err)?));
+            }
+        }
+        Ok(results)
+    }
+
+    /// Selects a targeted subset of functions with `defer_contracts = true` and
+    /// the solved dispatch proofs for sparse Pass-0 follow-up observers
+    /// (encoded-scalar forward callees and `VZeroUpper` closure).
+    pub fn select_sparse_observer_indices<Workers, WorkerState, Summary, E>(
+        &self,
+        indices: &[usize],
+        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
+        observe_function: impl Fn(
+            &mut WorkerState,
+            usize,
+            SelectedFunction,
+            Option<Arc<SelectedValueRanges>>,
+        ) -> Result<Summary, E>
+        + Sync,
+    ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>>
+    where
+        Workers: FunctionRanges,
+        Summary: Send,
+        E: Send,
+    {
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut selection = self.bound_plan();
+        selection.allow_auto_vectorize &= !self.defer_loops;
+        let pass0_defer = ContractDeferral {
+            provenance: true,
+            structural: !self.defer_loops,
+        };
+        let constraints = self.register_environment.selected_keys_ref();
+        let environment = &self.register_environment;
+        let base_contracts = &self.base_contracts;
+        let call_key_index = &self.call_key_index;
+        let target_facts = self.target_facts;
+        let proofs = &self.proofs;
+        let parts = map_selection_ranges::<Workers, _>(
+            indices.iter().map(|&index| self.selection_work(index)),
+            |range| {
+                let mut scratch = self.new_worker_scratch().map_err(Ok)?;
+                let mut worker_state = init_worker().map_err(Err)?;
+                let mut rows = Vec::with_capacity(range.len());
+                for &sorted_index in &indices[range] {
+                    let source = self.source_ref(sorted_index);
+                    let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    let wide_features = if self.dispatch {
+                        self.local_wide_features
+                            .get(sorted_index)
+                            .and_then(|local| local.as_deref())
+                            .map(|blocks| WideFeatures {
+                                entry: self.dispatch_entries[sorted_index],
+                                blocks,
+                            })
+                    } else {
+                        None
+                    };
+                    let bundle = scalar_graph::build(
+                        sorted_index,
+                        source,
+                        scratch
+                            .geometries
+                            .get(declarations, inputs)
+                            .ok_or_else(|| {
+                                Ok(OptimizedSelectionPipelineError::Selection(
+                                    SelectedInstructionError::custody(),
+                                ))
+                            })?,
+                        SelectionContext {
+                            constraints,
+                            environment,
+                            call_key_index,
+                            backings: &backings,
+                            input: &selection,
+                            wide_features,
+                            normalize_entry_integers: base_contracts
+                                .requires_entry_integer_normalization(source.machine),
+                            defer_contracts: pass0_defer,
+                            target_facts,
+                        },
+                        &mut scratch.cleanup,
+                        &mut scratch.instructions,
+                    )
+                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+                    let observed = observe_function(
+                        &mut worker_state,
+                        sorted_index,
+                        bundle.function,
+                        bundle.transport.selected_value_ranges,
+                    )
+                    .map_err(Err)?;
+                    rows.push((sorted_index, observed));
+                }
+                Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
+            },
+        );
+        let mut results = Vec::with_capacity(indices.len());
+        for part in parts {
+            results.extend(part?);
+        }
+        Ok(results)
     }
 
     /// Re-selects a targeted subset of functions with materialized contracts for
@@ -1207,4 +1649,559 @@ pub fn selected_call_summary_of(function: &SelectedFunction) -> SelectedCallSumm
         has_call,
         direct,
     }
+}
+
+fn catalog_has_noncanonical_or_odd_scalar(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+) -> bool {
+    let field_triggers = |field: &terminal_psi::StructuralFieldDeclaration| -> bool {
+        if let Some(stored) = field
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.stored_scalar())
+        {
+            let canonical_diff = field.field_type.scalar_type() != Some(stored);
+            let odd = runtime_abi::ScalarStorageCodec::from_scalar(stored)
+                .is_some_and(|codec| matches!(codec.byte_size(), 3 | 5 | 6 | 7));
+            if canonical_diff || odd {
+                return true;
+            }
+        }
+        if let Some(scalar) = field.field_type.scalar_type()
+            && runtime_abi::ScalarStorageCodec::from_scalar(scalar)
+                .is_some_and(|codec| matches!(codec.byte_size(), 3 | 5 | 6 | 7))
+        {
+            return true;
+        }
+        false
+    };
+    for decl in declarations {
+        match &decl.shape {
+            terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
+                if runtime_abi::ScalarStorageCodec::from_scalar(*scalar)
+                    .is_some_and(|codec| matches!(codec.byte_size(), 3 | 5 | 6 | 7))
+                {
+                    return true;
+                }
+            }
+            terminal_psi::StructuralTypeShape::Record { fields, .. } => {
+                if fields.iter().any(field_triggers) {
+                    return true;
+                }
+            }
+            terminal_psi::StructuralTypeShape::Sum { cases } => {
+                if cases
+                    .iter()
+                    .any(|case| case.fields.iter().any(field_triggers))
+                {
+                    return true;
+                }
+            }
+            terminal_psi::StructuralTypeShape::Mixed { fields, cases }
+            | terminal_psi::StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                if fields.iter().any(field_triggers)
+                    || cases
+                        .iter()
+                        .any(|case| case.fields.iter().any(field_triggers))
+                {
+                    return true;
+                }
+            }
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::ElementView { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => {}
+        }
+    }
+    false
+}
+
+fn codec_triggers_encoded_scalar(
+    codec: runtime_abi::ScalarStorageCodec,
+    storage_scalar: semantic_vocabulary::ScalarType,
+) -> bool {
+    let Some(canonical) = runtime_abi::ScalarStorageCodec::from_scalar(storage_scalar) else {
+        return true;
+    };
+    codec != canonical || matches!(codec.byte_size(), 3 | 5 | 6 | 7)
+}
+
+fn record_establish_may_emit_encoded_scalar(
+    parent_type: semantic_vocabulary::StructuralTypeId,
+    fields: &[terminal_psi::RecordFieldInitializer],
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry,
+) -> bool {
+    use crate::instruction_selection::structural_inputs::structural_reference_input::scalar_field_codec;
+    let Ok(decl) = geometry.declaration(parent_type) else {
+        return true;
+    };
+    let declared_fields = match &decl.shape {
+        terminal_psi::StructuralTypeShape::Record { fields, .. }
+        | terminal_psi::StructuralTypeShape::Mixed { fields, .. }
+        | terminal_psi::StructuralTypeShape::TargetSum { fields, .. } => fields.as_slice(),
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+        | terminal_psi::StructuralTypeShape::Sum { .. }
+        | terminal_psi::StructuralTypeShape::Opaque
+        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+        | terminal_psi::StructuralTypeShape::ElementView { .. }
+        | terminal_psi::StructuralTypeShape::FixedArray { .. }
+        | terminal_psi::StructuralTypeShape::Reference { .. }
+        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | terminal_psi::StructuralTypeShape::TypeParameter => return false,
+    };
+    for initializer in fields {
+        let Some(codec) = scalar_field_codec(parent_type, &[], initializer.field, geometry) else {
+            continue;
+        };
+        let expected_scalar = declared_fields
+            .iter()
+            .find(|field| field.id == initializer.field)
+            .and_then(|field| field.field_type.scalar_type());
+        let Some(scalar) = expected_scalar else {
+            return true;
+        };
+        if codec_triggers_encoded_scalar(codec, scalar) {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prescan_one_legalized_function(
+    source: &LegalizedScalarFunction,
+    ordered_machines: &[MachineId],
+    check_encoded_scalar: bool,
+    check_x86_probe_or_wide: bool,
+    geometries: Option<&NativeGeometries<'_>>,
+    unique_catalogs: &[Option<
+        structural_storage::structural_type_catalog::StructuralTypeCatalog,
+    >],
+    catalog_has_noncanonical: &[bool],
+    visited: &mut Vec<bool>,
+    stack: &mut Vec<usize>,
+) -> Result<(Vec<usize>, bool, bool, bool), SelectedInstructionError> {
+    use crate::instruction_selection::native_geometry::NativeFunction;
+    use crate::instruction_selection::selection::primitive_local_input::{
+        read_geometry, read_storage_codec,
+    };
+    use crate::instruction_selection::selection::reference_input::borrowed_scalar_source;
+    use crate::instruction_selection::structural_inputs::structural_reference_input::{
+        field_store_geometry, primitive_store, projected_scalar_codec, scalar_field_codec,
+    };
+    use legalized_operations::{LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator};
+    use operation_operands::calls::AbstractCallTarget;
+
+    let blocks = &source.blocks;
+    let block_count = blocks.len();
+    visited.clear();
+    visited.resize(block_count, false);
+    stack.clear();
+    let find_block = |id: semantic_vocabulary::BlockId| -> Option<usize> {
+        let direct = id.get() as usize;
+        if let Some(block) = blocks.get(direct)
+            && block.id == id
+        {
+            return Some(direct);
+        }
+        if let Some(direct_m1) = direct.checked_sub(1)
+            && let Some(block) = blocks.get(direct_m1)
+            && block.id == id
+        {
+            return Some(direct_m1);
+        }
+        blocks.iter().position(|block| block.id == id)
+    };
+    if let Some(entry_idx) = find_block(source.entry_block) {
+        visited[entry_idx] = true;
+        stack.push(entry_idx);
+        while let Some(block_idx) = stack.pop() {
+            let mut visit_target = |target: semantic_vocabulary::BlockId| {
+                if let Some(target_idx) = find_block(target)
+                    && !visited[target_idx]
+                {
+                    visited[target_idx] = true;
+                    stack.push(target_idx);
+                }
+            };
+            match &blocks[block_idx].terminator {
+                LegalizedScalarTerminator::Jump { successor, .. } => visit_target(successor.target),
+                LegalizedScalarTerminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    visit_target(when_true.target);
+                    visit_target(when_false.target);
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    for case in cases.iter() {
+                        visit_target(case.target);
+                    }
+                }
+                LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                | LegalizedScalarTerminator::ExternalCompletion { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::Return(_)
+                | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+            }
+        }
+    }
+
+    let mut direct_callees = Vec::new();
+    let mut has_indirect_call = false;
+    let mut has_x86_probe_or_wide = false;
+    let mut may_emit_encoded_scalar = false;
+
+    let mut catalog_noncanonical = false;
+    let mut native_fn_opt = None;
+    let mut geometry_opt = None;
+    if check_encoded_scalar && source.structural.is_some() {
+        let (declarations, inputs) = source.native_layout_inputs();
+        if let Some(geos) = geometries
+            && let Some(geometry) = geos.get(declarations, inputs)
+        {
+            geometry_opt = Some(geometry);
+            native_fn_opt = Some(NativeFunction::new(source, geometry));
+        } else {
+            may_emit_encoded_scalar = true;
+        }
+        if let Some(cat_idx) = unique_catalogs.iter().position(|cat| {
+            let entry = cat.as_ref().map_or((&[][..], Default::default()), |c| {
+                (c.as_slice(), c.storage_inputs())
+            });
+            entry.0.as_ptr() == declarations.as_ptr()
+                && entry.0.len() == declarations.len()
+                && entry.1.disable_x86_64_internal_vector128
+                    == inputs.disable_x86_64_internal_vector128
+        }) {
+            catalog_noncanonical = catalog_has_noncanonical[cat_idx];
+        } else {
+            catalog_noncanonical = true;
+        }
+    }
+
+    let mut record_call = |target: &AbstractCallTarget| match target {
+        AbstractCallTarget::Machine(machine) => {
+            if let Ok(callee_idx) = ordered_machines.binary_search(machine) {
+                direct_callees.push(callee_idx);
+            }
+        }
+        AbstractCallTarget::Callable { .. } => {
+            has_indirect_call = true;
+        }
+    };
+
+    for (block_idx, block) in blocks.iter().enumerate() {
+        if !visited[block_idx] {
+            continue;
+        }
+        for row in &block.instructions {
+            if check_x86_probe_or_wide
+                && !has_x86_probe_or_wide
+                && scalar_graph::wide_x86_feature(&row.kind).is_some()
+            {
+                has_x86_probe_or_wide = true;
+            }
+            match &row.kind {
+                Kind::Call(call) => record_call(&call.target),
+                Kind::InstallStaticInterrupt { calls, .. } => {
+                    for call in calls.iter() {
+                        record_call(&call.target);
+                    }
+                }
+                Kind::RegisterAccess { event, .. } => {
+                    if check_x86_probe_or_wide
+                        && matches!(
+                            event.operation(),
+                            terminal_psi::RegisterOperation::CpuFeatureProbe(
+                                target::CpuFeature::X86_64(_)
+                            )
+                        )
+                    {
+                        has_x86_probe_or_wide = true;
+                    }
+                }
+                Kind::PackedIntegerUnary { .. }
+                | Kind::PackedIntegerBinary { .. }
+                | Kind::PackedIntegerTernary { .. }
+                | Kind::PackedFloatUnary { .. }
+                | Kind::PackedFloatBinary { .. }
+                | Kind::PackedFloatTernary { .. } => {
+                    if check_x86_probe_or_wide {
+                        has_x86_probe_or_wide = true;
+                    }
+                }
+                Kind::PrimitiveScalarRead { .. }
+                | Kind::StructuralScalarFieldRead { .. }
+                | Kind::StructuralByteSequenceFieldLength { .. }
+                | Kind::ByteSequenceLength { .. }
+                | Kind::ElementViewLength { .. } => {
+                    if check_encoded_scalar
+                        && !may_emit_encoded_scalar
+                        && let Some(native_fn) = native_fn_opt.as_ref()
+                    {
+                        match read_geometry(native_fn, row) {
+                            Some((place, _, pointer_slots)) => {
+                                if pointer_slots
+                                    .last()
+                                    .is_some_and(|slot| slot.scalar_descriptor)
+                                    || borrowed_scalar_source(native_fn, place).is_some()
+                                {
+                                    may_emit_encoded_scalar = true;
+                                } else if catalog_noncanonical {
+                                    let is_canonical =
+                                        match (row.result, read_storage_codec(native_fn, row)) {
+                                            (Some(definition), Some(codec)) => {
+                                                !codec_triggers_encoded_scalar(
+                                                    codec,
+                                                    definition.scalar_type.as_checking(),
+                                                )
+                                            }
+                                            (Some(_), None) | (None, Some(_)) | (None, None) => {
+                                                false
+                                            }
+                                        };
+                                    if !is_canonical {
+                                        may_emit_encoded_scalar = true;
+                                    }
+                                }
+                            }
+                            None => may_emit_encoded_scalar = true,
+                        }
+                    }
+                }
+                Kind::StructuralScalarFieldStore {
+                    destination,
+                    path,
+                    field,
+                    storage_scalar,
+                    byte_size,
+                    ..
+                } => {
+                    if check_encoded_scalar
+                        && !may_emit_encoded_scalar
+                        && let (Some(native_fn), Some(geometry)) =
+                            (native_fn_opt.as_ref(), geometry_opt)
+                    {
+                        if matches!(byte_size, 3 | 5 | 6 | 7)
+                            || borrowed_scalar_source(native_fn, destination.place()).is_some()
+                        {
+                            may_emit_encoded_scalar = true;
+                        } else {
+                            match field_store_geometry(
+                                destination.structural_type(),
+                                path,
+                                *field,
+                                *storage_scalar,
+                                geometry,
+                            ) {
+                                Some(store_geom) => {
+                                    if store_geom
+                                        .pointer_slots
+                                        .last()
+                                        .is_some_and(|slot| slot.scalar_descriptor)
+                                    {
+                                        may_emit_encoded_scalar = true;
+                                    } else if catalog_noncanonical {
+                                        let is_canonical = match scalar_field_codec(
+                                            destination.structural_type(),
+                                            path,
+                                            *field,
+                                            geometry,
+                                        ) {
+                                            Some(codec) => !codec_triggers_encoded_scalar(
+                                                codec,
+                                                *storage_scalar,
+                                            ),
+                                            None => false,
+                                        };
+                                        if !is_canonical {
+                                            may_emit_encoded_scalar = true;
+                                        }
+                                    }
+                                }
+                                None => may_emit_encoded_scalar = true,
+                            }
+                        }
+                    }
+                }
+                Kind::WriteOnlyPrimitiveStore {
+                    destination,
+                    path,
+                    value,
+                    byte_size,
+                    ..
+                } => {
+                    if check_encoded_scalar
+                        && !may_emit_encoded_scalar
+                        && let (Some(native_fn), Some(geometry)) =
+                            (native_fn_opt.as_ref(), geometry_opt)
+                    {
+                        if matches!(byte_size, 3 | 5 | 6 | 7)
+                            || borrowed_scalar_source(native_fn, destination.place()).is_some()
+                        {
+                            may_emit_encoded_scalar = true;
+                        } else {
+                            match primitive_store(destination, path, value.scalar_type, geometry) {
+                                Some(store_geom) => {
+                                    if store_geom
+                                        .pointer_slots
+                                        .last()
+                                        .is_some_and(|slot| slot.scalar_descriptor)
+                                    {
+                                        may_emit_encoded_scalar = true;
+                                    } else if catalog_noncanonical {
+                                        let is_canonical = match projected_scalar_codec(
+                                            destination.structural_type(),
+                                            path,
+                                            geometry,
+                                        ) {
+                                            Some(codec) => !codec_triggers_encoded_scalar(
+                                                codec,
+                                                value.scalar_type,
+                                            ),
+                                            None => false,
+                                        };
+                                        if !is_canonical {
+                                            may_emit_encoded_scalar = true;
+                                        }
+                                    }
+                                }
+                                None => may_emit_encoded_scalar = true,
+                            }
+                        }
+                    }
+                }
+                Kind::EstablishRecord { result, fields, .. } => {
+                    if check_encoded_scalar
+                        && !may_emit_encoded_scalar
+                        && catalog_noncanonical
+                        && let Some(geometry) = geometry_opt
+                        && record_establish_may_emit_encoded_scalar(
+                            result.structural_type,
+                            fields,
+                            geometry,
+                        )
+                    {
+                        may_emit_encoded_scalar = true;
+                    }
+                }
+                Kind::StaticInterrupt { .. }
+                | Kind::AccessLifecycle { .. }
+                | Kind::EstablishActivationClaim { .. }
+                | Kind::ReleaseActivationClaim { .. }
+                | Kind::SplitActivationClaim { .. }
+                | Kind::MergeActivationClaim { .. }
+                | Kind::CoreResidentStore { .. }
+                | Kind::CoreResidentLoad { .. }
+                | Kind::CoreResidentProject { .. }
+                | Kind::EstablishNativeCodeLayout { .. }
+                | Kind::ProgramImageAddress { .. }
+                | Kind::MachineAddress { .. }
+                | Kind::ObserveStorageLocation { .. }
+                | Kind::ActivateTaskRegister { .. }
+                | Kind::ReloadSegmentDescriptors { .. }
+                | Kind::ReadSegmentSelector { .. }
+                | Kind::ReadTaskRegister { .. }
+                | Kind::GlobalDescriptorTable { .. }
+                | Kind::FxState { .. }
+                | Kind::PortWrite { .. }
+                | Kind::AccessorScalarAccess { .. }
+                | Kind::AtomicFence { .. }
+                | Kind::SelectMachine { .. }
+                | Kind::FloatResultPolicy { .. }
+                | Kind::AtomicAccess { .. }
+                | Kind::IeeeFloatCompare { .. }
+                | Kind::IeeeFloatClassify { .. }
+                | Kind::NearestIeeeFloatArithmetic { .. }
+                | Kind::EstablishByteSequenceConcatenation { .. }
+                | Kind::EstablishStructuralArray { .. }
+                | Kind::EstablishScalarArray { .. }
+                | Kind::EstablishZeroedStructural { .. }
+                | Kind::EstablishStructuralLocal { .. }
+                | Kind::EstablishCase { .. }
+                | Kind::EstablishAccessReference { .. }
+                | Kind::ElementViewFixedArray { .. }
+                | Kind::BorrowAt { .. }
+                | Kind::UpgradeMutability { .. }
+                | Kind::EstablishReference { .. }
+                | Kind::ReleaseReference { .. }
+                | Kind::EstablishPrimitiveLocal { .. }
+                | Kind::PrimitiveLocalStore { .. }
+                | Kind::StructuralByteSequenceFieldRead { .. }
+                | Kind::ByteSequenceStore { .. }
+                | Kind::StructuralByteSequenceFieldStore { .. }
+                | Kind::StructuralByteViewFieldStore { .. }
+                | Kind::StructuralByteSequenceFieldByteStore { .. }
+                | Kind::StructuralCaseMembership { .. }
+                | Kind::StructuralLeafCopy { .. }
+                | Kind::StoreStructuralField { .. }
+                | Kind::DecomposeStructuralValue { .. }
+                | Kind::EstablishTrivialAffineLocal { .. }
+                | Kind::HostedWriteByteI32 { .. }
+                | Kind::AlphaConsoleReadByte { .. }
+                | Kind::AlphaConsoleWriteByte { .. }
+                | Kind::EstablishByteSequenceLiteral { .. }
+                | Kind::ByteSequenceSubslice { .. }
+                | Kind::ByteSequenceWrite { .. }
+                | Kind::ByteSequenceRead { .. }
+                | Kind::ByteSequencePredicate { .. }
+                | Kind::ByteSequenceEqual { .. }
+                | Kind::EstablishElementView { .. }
+                | Kind::ElementViewWrite { .. }
+                | Kind::ElementViewSubslice { .. }
+                | Kind::ElementViewRead { .. }
+                | Kind::Constant(_)
+                | Kind::BooleanNot { .. }
+                | Kind::IntegerWiden { .. }
+                | Kind::ScalarRepresentationView { .. }
+                | Kind::IntegerExactCast { .. }
+                | Kind::BoundarySettlement(_)
+                | Kind::NormalizedForeignCall(_)
+                | Kind::SaturatingBinary { .. }
+                | Kind::TrappingBinary { .. }
+                | Kind::TrappingConvert { .. }
+                | Kind::WrappingRemainder { .. }
+                | Kind::WrappingDivide { .. }
+                | Kind::WrappingAdd { .. }
+                | Kind::WrappingSubtract { .. }
+                | Kind::WrappingMultiply { .. }
+                | Kind::WrappingShiftLeft { .. }
+                | Kind::WrappingShiftRight { .. }
+                | Kind::ExactShiftLeft { .. }
+                | Kind::ExactShiftRight { .. }
+                | Kind::ExactBinary { .. }
+                | Kind::BitwiseAnd { .. }
+                | Kind::BitwiseOr { .. }
+                | Kind::BitwiseXor { .. }
+                | Kind::BitwiseNot { .. }
+                | Kind::BitOp { .. }
+                | Kind::Compare { .. } => {}
+            }
+        }
+        if let LegalizedScalarTerminator::InvokeNoNormal { call, .. } = &block.terminator {
+            record_call(&call.target);
+        }
+        for (_, cleanup_call) in block.terminator.cleanup_calls() {
+            record_call(&cleanup_call.target);
+        }
+    }
+    if direct_callees.len() > 1 {
+        direct_callees.sort_unstable();
+        direct_callees.dedup();
+    }
+    Ok((
+        direct_callees,
+        has_indirect_call,
+        has_x86_probe_or_wide,
+        may_emit_encoded_scalar,
+    ))
 }

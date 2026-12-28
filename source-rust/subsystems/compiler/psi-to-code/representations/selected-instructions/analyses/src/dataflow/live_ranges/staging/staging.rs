@@ -148,6 +148,7 @@ pub fn stage_optimized_live_ranges_compact<
             &mut flow,
             function_index,
             function,
+            None,
             flow_scratch,
         )
         .map_err(|error| {

@@ -188,7 +188,7 @@ impl PartialLegalityRecoveryFacts {
                         .compute_function(index, function, flow, abi)
                         .map_err(RecoveryReanalysisError::Ranges)?
                 } else {
-                    scratch.function_ranges(index, function, abi)?
+                    scratch.function_ranges(index, function, abi, None)?
                 };
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
@@ -319,6 +319,7 @@ impl PartialLegalityRecoveryFacts {
             range_functions,
             legality_functions,
             function_flags,
+            arch_unit_filter_active: false,
         })
     }
 }
@@ -329,16 +330,24 @@ impl ReanalysisScratch {
         index: usize,
         function: &selected_instructions::SelectedFunction,
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+        unit_filter: Option<register_model::RegisterMask>,
     ) -> Result<selected_instructions::FunctionLiveRanges, RecoveryReanalysisError> {
         let mut flow = self.flow.take_flow();
         liveness::compute::compute_function_flow_compact_into(
             &mut flow,
             index,
             function,
+            unit_filter,
             &mut self.flow,
         )
         .map_err(RecoveryReanalysisError::Liveness)?;
-        let ranges = self.from_flow.compute_function(index, function, &flow, abi);
+        let ranges = self.from_flow.compute_function_with_unit_filter(
+            index,
+            function,
+            &flow,
+            abi,
+            unit_filter,
+        );
         liveness::compute::recycle_function_flow(&mut self.flow, flow);
         ranges.map_err(RecoveryReanalysisError::Ranges)
     }
@@ -363,7 +372,8 @@ pub fn reanalyze_single_function_legality(
     }
     let function = &plan.functions[0];
     let abi = plan.contracts.function_abi(function.machine);
-    let ranges = scratch.function_ranges(0, function, abi)?;
+    let unit_filter = availability.function_used_unit_mask(function);
+    let ranges = scratch.function_ranges(0, function, abi, unit_filter)?;
     allocation_legality::compute::EvexVl::new(plan).eligible_into(
         0,
         &mut scratch.evex_eligible,
@@ -397,6 +407,7 @@ pub fn reanalyze_single_function_legality(
                 range_functions: vec![Arc::new(ranges)],
                 legality_functions: vec![Arc::new(legality)],
                 function_flags: vec![0],
+                arch_unit_filter_active: true,
             }))
         }
         Err(AllocationLegalityError::NoCandidateViews {
@@ -422,6 +433,7 @@ pub struct UnsealedRecoveryFacts {
     range_functions: Vec<Arc<selected_instructions::FunctionLiveRanges>>,
     legality_functions: Vec<Arc<register_homes::FunctionAllocationLegality>>,
     function_flags: Vec<u8>, // Packed `FLAG_LIVENESS_MATERIALIZED | FLAG_RANGE_CARRIED | FLAG_LEGALITY_CARRIED`.
+    arch_unit_filter_active: bool,
 }
 
 /// Per-function tables that [`UnsealedRecoveryFacts::replace_functions`]
@@ -482,6 +494,7 @@ impl ReanalysisScratch {
                 &self.prev_probes,
                 &mut self.next_probes,
             );
+        let filter_arch_units = current.arch_unit_filter_active;
         let mut next = UnsealedRecoveryFacts {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
@@ -489,6 +502,7 @@ impl ReanalysisScratch {
             range_functions: Vec::with_capacity(count),
             legality_functions: Vec::with_capacity(count),
             function_flags: Vec::with_capacity(count),
+            arch_unit_filter_active: filter_arch_units,
         };
         let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
             let function = &next_plan.functions[index];
@@ -512,7 +526,12 @@ impl ReanalysisScratch {
                     Arc::clone(&current.range_functions[index]),
                 )
             } else {
-                let ranges = scratch.function_ranges(index, function, abi)?;
+                let unit_filter = if filter_arch_units {
+                    availability.function_used_unit_mask(function)
+                } else {
+                    None
+                };
+                let ranges = scratch.function_ranges(index, function, abi, unit_filter)?;
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
                     entry_definitions: Vec::new(),
@@ -532,11 +551,16 @@ impl ReanalysisScratch {
                     (prior_flags & FLAG_LEGALITY_CARRIED) != 0,
                 )
             } else {
+                let unit_filter_unchanged = !filter_arch_units
+                    || prev_plan.functions.get(index).is_some_and(|prev_fn| {
+                        availability.function_used_unit_mask(prev_fn)
+                            == availability.function_used_unit_mask(function)
+                    });
                 let prior = current
                     .range_functions
                     .get(index)
                     .zip(current.legality_functions.get(index))
-                    .filter(|_| availability_unchanged)
+                    .filter(|_| availability_unchanged && unit_filter_unchanged)
                     .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
                 evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
                 let legality = scratch
@@ -602,6 +626,7 @@ impl UnsealedRecoveryFacts {
             range_functions: ranges.plan().functions.clone(),
             legality_functions: legality.plan().functions.clone(),
             function_flags,
+            arch_unit_filter_active: false,
         }
     }
 
@@ -645,6 +670,7 @@ impl UnsealedRecoveryFacts {
             range_functions: vec![Arc::clone(&self.range_functions[index])],
             legality_functions: vec![Arc::clone(&self.legality_functions[index])],
             function_flags: vec![self.function_flags[index]],
+            arch_unit_filter_active: self.arch_unit_filter_active,
         }
     }
 

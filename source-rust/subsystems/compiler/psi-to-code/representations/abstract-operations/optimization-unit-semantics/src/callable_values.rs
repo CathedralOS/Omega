@@ -389,6 +389,9 @@ fn project_range<'function>(
                 Some(operands)
             });
         }
+        let has_cleanup_successor = cleanups
+            .iter()
+            .any(|(_, _, _, successor, _, _)| successor.is_some());
         for (_, position, edge, successor, ordinal, cleanup) in cleanups {
             let site = CallableInvocationSite::CleanupAction {
                 edge,
@@ -414,6 +417,7 @@ fn project_range<'function>(
                 function,
                 flow,
                 &mut scratch.sites,
+                has_cleanup_successor,
             )
             .ok_or(INVALID_FLOW)?;
         } else if !reference_fields.is_empty() {
