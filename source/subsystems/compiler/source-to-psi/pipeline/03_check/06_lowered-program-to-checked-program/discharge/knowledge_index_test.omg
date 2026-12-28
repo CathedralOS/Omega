@@ -705,3 +705,58 @@ public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
     assert_eq_u64(row.kept_count, 24u64);
     assert_true(verify_sorted_u32_rows_step(@kept[..], 0u64));
 }
+
+public machine test_build_direct_val_rows_dense()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+{
+    let edge_values: [u64; 4] = [2u64, 0u64, 2u64, 1u64];
+    let edge_rows: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    mutable offsets: [u64; 4];
+    mutable cursors: [u64; 3];
+    mutable out_rows: [u32; 4];
+    let ok: bool8 = |knowledge_index|::build_direct_val_rows_dense(
+        3u64,
+        @edge_values[..],
+        @edge_rows[..],
+        4u64,
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable out_rows[..]
+    );
+    assert_eq_u64(
+        match ok {
+            true -> 1u64,
+            false -> 0u64
+        },
+        1u64
+    );
+    assert_eq_u64(offsets[0u64], 0u64);
+    assert_eq_u64(offsets[1u64], 1u64);
+    assert_eq_u64(offsets[2u64], 2u64);
+    assert_eq_u64(offsets[3u64], 4u64);
+    assert_eq_u32(out_rows[0u64], 20u32);
+    assert_eq_u32(out_rows[1u64], 40u32);
+    assert_eq_u32(out_rows[2u64], 10u32);
+    assert_eq_u32(out_rows[3u64], 30u32);
+
+    // Negative twin: out-of-range value_id fails closed.
+    let bad_values: [u64; 2] = [0u64, 5u64];
+    let bad_rows: [u32; 2] = [1u32, 2u32];
+    let bad_ok: bool8 = |knowledge_index|::build_direct_val_rows_dense(
+        3u64,
+        @bad_values[..],
+        @bad_rows[..],
+        2u64,
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable out_rows[..]
+    );
+    assert_eq_u64(
+        match bad_ok {
+            true -> 1u64,
+            false -> 0u64
+        },
+        0u64
+    );
+}

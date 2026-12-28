@@ -394,6 +394,14 @@ public data ExprValueMap [linear] {
     operands: |dynamic_buffer|::DynamicBuffer<FieldOperand>;
     operand_probe_header: |direct_probe|::DirectProbeHeader;
     operand_probe: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32>;
+    // Per-template-symbol linked-list index over `prepared.specs` (ascending slot order).
+    spec_index_ready: bool8;
+    spec_index_count: u64;
+    spec_index_symbols: u64;
+    spec_index_first_sym: u32;
+    spec_index_last_sym: u32;
+    spec_head_by_sym: |dynamic_buffer|::DynamicBuffer<u32>;
+    spec_next_by_slot: |dynamic_buffer|::DynamicBuffer<u32>;
     // This belongs to the root machine and outlives its instances.
     nested: MachineLowerStack;
 }
@@ -474,24 +482,56 @@ public machine expr_value_map_create(
                         ExprValueMapCreateOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as probe } ->
-                        ExprValueMapCreateOutcome::Ok {
-                            values: ExprValueMap {
-                                calls_open_callable: false,
-                                owner_spec: 0u32,
-                                substitutions: move substitutions,
-                                fact_result: |lowered_program|::VALUE_NONE,
-                                epoch: 0u32,
-                                page_count: 1u32,
-                                last_group: 0u64,
-                                last_page: 0u32,
-                                values: move values,
-                                binding_count: 0u64,
-                                bindings: move bindings,
-                                operands: move operands,
-                                operand_probe_header: zero_value::<|direct_probe|::DirectProbeHeader>(),
-                                operand_probe: move probe,
-                                nested: MachineLowerStack { items: move nested_items, len: 0u64 }
-                            }
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move probe);
+                                |dynamic_buffer|::release::<MachineLowerItem>(move nested_items);
+                                |dynamic_buffer|::release::<FieldOperand>(move operands);
+                                |dynamic_buffer|::release::<PredicateBinding>(move bindings);
+                                |dynamic_buffer|::release::<ExpressionValue>(move values);
+                                |instance_types|::substitution_release(move substitutions);
+                                ExprValueMapCreateOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as spec_head_by_sym } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move spec_head_by_sym);
+                                        |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move probe);
+                                        |dynamic_buffer|::release::<MachineLowerItem>(move nested_items);
+                                        |dynamic_buffer|::release::<FieldOperand>(move operands);
+                                        |dynamic_buffer|::release::<PredicateBinding>(move bindings);
+                                        |dynamic_buffer|::release::<ExpressionValue>(move values);
+                                        |instance_types|::substitution_release(move substitutions);
+                                        ExprValueMapCreateOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as spec_next_by_slot } ->
+                                        ExprValueMapCreateOutcome::Ok {
+                                            values: ExprValueMap {
+                                                calls_open_callable: false,
+                                                owner_spec: 0u32,
+                                                substitutions: move substitutions,
+                                                fact_result: |lowered_program|::VALUE_NONE,
+                                                epoch: 0u32,
+                                                page_count: 1u32,
+                                                last_group: 0u64,
+                                                last_page: 0u32,
+                                                values: move values,
+                                                binding_count: 0u64,
+                                                bindings: move bindings,
+                                                operands: move operands,
+                                                operand_probe_header: zero_value::<|direct_probe|::DirectProbeHeader>(),
+                                                operand_probe: move probe,
+                                                spec_index_ready: false,
+                                                spec_index_count: 0u64,
+                                                spec_index_symbols: 0u64,
+                                                spec_index_first_sym: 0u32,
+                                                spec_index_last_sym: 0u32,
+                                                spec_head_by_sym: move spec_head_by_sym,
+                                                spec_next_by_slot: move spec_next_by_slot,
+                                                nested: MachineLowerStack { items: move nested_items, len: 0u64 }
+                                            }
+                                        }
+                                }
                         }
                 }
         };
@@ -519,9 +559,18 @@ public machine expr_value_map_release(
         operands as operand_buf,
         operand_probe_header as _,
         operand_probe,
+        spec_index_ready as _,
+        spec_index_count as _,
+        spec_index_symbols as _,
+        spec_index_first_sym as _,
+        spec_index_last_sym as _,
+        spec_head_by_sym,
+        spec_next_by_slot,
         nested
     } = move values;
     let { items as nested_buf, len as _ } = move nested;
+    |dynamic_buffer|::release::<u32>(move spec_next_by_slot);
+    |dynamic_buffer|::release::<u32>(move spec_head_by_sym);
     |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move operand_probe);
     |dynamic_buffer|::release::<MachineLowerItem>(move nested_buf);
     |dynamic_buffer|::release::<FieldOperand>(move operand_buf);
@@ -3083,11 +3132,13 @@ machine emit_observation(
 // Preparation owns query recognition. This stage substitutes the selected
 // type operand just like any other static type in this specialization.
 machine emit_layout_query(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     type_argument: u32,
     alignment: bool8,
     result_type: u32,
-    val_map: @ExprValueMap,
+    val_map: @mutable ExprValueMap,
     block_id: u32,
     span_start: u64,
     span_end: u64,
@@ -3104,7 +3155,7 @@ machine emit_layout_query(
             |lowered_program|::VALUE_NONE
         },
         false -> {
-            let queried: u32 = instance_type(@val_map.substitutions, subject, program);
+            let queried: u32 = instance_type(resolved, typed, prepared, @mutable val_map.substitutions, subject, program);
             let operation: u8 = match alignment {
                 true -> |lowered_program|::OP_ALIGN_OF,
                 false -> |lowered_program|::OP_SIZE_OF
@@ -3201,15 +3252,17 @@ machine peel_callable_machine_type(
 }
 
 machine indirect_callable_machine_type(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     value: |exprs|::TableCallExpression,
-    val_map: @ExprValueMap,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u32 {
     let outcome: u32 = match !value.target_is_static && value.callee.arena_index != 0u32 {
         false -> |typed_syntax_side_table|::TYPE_NONE,
         true -> {
-            let raw_callee: u32 = instance_type(@val_map.substitutions, get_expr_type(typed, value.callee), program);
+            let raw_callee: u32 = instance_type(resolved, typed, prepared, @mutable val_map.substitutions, get_expr_type(typed, value.callee), program);
             let machine_type: u32 = peel_callable_machine_type(typed, raw_callee, 8u64);
             match machine_type != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_data_b(@typed.pool, machine_type) == value.arguments.count {
                 true -> machine_type,
@@ -4346,12 +4399,19 @@ machine finish_lower_expr(
                         true -> |typed_syntax_side_table|::type_data_c(@typed.pool, signature_binding),
                         false -> |typed_syntax_side_table|::expr_types_get(typed, slot)
                     };
+                    let resolved_declared: u32 = |instance_types|::resolve(resolved, typed, prepared, @mutable val_map.substitutions, declared);
                     let instance: u32 = match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Call && |typed_syntax_side_table|::type_kind(
                             @typed.pool,
                             declared
-                        ) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |instance_types|::lookup(@val_map.substitutions, declared) == |typed_syntax_side_table|::TYPE_NONE {
+                        ) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && resolved_declared == |typed_syntax_side_table|::TYPE_NONE {
                         true -> specialized_result(tables, resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
-                        false -> instance_type(@val_map.substitutions, declared, program)
+                        false -> {
+                            match val_map.substitutions.active && resolved_declared == |typed_syntax_side_table|::TYPE_NONE {
+                                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+                                false -> {}
+                            };
+                            resolved_declared
+                        }
                     };
                     let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
                     let expression_type: u32 = runtime.carrier;
@@ -4745,7 +4805,14 @@ machine finish_lower_expr(
                                         |exprs|::UnaryOperator::BitwiseNot -> {
                                             let operand_type: u32 = |typed_syntax_side_table|::runtime_carrier(
                                                 typed,
-                                                instance_type(@val_map.substitutions, get_expr_type(typed, operand_handle), program)
+                                                instance_type(
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @mutable val_map.substitutions,
+                                                    get_expr_type(typed, operand_handle),
+                                                    program
+                                                )
                                             );
                                             let is_integer: bool8 = operand_type == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::is_int_type(
                                                 @typed.pool,
@@ -4920,11 +4987,25 @@ machine finish_lower_expr(
                                                         @typed.pool,
                                                         |typed_syntax_side_table|::runtime_carrier(
                                                             typed,
-                                                            instance_type(@val_map.substitutions, get_expr_type(typed, expression.left), program)
+                                                            instance_type(
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                @mutable val_map.substitutions,
+                                                                get_expr_type(typed, expression.left),
+                                                                program
+                                                            )
                                                         ),
                                                         |typed_syntax_side_table|::runtime_carrier(
                                                             typed,
-                                                            instance_type(@val_map.substitutions, get_expr_type(typed, expression.right), program)
+                                                            instance_type(
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                @mutable val_map.substitutions,
+                                                                get_expr_type(typed, expression.right),
+                                                                program
+                                                            )
                                                         )
                                                     ),
                                                 false -> expression_type
@@ -5219,7 +5300,9 @@ machine finish_lower_expr(
                                             ),
                                         |prepared_syntax_side_table|::CallTarget::Layout { type_argument, alignment } ->
                                             emit_layout_query(
+                                                resolved,
                                                 typed,
+                                                prepared,
                                                 type_argument,
                                                 alignment,
                                                 expression_type,
@@ -5323,8 +5406,8 @@ machine finish_lower_expr(
                                                     let is_value_call: bool8 = target in |prepared_syntax_side_table|::CallTarget::Value;
                                                     let ind_signature: u32 = match target {
                                                         |prepared_syntax_side_table|::CallTarget::Value { signature,.. } ->
-                                                            instance_type(@val_map.substitutions, signature, program),
-                                                        _ -> indirect_callable_machine_type(typed, value, val_map, program)
+                                                            instance_type(resolved, typed, prepared, @mutable val_map.substitutions, signature, program),
+                                                        _ -> indirect_callable_machine_type(resolved, typed, prepared, value, val_map, program)
                                                     };
                                                     match {
                                                         !is_value_call && atomic_operation != 0u32 -> {
@@ -5610,16 +5693,18 @@ machine retain_origin(
 }
 
 machine expand_cast(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    bindings: @|instance_types|::Substitution,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    bindings: @mutable |instance_types|::Substitution,
     result: |relocation|::PageHandle,
     expression: |exprs|::TableCastExpression,
     span: |relocation|::SyntaxSpan,
     stack: @mutable LowerWorkStack,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
-    let source: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, expression.value));
-    let target: u32 = |instance_types|::lookup(bindings, get_expr_type(typed, result));
+    let source: u32 = |instance_types|::resolve(resolved, typed, prepared, bindings, get_expr_type(typed, expression.value));
+    let target: u32 = |instance_types|::resolve(resolved, typed, prepared, bindings, get_expr_type(typed, result));
     match {
         expression.form.tag != |semantics|::CAST_FORM_VALUE || !|typed_syntax_side_table|::is_boolean_type(@typed.pool, source) || |typed_syntax_side_table|::type_kind(@typed.pool, target) != |typed_syntax_side_table|::TY_KIND_INT -> {
             push_work(stack, WORK_EXPR_FINISH, result, 0, program);
@@ -6485,9 +6570,11 @@ machine bind_domain_indices(
 // Proof facts and pattern selectors consume truth without a storage destination.
 machine membership_carrier(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     destination: |relocation|::PageHandle,
-    values: @ExprValueMap,
+    values: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u32 {
     let index: u64 = destination.arena_index as u64;
@@ -6498,7 +6585,14 @@ machine membership_carrier(
             |typed_syntax_side_table|::TYPE_NONE
         },
         |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Membership -> {
-            let result: u32 = instance_type(@values.substitutions, |typed_syntax_side_table|::expr_types_get(typed, index - 1), program);
+            let result: u32 = instance_type(
+                resolved,
+                typed,
+                prepared,
+                @mutable values.substitutions,
+                |typed_syntax_side_table|::expr_types_get(typed, index - 1),
+                program
+            );
             match |typed_syntax_side_table|::is_boolean_type(@typed.pool, result) {
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, result),
                 true -> {}
@@ -6512,6 +6606,7 @@ machine membership_carrier(
 
 machine begin_membership(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     block: u32,
@@ -6522,7 +6617,7 @@ machine begin_membership(
 ) {
     let target: u32 = work.local_id;
     let operand: u32 = get_expr_val(values, work.handle);
-    let result_type: u32 = membership_carrier(tables, typed, work.aux_handle, values, program);
+    let result_type: u32 = membership_carrier(tables, resolved, typed, prepared, work.aux_handle, values, program);
     match {
         operand == 0 || target == 0 || (target as u64) > typed.domain_predicates.length ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
@@ -6763,6 +6858,7 @@ machine expand_local(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     block: u32,
     statement: |relocation|::PageHandle,
     local: |flow|::TableLocalData,
@@ -6780,7 +6876,7 @@ machine expand_local(
                 true -> get_expr_type(typed, local.initial_value),
                 false -> symbol_type
             };
-            let instance: u32 = instance_type(@values.substitutions, resolved_type, program);
+            let instance: u32 = instance_type(resolved, typed, prepared, @mutable values.substitutions, resolved_type, program);
             let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
             let carrier: u32 = runtime.carrier;
             let returned: |relocation|::PageHandle = forwarded_match(tables, resolved, typed, stack, statement, local, symbol, symbol_type, instance, carrier);
@@ -6916,7 +7012,10 @@ machine drain_lower_worklist(
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
                                                     let result: u32 = instance_type(
-                                                        @val_map.substitutions,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @mutable val_map.substitutions,
                                                         |typed_syntax_side_table|::expr_types_get(typed, slot),
                                                         program
                                                     );
@@ -6948,7 +7047,14 @@ machine drain_lower_worklist(
                                                         typed,
                                                         work,
                                                         |rows|::Dispatch { subjects: value.subjects, arms: value.arms, terminal: false },
-                                                        instance_type(@val_map.substitutions, |typed_syntax_side_table|::expr_types_get(typed, slot), program),
+                                                        instance_type(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            @mutable val_map.substitutions,
+                                                            |typed_syntax_side_table|::expr_types_get(typed, slot),
+                                                            program
+                                                        ),
                                                         |exprs|::expr_spans_get(@tables.expressions, slot).span,
                                                         stack,
                                                         program
@@ -6957,8 +7063,10 @@ machine drain_lower_worklist(
                                             },
                                         |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                                             expand_cast(
+                                                resolved,
                                                 typed,
-                                                @val_map.substitutions,
+                                                prepared,
+                                                @mutable val_map.substitutions,
                                                 work.handle,
                                                 |exprs|::cast_at(@tables.expressions, cast_slot),
                                                 |exprs|::expr_spans_get(@tables.expressions, slot).span,
@@ -7045,7 +7153,14 @@ machine drain_lower_worklist(
                                                                                         program
                                                                                     ),
                                                                                 false ->
-                                                                                    match (indirect_callable_machine_type(typed, value, val_map, program) != |typed_syntax_side_table|::TYPE_NONE) {
+                                                                                    match (indirect_callable_machine_type(
+                                                                                            resolved,
+                                                                                            typed,
+                                                                                            prepared,
+                                                                                            value,
+                                                                                            val_map,
+                                                                                            program
+                                                                                        ) != |typed_syntax_side_table|::TYPE_NONE) {
                                                                                         true -> push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
                                                                                         false -> {}
                                                                                     }
@@ -7139,7 +7254,7 @@ machine drain_lower_worklist(
                     block_id
                 },
                 work.kind == WORK_MEMBERSHIP -> {
-                    begin_membership(tables, typed, prepared, block_id, work, stack, val_map, program);
+                    begin_membership(tables, resolved, typed, prepared, block_id, work, stack, val_map, program);
                     block_id
                 },
                 work.kind == WORK_DOMAIN_FOLD -> {
@@ -7153,7 +7268,7 @@ machine drain_lower_worklist(
                             match work.kind == WORK_DOMAIN_RETURN {
                                 true -> {
                                     let result: u32 = val_map.fact_result;
-                                    let carrier: u32 = membership_carrier(tables, typed, work.handle, val_map, program);
+                                    let carrier: u32 = membership_carrier(tables, resolved, typed, prepared, work.handle, val_map, program);
                                     let slot: u64 = result as u64;
                                     match {
                                         result == 0 || result > program.inst_count || slot > program.insts.length ->
@@ -7228,6 +7343,7 @@ machine drain_lower_worklist(
                                                 tables,
                                                 resolved,
                                                 typed,
+                                                prepared,
                                                 block_id,
                                                 work.handle,
                                                 |flow|::stmt_local_data_get(@tables.statements, local_slot as u64),
@@ -7354,7 +7470,10 @@ machine drain_lower_worklist(
                 work.kind == WORK_STORE_LOCAL -> {
                     let val_id: u32 = get_expr_val(val_map, work.handle);
                     let value_type: u32 = instance_type(
-                        @val_map.substitutions,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable val_map.substitutions,
                         land_integer_destination(tables, typed, prepared, work.handle, val_id, work.aux_u32, program),
                         program
                     );
@@ -7374,12 +7493,22 @@ machine drain_lower_worklist(
                                             let right_operand_value: u32 = get_expr_val(val_map, value.value);
                                             let destination: u32 = |typed_syntax_side_table|::runtime_carrier(
                                                 typed,
-                                                instance_type(@val_map.substitutions, get_expr_type(typed, value.target), program)
+                                                instance_type(
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @mutable val_map.substitutions,
+                                                    get_expr_type(typed, value.target),
+                                                    program
+                                                )
                                             );
                                             let right_operand_type: u32 = |typed_syntax_side_table|::runtime_carrier(
                                                 typed,
                                                 instance_type(
-                                                    @val_map.substitutions,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    @mutable val_map.substitutions,
                                                     land_integer_destination(tables, typed, prepared, value.value, right_operand_value, destination, program),
                                                     program
                                                 )
@@ -7780,11 +7909,14 @@ machine enqueue_nested_lower(
 }
 
 machine instance_type(
-    bindings: @|instance_types|::Substitution,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    bindings: @mutable |instance_types|::Substitution,
     declared: u32,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u32 {
-    let result: u32 = |instance_types|::lookup(bindings, declared);
+    let result: u32 = |instance_types|::resolve(resolved, typed, prepared, bindings, declared);
     match bindings.active && result == |typed_syntax_side_table|::TYPE_NONE {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
         false -> {}
@@ -8036,10 +8168,13 @@ machine lower_single_machine(
                 declaration.span.span.end as u64,
                 machine_sym
             ),
-        count > prepared.specs.template_sym.length ->
+        count > prepared.specs.template_sym.length || count > |prepared_syntax_side_table|::MAX_SPECS ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-        _ ->
-            emit_instances(
+        !ensure_spec_index(resolved, prepared, val_map) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
+        _ -> {
+            let head_slot: u32 = spec_chain_head(val_map, machine_sym);
+            emit_instances_chain(
                 core,
                 source,
                 decoded,
@@ -8051,15 +8186,127 @@ machine lower_single_machine(
                 clauses,
                 declaration,
                 machine_sym,
-                0,
+                head_slot,
                 count,
                 val_map,
                 work_stack,
                 program
             )
+        }
     };
 
-    machine emit_instances(
+    machine clear_u32_prefix(
+        buffer: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= buffer.length
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                buffer[remaining - 1u64] = 0u32;
+                clear_u32_prefix(buffer, remaining - 1u64)
+            }
+        };
+    }
+
+    machine link_specs_reverse(
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        symbol_count: u64,
+        heads: @mutable [u32],
+        nexts: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= nexts.length && remaining <= |prepared_syntax_side_table|::MAX_SPECS
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let slot: u64 = remaining - 1u64;
+                let template_symbol: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, slot);
+                let symbol_index: u64 = template_symbol as u64;
+                match symbol_index > 0u64 && symbol_index <= symbol_count && symbol_index <= heads.length && remaining <= 4294967295u64 {
+                    true -> {
+                        nexts[slot] = heads[symbol_index - 1u64];
+                        heads[symbol_index - 1u64] = remaining as u32;
+                    },
+                    false -> {
+                        nexts[slot] = 0u32;
+                    }
+                };
+                link_specs_reverse(prepared, symbol_count, heads, nexts, slot)
+            }
+        };
+    }
+
+    machine ensure_spec_index(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        val_map: @mutable ExprValueMap
+    ) -> bool8 {
+        let count: u64 = prepared.specs.count as u64;
+        let symbol_count: u64 = resolved.symbol_count as u64;
+        let first_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::MAX_SPECS {
+            true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, 0u64),
+            false -> 0u32
+        };
+        let last_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::MAX_SPECS {
+            true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, count - 1u64),
+            false -> 0u32
+        };
+        let already_built: bool8 = val_map.spec_index_ready && val_map.spec_index_count == count && val_map.spec_index_symbols == symbol_count
+            && val_map.spec_index_first_sym == first_sym && val_map.spec_index_last_sym == last_sym;
+        let outcome: bool8 = match already_built {
+            true -> true,
+            false ->
+                match count > |prepared_syntax_side_table|::MAX_SPECS || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+                        @mutable val_map.spec_head_by_sym,
+                        symbol_count
+                    ) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable val_map.spec_next_by_slot, count) {
+                    true -> false,
+                    false -> {
+                        let heads: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable val_map.spec_head_by_sym);
+                        let nexts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable val_map.spec_next_by_slot);
+                        clear_u32_prefix(heads, symbol_count);
+                        link_specs_reverse(prepared, symbol_count, heads, nexts, count);
+                        val_map.spec_index_ready = true;
+                        val_map.spec_index_count = count;
+                        val_map.spec_index_symbols = symbol_count;
+                        val_map.spec_index_first_sym = first_sym;
+                        val_map.spec_index_last_sym = last_sym;
+                        true
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine spec_chain_head(
+        val_map: @ExprValueMap,
+        machine_sym: u32
+    ) -> u32 {
+        let heads: @[u32] = |dynamic_buffer|::as_slice::<u32>(@val_map.spec_head_by_sym);
+        let symbol_index: u64 = machine_sym as u64;
+        transition symbol_index > 0u64 && symbol_index <= val_map.spec_index_symbols && symbol_index <= heads.length {
+            true -> heads[symbol_index - 1u64],
+            false -> 0u32
+        }
+    }
+
+    machine spec_chain_next(
+        val_map: @ExprValueMap,
+        slot: u64
+    ) -> u32 {
+        let nexts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@val_map.spec_next_by_slot);
+        transition slot < val_map.spec_index_count && slot < nexts.length {
+            true -> nexts[slot],
+            false -> 0u32
+        }
+    }
+
+    machine emit_instances_chain(
         core: CoreRankings,
         source: @|spelling_pool|::StringPool,
         decoded: @[u8],
@@ -8071,70 +8318,66 @@ machine lower_single_machine(
         clauses: @|machines|::ClausePage,
         declaration: |machines|::Machine,
         machine_sym: u32,
-        slot: u64,
-        count: u64,
+        slot_one_based: u32,
+        remaining: u64,
         val_map: @mutable ExprValueMap,
         work_stack: @mutable LowerWorkStack,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires slot <= count && count <= |prepared_syntax_side_table|::MAX_SPECS
-        terminates by count - slot
+        terminates by remaining
     {
-        match slot < count && |lowered_program|::is_ok(program) {
+        let slot: u64 = (slot_one_based as u64) -| 1u64;
+        match slot_one_based != 0u32 && remaining > 0u64 && slot < (prepared.specs.count as u64) && slot < |prepared_syntax_side_table|::MAX_SPECS
+                && |lowered_program|::is_ok(program) {
             false -> {},
             true -> {
-                match |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, slot) == machine_sym {
-                    true -> {
-                        let arity: u32 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, slot);
-                        let owner: u64 = machine_sym as u64;
-                        let outer: |instance_types|::EnclosingArguments = |instance_types|::enclosing_arguments(resolved, @prepared.specs, slot);
-                        let own: u32 = declaration.generics.type_parameters.count -| |prepared_syntax_side_table|::value_formals(prepared, machine_sym);
-                        match {
-                            (arity as u64) != outer.count +| (own as u64) ->
-                                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-                            arity != 0 && !closed_instance(resolved, typed, prepared, owner, slot) ->
-                                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
-                            _ -> {
-                                // Validate the declaration in its actual import scope before
-                                // retaining an instance. Emitting its body needs no new lookup.
-                                let refusal: u8 = match declaration.ranking_subjects.count == 0 {
-                                    true -> |lowered_program|::LOWER_REFUSAL_NONE,
-                                    false ->
-                                        |ranking_inputs|::refusal(source, core.implicit, core.qualified, tables, resolved, typed, prepared, @declaration, owner)
-                                };
-                                match refusal == |lowered_program|::LOWER_REFUSAL_NONE {
-                                    false ->
-                                        |lowered_program|::record_refusal(
-                                            program,
-                                            refusal,
-                                            declaration.span.span.start as u64,
-                                            declaration.span.span.end as u64,
-                                            machine_sym
-                                        ),
-                                    true ->
-                                        lower_instance(
-                                            source,
-                                            decoded,
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            parameters,
-                                            clauses,
-                                            declaration,
-                                            machine_sym,
-                                            (slot + 1) as u32,
-                                            val_map,
-                                            work_stack,
-                                            program
-                                        )
-                                };
-                            }
+                let next_one_based: u32 = spec_chain_next(val_map, slot);
+                let arity: u32 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, slot);
+                let owner: u64 = machine_sym as u64;
+                let outer: |instance_types|::EnclosingArguments = |instance_types|::enclosing_arguments(resolved, @prepared.specs, slot);
+                let own: u32 = declaration.generics.type_parameters.count -| |prepared_syntax_side_table|::value_formals(prepared, machine_sym);
+                match {
+                    (arity as u64) != outer.count +| (own as u64) ->
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+                    arity != 0 && !closed_instance(resolved, typed, prepared, owner, slot) ->
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
+                    _ -> {
+                        // Validate the declaration in its actual import scope before
+                        // retaining an instance. Emitting its body needs no new lookup.
+                        let refusal: u8 = match declaration.ranking_subjects.count == 0 {
+                            true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                            false -> |ranking_inputs|::refusal(source, core.implicit, core.qualified, tables, resolved, typed, prepared, @declaration, owner)
                         };
-                    },
-                    false -> {}
+                        match refusal == |lowered_program|::LOWER_REFUSAL_NONE {
+                            false ->
+                                |lowered_program|::record_refusal(
+                                    program,
+                                    refusal,
+                                    declaration.span.span.start as u64,
+                                    declaration.span.span.end as u64,
+                                    machine_sym
+                                ),
+                            true ->
+                                lower_instance(
+                                    source,
+                                    decoded,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    clauses,
+                                    declaration,
+                                    machine_sym,
+                                    slot_one_based,
+                                    val_map,
+                                    work_stack,
+                                    program
+                                )
+                        };
+                    }
                 };
-                emit_instances(
+                emit_instances_chain(
                     core,
                     source,
                     decoded,
@@ -8146,8 +8389,8 @@ machine lower_single_machine(
                     clauses,
                     declaration,
                     machine_sym,
-                    slot + 1,
-                    count,
+                    next_one_based,
+                    remaining - 1u64,
                     val_map,
                     work_stack,
                     program
@@ -8497,7 +8740,10 @@ machine lower_instance(
     begin_instance(val_map, spec_id);
     |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
-    let return_type: u32 = |typed_syntax_side_table|::runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
+    let return_type: u32 = |typed_syntax_side_table|::runtime_carrier(
+        typed,
+        instance_type(resolved, typed, prepared, @mutable val_map.substitutions, result, program)
+    );
     // read/typing/types.rs::atom_type rejects Int and UInt in scalar positions.
     // A proof declaration without a runtime specialization stays untouched.
     match {
@@ -8992,7 +9238,7 @@ machine lower_instance(
                 };
                 let mutable_input: bool8 = offset < ordinary && pslot < parameters.items.length && |machines|::param_items_get(parameters, pslot).is_mutable;
                 let declared: u32 = get_sym_type(typed, parameter_symbol);
-                let instance: u32 = instance_type(@val_map.substitutions, declared, program);
+                let instance: u32 = instance_type(resolved, typed, prepared, @mutable val_map.substitutions, declared, program);
                 let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
                 let param_ty: u32 = runtime.carrier;
                 match val_map.substitutions.active && |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE

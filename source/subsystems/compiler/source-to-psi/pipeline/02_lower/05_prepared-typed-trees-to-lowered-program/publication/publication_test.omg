@@ -2409,3 +2409,61 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
         outcome
     }
 }
+
+public machine test_single_direct_claim_fast_path_soundness()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let callees: [u64; 2] = [7u64, 1u64];
+    let leaf_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
+        machine_id: 1u64,
+        has_dynamic_call: false,
+        callee_start: 0u64,
+        callee_count: 1u64,
+        place_type_start: 0u64,
+        place_type_count: 0u64
+    };
+    // Positive twin: clean single leaf callee succeeds inline.
+    let ok_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(leaf_caller, @callees[..], true, 0u64);
+    fail_if(!ok_receipt.handled || !ok_receipt.complete || ok_receipt.target_machine_id != 7u64);
+
+    // Negative twin 1: dynamic call declines fast path.
+    let dynamic_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
+        machine_id: 1u64,
+        has_dynamic_call: true,
+        callee_start: 0u64,
+        callee_count: 1u64,
+        place_type_start: 0u64,
+        place_type_count: 0u64
+    };
+    let dynamic_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(dynamic_caller, @callees[..], true, 0u64);
+    fail_if(dynamic_receipt.handled || dynamic_receipt.complete);
+
+    // Negative twin 2: non-empty callee transitive closure declines fast path.
+    let transitive_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(leaf_caller, @callees[..], true, 1u64);
+    fail_if(transitive_receipt.handled || transitive_receipt.complete);
+
+    // Negative twin 3: self-recursion declines fast path so root never enters its own row.
+    let self_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
+        machine_id: 1u64,
+        has_dynamic_call: false,
+        callee_start: 1u64,
+        callee_count: 1u64,
+        place_type_start: 0u64,
+        place_type_count: 0u64
+    };
+    let self_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(self_caller, @callees[..], true, 0u64);
+    fail_if(self_receipt.handled || self_receipt.complete);
+
+    // Negative twin 4: out-of-bounds callee_start fails closed (`handled && !complete`).
+    let oob_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
+        machine_id: 1u64,
+        has_dynamic_call: false,
+        callee_start: 9u64,
+        callee_count: 1u64,
+        place_type_start: 0u64,
+        place_type_count: 0u64
+    };
+    let oob_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(oob_caller, @callees[..], true, 0u64);
+    fail_if(!oob_receipt.handled || oob_receipt.complete);
+}

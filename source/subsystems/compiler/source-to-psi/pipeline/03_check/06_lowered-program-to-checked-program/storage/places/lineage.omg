@@ -472,17 +472,16 @@ machine addr_seg(
     requires index < seg_offsets.length
 {
     let state: u64 = seg_offsets[index];
-    let outcome: Segment = match
-    state <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
-        false -> seg_any_element(), true -> {
+    let outcome: Segment = match state <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
+        false -> seg_any_element(),
+        true -> {
             let position: u64 = state + depth;
             match position < segments.length {
                 true -> segments[position],
                 false -> seg_any_element()
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1787,4 +1786,46 @@ public machine form_storage_boundaries(
             }
     };
     outcome
+}
+
+public data RootResult [copy] {
+    status: u8;
+    root: u64;
+    depth: u64;
+}
+
+// Mirrors `#29711` zero-segment `root_of_place`: walk parent pointers directly
+// to the root storage identifier without copying or reversing any segment buffer.
+// Fails closed with `STATUS_FOREIGN_IDENTITY` on out-of-bounds links or cycles.
+public machine root_of_place(
+    places: @[PlaceOrigin],
+    place_index: u64
+) -> RootResult {
+    walk_root(places, place_index, places.length)
+
+    machine walk_root(
+        places: @[PlaceOrigin],
+        cursor: u64,
+        remaining: u64
+    ) -> RootResult
+        requires remaining <= places.length
+        terminates by remaining
+    {
+        let outcome: RootResult = match cursor >= places.length || remaining == 0u64 {
+            true -> RootResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, depth: 0u64 },
+            false -> {
+                let node: PlaceOrigin = places[cursor];
+                match {
+                    node.kind == PLACE_ROOT -> RootResult {
+                            status: STATUS_OK,
+                            root: node.root_or_parent,
+                            depth: places.length - remaining
+                        },
+                    node.kind == PLACE_PROJECTION -> walk_root(places, node.root_or_parent, remaining - 1u64),
+                    _ -> RootResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, depth: 0u64 }
+                }
+            }
+        };
+        outcome
+    }
 }

@@ -976,8 +976,77 @@ machine tighten_sub_cast_by_linear_guard(
             let second_stable_local_id: u32 = |branch_bounds|::stable_local(program, instruction.arg_b);
             match first_stable_local_id == 0u32 || second_stable_local_id == 0u32 {
                 true -> prior,
-                false -> scan_sub_cast_lin(program, machine_idx, first_stable_local_id, second_stable_local_id, 0u64, guard_limit, prior)
+                false ->
+                    match |lowered_program|::guard_index_ready(program) {
+                        true ->
+                            scan_sub_cast_lin_chain(
+                                program,
+                                machine_idx,
+                                first_stable_local_id,
+                                second_stable_local_id,
+                                |lowered_program|::first_guard_for_machine(program, machine_idx),
+                                guard_limit,
+                                prior
+                            ),
+                        false -> scan_sub_cast_lin(program, machine_idx, first_stable_local_id, second_stable_local_id, 0u64, guard_limit, prior)
+                    }
             }
+        }
+    };
+    outcome
+}
+
+machine scan_sub_cast_lin_chain(
+    program: @|lowered_program|::LoweredProgram,
+    machine_idx: u32,
+    a_local: u32,
+    b_local: u32,
+    slot_one_based: u64,
+    remaining: u64,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval
+    terminates by remaining
+{
+    let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+        true -> acc,
+        false -> {
+            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
+            let next: |cverdict|::Interval = match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
+                false -> acc,
+                true ->
+                    match guard.predicate {
+                        |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                            match left_a.local == a_local && left_a.field == 0u32 && !left_a.is_length && left_b.local == 0u32 && right.local == b_local
+                                    && right.field == 0u32 && !right.is_length && (right_const as i128) < acc.maximum && (right_const as i128) >= acc.minimum {
+                                true -> |cverdict|::Interval {
+                                        known: true,
+                                        minimum: acc.minimum,
+                                        maximum: right_const as i128
+                                    },
+                                false -> acc
+                            },
+                        |lowered_program|::ScalarGuard::Ordered { .. } -> acc,
+                        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> acc,
+                        |lowered_program|::ScalarGuard::QuotientUpper { .. } -> acc,
+                        |lowered_program|::ScalarGuard::Alternative { .. } -> acc,
+                        |lowered_program|::ScalarGuard::Affine { .. } -> acc,
+                        |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> acc,
+                        |lowered_program|::ScalarGuard::LengthBound { .. } -> acc,
+                        |lowered_program|::ScalarGuard::Window { .. } -> acc,
+                        |lowered_program|::ScalarGuard::DifferenceBound { .. } -> acc,
+                        |lowered_program|::ScalarGuard::NotEqual { .. } -> acc,
+                        |lowered_program|::ScalarGuard::NoWrap { .. } -> acc
+                    }
+            };
+            scan_sub_cast_lin_chain(
+                program,
+                machine_idx,
+                a_local,
+                b_local,
+                |lowered_program|::next_guard_for_machine(program, slot_one_based),
+                remaining - 1u64,
+                next
+            )
         }
     };
     outcome

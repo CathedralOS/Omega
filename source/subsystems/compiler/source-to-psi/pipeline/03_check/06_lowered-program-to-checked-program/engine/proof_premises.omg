@@ -318,25 +318,35 @@ public machine dominating_edges(
     cells: @mutable [|graph|::Cell],
     rows: @mutable [|knowledge|::IndexedRow],
     dominators: @|flow|::Dominators,
-    remaining: u64
-)
-    terminates by remaining
-{
-    match remaining > 0u64 {
-        false -> {},
-        true -> {
-            let slot: u64 = remaining - 1u64;
-            let positive: bool8 = |branches|::has_block(@dominators.positive, slot);
-            let negative: bool8 = |branches|::has_block(@dominators.negative, slot);
-            match positive != negative {
-                false -> {},
-                true -> {
-                    let branch: |branches|::Branch = |flow|::branches_at(workspace, slot);
-                    let fact: u32 = edge_fact(program, facts, verdict, workspace, problem, cells, branch, positive);
-                    record(problem, rows, fact);
-                }
-            };
-            dominating_edges(program, facts, verdict, workspace, problem, cells, rows, dominators, slot)
-        }
-    };
+    limit: u64
+) {
+    scan_dominating(program, facts, verdict, workspace, problem, cells, rows, dominators, 0u64, limit)
+
+    machine scan_dominating(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        problem: @mutable |terms|::Problem,
+        cells: @mutable [|graph|::Cell],
+        rows: @mutable [|knowledge|::IndexedRow],
+        dominators: @|flow|::Dominators,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        let next_slot: u64 = |branches|::next_dominating_branch(@dominators.positive, @dominators.negative, slot, limit);
+        match next_slot < limit {
+            false -> {},
+            true -> {
+                let positive: bool8 = |branches|::has_block(@dominators.positive, next_slot);
+                let branch: |branches|::Branch = |flow|::branches_at(workspace, next_slot);
+                let fact: u32 = edge_fact(program, facts, verdict, workspace, problem, cells, branch, positive);
+                record(problem, rows, fact);
+                scan_dominating(program, facts, verdict, workspace, problem, cells, rows, dominators, next_slot + 1u64, limit)
+            }
+        };
+    }
 }

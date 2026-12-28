@@ -2283,3 +2283,182 @@ machine sort_u32_insertion(
             }
     };
 }
+
+// Mirrors `#29711` malformed-row guard for premise-free arrivals: fail closed
+// if any registered row in `rows[0..used]` has an out-of-range prop, invalid
+// location kind, invalid flags, or points to a TERM node.
+public machine has_bad_indexed_rows(
+    cells: @[|graph|::Cell],
+    rows: @[IndexedRow],
+    used: u64
+) -> bool8
+    requires used <= rows.length
+{
+    scan_rows(cells, rows, used)
+
+    machine scan_rows(
+        cells: @[|graph|::Cell],
+        rows: @[IndexedRow],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let row: IndexedRow = rows[remaining - 1u64];
+                let slot: u64 = row.prop as u64;
+                let bad: bool8 = slot >= cells.length || row.kind > LOC_CLEANUP || (row.flags != 0u8 && row.flags != ROW_AXIOM) || cells[slot].node.kind == |graph|::TERM;
+                match bad {
+                    true -> true,
+                    false -> scan_rows(cells, rows, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `#29711` direct dense-span adjacency builder: when value IDs are dense
+// in `0..value_count`, build CSR `(offsets, row_indices)` in two flat passes
+// without overflow sorting or hash probing.
+public machine build_direct_val_rows_dense(
+    value_count: u64,
+    edge_values: @[u64],
+    edge_rows: @[u32],
+    edge_count: u64,
+    offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    out_rows: @mutable [u32]
+) -> bool8
+    requires edge_count <= edge_values.length && edge_count <= edge_rows.length
+{
+    let outcome: bool8 = match value_count < offsets.length && value_count <= cursors.length && edge_count <= out_rows.length {
+        false -> false,
+        true -> {
+            zero_dense(cursors, 0u64, value_count);
+            let valid_edges: bool8 = count_dense(value_count, edge_values, edge_count, cursors, 0u64);
+            match valid_edges && prefix_dense(value_count, edge_count, offsets, cursors, 0u64, 0u64) {
+                false -> false,
+                true -> {
+                    scatter_dense(value_count, edge_values, edge_rows, edge_count, cursors, out_rows, 0u64);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+
+    machine zero_dense(
+        buffer: @mutable [u64],
+        index: u64,
+        count: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                buffer[index] = 0u64;
+                zero_dense(buffer, index + 1u64, count)
+            }
+        };
+    }
+
+    machine count_dense(
+        value_count: u64,
+        edge_values: @[u64],
+        edge_count: u64,
+        cursors: @mutable [u64],
+        index: u64
+    ) -> bool8
+        requires value_count <= cursors.length && edge_count <= edge_values.length && index <= edge_count
+        terminates by edge_count - index
+    {
+        let outcome: bool8 = match index >= edge_count {
+            true -> true,
+            false -> {
+                let value_id: u64 = edge_values[index];
+                match value_id < value_count && cursors[value_id] < edge_count {
+                    false -> false,
+                    true -> {
+                        cursors[value_id] = cursors[value_id] + 1u64;
+                        count_dense(value_count, edge_values, edge_count, cursors, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prefix_dense(
+        value_count: u64,
+        edge_count: u64,
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        index: u64,
+        running: u64
+    ) -> bool8
+        requires value_count < offsets.length && value_count <= cursors.length && index <= value_count && running <= edge_count
+        terminates by value_count - index
+    {
+        let outcome: bool8 = match index == value_count {
+            true -> {
+                offsets[value_count] = running;
+                true
+            },
+            false -> {
+                let degree: u64 = cursors[index];
+                match degree <= edge_count - running {
+                    false -> false,
+                    true -> {
+                        offsets[index] = running;
+                        cursors[index] = running;
+                        prefix_dense(value_count, edge_count, offsets, cursors, index + 1u64, running + degree)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scatter_dense(
+        value_count: u64,
+        edge_values: @[u64],
+        edge_rows: @[u32],
+        edge_count: u64,
+        cursors: @mutable [u64],
+        out_rows: @mutable [u32],
+        index: u64
+    )
+        requires value_count <= cursors.length
+            && edge_count <= edge_values.length
+            && edge_count <= edge_rows.length
+            && edge_count <= out_rows.length
+            && index <= edge_count
+        terminates by edge_count - index
+    {
+        match index < edge_count {
+            false -> {},
+            true -> {
+                let value_id: u64 = edge_values[index];
+                match value_id < value_count {
+                    true -> {
+                        let pos: u64 = cursors[value_id];
+                        match pos < out_rows.length {
+                            true -> {
+                                out_rows[pos] = edge_rows[index];
+                                cursors[value_id] = pos + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_dense(value_count, edge_values, edge_rows, edge_count, cursors, out_rows, index + 1u64)
+            }
+        };
+    }
+}

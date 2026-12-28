@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric/integer.omg;
 // Stage 06 child-branch premise normalization inheritance.
 //
 // 1:1 port of `proofs/known/normalization.rs`:
@@ -380,6 +381,174 @@ public machine record_normalized_row(
                         eq_fact_len: appended.written
                     }
                 }
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// #29722 O(1) Bitset Worklist Membership & Ordinal-Tracked Equality Transport
+// ============================================================================
+
+public machine worklist_bitset_contains(
+    words: @[u64],
+    item_index: u64
+) -> bool8 {
+    let word_index: u64 = item_index >> 6u64;
+    word_index < words.length && (words[word_index] & (1u64 << (item_index & 63u64))) != 0u64
+}
+
+// Insert `item_index` into the bitset; returns true iff it was newly added.
+public machine worklist_bitset_insert(
+    words: @mutable [u64],
+    item_index: u64
+) -> bool8 {
+    let word_index: u64 = item_index >> 6u64;
+    let outcome: bool8 = match word_index >= words.length {
+        true -> false,
+        false -> {
+            let mask: u64 = 1u64 << (item_index & 63u64);
+            let prior: u64 = words[word_index];
+            match (prior & mask) != 0u64 {
+                true -> false,
+                false -> {
+                    words[word_index] = prior | mask;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Clear `item_index` from the bitset; returns true iff it was present.
+public machine worklist_bitset_remove(
+    words: @mutable [u64],
+    item_index: u64
+) -> bool8 {
+    let word_index: u64 = item_index >> 6u64;
+    let outcome: bool8 = match word_index >= words.length {
+        true -> false,
+        false -> {
+            let mask: u64 = 1u64 << (item_index & 63u64);
+            let prior: u64 = words[word_index];
+            match (prior & mask) == 0u64 {
+                true -> false,
+                false -> {
+                    words[word_index] = prior & (~mask);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Return the smallest set bit `>= start_index` and `< limit`, or `limit` if none.
+public machine worklist_bitset_next_set(
+    words: @[u64],
+    start_index: u64,
+    limit: u64
+) -> u64
+    requires start_index <= limit
+    ensures result >= start_index && result <= limit
+{
+    let outcome: u64 = match start_index >= limit {
+        true -> limit,
+        false -> {
+            let max_words: u64 = (limit >> 6u64) +| (
+                match (limit & 63u64) == 0u64 {
+                    true -> 0u64,
+                    false -> 1u64
+                }
+            );
+            let word_limit: u64 = match max_words <= words.length {
+                true -> max_words,
+                false -> words.length
+            };
+            let first_word: u64 = start_index >> 6u64;
+            match first_word >= word_limit {
+                true -> limit,
+                false -> scan(words, first_word, start_index & 63u64, start_index, limit, word_limit)
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        words: @[u64],
+        word_index: u64,
+        bit_offset: u64,
+        floor_index: u64,
+        limit: u64,
+        word_limit: u64
+    ) -> u64
+        requires bit_offset < 64u64 && word_index <= word_limit && word_limit <= words.length && floor_index <= limit
+        ensures result >= floor_index && result <= limit
+        terminates by word_limit - word_index
+    {
+        let outcome: u64 = match word_index >= word_limit {
+            true -> limit,
+            false -> {
+                let pending: u64 = words[word_index] & (18446744073709551615u64 <<% bit_offset);
+                match pending == 0u64 {
+                    true -> scan(words, word_index + 1u64, 0u64, floor_index, limit, word_limit),
+                    false -> {
+                        let bit: u64 = |integer|::trailing_zeros_u64(pending) & 63u64;
+                        let candidate: u64 = (word_index <<% 6u64) | bit;
+                        match candidate >= floor_index && candidate < limit {
+                            true -> candidate,
+                            false -> limit
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data TransportWorklistStep [copy] {
+    enqueued: bool8;
+    new_tail: u64;
+    accepted_ordinal: u64;
+}
+
+// Mirrors `#29722` ordinal-tracked equality-transport worklist step: only enqueue
+// an equality target when its bitset flag is clear and its source ordinal advances.
+public machine transport_worklist_step(
+    in_worklist_words: @mutable [u64],
+    last_ordinal: @mutable [u64],
+    queue: @mutable [u64],
+    tail: u64,
+    target_value: u64,
+    equation_ordinal: u64
+) -> TransportWorklistStep
+    requires tail <= queue.length
+    ensures result.new_tail <= queue.length
+{
+    let outcome: TransportWorklistStep = match {
+        target_value >= last_ordinal.length || tail >= queue.length -> TransportWorklistStep { enqueued: false, new_tail: tail, accepted_ordinal: 0u64 },
+        equation_ordinal <= last_ordinal[target_value] ->
+            TransportWorklistStep {
+                enqueued: false,
+                new_tail: tail,
+                accepted_ordinal: last_ordinal[target_value]
+            },
+        !worklist_bitset_insert(in_worklist_words, target_value) ->
+            TransportWorklistStep {
+                enqueued: false,
+                new_tail: tail,
+                accepted_ordinal: last_ordinal[target_value]
+            },
+        _ -> {
+            last_ordinal[target_value] = equation_ordinal;
+            queue[tail] = target_value;
+            TransportWorklistStep {
+                enqueued: true,
+                new_tail: tail + 1u64,
+                accepted_ordinal: equation_ordinal
             }
         }
     };

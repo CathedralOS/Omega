@@ -782,15 +782,14 @@ machine arm_bound_dir_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
                                                 false ->
@@ -960,15 +959,14 @@ machine collect_arm0_candidates(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     collect_arm0_candidates(
@@ -1064,15 +1062,14 @@ machine scan_arm_candidates_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     scan_arm_candidates_loop(
@@ -2277,4 +2274,339 @@ public machine should_quote_abstract_type_param_id_goal(
     law_text_non_empty: bool8
 ) -> bool8 {
     !has_case_specialization && goal_is_identity_term && carrier_is_type_parameter && law_text_non_empty
+}
+
+// ============================================================================
+// #29711 / #29722 Implication Premise Indexing & Flat Prover Helpers
+// ============================================================================
+
+// Hash key for an implication's premise node (mirrors `implication_conclusion_key`
+// so forward chaining finds matching implications in O(log N) instead of O(N)).
+public machine implication_premise_key(
+    premise_node: PropNode
+) -> u64 {
+    implication_conclusion_key(premise_node)
+}
+
+machine fill_implication_premises(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    fact_index: u64,
+    out: @mutable [KeyOrdinal],
+    written: u64
+) -> u64
+    requires fact_count <= fact_nodes.length && fact_count <= out.length && fact_index <= fact_count && written <= fact_index
+    ensures result <= fact_count
+    terminates by fact_count - fact_index
+{
+    let outcome: u64 = match fact_index >= fact_count {
+        true -> written,
+        false -> {
+            let node_id: u64 = fact_nodes[fact_index];
+            let next_written: u64 = match node_id < nodes.length && nodes[node_id].kind == PROP_IMPLICATION {
+                false -> written,
+                true -> {
+                    let prem_id: u64 = nodes[node_id].premise_or_start;
+                    match prem_id < nodes.length {
+                        false -> written,
+                        true -> {
+                            out[written] = KeyOrdinal {
+                                has_key: true,
+                                key: implication_premise_key(nodes[prem_id]),
+                                ordinal: fact_index
+                            };
+                            written + 1u64
+                        }
+                    }
+                }
+            };
+            fill_implication_premises(nodes, fact_nodes, fact_count, fact_index + 1u64, out, next_written)
+        }
+    };
+    outcome
+}
+
+public machine build_implication_premises(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    out: @mutable [KeyOrdinal]
+) -> u64
+    requires fact_count <= fact_nodes.length && fact_count <= out.length
+    ensures result <= fact_count
+{
+    let total: u64 = fill_implication_premises(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
+    match total > 1u64 {
+        true -> sort_key_ords_heapsort(out, total),
+        false -> {}
+    };
+    total
+}
+
+public machine implication_premise_candidates(
+    entries: @[KeyOrdinal],
+    entry_count: u64,
+    premise_node: PropNode
+) -> RangeU64
+    requires entry_count <= entries.length
+    ensures result.start <= result.end && result.end <= entry_count
+{
+    let outcome: RangeU64 = match entry_count == 0u64 {
+        true -> RangeU64 { start: 0u64, end: 0u64 },
+        false -> {
+            let key: u64 = implication_premise_key(premise_node);
+            let lower: u64 = partition_lower(entries, 0u64, entry_count, entry_count, true, key);
+            match lower < entry_count && entries[lower].has_key && entries[lower].key == key {
+                false -> RangeU64 { start: lower, end: lower },
+                true -> {
+                    let next: u64 = lower + 1u64;
+                    match next < entry_count && entries[next].has_key && entries[next].key == key {
+                        false -> RangeU64 { start: lower, end: next },
+                        true -> {
+                            let upper: u64 = partition_upper(entries, next, entry_count, entry_count, true, key);
+                            match upper < lower {
+                                true -> RangeU64 { start: lower, end: lower },
+                                false -> RangeU64 { start: lower, end: upper }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Check whether any indexed implication has an exact matching premise node.
+public machine has_exact_implication_premise(
+    entries: @[KeyOrdinal],
+    entry_count: u64,
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    premise_node: PropNode
+) -> bool8
+    requires entry_count <= entries.length
+{
+    let span: RangeU64 = implication_premise_candidates(entries, entry_count, premise_node);
+    scan_range(entries, nodes, fact_nodes, premise_node, span.start, span.end)
+
+    machine scan_range(
+        entries: @[KeyOrdinal],
+        nodes: @[PropNode],
+        fact_nodes: @[u64],
+        premise_node: PropNode,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end && end <= entries.length
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor >= end {
+            true -> false,
+            false -> {
+                let fact_ordinal: u64 = entries[cursor].ordinal;
+                let matched: bool8 = match fact_ordinal < fact_nodes.length {
+                    false -> false,
+                    true -> {
+                        let impl_id: u64 = fact_nodes[fact_ordinal];
+                        impl_id < nodes.length && nodes[impl_id].kind == PROP_IMPLICATION && nodes[impl_id].premise_or_start < nodes.length && prop_flat_equal(
+                            nodes[nodes[impl_id].premise_or_start],
+                            premise_node
+                        )
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_range(entries, nodes, fact_nodes, premise_node, cursor + 1u64, end)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Check whether the exact-fact table contains a direct contradiction to `goal`
+// (for Boolean equalities `x == b` vs `x == !b`, matching both operand orders).
+public machine exact_fact_has_negation(
+    exact_entries: @[KeyOrdinal],
+    exact_count: u64,
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    goal: PropNode
+) -> bool8
+    requires exact_count <= exact_entries.length
+{
+    let outcome: bool8 = match {
+        goal.kind == PROP_EQUAL && goal.right.kind == LEAF_BOOL -> {
+            let flipped_right: ScalarLeaf = ScalarLeaf {
+                kind: LEAF_BOOL,
+                is_integer: false,
+                payload: match goal.right.payload == 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                extra: goal.right.extra
+            };
+            let direct_neg: PropNode = PropNode {
+                kind: PROP_EQUAL,
+                left: goal.left,
+                right: flipped_right,
+                premise_or_start: 0u64,
+                conclusion_or_len: 0u64,
+                complete_visit: goal.complete_visit
+            };
+            let swapped_neg: PropNode = PropNode {
+                kind: PROP_EQUAL,
+                left: flipped_right,
+                right: goal.left,
+                premise_or_start: 0u64,
+                conclusion_or_len: 0u64,
+                complete_visit: goal.complete_visit
+            };
+            exact_fact_find(exact_entries, exact_count, nodes, fact_nodes, direct_neg) != INVALID_U64 || exact_fact_find(
+                exact_entries,
+                exact_count,
+                nodes,
+                fact_nodes,
+                swapped_neg
+            ) != INVALID_U64
+        },
+        goal.kind == PROP_EQUAL && goal.left.kind == LEAF_BOOL -> {
+            let flipped_left: ScalarLeaf = ScalarLeaf {
+                kind: LEAF_BOOL,
+                is_integer: false,
+                payload: match goal.left.payload == 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                extra: goal.left.extra
+            };
+            let direct_neg: PropNode = PropNode {
+                kind: PROP_EQUAL,
+                left: flipped_left,
+                right: goal.right,
+                premise_or_start: 0u64,
+                conclusion_or_len: 0u64,
+                complete_visit: goal.complete_visit
+            };
+            let swapped_neg: PropNode = PropNode {
+                kind: PROP_EQUAL,
+                left: goal.right,
+                right: flipped_left,
+                premise_or_start: 0u64,
+                conclusion_or_len: 0u64,
+                complete_visit: goal.complete_visit
+            };
+            exact_fact_find(exact_entries, exact_count, nodes, fact_nodes, direct_neg) != INVALID_U64 || exact_fact_find(
+                exact_entries,
+                exact_count,
+                nodes,
+                fact_nodes,
+                swapped_neg
+            ) != INVALID_U64
+        },
+        _ -> false
+    };
+    outcome
+}
+
+// Mirrors `#29711`/`#29722` premise-free arrival prover: discharges reflexive
+// identity and exact unsigned/signed carrier limits without building fact tables.
+public machine prove_premise_free_arrival(
+    kind: u64,
+    left: ScalarLeaf,
+    right: ScalarLeaf,
+    bit_width: u32,
+    is_signed: bool8
+) -> bool8 {
+    let valid_width: bool8 = bit_width > 0u32 && bit_width <= 64u32;
+    let unsigned_max: u64 = match bit_width == 64u32 {
+        true -> 18446744073709551615u64,
+        false ->
+            match bit_width > 0u32 && bit_width < 64u32 {
+                true -> (1u64 <<% (bit_width as u64)) -% 1u64,
+                false -> 0u64
+            }
+    };
+    let outcome: bool8 = match {
+        kind == PROP_TRUTH -> true,
+        kind == PROP_EQUAL || kind == PROP_MATH_EQUAL -> leaf_is_hashable(left) && leaf_equal(left, right),
+        kind == PROP_LESS_OR_EQUAL || kind == PROP_MATH_LESS_OR_EQUAL ->
+            (leaf_is_hashable(left) && leaf_equal(left, right)) || (left.kind == LEAF_INT_LIT && right.kind == LEAF_INT_LIT && !is_signed && left.payload <= right.payload)
+                || (valid_width && !is_signed && left.kind == LEAF_INT_LIT && left.payload == 0u64 && right.kind == LEAF_VALUE && right.is_integer)
+                || (valid_width && !is_signed && left.kind == LEAF_VALUE && left.is_integer && right.kind == LEAF_INT_LIT && right.payload >= unsigned_max),
+        kind == PROP_LESS_THAN || kind == PROP_MATH_LESS_THAN ->
+            left.kind == LEAF_INT_LIT && right.kind == LEAF_INT_LIT && !is_signed && left.payload < right.payload,
+        _ -> false
+    };
+    outcome
+}
+
+// Mirrors `#29722` shared-literal order transitivity: proves `left < right` or
+// `left <= right` when `left <= anchor` (or `<`) and `anchor <= right` (or `<`)
+// share the exact same typed integer carrier width and signedness.
+public machine prove_common_literal_order(
+    left_carrier_width: u32,
+    left_signed: bool8,
+    right_carrier_width: u32,
+    right_signed: bool8,
+    left_upper: i128,
+    left_upper_strict: bool8,
+    right_lower: i128,
+    right_lower_strict: bool8,
+    goal_strict: bool8
+) -> bool8 {
+    let same_carrier: bool8 = left_carrier_width > 0u32 && left_carrier_width <= 64u32 && left_carrier_width == right_carrier_width && left_signed == right_signed;
+    let outcome: bool8 = match !same_carrier {
+        true -> false,
+        false ->
+            match goal_strict {
+                false -> left_upper <= right_lower,
+                true -> left_upper < right_lower || (left_upper == right_lower && (left_upper_strict || right_lower_strict))
+            }
+    };
+    outcome
+}
+
+// Mirrors `#29722` guard-order derivation from observed Boolean comparisons:
+// derives `left < right` or `left <= right` when an active comparison's observed
+// Boolean truth value matches the required polarity. Fails closed on unknown polarity.
+public machine derive_guard_order_from_boolean(
+    comp_is_strict: bool8,
+    observed_truth: bool8,
+    goal_flipped: bool8,
+    goal_strict: bool8
+) -> bool8 {
+    let outcome: bool8 = match {
+        observed_truth && !goal_flipped -> !goal_strict || comp_is_strict,
+        !observed_truth && goal_flipped -> !goal_strict || !comp_is_strict,
+        _ -> false
+    };
+    outcome
+}
+
+// Mirrors `#29722` lifted mathematical relation prover: lifts fixed-width bounds
+// into exact `i128` mathematical order only when both endpoints fit without wrapping.
+public machine prove_lifted_relation(
+    left_min: i128,
+    left_max: i128,
+    right_min: i128,
+    right_max: i128,
+    left_non_wrapping: bool8,
+    right_non_wrapping: bool8,
+    goal_kind: u64
+) -> bool8 {
+    let valid_intervals: bool8 = left_non_wrapping && right_non_wrapping && left_min <= left_max && right_min <= right_max;
+    let outcome: bool8 = match !valid_intervals {
+        true -> false,
+        false ->
+            match {
+                goal_kind == PROP_MATH_EQUAL -> left_min == left_max && right_min == right_max && left_min == right_min,
+                goal_kind == PROP_MATH_LESS_THAN -> left_max < right_min,
+                goal_kind == PROP_MATH_LESS_OR_EQUAL -> left_max <= right_min,
+                _ -> false
+            }
+    };
+    outcome
 }

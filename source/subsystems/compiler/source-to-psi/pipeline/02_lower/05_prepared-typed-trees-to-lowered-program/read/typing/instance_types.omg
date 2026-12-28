@@ -9,10 +9,19 @@ use {prepared_source}/prepared_syntax_side_table.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+// One reusable epoch-stamped lazy substitution cache serves an entire lowering
+// batch. `bind_into` bumps `epoch` in O(1); `resolve` computes and memoizes
+// only the queried declared types and their transitive children on demand.
 public data Substitution [linear] {
     active: bool8;
+    valid: bool8;
+    spec: u64;
+    destination: u64;
     limit: u64;
+    epoch: u32;
     ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    epochs: |dynamic_buffer|::DynamicBuffer<u32>;
+    work_stack: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 public data SubstitutionCreateOutcome {
@@ -27,8 +36,33 @@ public machine substitution_create(
     let outcome: SubstitutionCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> SubstitutionCreateOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ids } ->
-            SubstitutionCreateOutcome::Ok {
-                bindings: Substitution { active: false, limit: 0u64, ids: move ids }
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move ids);
+                    SubstitutionCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as epochs } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move epochs);
+                            |dynamic_buffer|::release::<u32>(move ids);
+                            SubstitutionCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_stack } ->
+                            SubstitutionCreateOutcome::Ok {
+                                bindings: Substitution {
+                                    active: false,
+                                    valid: false,
+                                    spec: 0u64,
+                                    destination: 0u64,
+                                    limit: 0u64,
+                                    epoch: 0u32,
+                                    ids: move ids,
+                                    epochs: move epochs,
+                                    work_stack: move work_stack
+                                }
+                            }
+                    }
             }
     };
     outcome
@@ -39,21 +73,36 @@ public machine substitution_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { active as _, limit as _, ids } = move bindings;
+    let {
+        active as _,
+        valid as _,
+        spec as _,
+        destination as _,
+        limit as _,
+        epoch as _,
+        ids,
+        epochs,
+        work_stack
+    } = move bindings;
+    |dynamic_buffer|::release::<u32>(move work_stack);
+    |dynamic_buffer|::release::<u32>(move epochs);
     |dynamic_buffer|::release::<u32>(move ids);
 }
 
-public machine lookup(
-    bindings: @Substitution,
-    declared: u32
-) -> u32 {
-    let index: u64 = declared as u64;
-    let identifiers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.ids);
-    transition {
-        !bindings.active -> declared,
-        index == 0 || index > bindings.limit || index > identifiers.length -> |typed_syntax_side_table|::TYPE_NONE,
-        _ -> identifiers[index - 1]
-    }
+machine clear_epochs(
+    epochs: @mutable [u32],
+    remaining: u64
+)
+    requires remaining <= epochs.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            epochs[remaining - 1u64] = 0u32;
+            clear_epochs(epochs, remaining - 1u64)
+        }
+    };
 }
 
 public machine bind(
@@ -82,15 +131,337 @@ public machine bind_into(
     let specialization_id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     bindings.active = true;
-    bindings.limit = 0;
+    bindings.valid = false;
+    bindings.limit = 0u64;
     match {
-        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES -> {},
-        |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1) == 0 -> {
+        destination == 0u64 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0u64 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES -> {},
+        |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1u64) == 0u32 -> {
             bindings.active = false;
         },
-        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) -> {},
-        _ -> project(resolved, typed, prepared, specialization_id - 1, destination - 1, 0, count, bindings)
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.epochs, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.work_stack, count) -> {},
+        _ -> {
+            match bindings.epoch == 4294967295u32 {
+                true -> {
+                    let epoch_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.epochs);
+                    let clear_count: u64 = match count <= epoch_slice.length {
+                        true -> count,
+                        false -> epoch_slice.length
+                    };
+                    clear_epochs(epoch_slice, clear_count);
+                    bindings.epoch = 1u32;
+                },
+                false -> {
+                    bindings.epoch = bindings.epoch + 1u32;
+                }
+            };
+            bindings.spec = specialization_id - 1u64;
+            bindings.destination = destination - 1u64;
+            bindings.limit = count;
+            bindings.valid = true;
+        }
     };
+}
+
+data ArgScanOutcome [copy] {
+    kind: u8;
+    missing_child: u32;
+}
+
+const ARG_SCAN_READY: u8 = 0u8;
+const ARG_SCAN_INVALID: u8 = 1u8;
+const ARG_SCAN_NEED_CHILD: u8 = 2u8;
+
+machine find_uncached_arg(
+    pool: @|typed_syntax_side_table|::TypePool,
+    epochs: @[u32],
+    epoch: u32,
+    parent_declared: u32,
+    declared_start: u64,
+    count: u64,
+    offset: u64
+) -> ArgScanOutcome
+    requires offset <= count
+    terminates by count - offset
+{
+    let outcome: ArgScanOutcome = match offset >= count {
+        true -> ArgScanOutcome { kind: ARG_SCAN_READY, missing_child: 0u32 },
+        false -> {
+            let arg_position: u64 = declared_start +| offset;
+            match arg_position >= pool.args.length || arg_position >= (pool.args_count as u64) {
+                true -> ArgScanOutcome { kind: ARG_SCAN_INVALID, missing_child: 0u32 },
+                false -> {
+                    let raw: u32 = |typed_syntax_side_table|::pool_args_get(pool, arg_position);
+                    let child_index: u64 = raw as u64;
+                    match {
+                        raw == 0u32 || raw >= parent_declared || child_index > epochs.length -> ArgScanOutcome { kind: ARG_SCAN_INVALID, missing_child: 0u32 },
+                        epochs[child_index - 1u64] != epoch -> ArgScanOutcome { kind: ARG_SCAN_NEED_CHILD, missing_child: raw },
+                        _ -> find_uncached_arg(pool, epochs, epoch, parent_declared, declared_start, count, offset + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine store_cached_image(
+    bindings: @mutable Substitution,
+    slot: u64,
+    image: u32
+) {
+    let mutable_ids: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.ids);
+    let mutable_epochs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.epochs);
+    match slot < mutable_ids.length && slot < mutable_epochs.length {
+        true -> {
+            mutable_ids[slot] = image;
+            mutable_epochs[slot] = bindings.epoch;
+        },
+        false -> {}
+    };
+}
+
+public machine resolve(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    bindings: @mutable Substitution,
+    declared: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = declared as u64;
+    let outcome: u32 = match {
+        !bindings.active -> declared,
+        !bindings.valid || index == 0u64 || index > bindings.limit || bindings.limit > |typed_syntax_side_table|::MAX_TYPES || bindings.spec >= |prepared_syntax_side_table|::MAX_SPECS || bindings.destination >= |prepared_syntax_side_table|::MAX_SPECS ->
+            |typed_syntax_side_table|::TYPE_NONE,
+        _ -> {
+            let slot: u64 = index - 1u64;
+            let ids_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.ids);
+            let epochs_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.epochs);
+            match slot < ids_view.length && slot < epochs_view.length {
+                false -> |typed_syntax_side_table|::TYPE_NONE,
+                true ->
+                    match epochs_view[slot] == bindings.epoch {
+                        true -> ids_view[slot],
+                        false -> {
+                            let stack_view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.work_stack);
+                            match stack_view.length == 0u64 {
+                                true -> |typed_syntax_side_table|::TYPE_NONE,
+                                false -> {
+                                    stack_view[0u64] = declared;
+                                    let fuel: u64 = (bindings.limit *| 2u64) +| (typed.pool.args_count as u64) +| 8u64;
+                                    resolve_worklist(
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        bindings.spec,
+                                        bindings.destination,
+                                        bindings.limit,
+                                        bindings.epoch,
+                                        bindings,
+                                        1u64,
+                                        fuel
+                                    );
+                                    let final_ids: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.ids);
+                                    let final_epochs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.epochs);
+                                    match slot < final_ids.length && slot < final_epochs.length && final_epochs[slot] == bindings.epoch {
+                                        true -> final_ids[slot],
+                                        false -> |typed_syntax_side_table|::TYPE_NONE
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine resolve_worklist(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        spec: u64,
+        destination: u64,
+        limit: u64,
+        epoch: u32,
+        bindings: @mutable Substitution,
+        top: u64,
+        fuel: u64
+    )
+        requires limit <= |typed_syntax_side_table|::MAX_TYPES
+            && spec < |prepared_syntax_side_table|::MAX_SPECS
+            && destination < |prepared_syntax_side_table|::MAX_SPECS
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        match top == 0u64 || fuel == 0u64 {
+            true -> {},
+            false -> {
+                let current_stack: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.work_stack);
+                match top > current_stack.length {
+                    true -> {},
+                    false -> {
+                        let current: u32 = current_stack[top - 1u64];
+                        let current_index: u64 = current as u64;
+                        let epochs_now: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.epochs);
+                        match current_index == 0u64 || current_index > limit || current_index > epochs_now.length {
+                            true -> resolve_worklist(resolved, typed, prepared, spec, destination, limit, epoch, bindings, top - 1u64, fuel - 1u64),
+                            false -> {
+                                let slot: u64 = current_index - 1u64;
+                                match epochs_now[slot] == epoch {
+                                    true -> resolve_worklist(resolved, typed, prepared, spec, destination, limit, epoch, bindings, top - 1u64, fuel - 1u64),
+                                    false -> {
+                                        let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
+                                        let owner: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
+                                        match {
+                                            kind == |typed_syntax_side_table|::TY_KIND_ARRAY || is_wrapper(kind) -> {
+                                                let owner_index: u64 = owner as u64;
+                                                match {
+                                                    owner == 0u32 || owner >= current || owner_index > epochs_now.length -> {
+                                                        store_cached_image(bindings, slot, |typed_syntax_side_table|::TYPE_NONE);
+                                                        resolve_worklist(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            spec,
+                                                            destination,
+                                                            limit,
+                                                            epoch,
+                                                            bindings,
+                                                            top - 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    },
+                                                    epochs_now[owner_index - 1u64] != epoch -> {
+                                                        let mutable_stack: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.work_stack);
+                                                        match top < mutable_stack.length {
+                                                            true -> {
+                                                                mutable_stack[top] = owner;
+                                                                resolve_worklist(
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    spec,
+                                                                    destination,
+                                                                    limit,
+                                                                    epoch,
+                                                                    bindings,
+                                                                    top + 1u64,
+                                                                    fuel - 1u64
+                                                                )
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        let ids_now: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.ids);
+                                                        let child_image: u32 = match owner_index <= ids_now.length {
+                                                            true -> ids_now[owner_index - 1u64],
+                                                            false -> |typed_syntax_side_table|::TYPE_NONE
+                                                        };
+                                                        let image: u32 = match kind == |typed_syntax_side_table|::TY_KIND_ARRAY {
+                                                            true -> array_image(resolved, typed, prepared, spec, slot, child_image),
+                                                            false -> wrapper_image(resolved, @typed.pool, slot, child_image)
+                                                        };
+                                                        store_cached_image(bindings, slot, image);
+                                                        resolve_worklist(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            spec,
+                                                            destination,
+                                                            limit,
+                                                            epoch,
+                                                            bindings,
+                                                            top - 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            applies_data(resolved, @typed.pool, slot) -> {
+                                                let arg_start: u64 = |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64;
+                                                let arg_count: u64 = |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) as u64;
+                                                let scan_result: ArgScanOutcome = find_uncached_arg(
+                                                    @typed.pool,
+                                                    epochs_now,
+                                                    epoch,
+                                                    current,
+                                                    arg_start,
+                                                    arg_count,
+                                                    0u64
+                                                );
+                                                match {
+                                                    scan_result.kind == ARG_SCAN_INVALID -> {
+                                                        store_cached_image(bindings, slot, |typed_syntax_side_table|::TYPE_NONE);
+                                                        resolve_worklist(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            spec,
+                                                            destination,
+                                                            limit,
+                                                            epoch,
+                                                            bindings,
+                                                            top - 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    },
+                                                    scan_result.kind == ARG_SCAN_NEED_CHILD -> {
+                                                        let mutable_stack: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.work_stack);
+                                                        match top < mutable_stack.length {
+                                                            true -> {
+                                                                mutable_stack[top] = scan_result.missing_child;
+                                                                resolve_worklist(
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    spec,
+                                                                    destination,
+                                                                    limit,
+                                                                    epoch,
+                                                                    bindings,
+                                                                    top + 1u64,
+                                                                    fuel - 1u64
+                                                                )
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        let image: u32 = resolve_generic_instance(resolved, @typed.pool, bindings, slot, owner, current, limit);
+                                                        store_cached_image(bindings, slot, image);
+                                                        resolve_worklist(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            spec,
+                                                            destination,
+                                                            limit,
+                                                            epoch,
+                                                            bindings,
+                                                            top - 1u64,
+                                                            fuel - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                let image: u32 = childless_image(resolved, typed, prepared, spec, destination, slot, limit);
+                                                store_cached_image(bindings, slot, image);
+                                                resolve_worklist(resolved, typed, prepared, spec, destination, limit, epoch, bindings, top - 1u64, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
 }
 
 const INLINE_GENERIC_ARGS: u64 = 32;
@@ -193,7 +564,7 @@ public machine applied_type(
             SubstitutionCreateOutcome::Ok { bindings as created } -> {
                 mutable bindings: Substitution = move created;
                 bind_into(resolved, typed, prepared, spec_id, destination_id, @mutable bindings);
-                let result: u32 = lookup(@bindings, declared);
+                let result: u32 = resolve(resolved, typed, prepared, @mutable bindings, declared);
                 substitution_release(move bindings);
                 result
             }
@@ -478,52 +849,7 @@ machine applies_data(
     outcome
 }
 
-// Pool rows refer to previously interned children. A zero image for an
-// unrelated owner stays local to that row. Only a use of it must refuse.
-machine project(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    spec: u64,
-    destination: u64,
-    slot: u64,
-    limit: u64,
-    bindings: @mutable Substitution
-)
-    requires slot <= limit
-        && limit <= |typed_syntax_side_table|::MAX_TYPES
-        && spec < |prepared_syntax_side_table|::MAX_SPECS
-        && destination < |prepared_syntax_side_table|::MAX_SPECS
-    reaches |virtual_memory|::OsPageMemory
-    terminates by limit - slot
-{
-    match slot < limit {
-        false -> {},
-        true -> {
-            let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
-            let owner: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
-            let image: u32 = match {
-                kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> array_image(resolved, typed, prepared, spec, slot, lookup(bindings, owner)),
-                is_wrapper(kind) -> wrapper_image(resolved, @typed.pool, slot, lookup(bindings, owner)),
-                applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
-                _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
-            };
-            // Growth can relocate the backing pages. Check the fresh view
-            // before publishing this image or advancing the visible prefix.
-            let mutable_ids: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.ids);
-            match limit <= mutable_ids.length {
-                false -> {
-                    bindings.limit = 0u64;
-                },
-                true -> {
-                    mutable_ids[slot] = image;
-                    bindings.limit = slot + 1;
-                    project(resolved, typed, prepared, spec, destination, slot + 1, limit, bindings)
-                }
-            }
-        }
-    };
-}
+// Eager full-pool projection was replaced by O(1) epoch-stamped lazy `resolve`.
 
 // These images do not depend on the image of another pool row.
 machine childless_image(
@@ -1074,7 +1400,7 @@ machine mapped_instance(
     }
 }
 
-machine project_generic_instance(
+machine resolve_generic_instance(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     pool: @|typed_syntax_side_table|::TypePool,
     bindings: @mutable Substitution,

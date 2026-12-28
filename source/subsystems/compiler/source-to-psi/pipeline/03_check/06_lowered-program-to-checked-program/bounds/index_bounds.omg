@@ -45,9 +45,110 @@ machine tighten_collection_length(
                 }
             }
     };
-    transition machine_idx == 0u32 || col_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    let final_interval: |cverdict|::Interval = match machine_idx == 0u32 || col_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64
+            || program.comparison_count > program.comparisons.length {
         true -> seed,
-        false -> tighten_from_comparisons(program, (machine_idx - 1u32) as u64, col_local, states, seed, program.comparison_count)
+        false -> {
+            let owner: u64 = (machine_idx - 1u32) as u64;
+            match |lowered_program|::comparison_index_ready(program) {
+                true ->
+                    tighten_from_comparison_chain(
+                        program,
+                        owner,
+                        col_local,
+                        states,
+                        seed,
+                        |lowered_program|::first_comparison_for_owner(program, owner),
+                        program.comparison_count
+                    ),
+                false -> tighten_from_comparisons(program, owner, col_local, states, seed, program.comparison_count)
+            }
+        }
+    };
+    final_interval
+
+    machine apply_comparison_step(
+        pair: |lowered_program|::ParameterComparison,
+        owner: u64,
+        col_local: u32,
+        states: @|check_workspace|::LocalStateTable,
+        accumulator: |cverdict|::Interval
+    ) -> |cverdict|::Interval {
+        let scalar_local: u32 = match {
+            pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.right == col_local && pair.right_length && !pair.left_length -> pair.left,
+            pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lowered_program|::ParameterRelation::Equal && pair.left == col_local && pair.left_length && !pair.right_length ->
+                pair.right,
+            _ -> |lowered_program|::LOCAL_NONE
+        };
+        let is_eq: bool8 = pair.relation in |lowered_program|::ParameterRelation::Equal;
+        let is_lt: bool8 = pair.relation in |lowered_program|::ParameterRelation::Less;
+        let s_slot: u64 = scalar_local as u64;
+        let next_acc: |cverdict|::Interval = match s_slot > 0u64 && |check_workspace|::state_slot_in_window(states, s_slot - 1u64) && |check_workspace|::state_range_at(
+                states,
+                s_slot - 1u64
+            ).known {
+            false -> accumulator,
+            true -> {
+                let interval: |cverdict|::Interval = |check_workspace|::state_range_at(states, s_slot - 1u64);
+                let sr_min: i128 = match {
+                    interval.minimum < 0i128 -> 0i128,
+                    is_lt && interval.minimum < 18446744073709551615i128 -> interval.minimum +% 1i128,
+                    _ -> interval.minimum
+                };
+                let sr_max: i128 = match is_eq && interval.maximum >= 0i128 && interval.maximum <= 18446744073709551615i128 {
+                    true -> interval.maximum,
+                    false -> 18446744073709551615i128
+                };
+                let lower_bound: i128 = match !accumulator.known || sr_min > accumulator.minimum {
+                    true -> sr_min,
+                    false -> accumulator.minimum
+                };
+                let upper_bound: i128 = match !accumulator.known || sr_max < accumulator.maximum {
+                    true -> sr_max,
+                    false -> accumulator.maximum
+                };
+                match lower_bound <= upper_bound {
+                    true -> |cverdict|::Interval { known: true, minimum: lower_bound, maximum: upper_bound },
+                    false -> accumulator
+                }
+            }
+        };
+        next_acc
+    }
+
+    machine tighten_from_comparison_chain(
+        program: @|lowered_program|::LoweredProgram,
+        owner: u64,
+        col_local: u32,
+        states: @|check_workspace|::LocalStateTable,
+        accumulator: |cverdict|::Interval,
+        slot_one_based: u64,
+        remaining: u64
+    ) -> |cverdict|::Interval
+        terminates by remaining
+    {
+        let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.comparison_count || slot_one_based > program.comparisons.length {
+            true -> accumulator,
+            false -> {
+                let next_acc: |cverdict|::Interval = apply_comparison_step(
+                    |lowered_program|::comparisons_at(program, slot_one_based - 1u64),
+                    owner,
+                    col_local,
+                    states,
+                    accumulator
+                );
+                tighten_from_comparison_chain(
+                    program,
+                    owner,
+                    col_local,
+                    states,
+                    next_acc,
+                    |lowered_program|::next_comparison_for_owner(program, slot_one_based),
+                    remaining - 1u64
+                )
+            }
+        };
+        outcome
     }
 
     machine tighten_from_comparisons(
@@ -64,47 +165,13 @@ machine tighten_collection_length(
         let outcome: |cverdict|::Interval = match remaining == 0u64 {
             true -> accumulator,
             false -> {
-                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
-                let scalar_local: u32 = match {
-                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.right == col_local && pair.right_length && !pair.left_length ->
-                        pair.left,
-                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lowered_program|::ParameterRelation::Equal && pair.left == col_local && pair.left_length && !pair.right_length ->
-                        pair.right,
-                    _ -> |lowered_program|::LOCAL_NONE
-                };
-                let is_eq: bool8 = pair.relation in |lowered_program|::ParameterRelation::Equal;
-                let is_lt: bool8 = pair.relation in |lowered_program|::ParameterRelation::Less;
-                let s_slot: u64 = scalar_local as u64;
-                let next_acc: |cverdict|::Interval = match s_slot > 0u64 && |check_workspace|::state_slot_in_window(states, s_slot - 1u64) && |check_workspace|::state_range_at(
-                        states,
-                        s_slot - 1u64
-                    ).known {
-                    false -> accumulator,
-                    true -> {
-                        let interval: |cverdict|::Interval = |check_workspace|::state_range_at(states, s_slot - 1u64);
-                        let sr_min: i128 = match {
-                            interval.minimum < 0i128 -> 0i128,
-                            is_lt && interval.minimum < 18446744073709551615i128 -> interval.minimum +% 1i128,
-                            _ -> interval.minimum
-                        };
-                        let sr_max: i128 = match is_eq && interval.maximum >= 0i128 && interval.maximum <= 18446744073709551615i128 {
-                            true -> interval.maximum,
-                            false -> 18446744073709551615i128
-                        };
-                        let lower_bound: i128 = match !accumulator.known || sr_min > accumulator.minimum {
-                            true -> sr_min,
-                            false -> accumulator.minimum
-                        };
-                        let upper_bound: i128 = match !accumulator.known || sr_max < accumulator.maximum {
-                            true -> sr_max,
-                            false -> accumulator.maximum
-                        };
-                        match lower_bound <= upper_bound {
-                            true -> |cverdict|::Interval { known: true, minimum: lower_bound, maximum: upper_bound },
-                            false -> accumulator
-                        }
-                    }
-                };
+                let next_acc: |cverdict|::Interval = apply_comparison_step(
+                    |lowered_program|::comparisons_at(program, remaining - 1u64),
+                    owner,
+                    col_local,
+                    states,
+                    accumulator
+                );
                 tighten_from_comparisons(program, owner, col_local, states, next_acc, remaining - 1u64)
             }
         };
@@ -2976,11 +3043,70 @@ machine param_field_collection_length_guard(
                 || |lowered_types|::type_data_b(@facts.pool, |lowered_program|::locals_at(program, base_slot).type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
             match collection_instruction.op != |lowered_program|::OP_FIELD_READ || collection_instruction.imm_u64 != 0u64 || !immutable_owner {
                 true -> false,
-                false -> scan(program, machine_idx, index_local, base_local, collection_instruction.arg_b +| 1u32, 0u64, guard_limit)
+                false ->
+                    match |lowered_program|::guard_index_ready(program) {
+                        true ->
+                            scan_chain(
+                                program,
+                                machine_idx,
+                                index_local,
+                                base_local,
+                                collection_instruction.arg_b +| 1u32,
+                                |lowered_program|::first_guard_for_machine(program, machine_idx),
+                                guard_limit
+                            ),
+                        false -> scan(program, machine_idx, index_local, base_local, collection_instruction.arg_b +| 1u32, 0u64, guard_limit)
+                    }
             }
         }
     };
     outcome
+
+    machine matches_field_length_guard(
+        group: |lowered_program|::EntryGuard,
+        machine_idx: u32,
+        idx_local: u32,
+        col_local: u32,
+        col_field_one: u32
+    ) -> bool8 {
+        group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
+            |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } ->
+                strict && !value.is_length && value.local == idx_local && value.field == 0u32 && !collection.is_length && collection.local == col_local
+                    && collection.field == col_field_one,
+            _ -> false
+        }
+    }
+
+    machine scan_chain(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        idx_local: u32,
+        col_local: u32,
+        col_field_one: u32,
+        slot_one_based: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+            true -> false,
+            false ->
+                match matches_field_length_guard(|lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, idx_local, col_local, col_field_one) {
+                    true -> true,
+                    false ->
+                        scan_chain(
+                            program,
+                            machine_idx,
+                            idx_local,
+                            col_local,
+                            col_field_one,
+                            |lowered_program|::next_guard_for_machine(program, slot_one_based),
+                            remaining - 1u64
+                        )
+                }
+        };
+        outcome
+    }
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
@@ -2996,19 +3122,11 @@ machine param_field_collection_length_guard(
     {
         let outcome: bool8 = match slot == limit {
             true -> false,
-            false -> {
-                let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
-                let group_matches: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
-                    |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } ->
-                        strict && !value.is_length && value.local == idx_local && value.field == 0u32 && !collection.is_length && collection.local == col_local
-                            && collection.field == col_field_one,
-                    _ -> false
-                };
-                match group_matches {
+            false ->
+                match matches_field_length_guard(|lowered_program|::guards_at(program, slot), machine_idx, idx_local, col_local, col_field_one) {
                     true -> true,
                     false -> scan(program, machine_idx, idx_local, col_local, col_field_one, slot + 1u64, limit)
                 }
-            }
         };
         outcome
     }

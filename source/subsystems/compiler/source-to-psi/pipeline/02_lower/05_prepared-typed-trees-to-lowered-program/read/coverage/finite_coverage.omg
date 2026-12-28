@@ -3,6 +3,7 @@
 use read/coverage/coverage_subjects.omg as guards;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -368,13 +369,37 @@ public machine end_row_small(
     end_row_in(@mutable matrix.terms[..], matrix.meta.count);
 }
 
+machine next_variant(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owners: @[u32],
+    owner: u32,
+    current: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
+        true -> 0u32,
+        false -> {
+            let child: u32 = |symbols|::next_child_symbol(resolved, owner, current);
+            let slot: u64 = (child as u64) -| 1u64;
+            match {
+                child == 0u32 -> 0u32,
+                slot < owners.length && owners[slot] == owner -> child,
+                _ -> next_variant(resolved, owners, owner, child, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine next_value(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     owners: @[u32],
     owner: u32,
     current: u64
 ) -> u32
     requires current <= 4294967295
-    terminates by 4294967295 - current
 {
     let outcome: u32 = match {
         owner == 0 ->
@@ -390,8 +415,7 @@ machine next_value(
             }
         },
         current >= owners.length || current >= 4294967295 -> 0,
-        owners[current] == owner -> (current + 1) as u32,
-        _ -> next_value(owners, owner, current + 1)
+        _ -> next_variant(resolved, owners, owner, current as u32, owners.length)
     };
     outcome
 }
@@ -445,23 +469,38 @@ public machine complete_in(
     terms: @[Constraint],
     axes: u64,
     count: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    symbols: u64,
     budget: u64
 ) -> u8 {
     // Every axis ranges over at most the declared variants, two Boolean
     // values or the integer values named by the dispatch's equality rows.
-    let branches: u64 = match count > symbols {
+    let symbol_count: u64 = resolved.symbol_count as u64;
+    let branches: u64 = match count > symbol_count {
         true -> count +| 2,
-        false -> symbols +| 2
+        false -> symbol_count +| 2
     };
     let limit: u64 = search_steps(branches, axes, count +| 2);
     mutable work: u64 = match limit < budget {
         true -> limit,
         false -> budget
     };
-    let outcome: u8 = match symbols <= typed.variant_owner.length && count <= terms.length {
-        true -> search_in(owners_map, order, assignment, terms, axes, count, @|types|::variant_owner_slice(typed)[..symbols], 0, false, @mutable work, budget),
+    let outcome: u8 = match symbol_count <= typed.variant_owner.length && count <= terms.length {
+        true ->
+            search_in(
+                owners_map,
+                order,
+                assignment,
+                terms,
+                axes,
+                count,
+                resolved,
+                @|types|::variant_owner_slice(typed)[..symbol_count],
+                0,
+                false,
+                @mutable work,
+                budget
+            ),
         false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
     };
     outcome
@@ -482,8 +521,8 @@ public machine complete_in(
 
 public machine complete(
     matrix: @mutable Matrix,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    symbols: u64,
     budget: u64
 ) -> u8 {
     complete_in(
@@ -493,16 +532,16 @@ public machine complete(
         |dynamic_buffer|::as_slice::<Constraint>(@matrix.terms),
         matrix.axes,
         matrix.count,
+        resolved,
         typed,
-        symbols,
         budget
     )
 }
 
 public machine complete_small(
     matrix: @mutable SmallMatrix,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    symbols: u64,
     budget: u64
 ) -> u8 {
     complete_in(
@@ -512,8 +551,8 @@ public machine complete_small(
         @matrix.terms[..],
         matrix.meta.axes,
         matrix.meta.count,
+        resolved,
         typed,
-        symbols,
         budget
     )
 }
@@ -525,6 +564,7 @@ machine search_in(
     terms: @[Constraint],
     axes: u64,
     count: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     owners: @[u32],
     depth: u64,
     advancing: bool8,
@@ -560,12 +600,12 @@ machine search_in(
                         true -> {
                             let owner: u32 = owners_map[subject_index];
                             let previous: u64 = assignment[subject_index] as u64;
-                            let value: u32 = next_value(owners, owner, previous);
+                            let value: u32 = next_value(resolved, owners, owner, previous);
                             assignment[subject_index] = value;
                             match {
                                 value == 0 && !back -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                                value == 0 -> search_in(owners_map, order, assignment, terms, axes, count, owners, index, true, work, fuel - 1),
-                                _ -> search_in(owners_map, order, assignment, terms, axes, count, owners, index + 1, false, work, fuel - 1)
+                                value == 0 -> search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, index, true, work, fuel - 1),
+                                _ -> search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, index + 1, false, work, fuel - 1)
                             }
                         }
                     }

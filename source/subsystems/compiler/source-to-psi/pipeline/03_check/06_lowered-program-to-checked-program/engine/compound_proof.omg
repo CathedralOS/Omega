@@ -97,6 +97,8 @@ public machine prove(
         |types|::type_kind(@facts.pool, query.carrier) != |types|::TY_KIND_INT || |types|::type_data_a(@facts.pool, query.carrier) != 0u32 || width == 0u32 || width > 64u32 ->
             false,
         query.relation in |lowered_program|::ParameterRelation::Equal && query.offset != 0u64 -> false,
+        query.identity == 0u64 && !query.right_parameter && query.offset == 0u64 && query.left == query.right && query.left_length == query.right_length && (query.left as u64) <= (program.inst_count as u64) && (query.left as u64) <= program.insts.length && (query.relation in |lowered_program|::ParameterRelation::Equal || query.relation in |lowered_program|::ParameterRelation::LessOrEqual) ->
+            true,
         _ -> {
             let blocks: u64 = |lowered_program|::machines_at(program, owner).block_count as u64;
             let comparisons: u64 = |premises|::source_count(program, |premises|::sources(program, query.machine_id, false));

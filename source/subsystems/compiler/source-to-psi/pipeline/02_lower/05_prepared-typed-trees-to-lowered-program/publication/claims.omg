@@ -1202,3 +1202,35 @@ public machine propagate_claim_bearing_types_bfs_csr(
         };
     }
 }
+
+public data SingleDirectClaimReceipt [copy] {
+    handled: bool8;
+    complete: bool8;
+    target_machine_id: u64;
+}
+
+// Mirrors `#29723` inline single-target claim fast path: when a machine has
+// no dynamic calls, zero place cleanup types, and exactly one direct callee
+// whose own closure is complete and empty, emit its single-element claim read
+// set directly without running BFS or heapsort. Fails closed otherwise.
+public machine collect_single_direct_claim_fast_path(
+    caller: MachineClaimDirectInput,
+    direct_callees: @[u64],
+    callee_closure_complete: bool8,
+    callee_closure_count: u64
+) -> SingleDirectClaimReceipt {
+    let outcome: SingleDirectClaimReceipt = match {
+        caller.has_dynamic_call || caller.place_type_count != 0u64 || caller.callee_count != 1u64 ->
+            SingleDirectClaimReceipt { handled: false, complete: false, target_machine_id: 0u64 },
+        caller.callee_start >= direct_callees.length -> SingleDirectClaimReceipt { handled: true, complete: false, target_machine_id: 0u64 },
+        !callee_closure_complete || callee_closure_count != 0u64 -> SingleDirectClaimReceipt { handled: false, complete: false, target_machine_id: 0u64 },
+        _ -> {
+            let target_id: u64 = direct_callees[caller.callee_start];
+            match target_id == 0u64 || target_id == caller.machine_id {
+                true -> SingleDirectClaimReceipt { handled: false, complete: false, target_machine_id: 0u64 },
+                false -> SingleDirectClaimReceipt { handled: true, complete: true, target_machine_id: target_id }
+            }
+        }
+    };
+    outcome
+}

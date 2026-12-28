@@ -341,6 +341,37 @@ machine paths(
     close_paths(rows, @mutable edges, edge_count, rows.length);
 }
 
+public machine collect_edges(
+    rows: @mutable [Cell]
+) -> u64 {
+    transition rows.length <= 4294967295u64 {
+        true -> collect(rows, 0u64, 0u64, false),
+        false -> 0u64
+    }
+}
+
+public machine distance_collected(
+    rows: @mutable [Cell],
+    edge_count: u64,
+    source: u32,
+    target: u32
+) -> |order|::OptI64 {
+    let start: u64 = source as u64;
+    let finish: u64 = target as u64;
+    let outcome: |order|::OptI64 = match rows.length <= 4294967295u64 && start < rows.length && finish < rows.length && !rows[start].pruned && !rows[finish].pruned {
+        false -> |order|::OptI64 { .. },
+        true ->
+            match edge_count == 0u64 {
+                true -> |order|::OptI64 { present: start == finish, value: 0i64 },
+                false -> {
+                    paths(rows, edge_count, start);
+                    |order|::OptI64 { present: rows[finish].reached, value: rows[finish].distance }
+                }
+            }
+    };
+    outcome
+}
+
 public machine distance(
     rows: @mutable [Cell],
     source: u32,
@@ -352,8 +383,7 @@ public machine distance(
         false -> |order|::OptI64 { .. },
         true -> {
             let edge_count: u64 = collect(rows, 0u64, 0u64, false);
-            paths(rows, edge_count, start);
-            |order|::OptI64 { present: rows[finish].reached, value: rows[finish].distance }
+            distance_collected(rows, edge_count, source, target)
         }
     };
     outcome
@@ -391,6 +421,37 @@ machine compare_source(
     outcome
 }
 
+machine compare_source_zero_edges(
+    rows: @mutable [Cell],
+    goals: @mutable |kernels|::Relations,
+    source: u64,
+    index: u64,
+    level: u64,
+    changed: bool8
+) -> bool8
+    terminates by index
+{
+    let outcome: bool8 = match index > 0u64 && index < rows.length {
+        false -> changed,
+        true -> {
+            let node: Node = rows[index].node;
+            let finish: u64 = node.right.subject as u64;
+            let next: u64 = rows[index].links.first as u64;
+            let added: bool8 = goals.count == 8u64 && flush(rows, goals, level);
+            let lane: u64 = goals.count;
+            match finish == source && lane < 8u64 {
+                true -> pack(goals, lane, node.left, node.right, node.kind == |tables|::PROP_LESS_THAN, 0i64, 0i64, index),
+                false -> {}
+            };
+            match next < index {
+                true -> compare_source_zero_edges(rows, goals, source, next, level, changed || added),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
 machine compare_orders(
     rows: @mutable [Cell],
     goals: @mutable |kernels|::Relations,
@@ -408,10 +469,14 @@ machine compare_orders(
             let head: u64 = rows[source].links.start as u64;
             let added: bool8 = match head == 0u64 {
                 true -> false,
-                false -> {
-                    paths(rows, edge_count, source);
-                    compare_source(rows, goals, head, level, false)
-                }
+                false ->
+                    match edge_count == 0u64 {
+                        true -> compare_source_zero_edges(rows, goals, source, head, level, false),
+                        false -> {
+                            paths(rows, edge_count, source);
+                            compare_source(rows, goals, head, level, false)
+                        }
+                    }
             };
             compare_orders(rows, goals, edge_count, source + 1u64, level, changed || added)
         }
@@ -434,13 +499,23 @@ public machine discharge_orders(
     outcome
 }
 
-public machine proves_order(
-    rows: @mutable [Cell],
+public machine trivial_reflexive_order(
     left: Endpoint,
     right: Endpoint,
     strict: bool8
 ) -> bool8 {
-    let path: |order|::OptI64 = distance(rows, left.subject, right.subject);
+    let need: |order|::OptI64 = required(left, right, strict);
+    left.subject == right.subject && need.present && need.value <= 0i64
+}
+
+public machine proves_order_collected(
+    rows: @mutable [Cell],
+    edge_count: u64,
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8
+) -> bool8 {
+    let path: |order|::OptI64 = distance_collected(rows, edge_count, left.subject, right.subject);
     let outcome: bool8 = match path.present {
         false -> false,
         true -> {
@@ -450,4 +525,14 @@ public machine proves_order(
         }
     };
     outcome
+}
+
+public machine proves_order(
+    rows: @mutable [Cell],
+    left: Endpoint,
+    right: Endpoint,
+    strict: bool8
+) -> bool8 {
+    let edge_count: u64 = collect_edges(rows);
+    proves_order_collected(rows, edge_count, left, right, strict)
 }

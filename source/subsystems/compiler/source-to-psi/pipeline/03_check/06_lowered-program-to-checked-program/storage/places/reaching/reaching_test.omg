@@ -1181,3 +1181,41 @@ public machine test_runtime_selector_cannot_collide_with_fixed_selector_base()
     // Positive twin: normal runtime selector `2 < FIXED_SELECTOR_BASE` proves disjoint from fixed index 3.
     assert_true(|prov|::row_disjoint_from_watched(@segments[..], p_runtime_2, 1u64, p_fixed_3, 1u64, @stabs[..], @rels[..]));
 }
+
+public machine test_lazy_single_entry_reaching_key_table()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+{
+    mutable buckets: [|lattice_and_solver|::ReachingKeySlot; 8];
+    let empty: |lattice_and_solver|::ReachingKeyTableState = |lattice_and_solver|::empty_reaching_key_table();
+    let miss0: |lattice_and_solver|::ReachingKeyLookupOutcome = |lattice_and_solver|::reaching_key_lookup_lazy(empty, @buckets[..], 11u64);
+    assert_true(!miss0.found);
+
+    // Single direct-store equation stays inline without upgrading or touching buckets.
+    let ins1: |lattice_and_solver|::ReachingKeyInsertOutcome = |lattice_and_solver|::reaching_key_insert_lazy(empty, @mutable buckets[..], 11u64, 101u64);
+    assert_true(ins1.ok && ins1.inserted && !ins1.state.upgraded && ins1.state.count == 1u64);
+    let dup1: |lattice_and_solver|::ReachingKeyInsertOutcome = |lattice_and_solver|::reaching_key_insert_lazy(ins1.state, @mutable buckets[..], 11u64, 999u64);
+    assert_true(dup1.ok && !dup1.inserted && dup1.equation_id == 101u64 && !dup1.state.upgraded);
+    let hit1: |lattice_and_solver|::ReachingKeyLookupOutcome = |lattice_and_solver|::reaching_key_lookup_lazy(dup1.state, @buckets[..], 11u64);
+    assert_true(hit1.found && hit1.equation_id == 101u64);
+
+    // Second distinct key upgrades seamlessly into open-addressing buckets preserving key 11.
+    let ins2: |lattice_and_solver|::ReachingKeyInsertOutcome = |lattice_and_solver|::reaching_key_insert_lazy(dup1.state, @mutable buckets[..], 22u64, 202u64);
+    assert_true(ins2.ok && ins2.inserted && ins2.state.upgraded && ins2.state.count == 2u64);
+    let hit1_after: |lattice_and_solver|::ReachingKeyLookupOutcome = |lattice_and_solver|::reaching_key_lookup_lazy(ins2.state, @buckets[..], 11u64);
+    let hit2_after: |lattice_and_solver|::ReachingKeyLookupOutcome = |lattice_and_solver|::reaching_key_lookup_lazy(ins2.state, @buckets[..], 22u64);
+    let miss_after: |lattice_and_solver|::ReachingKeyLookupOutcome = |lattice_and_solver|::reaching_key_lookup_lazy(ins2.state, @buckets[..], 33u64);
+    assert_true(hit1_after.found && hit1_after.equation_id == 101u64);
+    assert_true(hit2_after.found && hit2_after.equation_id == 202u64);
+    assert_true(!miss_after.found);
+
+    // Negative twin: zero-length bucket slice fails closed on upgrade.
+    mutable zero_buckets: [|lattice_and_solver|::ReachingKeySlot; 0] = [];
+    let oom: |lattice_and_solver|::ReachingKeyInsertOutcome = |lattice_and_solver|::reaching_key_insert_lazy(
+        ins1.state,
+        @mutable zero_buckets[..],
+        22u64,
+        202u64
+    );
+    assert_true(!oom.ok && !oom.inserted);
+}

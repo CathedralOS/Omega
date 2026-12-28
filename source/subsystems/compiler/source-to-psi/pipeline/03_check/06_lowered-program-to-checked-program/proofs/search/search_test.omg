@@ -1903,3 +1903,90 @@ public machine test_unit_prop_pruned_rows_never_discharge_or_waste_split_budget(
     split_rows[11u64] = search_prop_cell(|fact_tables|::PROP_DISJUNCTION, |graph|::point(10u32), |graph|::point(4u32), true, false);
     assert_true(run_search_proof(@mutable split_rows[..], 6u32, 2u64));
 }
+
+public machine test_implication_premise_index_and_flat_provers()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    let val_a: |fact_tables|::ScalarLeaf = mk_val_leaf(1u64);
+    let val_b: |fact_tables|::ScalarLeaf = mk_val_leaf(2u64);
+    let bool_true: |fact_tables|::ScalarLeaf = |fact_tables|::ScalarLeaf {
+        kind: |fact_tables|::LEAF_BOOL,
+        is_integer: false,
+        payload: 1u64,
+        extra: 0u64
+    };
+    let bool_false: |fact_tables|::ScalarLeaf = |fact_tables|::ScalarLeaf {
+        kind: |fact_tables|::LEAF_BOOL,
+        is_integer: false,
+        payload: 0u64,
+        extra: 0u64
+    };
+    let prem: |fact_tables|::PropNode = |fact_tables|::PropNode {
+        kind: |fact_tables|::PROP_EQUAL,
+        left: val_a,
+        right: bool_true,
+        premise_or_start: 0u64,
+        conclusion_or_len: 0u64,
+        complete_visit: true
+    };
+    let conc: |fact_tables|::PropNode = |fact_tables|::PropNode {
+        kind: |fact_tables|::PROP_LESS_THAN,
+        left: val_a,
+        right: val_b,
+        premise_or_start: 0u64,
+        conclusion_or_len: 0u64,
+        complete_visit: true
+    };
+    let impl_node: |fact_tables|::PropNode = |fact_tables|::PropNode {
+        kind: |fact_tables|::PROP_IMPLICATION,
+        left: val_a,
+        right: val_b,
+        premise_or_start: 0u64,
+        conclusion_or_len: 1u64,
+        complete_visit: true
+    };
+    let negated_prem: |fact_tables|::PropNode = |fact_tables|::PropNode {
+        kind: |fact_tables|::PROP_EQUAL,
+        left: val_a,
+        right: bool_false,
+        premise_or_start: 0u64,
+        conclusion_or_len: 0u64,
+        complete_visit: true
+    };
+    let nodes: [|fact_tables|::PropNode; 4] = [prem, conc, impl_node, negated_prem];
+    let fact_nodes: [u64; 2] = [2u64, 3u64];
+    mutable prem_index: [|fact_tables|::KeyOrdinal; 2];
+    let prem_count: u64 = |fact_tables|::build_implication_premises(@nodes[..], @fact_nodes[..], 2u64, @mutable prem_index[..]);
+    assert_true(prem_count == 1u64);
+    assert_true(|fact_tables|::has_exact_implication_premise(@prem_index[..], prem_count, @nodes[..], @fact_nodes[..], prem));
+    assert_true(!|fact_tables|::has_exact_implication_premise(@prem_index[..], prem_count, @nodes[..], @fact_nodes[..], conc));
+
+    mutable exact_index: [|fact_tables|::KeyOrdinal; 2];
+    let exact_count: u64 = |fact_tables|::build_exact_facts(@nodes[..], @fact_nodes[..], 2u64, @mutable exact_index[..]);
+    assert_true(|fact_tables|::exact_fact_has_negation(@exact_index[..], exact_count, @nodes[..], @fact_nodes[..], prem));
+    assert_true(!|fact_tables|::exact_fact_has_negation(@exact_index[..], exact_count, @nodes[..], @fact_nodes[..], negated_prem));
+
+    // Premise-free arrival: positive + negative twins.
+    let zero_lit: |fact_tables|::ScalarLeaf = mk_lit_leaf(0u64);
+    let u8_max_lit: |fact_tables|::ScalarLeaf = mk_lit_leaf(255u64);
+    assert_true(|fact_tables|::prove_premise_free_arrival(|fact_tables|::PROP_EQUAL, val_a, val_a, 8u32, false));
+    assert_true(|fact_tables|::prove_premise_free_arrival(|fact_tables|::PROP_LESS_OR_EQUAL, zero_lit, val_a, 8u32, false));
+    assert_true(|fact_tables|::prove_premise_free_arrival(|fact_tables|::PROP_LESS_OR_EQUAL, val_a, u8_max_lit, 8u32, false));
+    assert_true(!|fact_tables|::prove_premise_free_arrival(|fact_tables|::PROP_LESS_OR_EQUAL, zero_lit, val_a, 8u32, true));
+    assert_true(!|fact_tables|::prove_premise_free_arrival(|fact_tables|::PROP_LESS_OR_EQUAL, val_a, u8_max_lit, 16u32, false));
+
+    // Common-literal order + guard order + lifted relation: positive + negative twins.
+    assert_true(|fact_tables|::prove_common_literal_order(64u32, false, 64u32, false, 10i128, true, 10i128, false, true));
+    assert_true(!|fact_tables|::prove_common_literal_order(64u32, false, 32u32, false, 10i128, true, 10i128, false, true));
+    assert_true(!|fact_tables|::prove_common_literal_order(64u32, false, 64u32, false, 10i128, false, 10i128, false, true));
+
+    assert_true(|fact_tables|::derive_guard_order_from_boolean(true, true, false, true));
+    assert_true(|fact_tables|::derive_guard_order_from_boolean(false, false, true, true));
+    assert_true(!|fact_tables|::derive_guard_order_from_boolean(false, true, false, true));
+    assert_true(!|fact_tables|::derive_guard_order_from_boolean(true, false, true, true));
+
+    assert_true(|fact_tables|::prove_lifted_relation(0i128, 5i128, 6i128, 10i128, true, true, |fact_tables|::PROP_MATH_LESS_THAN));
+    assert_true(!|fact_tables|::prove_lifted_relation(0i128, 5i128, 6i128, 10i128, false, true, |fact_tables|::PROP_MATH_LESS_THAN));
+    assert_true(!|fact_tables|::prove_lifted_relation(0i128, 6i128, 6i128, 10i128, true, true, |fact_tables|::PROP_MATH_LESS_THAN));
+}

@@ -14002,7 +14002,9 @@ public machine test_applied_results_match_a_complete_binding()
         require_ok(|instance_types|::applied_type(resolved, typed, prepared, spec, spec, closed) == closed);
         mutable bindings: |instance_types|::Substitution = test_make_substitution();
         |instance_types|::bind(resolved, typed, prepared, spec, @mutable bindings);
-        require_ok(|instance_types|::lookup(@bindings, open) == closed && |instance_types|::lookup(@bindings, closed) == closed);
+        let resolved_open: u32 = |instance_types|::resolve(resolved, typed, prepared, @mutable bindings, open);
+        let resolved_closed: u32 = |instance_types|::resolve(resolved, typed, prepared, @mutable bindings, closed);
+        require_ok(resolved_open == closed && resolved_closed == closed);
         |instance_types|::substitution_release(move bindings);
     }
 
@@ -14111,25 +14113,34 @@ public machine test_boolean_application_uses_its_specialized_width()
 
                             mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == byte);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == byte);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
 
                             // Missing and zero widths cannot fall back to truth or another stored width.
                             |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0, 0);
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0, 4294967304u64);
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
 
@@ -14143,9 +14154,12 @@ public machine test_boolean_application_uses_its_specialized_width()
                                 |typed_syntax_side_table|::intern_u64_argument(@mutable typed.pool, 4294967304u64)
                             );
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == wide);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == wide);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
 
@@ -14164,16 +14178,22 @@ public machine test_boolean_application_uses_its_specialized_width()
                             |prepared_syntax_side_table|::spec_structured_types_set(@mutable prepared.specs, 0, 0);
                             |prepared_syntax_side_table|::spec_type_args_set(@mutable prepared.specs, 0, constant);
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == byte);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == byte);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |prepared_syntax_side_table|::spec_type_args_set(@mutable prepared.specs, 0, 0);
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |instance_types|::substitution_release(move bindings);
@@ -14290,9 +14310,12 @@ public machine test_provider_index_needs_the_owning_constant()
                             );
                             mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == application);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == application);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             let caller_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "caller");
@@ -14356,23 +14379,32 @@ public machine test_provider_index_needs_the_owning_constant()
                                 @values[..]
                             );
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == forwarded);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == forwarded);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 1, 8);
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |prepared_syntax_side_table|::spec_has_const_value_set(@mutable prepared.specs, 0, false);
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, application) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 application
                             ));
                             |instance_types|::substitution_release(move bindings);
@@ -14523,50 +14555,71 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
                             );
                             mutable bindings: |instance_types|::Substitution = test_make_substitution();
                             |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, closed) == closed);
-                            require_ok(|instance_types|::lookup(@bindings, open) == open);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, closed) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, closed) == closed);
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == open);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, closed) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 closed
                             ));
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, open) == closed);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == closed);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
                             |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 1, 8);
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
                             |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 1, 7);
                             |prepared_syntax_side_table|::spec_has_const_value_set(@mutable prepared.specs, 1, false);
                             |prepared_syntax_side_table|::spec_structured_types_set(@mutable prepared.specs, 1, narrow);
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
                             |prepared_syntax_side_table|::spec_structured_types_set(@mutable prepared.specs, 1, seven);
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, open) == closed);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == closed);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
                             |prepared_syntax_side_table|::spec_structured_types_set(@mutable prepared.specs, 0, |typed_syntax_side_table|::TYPE_U16);
                             |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
-                            require_ok(|instance_types|::lookup(@bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
-                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(
-                                @bindings,
+                            require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, open) == |typed_syntax_side_table|::TYPE_NONE);
+                            require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::resolve(
+                                @resolved,
+                                @typed,
+                                @prepared,
+                                @mutable bindings,
                                 open
                             ));
 
@@ -17991,8 +18044,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
                                                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, wide) == concrete);
                                                     mutable bindings: |instance_types|::Substitution = test_make_substitution();
                                                     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
-                                                    require_ok(|instance_types|::lookup(@bindings, wide) == concrete);
-                                                    require_ok(|instance_types|::lookup(@bindings, box_t_ty) == box_u64_type);
+                                                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, wide) == concrete);
+                                                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, box_t_ty) == box_u64_type);
                                                     |instance_types|::substitution_release(move bindings);
                                                     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
                                                     |lowered_program|::lowered_program_release(move program);
@@ -22539,12 +22592,12 @@ public machine test_const_parameter_array_instance_types()
 
                     mutable bindings_ok: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_ok, @mutable bindings_ok);
-                    require_ok(|instance_types|::lookup(@bindings_ok, open_arr) == closed_arr);
-                    require_ok(|instance_types|::lookup(@bindings_ok, open_ref) == closed_ref);
-                    require_ok(|instance_types|::lookup(@bindings_ok, literal_arr) == literal_arr);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, open_arr) == closed_arr);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, open_ref) == closed_ref);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, literal_arr) == literal_arr);
                     // Fail-closed negative twin: unrelated owner's ConstParameter stays TYPE_NONE.
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, other_arr) == |typed_syntax_side_table|::TYPE_NONE);
-                    require_ok(|instance_types|::lookup(@bindings_ok, other_arr) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, other_arr) == |typed_syntax_side_table|::TYPE_NONE);
                     |instance_types|::substitution_release(move bindings_ok);
 
                     // Fail-closed negative twin: uninterned closed length 9999 returns TYPE_NONE.
@@ -22552,8 +22605,8 @@ public machine test_const_parameter_array_instance_types()
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_missing, spec_missing, open_ref) == |typed_syntax_side_table|::TYPE_NONE);
                     mutable bindings_missing: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_missing, @mutable bindings_missing);
-                    require_ok(|instance_types|::lookup(@bindings_missing, open_arr) == |typed_syntax_side_table|::TYPE_NONE);
-                    require_ok(|instance_types|::lookup(@bindings_missing, open_ref) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_missing, open_arr) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_missing, open_ref) == |typed_syntax_side_table|::TYPE_NONE);
                     |instance_types|::substitution_release(move bindings_missing);
 
                     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
@@ -22873,9 +22926,9 @@ public machine test_const_unit_enum_variant_instance_types()
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, open_ref) == closed_ref);
                     mutable bindings_ok: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_ok, @mutable bindings_ok);
-                    require_ok(|instance_types|::lookup(@bindings_ok, mode_ty) == rw_ty);
-                    require_ok(|instance_types|::lookup(@bindings_ok, open_box) == closed_box);
-                    require_ok(|instance_types|::lookup(@bindings_ok, open_ref) == closed_ref);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, mode_ty) == rw_ty);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, open_box) == closed_box);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_ok, open_ref) == closed_ref);
                     |instance_types|::substitution_release(move bindings_ok);
 
                     // Fail-closed negative twin 1: payload-carrying variant WithPayload returns TYPE_NONE.
@@ -22884,8 +22937,8 @@ public machine test_const_unit_enum_variant_instance_types()
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_payload, spec_payload, open_ref) == |typed_syntax_side_table|::TYPE_NONE);
                     mutable bindings_payload: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_payload, @mutable bindings_payload);
-                    require_ok(|instance_types|::lookup(@bindings_payload, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
-                    require_ok(|instance_types|::lookup(@bindings_payload, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_payload, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_payload, open_box) == |typed_syntax_side_table|::TYPE_NONE);
                     |instance_types|::substitution_release(move bindings_payload);
 
                     // Fail-closed negative twin 2: unit variant from foreign sum OtherEnum::Foreign returns TYPE_NONE.
@@ -22893,8 +22946,8 @@ public machine test_const_unit_enum_variant_instance_types()
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_foreign, spec_foreign, open_box) == |typed_syntax_side_table|::TYPE_NONE);
                     mutable bindings_foreign: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_foreign, @mutable bindings_foreign);
-                    require_ok(|instance_types|::lookup(@bindings_foreign, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
-                    require_ok(|instance_types|::lookup(@bindings_foreign, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_foreign, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_foreign, open_box) == |typed_syntax_side_table|::TYPE_NONE);
                     |instance_types|::substitution_release(move bindings_foreign);
 
                     // Fail-closed negative twin 3: unit variant bound to a PARAMETER_TYPE binder returns TYPE_NONE.
@@ -22902,8 +22955,8 @@ public machine test_const_unit_enum_variant_instance_types()
                     require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_type_param, spec_type_param, open_t_box) == |typed_syntax_side_table|::TYPE_NONE);
                     mutable bindings_type_param: |instance_types|::Substitution = test_make_substitution();
                     |instance_types|::bind(@resolved, @typed, @prepared, spec_type_param, @mutable bindings_type_param);
-                    require_ok(|instance_types|::lookup(@bindings_type_param, t_ty) == |typed_syntax_side_table|::TYPE_NONE);
-                    require_ok(|instance_types|::lookup(@bindings_type_param, open_t_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_type_param, t_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings_type_param, open_t_box) == |typed_syntax_side_table|::TYPE_NONE);
                     |instance_types|::substitution_release(move bindings_type_param);
 
                     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
