@@ -111,16 +111,11 @@ public machine wit_prim_flat_len(
     }
 }
 
-public const MAX_WIT_RECORD_FIELDS: u64 = 1048576u64;
-public const MAX_WIT_RECORD_BYTES: u32 = 1073741824u32;
-public const MAX_WIT_RECORD_FLAT: u32 = 16777216u32;
-public const MAX_WIT_RECORDS: u64 = 1048576u64;
-
 machine align_up_u32(
     value: u32,
     align: u32
 ) -> u32
-    requires align >= 1u32 && align <= 8u32 && value <= MAX_WIT_RECORD_BYTES
+    requires align >= 1u32 && align <= 8u32 && value <= 4294967287u32
     ensures result >= value && result <= value + align
 {
     let remaining: u32 = value % align;
@@ -137,9 +132,9 @@ machine record_cabi_loop(
     max_align: u32,
     flat_total: u32
 ) -> CabiLayout
-    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS && index <= field_kinds.length
+    requires index <= field_kinds.length
     requires max_align >= 1u32 && max_align <= 8u32
-    requires offset <= MAX_WIT_RECORD_BYTES && flat_total <= MAX_WIT_RECORD_FLAT
+    requires offset <= 4294967287u32
     terminates by field_kinds.length - index
 {
     let outcome: CabiLayout = match index < field_kinds.length {
@@ -161,13 +156,12 @@ machine record_cabi_loop(
             let al: u32 = wit_prim_align(key);
             let fl: u32 = wit_prim_flat_len(key);
             let aligned_offset: u32 = align_up_u32(offset, al);
-            let next_offset: u32 = aligned_offset + size;
             let next_align: u32 = match al > max_align {
                 true -> al,
                 _ -> max_align
             };
-            match next_offset <= MAX_WIT_RECORD_BYTES && flat_total + fl <= MAX_WIT_RECORD_FLAT {
-                true -> record_cabi_loop(field_kinds, index + 1u64, next_offset, next_align, flat_total + fl),
+            match aligned_offset <= 4294967287u32 && size <= 4294967287u32 - aligned_offset && fl <= 4294967295u32 - flat_total {
+                true -> record_cabi_loop(field_kinds, index + 1u64, aligned_offset + size, next_align, flat_total + fl),
                 _ -> CabiLayout {
                         byte_size: 0u32,
                         alignment: 1u32,
@@ -182,9 +176,7 @@ machine record_cabi_loop(
 
 public machine compute_record_cabi_layout(
     field_kinds: @[u8]
-) -> CabiLayout
-    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS
-{
+) -> CabiLayout {
     record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
 }
 
@@ -200,7 +192,7 @@ public machine order_wit_records_topo_csr(
     in_degree: @mutable [u64],
     ready_heap: @mutable [u64]
 ) -> TopoRecordResult
-    requires record_count <= MAX_WIT_RECORDS
+    requires record_count < 18446744073709551615u64
     requires dep_offsets.length == record_count + 1u64
     requires out_order.length >= record_count
     requires rev_offsets.length >= record_count + 1u64
@@ -231,7 +223,7 @@ public machine order_wit_records_topo_csr(
         targets: @[u64],
         count: u64
     ) -> bool8
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires offsets.length == count + 1u64
     {
         let outcome: bool8 = match offsets[0u64] == 0u64 && offsets[count] == targets.length {
@@ -245,7 +237,7 @@ public machine order_wit_records_topo_csr(
             count: u64,
             index: u64
         ) -> bool8
-            requires count <= MAX_WIT_RECORDS
+            requires count < 18446744073709551615u64
             requires offsets.length == count + 1u64
             requires index <= count
             terminates by count - index
@@ -306,7 +298,7 @@ public machine order_wit_records_topo_csr(
         e_idx: u64,
         e_end: u64
     )
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires rev_offsets.length >= count + 1u64
         requires e_idx <= e_end && e_end <= targets.length
         terminates by e_end - e_idx
@@ -321,7 +313,7 @@ public machine order_wit_records_topo_csr(
                         let slot: u64 = dep + 1u64;
                         match slot < rev_offsets.length {
                             true ->
-                                match rev_offsets[slot] < 1073741824u64 {
+                                match rev_offsets[slot] < 18446744073709551615u64 {
                                     true -> {
                                         rev_offsets[slot] = rev_offsets[slot] + 1u64;
                                     },
@@ -344,7 +336,7 @@ public machine order_wit_records_topo_csr(
         in_degree: @mutable [u64],
         record: u64
     )
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires dep_offsets.length == count + 1u64
         requires rev_offsets.length >= count + 1u64
         requires in_degree.length >= count
@@ -378,7 +370,7 @@ public machine order_wit_records_topo_csr(
         running: u64,
         capacity: u64
     ) -> bool8
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires rev_offsets.length >= count + 1u64
         requires index <= count
         requires running <= capacity
@@ -412,7 +404,7 @@ public machine order_wit_records_topo_csr(
         e_idx: u64,
         e_end: u64
     )
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires rev_cursors.length >= count + 1u64
         requires e_idx <= e_end && e_end <= targets.length
         terminates by e_end - e_idx
@@ -447,7 +439,7 @@ public machine order_wit_records_topo_csr(
         rev_dependents: @mutable [u64],
         record: u64
     )
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires dep_offsets.length == count + 1u64
         requires rev_cursors.length >= count + 1u64
         requires record <= count
@@ -633,7 +625,7 @@ public machine order_wit_records_topo_csr(
         output_order: @mutable [u64],
         emitted_count: u64
     ) -> TopoRecordResult
-        requires count <= MAX_WIT_RECORDS
+        requires count < 18446744073709551615u64
         requires rev_offsets.length >= count + 1u64
         requires in_degree.length >= count
         requires heap.length >= count

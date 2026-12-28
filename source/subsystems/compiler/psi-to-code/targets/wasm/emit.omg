@@ -673,7 +673,16 @@ data FunctionScratchNeeds [copy] {
     frame_size: u64;
 }
 
-const MAX_WASM_FRAME_BYTES: u64 = 1073741824u64;
+machine frame_byte_limit(
+    is_memory64: bool8
+) -> u64
+    ensures result <= 18446744073709486079u64
+{
+    transition is_memory64 {
+        true -> 18446744073709486079u64,
+        false -> WASM_INDEX_LIMIT
+    }
+}
 
 machine valid_frame_address_op(
     operation: @|abstract_operation_program|::AbstractOperationEntry
@@ -684,15 +693,16 @@ machine valid_frame_address_op(
 
 machine accumulate_frame_slot(
     current: u64,
-    slot_bytes: u32
-) -> u64 {
+    slot_bytes: u32,
+    limit: u64
+) -> u64
+    requires limit <= 18446744073709486079u64
+{
     let size: u64 = slot_bytes as u64;
-    let outcome: u64 = match size == 0u64 || size > MAX_WASM_FRAME_BYTES || current > MAX_WASM_FRAME_BYTES - size {
-        true -> MAX_WASM_FRAME_BYTES + 1u64,
-        false -> {
-            let sum: u64 = current + size;
-            |arena|::align_up_u64(sum, |arena|::SHADOW_STACK_ALIGN)
-        }
+    let sum: u64 = current +| size;
+    let outcome: u64 = match size == 0u64 || sum < current || sum > limit || sum > 18446744073709486079u64 {
+        true -> limit + 1u64,
+        false -> |arena|::align_up_u64(sum, |arena|::SHADOW_STACK_ALIGN)
     };
     outcome
 }
@@ -734,8 +744,9 @@ machine scan_block_ops_needs(
                     match !valid_frame_address_op(@operation) {
                         true -> FunctionScratchNeeds { ok: false, .. },
                         false -> {
-                            let next_frame: u64 = accumulate_frame_slot(acc.frame_size, operation.local_storage_bytes);
-                            match next_frame > MAX_WASM_FRAME_BYTES {
+                            let limit: u64 = frame_byte_limit(is_memory64);
+                            let next_frame: u64 = accumulate_frame_slot(acc.frame_size, operation.local_storage_bytes, limit);
+                            match next_frame > limit {
                                 true -> FunctionScratchNeeds { ok: false, .. },
                                 false ->
                                     scan_block_ops_needs(
@@ -848,7 +859,7 @@ machine bind_function_locals(
     locals_pool: @mutable [u8],
     bindings: @mutable [LocalBinding]
 ) -> FunctionBindingsPlan
-    requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+    requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT
 {
     let start: u64 = (function.row.blocks_start as u64);
     let count: u64 = (function.row.blocks_len as u64);
@@ -938,7 +949,7 @@ machine bind_function_locals(
         locals_pool: @mutable [u8],
         bindings: @mutable [LocalBinding]
     ) -> bool8
-        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT
     {
         let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(ty);
         let slot: u64 = plan.binding_count;
@@ -976,7 +987,7 @@ machine bind_function_locals(
         bindings: @mutable [LocalBinding],
         index: u64
     ) -> bool8
-        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS && index <= types.length
+        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT && index <= types.length
         terminates by types.length - index
     {
         let outcome: bool8 = match {
@@ -1003,7 +1014,8 @@ machine bind_function_locals(
         bindings: @mutable [LocalBinding]
     ) -> bool8
         requires locals_pool.length <= WASM_INDEX_LIMIT
-            && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+            && bindings.length >= 1u64
+            && bindings.length <= WASM_INDEX_LIMIT
             && index <= end
             && end <= abstract_blocks.length
         terminates by end - index
@@ -1050,7 +1062,7 @@ machine bind_function_locals(
         bindings: @mutable [LocalBinding],
         index: u64
     ) -> bool8
-        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS && index <= operations.length
+        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT && index <= operations.length
         terminates by operations.length - index
     {
         let outcome: bool8 = match {
@@ -1072,7 +1084,7 @@ machine bind_function_locals(
         bindings: @mutable [LocalBinding],
         index: u64
     ) -> bool8
-        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS && index <= edge_count
+        requires locals_pool.length <= WASM_INDEX_LIMIT && bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT && index <= edge_count
         terminates by edge_count - index
     {
         let at: u64 = edge_start +| index;
@@ -1716,16 +1728,16 @@ machine lower_scalar_operation_to_wasm(
             LinearMemory::Absent -> operations.length + 3u64,
             LinearMemory::Private { layout } -> {
                 let dst: LocalBinding = lookup_value_binding(value_bindings, value_binding_count, op.result_value_id);
+                let limit: u64 = frame_byte_limit(layout.is_memory64);
                 let slot_bytes: u64 = op.local_storage_bytes as u64;
                 let slot_offset: u64 = $frame_cursor;
                 match {
-                    !has_frame_slot || total_frame_bytes == 0u64 || total_frame_bytes > MAX_WASM_FRAME_BYTES || !valid_frame_address_op(op) ->
-                        operations.length + 3u64,
+                    !has_frame_slot || total_frame_bytes == 0u64 || total_frame_bytes > limit || !valid_frame_address_op(op) -> operations.length + 3u64,
                     dst.value_id == 0u64 -> operations.length + 2u64,
                     dst.val_type != |atomics|::VALTYPE_I64 -> operations.length + 3u64,
                     slot_bytes <= total_frame_bytes && slot_offset <= total_frame_bytes - slot_bytes -> {
-                        let next_raw: u64 = slot_offset + slot_bytes;
-                        match next_raw > MAX_WASM_FRAME_BYTES {
+                        let next_raw: u64 = slot_offset +| slot_bytes;
+                        match next_raw < slot_offset || next_raw > limit || next_raw > 18446744073709486079u64 {
                             true -> operations.length + 3u64,
                             false -> {
                                 let next_aligned: u64 = |arena|::align_up_u64(next_raw, |arena|::SHADOW_STACK_ALIGN);
@@ -3951,7 +3963,8 @@ machine lower_one_machine_to_wasm(
         && value_type_pool.length <= WASM_INDEX_LIMIT
         && locals_pool.length <= WASM_INDEX_LIMIT
         && operations_pool.length <= WASM_INDEX_LIMIT
-        && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        && bindings.length >= 1u64
+        && bindings.length <= WASM_INDEX_LIMIT
         && ctrl_frames.length >= operations_pool.length + 1
         && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length
@@ -4532,137 +4545,73 @@ machine max_u64(
     }
 }
 
-// Validate a freshly encoded core module with dynamically sized buffers
-// matching the emitted function, type, local, stack, and control capacities.
-// `core_module.omg` emits 0 imports, 0 tables, 0 or 2 globals, and <= 4 exports.
-machine validate_emitted_core_wasm(
+// Dynamically allocates all 11 core Wasm validator tables via `DynamicBuffer<T>`
+// sized to the measured binary needs (plus any caller hints), eliminating all
+// fixed stack-array caps for both emitted and standalone core `.wasm` binaries.
+machine validate_core_wasm_with_dynamic_tables(
     wasm_bytes: @[u8],
     byte_length: u64,
+    use_external_contract: bool8,
     expect_memory64: bool8,
-    type_cap: u64,
-    val_type_cap: u64,
-    locals_cap: u64,
-    val_stack_cap: u64,
-    ctrl_stack_cap: u64,
-    br_table_cap: u64
+    needs: |vbody|::CoreWasmTableNeeds
 ) -> |validator|::SectionScanResult
     reaches |virtual_memory|::OsPageMemory
 {
     let scan: |validator|::SectionScanResult = |validator|::scan_wasm_sections(wasm_bytes, byte_length);
     let outcome: |validator|::SectionScanResult = match scan.status != |validator|::VALIDATE_OK || byte_length > wasm_bytes.length || byte_length < 8u64 {
         true -> scan,
-        false -> {
-            let safe_type_cap: u64 = max_u64(type_cap, 1u64);
-            let safe_val_type_cap: u64 = max_u64(val_type_cap, 64u64);
-            let safe_locals_cap: u64 = max_u64(locals_cap, 64u64);
-            let safe_val_stack_cap: u64 = max_u64(val_stack_cap, 256u64);
-            let safe_ctrl_stack_cap: u64 = max_u64(ctrl_stack_cap, 64u64);
-            let safe_br_table_cap: u64 = max_u64(br_table_cap, 64u64);
-            match |dynamic_buffer|::allocate_zeroed::<|vs|::FuncTypeSpan>(safe_type_cap) {
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|vs|::FuncTypeSpan>(max_u64(needs.types_cap, 1u64)) {
                 |dynamic_buffer|::CreateOutcome::Failed -> failed_scan_overflow(scan),
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as types_init } -> {
-                    mutable types_buf: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan> = move types_init;
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(safe_val_type_cap) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as types_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.val_types_cap, 64u64)) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
                             failed_scan_overflow(scan)
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as val_types_init } -> {
-                            mutable val_types_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_types_init;
-                            match |dynamic_buffer|::allocate_zeroed::<u32>(safe_type_cap) {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as val_types_buf } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.imported_funcs_cap, 1u64)) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u8>(move val_types_buf);
                                     |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
                                     failed_scan_overflow(scan)
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as def_funcs_init } -> {
-                                    mutable def_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move def_funcs_init;
-                                    match |dynamic_buffer|::allocate_zeroed::<u8>(safe_locals_cap) {
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as imp_funcs_buf } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.defined_funcs_cap, 1u64)) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move def_funcs_buf);
+                                            |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
                                             |dynamic_buffer|::release::<u8>(move val_types_buf);
                                             |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
                                             failed_scan_overflow(scan)
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_init } -> {
-                                            mutable locals_buf: |dynamic_buffer|::DynamicBuffer<u8> = move locals_init;
-                                            match |dynamic_buffer|::allocate_zeroed::<u8>(safe_val_stack_cap) {
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as def_funcs_buf } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.tables_cap, 1u64)) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u8>(move locals_buf);
                                                     |dynamic_buffer|::release::<u32>(move def_funcs_buf);
+                                                    |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
                                                     |dynamic_buffer|::release::<u8>(move val_types_buf);
                                                     |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
                                                     failed_scan_overflow(scan)
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as val_stack_init } -> {
-                                                    mutable val_stack_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_stack_init;
-                                                    match |dynamic_buffer|::allocate_zeroed::<|vbody|::BodyControlFrame>(safe_ctrl_stack_cap) {
-                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                            |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                            |dynamic_buffer|::release::<u32>(move def_funcs_buf);
-                                                            |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                                            |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                                            failed_scan_overflow(scan)
-                                                        },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ctrl_stack_init } -> {
-                                                            mutable ctrl_stack_buf: |dynamic_buffer|::DynamicBuffer<|vbody|::BodyControlFrame> = move ctrl_stack_init;
-                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(safe_br_table_cap) {
-                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                    |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                                    |dynamic_buffer|::release::<u32>(move def_funcs_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                                                    |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                                                    failed_scan_overflow(scan)
-                                                                },
-                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as br_table_init } -> {
-                                                                    mutable br_table_buf: |dynamic_buffer|::DynamicBuffer<u32> = move br_table_init;
-                                                                    mutable imported_func_types: [u32; 1];
-                                                                    mutable table_elem_types: [u8; 1];
-                                                                    mutable globals: [|vs|::DecodedGlobal; 4];
-                                                                    mutable export_spans: [|vs|::ExportNameSpan; 4];
-                                                                    let full: |vbody|::ModuleValidateResult = |vbody|::validate_wasm_binary(
-                                                                        wasm_bytes,
-                                                                        byte_length,
-                                                                        expect_memory64,
-                                                                        0u64,
-                                                                        |dynamic_buffer|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
-                                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_types_buf),
-                                                                        @mutable imported_func_types[..],
-                                                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable def_funcs_buf),
-                                                                        @mutable table_elem_types[..],
-                                                                        @mutable globals[..],
-                                                                        @mutable export_spans[..],
-                                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buf),
-                                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_stack_buf),
-                                                                        |dynamic_buffer|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
-                                                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable br_table_buf)
-                                                                    );
-                                                                    |dynamic_buffer|::release::<u32>(move br_table_buf);
-                                                                    |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move val_stack_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move locals_buf);
-                                                                    |dynamic_buffer|::release::<u32>(move def_funcs_buf);
-                                                                    |dynamic_buffer|::release::<u8>(move val_types_buf);
-                                                                    |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
-                                                                    |vbody|::scan_result_from_body_result(scan, full)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as tables_buf } ->
+                                                    validate_core_tail(
+                                                        wasm_bytes,
+                                                        byte_length,
+                                                        use_external_contract,
+                                                        expect_memory64,
+                                                        scan,
+                                                        needs,
+                                                        move types_buf,
+                                                        move val_types_buf,
+                                                        move imp_funcs_buf,
+                                                        move def_funcs_buf,
+                                                        move tables_buf
+                                                    )
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     };
     outcome
 
@@ -4678,10 +4627,263 @@ machine validate_emitted_core_wasm(
             status: |validator|::VALIDATE_ERR_STACK_OVERFLOW
         }
     }
+
+    machine release_prefix(
+        types_buf: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan>,
+        val_types_buf: |dynamic_buffer|::DynamicBuffer<u8>,
+        imp_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        def_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32>,
+        tables_buf: |dynamic_buffer|::DynamicBuffer<u8>
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::release::<u8>(move tables_buf);
+        |dynamic_buffer|::release::<u32>(move def_funcs_buf);
+        |dynamic_buffer|::release::<u32>(move imp_funcs_buf);
+        |dynamic_buffer|::release::<u8>(move val_types_buf);
+        |dynamic_buffer|::release::<|vs|::FuncTypeSpan>(move types_buf);
+    }
+
+    machine validate_core_tail(
+        wasm_bytes: @[u8],
+        byte_length: u64,
+        use_external_contract: bool8,
+        expect_memory64: bool8,
+        scan: |validator|::SectionScanResult,
+        needs: |vbody|::CoreWasmTableNeeds,
+        types_in: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan>,
+        val_types_in: |dynamic_buffer|::DynamicBuffer<u8>,
+        imp_funcs_in: |dynamic_buffer|::DynamicBuffer<u32>,
+        def_funcs_in: |dynamic_buffer|::DynamicBuffer<u32>,
+        tables_in: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> |validator|::SectionScanResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable types_buf: |dynamic_buffer|::DynamicBuffer<|vs|::FuncTypeSpan> = move types_in;
+        mutable val_types_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_types_in;
+        mutable imp_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move imp_funcs_in;
+        mutable def_funcs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move def_funcs_in;
+        mutable tables_buf: |dynamic_buffer|::DynamicBuffer<u8> = move tables_in;
+        let tail_outcome: |validator|::SectionScanResult = match |dynamic_buffer|::allocate_zeroed::<|vs|::DecodedGlobal>(max_u64(needs.globals_cap, 4u64)) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
+                failed_scan_overflow(scan)
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as globals_init } -> {
+                mutable globals_buf: |dynamic_buffer|::DynamicBuffer<|vs|::DecodedGlobal> = move globals_init;
+                match |dynamic_buffer|::allocate_zeroed::<|vs|::ExportNameSpan>(max_u64(needs.exports_cap, 4u64)) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                        release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
+                        failed_scan_overflow(scan)
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as exports_init } -> {
+                        mutable exports_buf: |dynamic_buffer|::DynamicBuffer<|vs|::ExportNameSpan> = move exports_init;
+                        match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.locals_cap, 64u64)) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
+                                |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
+                                failed_scan_overflow(scan)
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_init } -> {
+                                mutable locals_buf: |dynamic_buffer|::DynamicBuffer<u8> = move locals_init;
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(max_u64(needs.val_stack_cap, 256u64)) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u8>(move locals_buf);
+                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
+                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                                        release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
+                                        failed_scan_overflow(scan)
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as val_stack_init } -> {
+                                        mutable val_stack_buf: |dynamic_buffer|::DynamicBuffer<u8> = move val_stack_init;
+                                        match |dynamic_buffer|::allocate_zeroed::<|vbody|::BodyControlFrame>(max_u64(needs.ctrl_stack_cap, 64u64)) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u8>(move val_stack_buf);
+                                                |dynamic_buffer|::release::<u8>(move locals_buf);
+                                                |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
+                                                |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                                                release_prefix(move types_buf, move val_types_buf, move imp_funcs_buf, move def_funcs_buf, move tables_buf);
+                                                failed_scan_overflow(scan)
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ctrl_stack_init } -> {
+                                                mutable ctrl_stack_buf: |dynamic_buffer|::DynamicBuffer<|vbody|::BodyControlFrame> = move ctrl_stack_init;
+                                                match |dynamic_buffer|::allocate_zeroed::<u32>(max_u64(needs.br_table_cap, 64u64)) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
+                                                        |dynamic_buffer|::release::<u8>(move val_stack_buf);
+                                                        |dynamic_buffer|::release::<u8>(move locals_buf);
+                                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
+                                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                                                        release_prefix(
+                                                            move types_buf,
+                                                            move val_types_buf,
+                                                            move imp_funcs_buf,
+                                                            move def_funcs_buf,
+                                                            move tables_buf
+                                                        );
+                                                        failed_scan_overflow(scan)
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as br_table_init } -> {
+                                                        mutable br_table_buf: |dynamic_buffer|::DynamicBuffer<u32> = move br_table_init;
+                                                        let validated: |validator|::SectionScanResult = match use_external_contract {
+                                                            true -> {
+                                                                let full: |vbody|::ModuleValidateResult = |vbody|::validate_wasm_binary(
+                                                                    wasm_bytes,
+                                                                    byte_length,
+                                                                    expect_memory64,
+                                                                    0u64,
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_types_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable imp_funcs_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable def_funcs_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable tables_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::DecodedGlobal>(@mutable globals_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::ExportNameSpan>(@mutable exports_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_stack_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable br_table_buf)
+                                                                );
+                                                                |vbody|::scan_result_from_body_result(scan, full)
+                                                            },
+                                                            false ->
+                                                                |vbody|::validate_core_wasm_sections_and_bodies_into(
+                                                                    wasm_bytes,
+                                                                    byte_length,
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::FuncTypeSpan>(@mutable types_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_types_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable imp_funcs_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable def_funcs_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable tables_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::DecodedGlobal>(@mutable globals_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vs|::ExportNameSpan>(@mutable exports_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable locals_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable val_stack_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<|vbody|::BodyControlFrame>(@mutable ctrl_stack_buf),
+                                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable br_table_buf)
+                                                                )
+                                                        };
+                                                        |dynamic_buffer|::release::<u32>(move br_table_buf);
+                                                        |dynamic_buffer|::release::<|vbody|::BodyControlFrame>(move ctrl_stack_buf);
+                                                        |dynamic_buffer|::release::<u8>(move val_stack_buf);
+                                                        |dynamic_buffer|::release::<u8>(move locals_buf);
+                                                        |dynamic_buffer|::release::<|vs|::ExportNameSpan>(move exports_buf);
+                                                        |dynamic_buffer|::release::<|vs|::DecodedGlobal>(move globals_buf);
+                                                        release_prefix(
+                                                            move types_buf,
+                                                            move val_types_buf,
+                                                            move imp_funcs_buf,
+                                                            move def_funcs_buf,
+                                                            move tables_buf
+                                                        );
+                                                        validated
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        tail_outcome
+    }
 }
 
-// Public validator helper for zero-ambient-import WebAssembly Component binaries
-// using canonical `{backend_wasm}/component_validator.omg`.
+// Public dynamic validator for arbitrary-size core WebAssembly binaries backed
+// entirely by `DynamicBuffer<T>` sized from a linear section pre-scan.
+public machine validate_core_wasm_binary_dynamic(
+    wasm_bytes: @[u8],
+    byte_length: u64
+) -> |validator|::SectionScanResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let needs: |vbody|::CoreWasmTableNeeds = |vbody|::measure_core_wasm_table_needs(wasm_bytes, byte_length);
+    validate_core_wasm_with_dynamic_tables(wasm_bytes, byte_length, false, false, needs)
+}
+
+// Validate a freshly encoded core module with dynamically sized buffers
+// combining emitted compiler hints with the exact binary pre-scan.
+machine validate_emitted_core_wasm(
+    wasm_bytes: @[u8],
+    byte_length: u64,
+    expect_memory64: bool8,
+    type_cap: u64,
+    val_type_cap: u64,
+    locals_cap: u64,
+    val_stack_cap: u64,
+    ctrl_stack_cap: u64,
+    br_table_cap: u64
+) -> |validator|::SectionScanResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let measured: |vbody|::CoreWasmTableNeeds = |vbody|::measure_core_wasm_table_needs(wasm_bytes, byte_length);
+    let combined: |vbody|::CoreWasmTableNeeds = |vbody|::CoreWasmTableNeeds {
+        types_cap: max_u64(measured.types_cap, type_cap),
+        val_types_cap: max_u64(measured.val_types_cap, val_type_cap),
+        imported_funcs_cap: measured.imported_funcs_cap,
+        defined_funcs_cap: max_u64(measured.defined_funcs_cap, type_cap),
+        tables_cap: measured.tables_cap,
+        globals_cap: measured.globals_cap,
+        exports_cap: measured.exports_cap,
+        locals_cap: max_u64(measured.locals_cap, locals_cap),
+        val_stack_cap: max_u64(measured.val_stack_cap, val_stack_cap),
+        ctrl_stack_cap: max_u64(measured.ctrl_stack_cap, ctrl_stack_cap),
+        br_table_cap: max_u64(measured.br_table_cap, br_table_cap)
+    };
+    validate_core_wasm_with_dynamic_tables(wasm_bytes, byte_length, true, expect_memory64, combined)
+}
+
+// Public dynamic validator for zero-ambient-import WebAssembly Component binaries
+// allocating nesting stacks via `DynamicBuffer<T>` (no fixed `[16]` stack ceiling).
+public machine validate_component_wasm_binary_dynamic(
+    component_bytes: @[u8],
+    byte_length: u64
+) -> |comp_val|::ComponentValidationFullResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let stack_cap: u64 = max_u64(clamp_u64(byte_length, WASM_INDEX_LIMIT), 16u64);
+    let outcome: |comp_val|::ComponentValidationFullResult = match |dynamic_buffer|::allocate_zeroed::<u32>(stack_cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |comp_val|::ComponentValidationFullResult { status: |comp_val|::COMP_VAL_ERR_NESTING_LIMIT, .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as core_init } -> {
+            mutable core_stack: |dynamic_buffer|::DynamicBuffer<u32> = move core_init;
+            match |dynamic_buffer|::allocate_zeroed::<|comp_val|::CompInstanceTypeFrame>(stack_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move core_stack);
+                    |comp_val|::ComponentValidationFullResult { status: |comp_val|::COMP_VAL_ERR_NESTING_LIMIT, .. }
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as comp_init } -> {
+                    mutable comp_frames: |dynamic_buffer|::DynamicBuffer<|comp_val|::CompInstanceTypeFrame> = move comp_init;
+                    let empty_buffer: [u8; 1] = [0u8];
+                    let empty_spans: [|comp_val|::ComponentNameSpan; 1] = [|comp_val|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+                    mutable empty_seen: [bool8; 1];
+                    let result: |comp_val|::ComponentValidationFullResult = |comp_val|::validate_component_binary_into(
+                        component_bytes,
+                        byte_length,
+                        @empty_buffer[0u64..0u64],
+                        @empty_spans[0u64..0u64],
+                        true,
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable core_stack),
+                        |dynamic_buffer|::as_mut_slice::<|comp_val|::CompInstanceTypeFrame>(@mutable comp_frames),
+                        @mutable empty_seen[0u64..0u64]
+                    );
+                    |dynamic_buffer|::release::<|comp_val|::CompInstanceTypeFrame>(move comp_frames);
+                    |dynamic_buffer|::release::<u32>(move core_stack);
+                    result
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Pure (`reaches none`) validator helper for small zero-ambient-import WebAssembly
+// Component binaries using canonical `{backend_wasm}/component_validator.omg`.
 public machine validate_component_wasm_binary(
     component_bytes: @[u8],
     byte_length: u64
@@ -5076,7 +5278,7 @@ machine verify_shadow_stack_wcsu_in(
         && stack_node.length >= function_count
         && stack_next.length >= function_count
 {
-    state [root_index] = 1u8;
+    state[root_index] = 1u8;
     stack_node[0u64] = root_index;
     stack_next[0u64] = 0u64;
     let budget: u64 = function_count * function_count + function_count * 2u64 + 2u64;
@@ -5127,7 +5329,7 @@ machine verify_shadow_stack_wcsu_in(
                             _ -> {
                                 let total: u64 = self_frame + child_max;
                                 memo[node] = total;
-                                state [node] = 2u8;
+                                state[node] = 2u8;
                                 match top > 0u64 {
                                     true -> {
                                         let parent: u64 = stack_node[top - 1u64];
@@ -5151,8 +5353,8 @@ machine verify_shadow_stack_wcsu_in(
                             edge_index >= adjacency.length -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                             adjacency[edge_index] == 0u8 ->
                                 step(frame_sizes, adjacency, count, depth, remaining - 1u64, state, memo, best_child, stack_node, stack_next),
-                            state [callee] == 1u8 -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
-                            state [callee] == 2u8 -> {
+                            state[callee] == 1u8 -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
+                            state[callee] == 2u8 -> {
                                 match memo[callee] > best_child[node] {
                                     true -> {
                                         best_child[node] = memo[callee];
@@ -5163,7 +5365,7 @@ machine verify_shadow_stack_wcsu_in(
                             },
                             depth >= count -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
                             _ -> {
-                                state [callee] = 1u8;
+                                state[callee] = 1u8;
                                 best_child[callee] = 0u64;
                                 stack_node[depth] = callee;
                                 stack_next[depth] = 0u64;
@@ -5200,22 +5402,23 @@ public machine verify_shadow_stack_wcsu(
                     let best_child: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.best_child);
                     let stack_node: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack_node);
                     let stack_next: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack_next);
-                    let status: u8 = match
-                    state.length >= function_count && memo.length >= function_count && best_child.length >= function_count && stack_node.length >= function_count && stack_next.length >= function_count {
-                        true -> verify_shadow_stack_wcsu_in(
-                            frame_sizes,
-                            adjacency,
-                            function_count,
-                            root_index,
-                            supply_bytes,
-                            state,
-                            memo,
-                            best_child,
-                            stack_node,
-                            stack_next
-                        ), false -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED
-                    }
-                    ;
+                    let status: u8 = match state.length >= function_count && memo.length >= function_count && best_child.length >= function_count
+                            && stack_node.length >= function_count && stack_next.length >= function_count {
+                        true ->
+                            verify_shadow_stack_wcsu_in(
+                                frame_sizes,
+                                adjacency,
+                                function_count,
+                                root_index,
+                                supply_bytes,
+                                state,
+                                memo,
+                                best_child,
+                                stack_node,
+                                stack_next
+                            ),
+                        false -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED
+                    };
                     release_wcsu_scratch(move scratch);
                     status
                 }
@@ -5638,7 +5841,8 @@ machine alloc_core_buffers_tail(
     operations_pool: |dynamic_buffer|::DynamicBuffer<|atomics|::WasmOp>,
     name_pool: |dynamic_buffer|::DynamicBuffer<u8>,
     operations_capacity: u64,
-    argument_capacity: u64
+    argument_capacity: u64,
+    scratch_capacity: u64
 ) -> CoreAllocOutcome
     requires operations_capacity <= WASM_INDEX_LIMIT
     reaches |virtual_memory|::OsPageMemory
@@ -5688,7 +5892,7 @@ machine alloc_core_buffers_tail(
                             CoreAllocOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as ctrl_frames } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(scratch_capacity) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     release_core_prefix(
                                         move machine_function_entries,
@@ -5705,7 +5909,7 @@ machine alloc_core_buffers_tail(
                                     CoreAllocOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as section_scratch } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(scratch_capacity) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             release_core_prefix(
                                                 move machine_function_entries,
@@ -5753,7 +5957,9 @@ machine alloc_core_buffers_with_map(
     value_capacity: u64,
     local_capacity: u64,
     operations_capacity: u64,
-    argument_capacity: u64
+    argument_capacity: u64,
+    name_capacity: u64,
+    scratch_capacity: u64
 ) -> CoreAllocOutcome
     requires function_capacity <= WASM_INDEX_LIMIT - 2u64 && operations_capacity <= WASM_INDEX_LIMIT
     reaches |virtual_memory|::OsPageMemory
@@ -5798,7 +6004,7 @@ machine alloc_core_buffers_with_map(
                                             CoreAllocOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as ops_pool } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<u8>(256u64) {
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(name_capacity) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<|wasm_ids|::FlatIdEntry>(move machine_function_entries);
                                                     |dynamic_buffer|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
@@ -5818,7 +6024,8 @@ machine alloc_core_buffers_with_map(
                                                         move ops_pool,
                                                         move name_pool,
                                                         operations_capacity,
-                                                        argument_capacity
+                                                        argument_capacity,
+                                                        scratch_capacity
                                                     )
                                             }
                                     }
@@ -5957,6 +6164,8 @@ machine alloc_core_buffers(
     block_count: u64,
     argument_count: u64,
     binding_count: u64,
+    export_name_length: u64,
+    output_capacity: u64,
     abstract_operations: @[|abstract_operation_program|::AbstractOperationEntry]
 ) -> CoreAllocOutcome
     requires function_count <= WASM_INDEX_LIMIT - 2u64
@@ -6012,10 +6221,22 @@ machine alloc_core_buffers(
         true -> argument_need,
         false -> 128u64
     };
+    let name_need: u64 = clamped_add(clamp_u64(export_name_length, WASM_INDEX_LIMIT), 32u64, WASM_INDEX_LIMIT);
+    let name_capacity: u64 = max_u64(name_need, 256u64);
+    let scratch_capacity: u64 = max_u64(clamp_u64(output_capacity, WASM_INDEX_LIMIT), 4096u64);
     let outcome: CoreAllocOutcome = match |dynamic_buffer|::allocate_zeroed::<|wasm_ids|::FlatIdEntry>(function_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> CoreAllocOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_func_entries } ->
-            alloc_core_buffers_with_map(move machine_func_entries, function_capacity, value_capacity, local_capacity, operations_capacity, argument_capacity)
+            alloc_core_buffers_with_map(
+                move machine_func_entries,
+                function_capacity,
+                value_capacity,
+                local_capacity,
+                operations_capacity,
+                argument_capacity,
+                name_capacity,
+                scratch_capacity
+            )
     };
     outcome
 }
@@ -6248,8 +6469,134 @@ machine alloc_flow_buffers_mid(
     outcome
 }
 
+// Computes the exact required `LocalBinding` table length (`max_vreg + 1`) across
+// all functions, operations, and scalar edge bindings in linear time so Wasm
+// emission has zero fixed virtual-register ceiling.
+machine required_vreg_capacity(
+    summary: @|abstract_operation_program|::AbstractOperationProgram,
+    abstract_functions: @[|abstract_operation_program|::AbstractFunctionEntry],
+    abstract_blocks: @[|abstract_operation_program|::AbstractBlockEntry],
+    abstract_terminators: @[|abstract_operation_program|::AbstractTerminatorEntry],
+    abstract_operations: @[|abstract_operation_program|::AbstractOperationEntry],
+    ab_bindings: @[|abstract_operation_program|::ScalarBinding]
+) -> u64 {
+    let fn_limit: u64 = match summary.function_count < abstract_functions.length {
+        true -> summary.function_count,
+        false -> abstract_functions.length
+    };
+    let max_id: u64 = scan_functions(summary, abstract_functions, abstract_blocks, abstract_terminators, abstract_operations, ab_bindings, 0u64, fn_limit, 0u64);
+    let needed: u64 = clamped_add(clamp_u64(max_id, WASM_INDEX_LIMIT), 1u64, WASM_INDEX_LIMIT);
+    max_u64(needed, 16u64)
+
+    machine scan_edges(
+        table: @|abstract_operation_program|::ScalarBindings,
+        rows: @[|abstract_operation_program|::ScalarBinding],
+        edge_start: u64,
+        edge_count: u64,
+        index: u64,
+        acc: u64
+    ) -> u64
+        requires index <= edge_count
+        terminates by edge_count - index
+    {
+        let at: u64 = edge_start +| index;
+        let outcome: u64 = match index >= edge_count || at >= table.count || at >= rows.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = max_u64(acc, rows[at].parameter as u64);
+                scan_edges(table, rows, edge_start, edge_count, index + 1u64, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_ops(
+        operations: @[|abstract_operation_program|::AbstractOperationEntry],
+        index: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires index <= end && end <= operations.length
+        terminates by end - index
+    {
+        let outcome: u64 = match index >= end {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = max_u64(acc, operations[index].result_value_id);
+                scan_ops(operations, index + 1u64, end, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        summary: @|abstract_operation_program|::AbstractOperationProgram,
+        blocks: @[|abstract_operation_program|::AbstractBlockEntry],
+        terminators: @[|abstract_operation_program|::AbstractTerminatorEntry],
+        operations: @[|abstract_operation_program|::AbstractOperationEntry],
+        bindings: @[|abstract_operation_program|::ScalarBinding],
+        index: u64,
+        end: u64,
+        acc: u64
+    ) -> u64
+        requires index <= end && end <=
+        blocks.length
+        terminates by end - index
+    {
+        let outcome: u64 = match index >= end || index >= terminators.length {
+            true -> acc,
+            false -> {
+                let block: |abstract_operation_program|::AbstractBlockEntry = blocks[index];
+                let base: u64 = block.operations_start as u64;
+                let count: u64 = block.operations_len as u64;
+                let after_ops: u64 = match base <= operations.length && count <= operations.length - base {
+                    true -> scan_ops(operations, base, base + count, acc),
+                    false -> acc
+                };
+                let edges: |abstract_operation_program|::ScalarSuccessors = terminators[index].scalar_edges;
+                let after_taken: u64 = scan_edges(@summary.bindings, bindings, edges.taken.start as u64, edges.taken.count as u64, 0u64, after_ops);
+                let after_other: u64 = scan_edges(@summary.bindings, bindings, edges.other.start as u64, edges.other.count as u64, 0u64, after_taken);
+                scan_blocks(summary, blocks, terminators, operations, bindings, index + 1u64, end, after_other)
+            }
+        };
+        outcome
+    }
+
+    machine scan_functions(
+        summary: @|abstract_operation_program|::AbstractOperationProgram,
+        functions: @[|abstract_operation_program|::AbstractFunctionEntry],
+        blocks: @[|abstract_operation_program|::AbstractBlockEntry],
+        terminators: @[|abstract_operation_program|::AbstractTerminatorEntry],
+        operations: @[|abstract_operation_program|::AbstractOperationEntry],
+        bindings: @[|abstract_operation_program|::ScalarBinding],
+        index: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires index <= limit && limit <= functions.length
+        terminates by limit - index
+    {
+        let outcome: u64 = match index >= limit {
+            true -> acc,
+            false -> {
+                let func: |abstract_operation_program|::AbstractFunctionEntry = functions[index];
+                let with_params: u64 = max_u64(acc, func.signature.scalar_params.count as u64);
+                let start: u64 = func.row.blocks_start as u64;
+                let count: u64 = func.row.blocks_len as u64;
+                let next_acc: u64 = match start <= blocks.length && count <= blocks.length - start {
+                    true -> scan_blocks(summary, blocks, terminators, operations, bindings, start, start + count, with_params),
+                    false -> with_params
+                };
+                scan_functions(summary, functions, blocks, terminators, operations, bindings, index + 1u64, limit, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
 machine alloc_flow_buffers(
-    block_count: u64
+    block_count: u64,
+    vreg_capacity: u64
 ) -> FlowAllocOutcome
     reaches |virtual_memory|::OsPageMemory
 {
@@ -6258,7 +6605,7 @@ machine alloc_flow_buffers(
         true -> blocks_clamped,
         false -> 16u64
     };
-    let virtual_registers: u64 = |abstract_operation_program|::MAX_ABSTRACT_VREGS;
+    let virtual_registers: u64 = max_u64(clamp_u64(vreg_capacity, WASM_INDEX_LIMIT), 16u64);
     let outcome: FlowAllocOutcome = match |dynamic_buffer|::allocate_zeroed::<LocalBinding>(virtual_registers) {
         |dynamic_buffer|::CreateOutcome::Failed -> FlowAllocOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
@@ -6347,7 +6694,8 @@ public machine emit_program(
     };
     workspace.machine_func_count = 0u64;
     let outcome: CompiledWasmModule = match {
-        export_name_bytes.length == 0 || export_name_bytes.length > 256 -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
+        export_name_bytes.length == 0 || export_name_bytes.length > WASM_INDEX_LIMIT - 32u64 ->
+            failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
         !summary.admitted || summary.target_arch != |abstract_operation_program|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > WASM_INDEX_LIMIT - 2u64 || ab_functions.length < summary.function_count ->
             failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
         _ -> {
@@ -6358,6 +6706,8 @@ public machine emit_program(
                     summary.block_count,
                     summary.arguments.count,
                     summary.bindings.count,
+                    export_name_bytes.length,
+                    wasm_output.length,
                     ab_operations
                 ) {
                 CoreAllocOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
@@ -6401,7 +6751,8 @@ machine emit_program_with_core(
     requires summary.function_count > 0 && summary.function_count <= WASM_INDEX_LIMIT - 2u64 && abstract_functions.length >= summary.function_count
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CompiledWasmModule = match alloc_flow_buffers(summary.block_count) {
+    let vreg_capacity: u64 = required_vreg_capacity(summary, abstract_functions, abstract_blocks, abstract_terminators, abstract_operations, ab_bindings);
+    let outcome: CompiledWasmModule = match alloc_flow_buffers(summary.block_count, vreg_capacity) {
         FlowAllocOutcome::Failed -> {
             release_core_buffers(move core_buffers);
             failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK)
@@ -6522,9 +6873,9 @@ machine emit_program_bound(
     let ok_core: bool8 = machine_function_entries.length >= summary.function_count && function_types.length >= 2u64 && function_types.length <= WASM_INDEX_LIMIT
         && summary.function_count <= function_types.length - 2u64 && functions.length == function_types.length && value_type_pool.length >= 16u64
         && value_type_pool.length <= WASM_INDEX_LIMIT && locals_pool.length >= 16u64 && locals_pool.length <= WASM_INDEX_LIMIT && operations_pool.length >= |cabi|::CABI_REALLOC_OP_COUNT
-        && operations_pool.length <= WASM_INDEX_LIMIT && name_pool.length == 256u64 && ctrl_frames.length >= operations_pool.length + 1u64 && section_scratch.length == 4096u64
-        && body_scratch.length == 4096u64;
-    let ok_flow: bool8 = bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS && flow_position.length >= 16u64 && flow_position.length <= 1073741820u64
+        && operations_pool.length <= WASM_INDEX_LIMIT && name_pool.length >= 256u64 && ctrl_frames.length >= operations_pool.length + 1u64 && section_scratch.length >= 4096u64
+        && body_scratch.length >= 4096u64;
+    let ok_flow: bool8 = bindings.length >= 1u64 && bindings.length <= WASM_INDEX_LIMIT && flow_position.length >= 16u64 && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length && flow_scopes.length == flow_position.length * 2u64 && ord_block.length == flow_position.length
         && ord_position.length == flow_position.length && ord_condition.length == flow_position.length && ord_edges.length == flow_position.length * 2u64
         && g_nodes.length == flow_position.length && g_frames.length == flow_position.length && g_reach.length == flow_position.length && g_comp.length == flow_position.length
@@ -6798,7 +7149,8 @@ machine lower_all_machines_with_opt(
         && functions.length == function_types.length
         && locals_pool.length <= WASM_INDEX_LIMIT
         && operations_pool.length <= WASM_INDEX_LIMIT
-        && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        && bindings.length >= 1u64
+        && bindings.length <= WASM_INDEX_LIMIT
         && ctrl_frames.length >= operations_pool.length + 1
         && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length
@@ -6930,7 +7282,8 @@ machine lower_all_machines_with_local_opt(
         && functions.length == function_types.length
         && locals_pool.length <= WASM_INDEX_LIMIT
         && operations_pool.length <= WASM_INDEX_LIMIT
-        && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        && bindings.length >= 1u64
+        && bindings.length <= WASM_INDEX_LIMIT
         && ctrl_frames.length >= operations_pool.length + 1
         && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length
@@ -7064,7 +7417,8 @@ machine lower_all_machines_with_reductions(
         && functions.length == function_types.length
         && locals_pool.length <= WASM_INDEX_LIMIT
         && operations_pool.length <= WASM_INDEX_LIMIT
-        && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        && bindings.length >= 1u64
+        && bindings.length <= WASM_INDEX_LIMIT
         && ctrl_frames.length >= operations_pool.length + 1
         && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length
@@ -8085,7 +8439,8 @@ machine lower_all_machines_loop(
         && functions.length == function_types.length
         && locals_pool.length <= WASM_INDEX_LIMIT
         && operations_pool.length <= WASM_INDEX_LIMIT
-        && bindings.length == |abstract_operation_program|::MAX_ABSTRACT_VREGS
+        && bindings.length >= 1u64
+        && bindings.length <= WASM_INDEX_LIMIT
         && ctrl_frames.length >= operations_pool.length + 1
         && flow_position.length <= 1073741820u64
         && flow_rows.length == flow_position.length
@@ -8254,7 +8609,8 @@ machine emit_component_encode_with_scratch(
                 true -> kebab_need,
                 false -> 128u64
             };
-            match |dynamic_buffer|::allocate_zeroed::<u8>(4096u64) {
+            let comp_scratch_capacity: u64 = max_u64(clamp_u64(component_output.length, WASM_INDEX_LIMIT), 4096u64);
+            match |dynamic_buffer|::allocate_zeroed::<u8>(comp_scratch_capacity) {
                 |dynamic_buffer|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_sec } ->
                     match |dynamic_buffer|::allocate_zeroed::<u8>(kebab_capacity) {
@@ -8267,20 +8623,24 @@ machine emit_component_encode_with_scratch(
                             mutable kebab_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_kebab;
                             let section_scratch: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable section_buffer);
                             let kebab_scratch: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable kebab_buffer);
-                            let outcome: CompiledWasmComponent = emit_component_finalize(
-                                command,
-                                byte_length,
-                                package_name_bytes,
-                                export_name,
-                                core,
-                                @signature,
-                                @sig_parameters[..],
-                                @module_bytes[..core.wasm_byte_length],
-                                kebab_scratch,
-                                section_scratch,
-                                component_output,
-                                wit_output
-                            );
+                            let outcome: CompiledWasmComponent = match section_scratch.length >= 4096u64 {
+                                false -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                                true ->
+                                    emit_component_finalize(
+                                        command,
+                                        byte_length,
+                                        package_name_bytes,
+                                        export_name,
+                                        core,
+                                        @signature,
+                                        @sig_parameters[..],
+                                        @module_bytes[..core.wasm_byte_length],
+                                        kebab_scratch,
+                                        section_scratch,
+                                        component_output,
+                                        wit_output
+                                    )
+                            };
                             |dynamic_buffer|::release::<u8>(move kebab_buffer);
                             |dynamic_buffer|::release::<u8>(move section_buffer);
                             outcome
@@ -8306,8 +8666,8 @@ machine emit_component_finalize(
     component_output: @mutable [u8],
     wit_output: @mutable [u8]
 ) -> CompiledWasmComponent
-    requires section_scratch.length == 4096u64
-    reaches none
+    requires section_scratch.length >= 4096u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let wit: |leb128|::EncodeResult = |iface|::render(signature, sig_parameters, package_name_bytes, export_name, kebab_scratch, wit_output);
     let outcome: CompiledWasmComponent = match {
@@ -8327,7 +8687,7 @@ machine emit_component_finalize(
                 encoded.status == |leb128|::CODEC_ERR_BUFFER_TOO_SMALL -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
                 encoded.status != |leb128|::CODEC_OK -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
                 _ -> {
-                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(@component_output[..], encoded.next_cursor);
+                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary_dynamic(@component_output[..], encoded.next_cursor);
                     let wrapper_policy: u64 = match command {
                         true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
                         false -> DIRECT_EXPORT_POLICY

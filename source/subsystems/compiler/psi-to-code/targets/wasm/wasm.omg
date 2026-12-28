@@ -69,7 +69,7 @@ public machine wasm_align_up_u64(
     align: u64
 ) -> u64
     requires align >= 1u64 && align <= 65536u64
-    requires value <= 1073741824u64
+    requires value <= 18446744073709486079u64
     ensures result >= value && result <= value + align
 {
     |memory_arena_and_validator|::align_up_u64(value, align)
@@ -143,9 +143,7 @@ public machine wasm_expand_wasi_p2_closure(
 
 public machine wasm_compute_record_cabi_layout(
     field_kinds: @[u8]
-) -> |wit2|::CabiLayout
-    requires field_kinds.length <= |wit2|::MAX_WIT_RECORD_FIELDS
-{
+) -> |wit2|::CabiLayout {
     |wit2|::compute_record_cabi_layout(field_kinds)
 }
 
@@ -159,7 +157,7 @@ public machine wasm_order_wit_records_topo_csr(
     in_degree: @mutable [u64],
     ready_heap: @mutable [u64]
 ) -> |wit2|::TopoRecordResult
-    requires record_count <= |wit2|::MAX_WIT_RECORDS
+    requires record_count < 18446744073709551615u64
     requires dep_offsets.length == record_count + 1u64
     requires out_order.length >= record_count
     requires rev_offsets.length >= record_count + 1u64
@@ -186,6 +184,24 @@ public machine wasm_validate_core_binary(
     byte_length: u64
 ) -> |validator_binary|::SectionScanResult {
     |wemit|::validate_core_wasm_binary(wasm_bytes, byte_length)
+}
+
+public machine wasm_validate_core_binary_dynamic(
+    wasm_bytes: @[u8],
+    byte_length: u64
+) -> |validator_binary|::SectionScanResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |wemit|::validate_core_wasm_binary_dynamic(wasm_bytes, byte_length)
+}
+
+public machine wasm_validate_component_binary_dynamic(
+    component_bytes: @[u8],
+    byte_length: u64
+) -> |component_validator|::ComponentValidationFullResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |wemit|::validate_component_wasm_binary_dynamic(component_bytes, byte_length)
 }
 
 public machine wasm_op_simple(

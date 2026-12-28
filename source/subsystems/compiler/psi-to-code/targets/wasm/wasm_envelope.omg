@@ -255,7 +255,7 @@ public machine verify_wasm_direct_modules_readiness(
     align_input: u64,
     section_id: u8
 ) -> bool8
-    requires align_input <= 1073741824u64
+    requires align_input <= 18446744073709486079u64
 {
     mutable enc_buffer: [u8; 8];
     let enc_result: |leb128|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buffer[..], 0u64, value_to_encode);
