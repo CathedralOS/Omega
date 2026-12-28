@@ -11,6 +11,7 @@ fn call_site_arguments_compatible(
     types: &[StructuralTypeDeclaration],
 ) -> bool {
     let layouts = StructuralLayoutResolver::new(types).unwrap();
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(types);
     compatibility::plan_borrow_copies(callee, arguments, roots, types, &layouts).is_some_and(
         |copies| {
             compatibility::call_site_arguments_compatible(
@@ -19,6 +20,7 @@ fn call_site_arguments_compatible(
                 result_multiplicity,
                 roots,
                 types,
+                &type_index,
                 &copies,
             )
         },
@@ -1267,8 +1269,9 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
                 });
             wrapper
         };
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&types);
         let eligible = |callee: &AbstractFunction| {
-            compatibility::callee_is_sound_to_inline(callee, None, &DenseIdMap::new(), &types)
+            compatibility::callee_is_sound_to_inline(callee, None, &DenseIdMap::new(), &type_index)
         };
         let length = Some(test_support::val(2));
         assert!(!eligible(&make_wrapper(reference, None)));
@@ -1430,24 +1433,25 @@ fn only_sealed_resident_slice_projections_with_matching_custody_can_inline() {
                 ],
             )],
         );
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&types);
         assert!(compatibility::callee_is_sound_to_inline(
             &wrapper,
             None,
             &projections,
-            &types
+            &type_index
         ));
         assert!(!compatibility::callee_is_sound_to_inline(
             &wrapper,
             None,
             &DenseIdMap::new(),
-            &types
+            &type_index
         ));
         projections.insert(boundary, other_access);
         assert!(!compatibility::callee_is_sound_to_inline(
             &wrapper,
             None,
             &projections,
-            &types
+            &type_index
         ));
     }
 }

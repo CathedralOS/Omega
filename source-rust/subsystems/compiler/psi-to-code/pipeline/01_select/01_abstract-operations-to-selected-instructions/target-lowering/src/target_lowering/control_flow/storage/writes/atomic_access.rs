@@ -116,7 +116,7 @@ pub(crate) fn lower<'a>(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let cell = terminal_semantics::atomic_cell_type(types.values().copied(), root, &location.path)
+    let cell = terminal_semantics::atomic_cell_type(types.declarations(), root, &location.path)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
     let scalar_type = cell.scalar_type();
     let logical = types

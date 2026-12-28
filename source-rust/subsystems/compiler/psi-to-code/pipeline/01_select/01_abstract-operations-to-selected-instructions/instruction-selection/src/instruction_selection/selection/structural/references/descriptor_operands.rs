@@ -157,8 +157,8 @@ pub(crate) fn upgrade(
                 )
                 .map(|(_, source)| source.multiplicity)
             })?;
-            terminal_semantics::descriptor_results::descriptor_value_access(
-                geometry.iter(),
+            terminal_semantics::descriptor_results::descriptor_value_access_in(
+                function.declarations(),
                 selected.selected,
                 multiplicity,
             )

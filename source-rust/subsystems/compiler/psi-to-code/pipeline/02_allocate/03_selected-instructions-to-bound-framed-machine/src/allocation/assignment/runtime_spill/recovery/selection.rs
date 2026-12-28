@@ -717,7 +717,7 @@ pub(super) struct FunctionRoster {
     remat_inadmissible_bits: Vec<u64>, // Dense bitset indexed by VirtualRegisterId; avoids retrying known-inadmissible rematerializations.
     /// An empty slot has not been classified or is already excluded by
     /// `remat_inadmissible_bits`. Cache the kind while block lookups are warm.
-    remat_kind_by_reg: Vec<Option<RematerializableKind>>,
+    remat_kind_by_reg: Vec<Option<(RematerializableKind, selected_instructions::SelectedBlockId)>>,
     /// Whether every active roster entry's fixed-definition status has been
     /// prefiltered; when `Some(0)`, no candidate can split.
     remaining_split_candidates: Option<usize>,
@@ -940,17 +940,17 @@ impl FunctionRoster {
         &mut self,
         body: &selected_instructions::SelectedFunction,
         register: VirtualRegisterId,
-    ) -> Option<RematerializableKind> {
+    ) -> Option<(RematerializableKind, selected_instructions::SelectedBlockId)> {
         let register_index = register.0 as usize;
-        if let Some(&Some(kind)) = self.remat_kind_by_reg.get(register_index) {
-            return Some(kind);
+        if let Some(&Some(entry)) = self.remat_kind_by_reg.get(register_index) {
+            return Some(entry);
         }
         if register_index >= self.remat_kind_by_reg.len() {
             self.remat_kind_by_reg.resize(register_index + 1, None);
         }
-        let kind = rematerializable_kind(body, self.architecture, register, None);
-        self.remat_kind_by_reg[register_index] = kind;
-        kind
+        let entry = rematerializable_kind(body, self.architecture, register, None);
+        self.remat_kind_by_reg[register_index] = entry;
+        entry
     }
 
     pub(super) fn extend(
@@ -1805,7 +1805,7 @@ pub(super) fn ranked_rematerializations(
         {
             return;
         }
-        let Some(kind) = roster.cached_remat_kind(body, reg) else {
+        let Some((kind, def_block)) = roster.cached_remat_kind(body, reg) else {
             roster.mark_remat_inadmissible(reg);
             return;
         };
@@ -1839,7 +1839,7 @@ pub(super) fn ranked_rematerializations(
                 if single_instruction { 0 } else { kind.rank() },
                 match domain.index {
                     Some(index) if single_instruction => {
-                        index.rematerialization_loop_cost(domain.ranges, body, reg)
+                        index.rematerialization_loop_cost(domain.ranges, reg, def_block)
                     }
                     _ => domain.loop_uses_of(reg),
                 },
@@ -1912,7 +1912,10 @@ pub(super) fn cheap_frame(
 ) -> bool {
     matches!(
         rematerializable_kind(body, architecture, register, None),
-        Some(RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar)
+        Some((
+            RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar,
+            _
+        ))
     )
 }
 
@@ -1921,7 +1924,7 @@ fn rematerializable_kind(
     architecture: target::Architecture,
     register: VirtualRegisterId,
     instruction_locations: Option<&[(u32, u32)]>,
-) -> Option<RematerializableKind> {
+) -> Option<(RematerializableKind, selected_instructions::SelectedBlockId)> {
     let virtual_register = body.virtual_register(register)?;
     if virtual_register.entry_fixed_view.is_some() {
         return None;
@@ -1957,18 +1960,19 @@ fn rematerializable_kind(
                 .instruction_index_in_block(block_position, definition)?;
             (block_position, instruction_position)
         };
+    let def_block = body.blocks[block_index].id;
     let defined = body.blocks[block_index]
         .instructions
         .get(instruction_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
-    match defined.kind.rematerialization_class() {
+    let kind = match defined.kind.rematerialization_class() {
         Class::None if admission::x86_scalar_input_count(architecture, defined.kind).is_some() => {
-            Some(RematerializableKind::CheapScalar)
+            RematerializableKind::CheapScalar
         }
         Class::MaterializeScalarFloatImmediate
         | Class::PackedMaterializeZero
         | Class::PackedMaterializeZero256
-        | Class::PackedMaterializeZero512 => Some(RematerializableKind::CheapImmediate),
+        | Class::PackedMaterializeZero512 => RematerializableKind::CheapImmediate,
         Class::MaterializeI64 => {
             let Kind::MaterializeI64 { value } = defined.kind else {
                 return None;
@@ -1990,9 +1994,9 @@ fn rematerializable_kind(
                 | target::Architecture::Wasm64 => false,
             };
             if cheap {
-                Some(RematerializableKind::CheapImmediate)
+                RematerializableKind::CheapImmediate
             } else {
-                Some(RematerializableKind::Immediate)
+                RematerializableKind::Immediate
             }
         }
         Class::LocalFrameAddress => {
@@ -2011,26 +2015,32 @@ fn rematerializable_kind(
                     .find(|entry| entry.id == slot)
                     .is_some_and(|entry| entry.alignment <= 16)
             {
-                Some(RematerializableKind::CheapFrameAddress)
+                RematerializableKind::CheapFrameAddress
             } else {
-                Some(RematerializableKind::FrameAddress)
+                RematerializableKind::FrameAddress
             }
         }
         Class::IncomingFrameAddress | Class::ByteLiteralImageAddress => {
             if architecture == target::Architecture::X86_64 {
-                Some(RematerializableKind::CheapFrameAddress)
+                RematerializableKind::CheapFrameAddress
             } else {
-                Some(RematerializableKind::FrameAddress)
+                RematerializableKind::FrameAddress
             }
         }
-        Class::PackedBroadcastGpr | Class::ReadOnlyPackedLoad => (architecture
-            == target::Architecture::X86_64
-            && defined.operands.len() == 2
-            && defined.operands[0].fixed_view.is_none())
-        .then_some(RematerializableKind::FrameAddress),
-        Class::IncomingFrameLoad => Some(RematerializableKind::FrameAddress),
-        Class::None => None,
-    }
+        Class::PackedBroadcastGpr | Class::ReadOnlyPackedLoad => {
+            if architecture == target::Architecture::X86_64
+                && defined.operands.len() == 2
+                && defined.operands[0].fixed_view.is_none()
+            {
+                RematerializableKind::FrameAddress
+            } else {
+                return None;
+            }
+        }
+        Class::IncomingFrameLoad => RematerializableKind::FrameAddress,
+        Class::None => return None,
+    };
+    Some((kind, def_block))
 }
 
 #[cfg(test)]

@@ -53,7 +53,7 @@ impl<'a> NativeGeometry<'a> {
 
     /// Native layout construction rejects duplicate IDs. Projection walks can
     /// therefore resolve each path segment through the same dense table.
-    pub(crate) const fn indexed(&self) -> NativeDeclarations<'_> {
+    pub const fn indexed(&self) -> NativeDeclarations<'_> {
         NativeDeclarations(self)
     }
 

@@ -4,7 +4,7 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     ByteSequenceCarrier, ByteSequencePredicateSet, StructuralPathSegment, StructuralTypeDeclaration,
 };
-use terminal_semantics::borrowed_referent_matches;
+use terminal_semantics::{StructuralDeclarations, borrowed_referent_matches};
 
 #[cfg(test)]
 mod tests {
@@ -302,7 +302,7 @@ pub enum StructuralStorageProjection {
 impl StructuralStorageProjection {
     pub fn matches<'types>(
         self,
-        declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+        declarations: impl StructuralDeclarations<'types>,
         expected: Self,
     ) -> bool {
         match (self, expected) {
@@ -335,7 +335,7 @@ impl StructuralStorageProjection {
 }
 
 pub fn structural_storage_projection<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralStorageProjection> {
@@ -356,7 +356,7 @@ pub fn structural_storage_projection<'types>(
 }
 
 fn scalar_field<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralStorageProjection> {
@@ -369,7 +369,7 @@ fn scalar_field<'types>(
 }
 
 pub fn structural_borrowed_storage_projection<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     access: terminal_psi::StructuralAccess,
@@ -388,7 +388,7 @@ pub fn structural_borrowed_storage_projection<'types>(
 }
 
 fn byte_field<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralStorageProjection> {
@@ -400,10 +400,7 @@ fn byte_field<'types>(
         _ => (container, None),
     };
     let owner = structural_projection_type(declarations.clone(), root, container)?;
-    let shape = &declarations
-        .into_iter()
-        .find(|declaration| declaration.id == owner)?
-        .shape;
+    let shape = &declarations.find_declaration(owner)?.shape;
     let fields = match case {
         Some(case) => shape
             .sum_cases()?
@@ -421,17 +418,13 @@ fn byte_field<'types>(
 }
 
 pub fn structural_projection_type<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
     resolve_path(
         declarations.clone(),
-        |identity| {
-            declarations
-                .clone()
-                .find(|declaration| declaration.id == identity)
-        },
+        |identity| declarations.find_declaration(identity),
         structural_type,
         path,
         crate::owner_loans::loaned_field_type,
@@ -442,7 +435,7 @@ pub fn structural_projection_type<'types>(
 }
 
 pub fn resolve_path<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'types>,
     declaration: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     mut structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -495,12 +488,7 @@ pub fn resolve_path<'types>(
                 if matches!(shape, terminal_psi::StructuralTypeShape::Reference { .. }) {
                     return None;
                 }
-                terminal_semantics::representation_view_declaration(
-                    declarations.clone(),
-                    *view,
-                    *stored_scalar,
-                )?
-                .id
+                declarations.representation_view(*view, *stored_scalar)?.id
             }
             (StructuralPathSegment::Field(identity), shape) => {
                 let fields = match payload_fields.take() {
@@ -531,7 +519,7 @@ pub fn resolve_path<'types>(
                     | terminal_psi::StructuralFieldType::ByteSequence(_)
                     | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
                     | terminal_psi::StructuralFieldType::Erased { .. }) => {
-                        field_type(leaf)?.leaf_declaration(declarations.clone())?.id
+                        declarations.leaf_declaration(&field_type(leaf)?)?.id
                     }
                 }
             }

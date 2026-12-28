@@ -105,6 +105,7 @@ impl<K: U32Id, V> FromIterator<(K, V)> for DenseIdMap<K, V> {
 /// Generation-stamped O(1) set keyed by a `u32`-backed dense ID.
 struct DenseIdSet<K> {
     inner: StampSet,
+    non_empty: bool,
     _marker: std::marker::PhantomData<K>,
 }
 
@@ -113,6 +114,7 @@ impl<K: U32Id> DenseIdSet<K> {
     fn new() -> Self {
         Self {
             inner: StampSet::new(),
+            non_empty: false,
             _marker: std::marker::PhantomData,
         }
     }
@@ -120,6 +122,7 @@ impl<K: U32Id> DenseIdSet<K> {
     #[inline]
     fn clear(&mut self) {
         self.inner.clear();
+        self.non_empty = false;
     }
 
     #[inline]
@@ -130,13 +133,20 @@ impl<K: U32Id> DenseIdSet<K> {
     fn with_capacity(cap: usize) -> Self {
         Self {
             inner: StampSet::with_capacity(cap),
+            non_empty: false,
             _marker: std::marker::PhantomData,
         }
     }
 
     #[inline]
     fn insert(&mut self, key: K) -> bool {
+        self.non_empty = true;
         self.inner.insert(key.raw())
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        !self.non_empty
     }
 
     #[inline]
@@ -657,10 +667,22 @@ impl IfConvertScratch {
             || self.removed_scratch_vregs.contains(&register)
     }
 
+    pub(super) fn has_invalidated(&self) -> bool {
+        !self.speculated_definitions.is_empty()
+            || !self.param_subst.is_empty()
+            || !self.removed_scratch_vregs.is_empty()
+    }
+
     pub(super) fn widened(&self, block: SelectedBlockId) -> bool {
         self.index_by_id
             .get(&block)
             .is_some_and(|&index| self.blocks[index].flags & BLOCK_FLAG_REPLACED_PREDECESSOR != 0)
+    }
+
+    pub(super) fn has_widened(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| block.flags & BLOCK_FLAG_REPLACED_PREDECESSOR != 0)
     }
 }
 

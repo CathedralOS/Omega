@@ -382,6 +382,15 @@ pub(crate) fn split(
         return Some(result);
     }
 
+    let body = source.selected_plan().functions.get(function)?;
+    let has_candidate_in_classes =
+        |first: Option<register_model::RegisterClassId>,
+         second: Option<register_model::RegisterClassId>| {
+            candidate_list.iter().any(|&register| {
+                body.virtual_register(register)
+                    .is_some_and(|value| first == Some(value.class) || second == Some(value.class))
+            })
+        };
     let keys = environment.selected_keys_ref();
     let vec128 = def_class_for_key(
         environment,
@@ -391,7 +400,7 @@ pub(crate) fn split(
         environment,
         keys.packed_load_256_frame.or(keys.packed_load_256),
     );
-    if vec128.is_some() || vec256.is_some() {
+    if (vec128.is_some() || vec256.is_some()) && has_candidate_in_classes(vec128, vec256) {
         let bank = if source
             .selected_plan()
             .contracts
@@ -428,7 +437,8 @@ pub(crate) fn split(
     if let Some(vec512) = def_class_for_key(
         environment,
         keys.packed_load_512_frame.or(keys.packed_load_512),
-    ) {
+    ) && has_candidate_in_classes(Some(vec512), None)
+    {
         let available = usize::from(
             selected_instruction_analyses::loop_optimization::legality::LoopVectorBank::Zmm
                 .capacities(environment.physical(), environment.reservations())

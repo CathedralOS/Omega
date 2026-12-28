@@ -184,6 +184,7 @@ impl StructuralRoot {
 fn is_immutable_borrowed_or_view_parameter(
     parameter: &StructuralParameterDeclaration,
     contract: &LegalizedStructuralContract,
+    declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
 ) -> bool {
     if parameter.multiplicity != StructuralMultiplicity::Unrestricted {
         return false;
@@ -194,8 +195,16 @@ fn is_immutable_borrowed_or_view_parameter(
     // Borrowed byte/element view descriptors (`@[u8]`, `@mutable [T]`) carry
     // `access == Owned` on the 16-byte descriptor value while their referent
     // is borrowed; the descriptor header (pointer, length) is immutable.
-    terminal_semantics::descriptor_parameter_access(parameter, contract.structural_types.iter())
-        .is_some()
+    match declarations {
+        Some(declarations) => {
+            terminal_semantics::descriptor_parameter_access(parameter, declarations)
+        }
+        None => terminal_semantics::descriptor_parameter_access(
+            parameter,
+            contract.structural_types.iter(),
+        ),
+    }
+    .is_some()
 }
 
 fn same_borrowed_contract(
@@ -214,10 +223,11 @@ fn collect_structural_roots(
     function: &LegalizedScalarFunction,
     contract: &LegalizedStructuralContract,
     dominance: &CfgDominance,
+    declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
 ) -> DenseIdMap<PlaceId, StructuralRoot> {
     let mut roots = DenseIdMap::new();
     for parameter in contract.parameters.iter() {
-        if is_immutable_borrowed_or_view_parameter(&parameter.semantic, contract) {
+        if is_immutable_borrowed_or_view_parameter(&parameter.semantic, contract, declarations) {
             roots.insert(
                 parameter.semantic.place,
                 StructuralRoot::EntryParameter {
@@ -285,7 +295,7 @@ fn collect_structural_roots(
             continue;
         }
         for parameter in block.structural_parameters.iter() {
-            if is_immutable_borrowed_or_view_parameter(parameter, contract) {
+            if is_immutable_borrowed_or_view_parameter(parameter, contract, declarations) {
                 roots.insert(
                     parameter.place,
                     StructuralRoot::BlockParameter {
@@ -304,6 +314,7 @@ fn collect_transparent_shared_view_copies(
     function: &LegalizedScalarFunction,
     contract: &LegalizedStructuralContract,
     dominance: &CfgDominance,
+    declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
 ) -> DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)> {
     let mut copies = DenseIdMap::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
@@ -339,11 +350,20 @@ fn collect_transparent_shared_view_copies(
             {
                 continue;
             }
-            let is_shared_view = terminal_semantics::descriptor_results::descriptor_value_access(
-                contract.structural_types.iter(),
-                result.structural_type,
-                result.multiplicity,
-            ) == Some(StructuralAccess::SharedBorrow);
+            let is_shared_view = match declarations {
+                Some(declarations) => {
+                    terminal_semantics::descriptor_results::descriptor_value_access_in(
+                        declarations,
+                        result.structural_type,
+                        result.multiplicity,
+                    )
+                }
+                None => terminal_semantics::descriptor_results::descriptor_value_access(
+                    contract.structural_types.iter(),
+                    result.structural_type,
+                    result.multiplicity,
+                ),
+            } == Some(StructuralAccess::SharedBorrow);
             if is_shared_view {
                 copies.insert(result.place, (block_index, *source, result.structural_type));
             }
@@ -372,6 +392,7 @@ fn unwrap_same_block_view_copy(
 pub(super) fn eliminate_structural(
     function: &mut LegalizedScalarFunction,
     dominance: &CfgDominance,
+    declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
 ) {
     let Some(contract) = function.structural.as_ref() else {
         return;
@@ -385,7 +406,7 @@ pub(super) fn eliminate_structural(
             continue;
         }
         for parameter in block.structural_parameters.iter() {
-            if is_immutable_borrowed_or_view_parameter(parameter, contract) {
+            if is_immutable_borrowed_or_view_parameter(parameter, contract, declarations) {
                 candidates.insert(parameter.place, (block_index, block.id, parameter.clone()));
             }
         }
@@ -398,7 +419,7 @@ pub(super) fn eliminate_structural(
     // in a predecessor block right before a state transition carry the exact same
     // `(ptr, len)` descriptor bytes as their source.
     let transparent_view_copies =
-        collect_transparent_shared_view_copies(function, contract, dominance);
+        collect_transparent_shared_view_copies(function, contract, dominance, declarations);
 
     // Collect every reachable incoming binding for each candidate.
     let mut incoming: DenseIdMap<PlaceId, Option<Vec<PlaceId>>> = candidates
@@ -585,7 +606,7 @@ pub(super) fn eliminate_structural(
         return;
     }
 
-    let roots = collect_structural_roots(function, contract, dominance);
+    let roots = collect_structural_roots(function, contract, dominance, declarations);
     let mut resolved: DenseIdMap<PlaceId, StructuralRoot> = DenseIdMap::new();
     for (place, &(block_index, _, ref decl)) in &candidates {
         let root_place = match state.get(&place).copied().unwrap_or(Lattice::Bottom) {

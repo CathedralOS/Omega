@@ -1572,18 +1572,17 @@ impl BatchFunctionIndex {
     pub(super) fn rematerialization_loop_cost(
         &self,
         ranges: &FunctionLiveRanges,
-        body: &SelectedFunction,
         register: VirtualRegisterId,
+        def_block: selected_instructions::SelectedBlockId,
     ) -> u64 {
         let total = self.loop_uses_of(ranges, register);
         if total == 0 {
             return 0;
         }
-        let store = body
-            .virtual_register(register)
-            .and_then(|value| value.origin.origin_instruction())
-            .and_then(|definition| body.blocks.instruction_block(definition))
-            .and_then(|block| self.topology.depths.get(body.blocks[block].id.0 as usize))
+        let store = self
+            .topology
+            .depths
+            .get(def_block.0 as usize)
             .copied()
             .map_or(0, loop_depth_weight);
         total.saturating_sub(store)

@@ -3,7 +3,7 @@
 use super::*;
 
 fn structural_type_contains_borrowed_storage(
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     identity: StructuralTypeId,
     visited: &mut Vec<StructuralTypeId>,
 ) -> bool {
@@ -11,7 +11,9 @@ fn structural_type_contains_borrowed_storage(
         return false;
     }
     visited.push(identity);
-    let Some(declaration) = find_structural_type(structural_types, identity) else {
+    let Some(declaration) =
+        terminal_semantics::StructuralDeclarations::find_declaration(&type_index, identity)
+    else {
         return true;
     };
     match &declaration.shape {
@@ -21,7 +23,7 @@ fn structural_type_contains_borrowed_storage(
             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
         ),
         StructuralTypeShape::FixedArray { element, .. } => {
-            structural_type_contains_borrowed_storage(structural_types, *element, visited)
+            structural_type_contains_borrowed_storage(type_index, *element, visited)
         }
         shape @ StructuralTypeShape::Opaque
         | shape @ StructuralTypeShape::BorrowingOpaque { .. }
@@ -44,7 +46,7 @@ fn structural_type_contains_borrowed_storage(
             )
             .any(|field| {
                 field.field_type.as_structural().is_some_and(|child| {
-                    structural_type_contains_borrowed_storage(structural_types, child, visited)
+                    structural_type_contains_borrowed_storage(type_index, child, visited)
                 }) || field
                     .field_type
                     .byte_sequence_carrier()
@@ -75,7 +77,7 @@ pub(super) fn callee_is_sound_to_inline(
     callee: &AbstractFunction,
     lowering_facts: Option<&AdmittedLoweringFacts>,
     slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
 ) -> bool {
     if !callee
         .blocks
@@ -118,8 +120,11 @@ pub(super) fn callee_is_sound_to_inline(
                         || !completion_receipts.is_empty()
                         || !result.claims.is_empty()
                         || custody.access != access
-                        || find_structural_type(structural_types, result.structural_type)
-                            .and_then(|declaration| declaration.shape.native_slice_access())
+                        || terminal_semantics::StructuralDeclarations::find_declaration(
+                            &type_index,
+                            result.structural_type,
+                        )
+                        .and_then(|declaration| declaration.shape.native_slice_access())
                             != Some(access)
                     {
                         return false;
@@ -152,9 +157,12 @@ pub(super) fn callee_is_sound_to_inline(
                     element_count: Some(_),
                     ..
                 } => {
-                    if find_structural_type(structural_types, result.structural_type)
-                        .and_then(|declaration| declaration.shape.native_slice_access())
-                        .is_none()
+                    if terminal_semantics::StructuralDeclarations::find_declaration(
+                        &type_index,
+                        result.structural_type,
+                    )
+                    .and_then(|declaration| declaration.shape.native_slice_access())
+                    .is_none()
                     {
                         return false;
                     }
@@ -210,7 +218,7 @@ pub(super) fn callee_is_sound_to_inline(
                     if let AbstractStructuralCallResult::Structural { result, .. } = result {
                         if call_target.machine().is_none()
                             || structural_type_contains_borrowed_storage(
-                                structural_types,
+                                type_index,
                                 result.structural_type,
                                 &mut Vec::new(),
                             )
@@ -467,6 +475,7 @@ pub(super) struct InlineSearchContext<'a> {
     pub(super) lowering_facts: &'a AdmittedLoweringFacts,
     pub(super) slice_borrows: &'a DenseIdMap<BoundaryMachineId, StructuralAccess>,
     pub(super) structural_types: &'a [StructuralTypeDeclaration],
+    pub(super) type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     pub(super) layouts: &'a StructuralLayoutResolver<'a>,
     pub(super) mode: InlineMode,
     pub(super) pgo_profile: &'a optimization_core::PgoProfile,
@@ -493,6 +502,7 @@ pub(super) fn find_next_inline_site(
     context: InlineSearchContext<'_>,
     scan: CallerScanState,
     caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
+    analysis_cache: &mut CallerInlineAnalysisCache,
 ) -> Option<InlineSite> {
     let InlineSearchContext {
         read_slots,
@@ -505,6 +515,7 @@ pub(super) fn find_next_inline_site(
         lowering_facts,
         slice_borrows,
         structural_types,
+        type_index,
         layouts,
         mode,
         pgo_profile,
@@ -515,16 +526,47 @@ pub(super) fn find_next_inline_site(
         start_block,
         start_op,
     } = scan;
-    let feature_probe_arms = collect_feature_probe_branch_blocks(caller);
-    let block_hotness = compute_caller_block_hotness(caller, pgo_profile);
+    let has_any_remaining_call =
+        caller
+            .blocks
+            .iter()
+            .enumerate()
+            .skip(start_block)
+            .any(|(block_index, block)| {
+                let first_op = if block_index == start_block {
+                    start_op
+                } else {
+                    0
+                };
+                block.operations[first_op..].iter().any(|operation| {
+                    matches!(
+                        operation,
+                        AbstractOperation::Call {
+                            suspension_crossing: None,
+                            ..
+                        } | AbstractOperation::CallStructural {
+                            suspension_crossing: None,
+                            callee: AbstractCallTarget::Machine(_),
+                            opening: None,
+                            ..
+                        }
+                    )
+                })
+            });
+    if !has_any_remaining_call {
+        return None;
+    }
+    let has_probe_arms = analysis_cache.feature_probe_arms(caller).is_some();
     for (block_index, block) in caller.blocks.iter().enumerate().skip(start_block) {
-        if feature_probe_arms
-            .as_ref()
-            .is_some_and(|arms| arms[block_index])
+        if has_probe_arms
+            && analysis_cache
+                .feature_probe_arms(caller)
+                .is_some_and(|arms| arms[block_index])
         {
             continue;
         }
-        let site_hotness = block_hotness
+        let site_hotness = analysis_cache
+            .block_hotness(caller, pgo_profile)
             .get(block_index)
             .copied()
             .unwrap_or(CallSiteHotness::Warm);
@@ -606,7 +648,7 @@ pub(super) fn find_next_inline_site(
                 lowering_facts,
                 excluded_machines,
                 slice_borrows,
-                structural_types,
+                type_index,
             ) {
                 continue;
             }
@@ -632,6 +674,7 @@ pub(super) fn find_next_inline_site(
                 call_result_multiplicity,
                 roots,
                 structural_types,
+                type_index,
                 &copies,
             ) {
                 continue;
@@ -722,13 +765,13 @@ fn root_multiplicity(root: &StructuralWindowRoot) -> terminal_psi::StructuralMul
 
 fn root_access(
     root: &StructuralWindowRoot,
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
 ) -> Option<StructuralAccess> {
     match root {
         StructuralWindowRoot::Parameter(param) => Some(param.access),
         StructuralWindowRoot::OwnedResult { result, .. } => {
-            terminal_semantics::descriptor_results::descriptor_value_access(
-                structural_types.iter(),
+            terminal_semantics::descriptor_results::descriptor_value_access_in(
+                type_index,
                 result.structural_type,
                 result.multiplicity,
             )
@@ -738,17 +781,13 @@ fn root_access(
 }
 
 fn arg_path_crosses_canonical_view(
-    structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> bool {
     (0..path.len()).any(|position| {
-        terminal_semantics::runtime_structural_path_tip(
-            structural_types.iter(),
-            root_type,
-            &path[..position],
-        )
-        .is_some_and(|decl| decl.shape.is_canonical_view_descriptor())
+        terminal_semantics::runtime_structural_path_tip(type_index, root_type, &path[..position])
+            .is_some_and(|decl| decl.shape.is_canonical_view_descriptor())
     })
 }
 
@@ -1522,6 +1561,7 @@ pub(super) fn call_site_arguments_compatible(
     call_result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     copies: &BorrowCopies,
 ) -> bool {
     let mut param_arg_by_place: DenseIdMap<
@@ -1561,7 +1601,7 @@ pub(super) fn call_site_arguments_compatible(
                 && caller_roots.get(&argument.place).is_some_and(|root| {
                     if root.structural_type() == parameter.structural_type
                         && (descriptor_has_access
-                            || root_access(root, structural_types) == Some(parameter.access))
+                            || root_access(root, type_index) == Some(parameter.access))
                     {
                         return true;
                     }
@@ -1576,7 +1616,7 @@ pub(super) fn call_site_arguments_compatible(
                     ) {
                         return false;
                     }
-                    let root_eff = root_access(root, structural_types);
+                    let root_eff = root_access(root, type_index);
                     root_eff == Some(parameter.access)
                         || (root_eff == Some(StructuralAccess::MutableBorrow)
                             && parameter.access == StructuralAccess::SharedBorrow)
@@ -1829,7 +1869,7 @@ pub(super) fn call_site_arguments_compatible(
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
                             || caller_roots.get(&argument.place).is_none_or(|root| {
                                 arg_path_crosses_canonical_view(
-                                    structural_types,
+                                    type_index,
                                     root.structural_type(),
                                     &argument.path,
                                 )

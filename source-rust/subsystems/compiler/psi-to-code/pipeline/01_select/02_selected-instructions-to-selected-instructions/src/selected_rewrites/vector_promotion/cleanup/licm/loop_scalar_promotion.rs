@@ -25,9 +25,10 @@
 
 use super::super::*;
 use super::{
-    FlatBlockGraph, LicmPtrRoot, LoopPressureInputs, LoopWriteScratch, PressureScratch,
-    PtrOriginInfo, SmallSet, VregStampMap, analyze_loop_writes_with_scratch, build_pointer_origins,
-    collect_borrowed_view_places, compute_dominators_if_cyclic, dominates, lookup_block_pos,
+    FlatBlockGraph, LicmPtrRoot, LoopPressureInputs, LoopPtrOrigins, LoopWriteScratch,
+    PressureScratch, PtrOriginInfo, SmallSet, VregStampMap, analyze_loop_writes_with_scratch,
+    build_pointer_origins, collect_borrowed_view_places, compute_dominators_if_cyclic, dominates,
+    lookup_block_pos,
 };
 use crate::selected_rewrites::successors::terminator_successors_mut;
 use selected_instructions::scratch::{StampMap, StampSet};
@@ -341,6 +342,9 @@ pub(super) fn promote_loop_scalar_fields(
     let mut owned_pred_targets: Vec<usize> = Vec::new();
     let mut in_loop_mark: Vec<u32> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
+    let mut loop_ptr_overlay: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
+    let mut loop_ptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> = Vec::new();
+    let mut loop_ptr_queue: Vec<VirtualRegisterId> = Vec::new();
 
     for pass in 0..8 {
         let is_multi_def_cur =
@@ -703,90 +707,94 @@ pub(super) fn promote_loop_scalar_fields(
                 }
             }
 
-            // Propagate invariant header parameters into pointer origins for this loop
-            // to a fixed point so multi-hop CopyI64 / AddressOffset chains stay tracked.
-            let mut loop_ptr_origins: VregStampMap<(LicmPtrRoot, u32)> = ptr_info.origins.clone();
-            for &(param, outside) in &invariant_header_param_list {
-                if let Some(&origin) = ptr_info.origins.get(&outside) {
-                    loop_ptr_origins.insert(param, origin);
-                }
-            }
-            let mut loop_ptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> =
-                Vec::new();
-            for &block_idx in &ordered_loop_blocks {
-                for instruction in &function.blocks[block_idx].instructions {
-                    if matches!(instruction.kind, SelectedInstructionKind::CopyI64)
-                        && instruction.operands.len() == 2
-                        && instruction.operands[0].access == RegisterOperandAccess::Use
-                        && instruction.operands[1].access == RegisterOperandAccess::Def
-                    {
-                        let source = instruction.operands[0].virtual_register;
-                        let destination = instruction.operands[1].virtual_register;
-                        if !is_multi_def_cur(destination) {
-                            loop_ptr_edges.push((source, destination, None));
-                        }
-                    } else if let SelectedInstructionKind::AddressOffset { byte_offset } =
-                        instruction.kind
-                        && instruction.operands.len() == 2
-                        && instruction.operands[0].access == RegisterOperandAccess::Use
-                        && instruction.operands[1].access == RegisterOperandAccess::Def
-                    {
-                        let source = instruction.operands[0].virtual_register;
-                        let destination = instruction.operands[1].virtual_register;
-                        if !is_multi_def_cur(destination) {
-                            loop_ptr_edges.push((source, destination, Some(byte_offset)));
-                        }
+            // Propagate invariant header parameters into a zero-copy loop-local overlay
+            // only when at least one pass-through header param maps to a known pointer
+            // origin; otherwise borrow `ptr_info.origins` directly with zero clone/BFS.
+            let has_invariant_ptr_origin = invariant_header_param_list
+                .iter()
+                .any(|&(_, outside)| ptr_info.origins.get(&outside).is_some());
+            let loop_ptr_origins: LoopPtrOrigins<'_> = if !has_invariant_ptr_origin {
+                LoopPtrOrigins::base_only(&ptr_info.origins)
+            } else {
+                loop_ptr_overlay.clear();
+                loop_ptr_queue.clear();
+                for &(param, outside) in &invariant_header_param_list {
+                    if let Some(&origin) = ptr_info.origins.get(&outside) {
+                        loop_ptr_overlay.insert(param, origin);
+                        loop_ptr_queue.push(param);
                     }
                 }
-            }
-            if !loop_ptr_edges.is_empty() && loop_ptr_origins.len() > 0 {
-                // O(E log E) sorted-edge BFS worklist replacing O(E^2) full-edge passes.
-                loop_ptr_edges.sort_unstable_by_key(|&(source, _, _)| source);
-                let mut queue: Vec<VirtualRegisterId> = Vec::new();
-                let mut prev_src: Option<VirtualRegisterId> = None;
-                for &(source, _, _) in &loop_ptr_edges {
-                    if prev_src != Some(source) {
-                        prev_src = Some(source);
-                        if loop_ptr_origins.get(&source).is_some() {
-                            queue.push(source);
-                        }
-                    }
-                }
-                let mut q_head = 0usize;
-                while q_head < queue.len() {
-                    let source = queue[q_head];
-                    q_head += 1;
-                    let Some(&(root, base_off)) = loop_ptr_origins.get(&source) else {
-                        continue;
-                    };
-                    let start =
-                        loop_ptr_edges.partition_point(|&(edge_source, _, _)| edge_source < source);
-                    for &(edge_source, destination, maybe_offset) in &loop_ptr_edges[start..] {
-                        if edge_source != source {
-                            break;
-                        }
-                        if loop_ptr_origins.get(&destination).is_some() {
-                            continue;
-                        }
-                        let origin = match maybe_offset {
-                            None => (root, base_off),
-                            Some(byte_offset) => {
-                                let Some(total_off) = base_off.checked_add(byte_offset) else {
-                                    continue;
-                                };
-                                (root, total_off)
+                loop_ptr_edges.clear();
+                for &block_idx in &ordered_loop_blocks {
+                    for instruction in &function.blocks[block_idx].instructions {
+                        if matches!(instruction.kind, SelectedInstructionKind::CopyI64)
+                            && instruction.operands.len() == 2
+                            && instruction.operands[0].access == RegisterOperandAccess::Use
+                            && instruction.operands[1].access == RegisterOperandAccess::Def
+                        {
+                            let source = instruction.operands[0].virtual_register;
+                            let destination = instruction.operands[1].virtual_register;
+                            if !is_multi_def_cur(destination) {
+                                loop_ptr_edges.push((source, destination, None));
                             }
-                        };
-                        loop_ptr_origins.insert(destination, origin);
-                        queue.push(destination);
+                        } else if let SelectedInstructionKind::AddressOffset { byte_offset } =
+                            instruction.kind
+                            && instruction.operands.len() == 2
+                            && instruction.operands[0].access == RegisterOperandAccess::Use
+                            && instruction.operands[1].access == RegisterOperandAccess::Def
+                        {
+                            let source = instruction.operands[0].virtual_register;
+                            let destination = instruction.operands[1].virtual_register;
+                            if !is_multi_def_cur(destination) {
+                                loop_ptr_edges.push((source, destination, Some(byte_offset)));
+                            }
+                        }
                     }
                 }
-            }
+                if !loop_ptr_edges.is_empty() {
+                    loop_ptr_edges.sort_unstable_by_key(|&(source, _, _)| source);
+                    let mut q_head = 0usize;
+                    while q_head < loop_ptr_queue.len() {
+                        let source = loop_ptr_queue[q_head];
+                        q_head += 1;
+                        let Some(&(root, base_off)) = loop_ptr_overlay
+                            .get(&source)
+                            .or_else(|| ptr_info.origins.get(&source))
+                        else {
+                            continue;
+                        };
+                        let start = loop_ptr_edges
+                            .partition_point(|&(edge_source, _, _)| edge_source < source);
+                        for &(edge_source, destination, maybe_offset) in &loop_ptr_edges[start..] {
+                            if edge_source != source {
+                                break;
+                            }
+                            if loop_ptr_overlay.get(&destination).is_some()
+                                || ptr_info.origins.get(&destination).is_some()
+                            {
+                                continue;
+                            }
+                            let origin = match maybe_offset {
+                                None => (root, base_off),
+                                Some(byte_offset) => {
+                                    let Some(total_off) = base_off.checked_add(byte_offset) else {
+                                        continue;
+                                    };
+                                    (root, total_off)
+                                }
+                            };
+                            loop_ptr_overlay.insert(destination, origin);
+                            loop_ptr_queue.push(destination);
+                        }
+                    }
+                }
+                LoopPtrOrigins::with_overlay(&ptr_info.origins, &loop_ptr_overlay)
+            };
 
             let write_summary = analyze_loop_writes_with_scratch(
                 function,
                 &ordered_loop_blocks,
-                &loop_ptr_origins,
+                loop_ptr_origins,
                 write_scratch,
                 true,
             );

@@ -63,7 +63,17 @@ pub struct OriginInstructionIndex {
 impl OriginInstructionIndex {
     pub fn from_function(function: &SelectedFunction) -> Self {
         let mut index = Self::default();
-        index.rebuild_with(function, |_, _| {});
+        let (limit, has_spill_address, max_origin_inst) =
+            scan_vreg_limits_and_origins(&function.virtual_registers);
+        if max_origin_inst == 0 {
+            return index;
+        }
+        index.heads.prepare_len(max_origin_inst.min(65_536));
+        index.referenced.reset(limit);
+        register_references(function, |register, _| {
+            index.referenced.insert(register.0);
+        });
+        index.index_references(function, has_spill_address, max_origin_inst);
         index
     }
 
@@ -75,12 +85,16 @@ impl OriginInstructionIndex {
         function: &SelectedFunction,
         mut visit: impl FnMut(VirtualRegisterId, RegisterReference),
     ) {
-        let has_spill_address = self.reset(function);
+        let (has_spill_address, max_origin_inst) = self.reset(function);
+        if max_origin_inst == 0 {
+            register_references(function, visit);
+            return;
+        }
         register_references(function, |register, reference| {
             self.referenced.insert(register.0);
             visit(register, reference);
         });
-        self.index_references(function, has_spill_address);
+        self.index_references(function, has_spill_address, max_origin_inst);
     }
 
     /// Build from registers already observed by a code walk. The input includes
@@ -91,22 +105,37 @@ impl OriginInstructionIndex {
         function: &SelectedFunction,
         references: impl Iterator<Item = VirtualRegisterId>,
     ) {
-        let has_spill_address = self.reset(function);
+        let (has_spill_address, max_origin_inst) = self.reset(function);
+        if max_origin_inst == 0 {
+            return;
+        }
         for register in references {
             self.referenced.insert(register.0);
         }
-        self.index_references(function, has_spill_address);
+        self.index_references(function, has_spill_address, max_origin_inst);
     }
 
-    fn reset(&mut self, function: &SelectedFunction) -> bool {
+    fn reset(&mut self, function: &SelectedFunction) -> (bool, usize) {
         self.heads.clear();
         self.additional.clear();
-        let (limit, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
-        self.referenced.reset(limit);
-        has_spill_address
+        let (limit, has_spill_address, max_origin_inst) =
+            scan_vreg_limits_and_origins(&function.virtual_registers);
+        if max_origin_inst > 0 {
+            self.heads.prepare_len(max_origin_inst.min(65_536));
+            self.referenced.reset(limit);
+        }
+        (has_spill_address, max_origin_inst)
     }
 
-    fn index_references(&mut self, function: &SelectedFunction, has_spill_address: bool) {
+    fn index_references(
+        &mut self,
+        function: &SelectedFunction,
+        has_spill_address: bool,
+        max_origin_inst: usize,
+    ) {
+        if max_origin_inst == 0 {
+            return;
+        }
         if has_spill_address {
             include_spill_address_targets(
                 &function.virtual_registers,
@@ -215,13 +244,174 @@ pub struct CompactionScratch {
     live_blocks: DenseIdSet,
     live_vregs: DenseIdSet,
     live_non_tail_insts: DenseIdSet,
-    live_slots: Vec<LocalStorageSlotId>,
+    prunable_slots: PrunableSlotTracker,
     live_outgoing_slots: Vec<crate::OutgoingArgumentSlotId>,
     live_non_tail_sites: Vec<semantic_vocabulary::InvocationSite>,
     extra_vregs: Vec<u32>,
     vreg_numbers: DenseRenumbering,
     block_numbers: DenseRenumbering,
     instruction_numbers: DenseRenumbering,
+}
+
+#[derive(Default)]
+struct PrunableSlotTracker {
+    active_count: usize,
+    inline_slots: [Option<LocalStorageSlotId>; 8],
+    inline_live_mask: u8,
+    unique_slots: Vec<LocalStorageSlotId>,
+    table_entries: Vec<u32>,
+    table_mask: usize,
+    live_bits: DenseIdSet,
+}
+
+impl PrunableSlotTracker {
+    #[inline]
+    fn hash_slot(slot: LocalStorageSlotId) -> usize {
+        let (tag, first, second): (u64, u64, u64) = match slot {
+            LocalStorageSlotId::InvocationResult { edge } => (1, edge.get(), 0),
+            LocalStorageSlotId::InvocationArgument {
+                edge,
+                argument_index,
+            } => (2, edge.get(), u64::from(argument_index)),
+            LocalStorageSlotId::StructuralParameter { place } => (3, place.get(), 0),
+            LocalStorageSlotId::StructuralBlockParameter { block, place } => {
+                (4, block.get(), place.get())
+            }
+            LocalStorageSlotId::Spill { register } => (5, u64::from(register.0), 0),
+            LocalStorageSlotId::Structural { operation, place } => {
+                (6, operation.get(), place.get())
+            }
+            LocalStorageSlotId::StructuralCallArgument {
+                operation,
+                argument_index,
+            } => (7, operation.get(), u64::from(argument_index)),
+            LocalStorageSlotId::EdgeSnapshot {
+                edge,
+                binding_index,
+            } => (8, edge.get(), u64::from(binding_index)),
+            LocalStorageSlotId::Boundary { operation } => (9, operation.get(), 0),
+            LocalStorageSlotId::BoundaryResult { operation } => (10, operation.get(), 0),
+            LocalStorageSlotId::Inlined {
+                call_site,
+                slot_index,
+            } => (11, u64::from(call_site), u64::from(slot_index)),
+            LocalStorageSlotId::WideScalar { value } => (12, value.get(), 0),
+            LocalStorageSlotId::WideScratch { operation, slot } => {
+                (13, operation.get(), u64::from(slot))
+            }
+        };
+        let mixed = tag
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .wrapping_add(first.wrapping_mul(0xbf58_476d_1ce4_e5b9))
+            .wrapping_add(second.wrapping_mul(0x94d0_49bb_1331_11eb));
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn prepare(
+        &mut self,
+        slots: &[crate::SelectedLocalStorageSlot],
+        is_prunable: impl Fn(LocalStorageSlotId) -> bool,
+    ) -> bool {
+        self.active_count = 0;
+        self.inline_live_mask = 0;
+        let mut prunable_total = 0usize;
+        for slot in slots {
+            if is_prunable(slot.id) {
+                prunable_total += 1;
+            }
+        }
+        if prunable_total == 0 {
+            return false;
+        }
+        if prunable_total <= 8 {
+            for slot in slots {
+                if is_prunable(slot.id)
+                    && !self.inline_slots[..self.active_count].contains(&Some(slot.id))
+                {
+                    self.inline_slots[self.active_count] = Some(slot.id);
+                    self.active_count += 1;
+                }
+            }
+            return true;
+        }
+        self.unique_slots.clear();
+        let table_len = (prunable_total.saturating_mul(2))
+            .next_power_of_two()
+            .max(16);
+        self.table_entries.clear();
+        self.table_entries.resize(table_len, u32::MAX);
+        self.table_mask = table_len - 1;
+        for slot in slots {
+            if !is_prunable(slot.id) {
+                continue;
+            }
+            let mut bucket = Self::hash_slot(slot.id) & self.table_mask;
+            loop {
+                let entry = self.table_entries[bucket];
+                if entry == u32::MAX {
+                    let ordinal = self.unique_slots.len() as u32;
+                    self.unique_slots.push(slot.id);
+                    self.table_entries[bucket] = ordinal;
+                    break;
+                }
+                if self.unique_slots[entry as usize] == slot.id {
+                    break;
+                }
+                bucket = (bucket + 1) & self.table_mask;
+            }
+        }
+        self.active_count = self.unique_slots.len();
+        self.live_bits.reset(self.active_count);
+        true
+    }
+
+    #[inline]
+    fn mark_live(&mut self, slot: LocalStorageSlotId) {
+        if self.active_count <= 8 {
+            for index in 0..self.active_count {
+                if self.inline_slots[index] == Some(slot) {
+                    self.inline_live_mask |= 1u8 << index;
+                    return;
+                }
+            }
+            return;
+        }
+        let mut bucket = Self::hash_slot(slot) & self.table_mask;
+        loop {
+            let entry = self.table_entries[bucket];
+            if entry == u32::MAX {
+                return;
+            }
+            if self.unique_slots[entry as usize] == slot {
+                self.live_bits.insert(entry);
+                return;
+            }
+            bucket = (bucket + 1) & self.table_mask;
+        }
+    }
+
+    #[inline]
+    fn is_live(&self, slot: LocalStorageSlotId) -> bool {
+        if self.active_count <= 8 {
+            for index in 0..self.active_count {
+                if self.inline_slots[index] == Some(slot) {
+                    return (self.inline_live_mask & (1u8 << index)) != 0;
+                }
+            }
+            return false;
+        }
+        let mut bucket = Self::hash_slot(slot) & self.table_mask;
+        loop {
+            let entry = self.table_entries[bucket];
+            if entry == u32::MAX {
+                return false;
+            }
+            if self.unique_slots[entry as usize] == slot {
+                return self.live_bits.contains(entry);
+            }
+            bucket = (bucket + 1) & self.table_mask;
+        }
+    }
 }
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
@@ -347,12 +537,9 @@ fn prune_dead_metadata_inner(
                 | LocalStorageSlotId::Inlined { .. }
         )
     };
-    let has_prunable_slots = function
-        .local_storage_slots
-        .iter()
-        .any(|slot| is_prunable_slot(slot.id));
-    let live_slots = &mut scratch.live_slots;
-    live_slots.clear();
+    let prunable_slots = &mut scratch.prunable_slots;
+    let has_prunable_slots =
+        prunable_slots.prepare(&function.local_storage_slots, is_prunable_slot);
     let has_outgoing_slots = !function.outgoing_arguments.is_empty();
     let live_outgoing_slots = &mut scratch.live_outgoing_slots;
     live_outgoing_slots.clear();
@@ -386,13 +573,14 @@ fn prune_dead_metadata_inner(
                 && let Some(slot) = inst.kind.local_slot()
                 && is_prunable_slot(slot)
             {
-                live_slots.push(slot);
+                prunable_slots.mark_live(slot);
             }
             if has_outgoing_slots {
                 if let Some(crate::InstructionSlotRef::Frame(crate::FrameSlotAccess {
                     slot: crate::FrameStorageSlotId::Outgoing(outgoing),
                     ..
                 })) = inst.kind.slot_ref()
+                    && live_outgoing_slots.last() != Some(&outgoing)
                 {
                     live_outgoing_slots.push(outgoing);
                 }
@@ -417,17 +605,17 @@ fn prune_dead_metadata_inner(
                             ..
                         } => {
                             if is_prunable_slot(destination) {
-                                live_slots.push(destination);
+                                prunable_slots.mark_live(destination);
                             }
                             if let crate::SelectedAddressBase::Local(slot) = base
                                 && is_prunable_slot(slot)
                             {
-                                live_slots.push(slot);
+                                prunable_slots.mark_live(slot);
                             }
                         }
                         crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
                             if is_prunable_slot(destination) {
-                                live_slots.push(destination);
+                                prunable_slots.mark_live(destination);
                             }
                         }
                         crate::SelectedStructuralTransport::Unused => {}
@@ -437,7 +625,7 @@ fn prune_dead_metadata_inner(
                     && let SelectedCaseDispatchSource::Local { slot } = case.source
                     && is_prunable_slot(slot)
                 {
-                    live_slots.push(slot);
+                    prunable_slots.mark_live(slot);
                 }
             }
         }
@@ -450,14 +638,12 @@ fn prune_dead_metadata_inner(
             | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
                 && is_prunable_slot(slot)
             {
-                live_slots.push(slot);
+                prunable_slots.mark_live(slot);
             }
         }
-        let sorted_slots = sort_dedup_if_large(live_slots);
-        function.local_storage_slots.retain(|slot| {
-            !is_prunable_slot(slot.id)
-                || contains_small_or_sorted(live_slots, sorted_slots, &slot.id)
-        });
+        function
+            .local_storage_slots
+            .retain(|slot| !is_prunable_slot(slot.id) || prunable_slots.is_live(slot.id));
     }
 
     // Drop outgoing argument slots whose call and writes were eliminated (for example
@@ -882,15 +1068,24 @@ fn renumber_function_inner(
 }
 
 fn scan_vreg_limits(virtual_registers: &[VirtualRegister]) -> (usize, bool) {
+    let (max_vreg_id, has_spill_address, _) = scan_vreg_limits_and_origins(virtual_registers);
+    (max_vreg_id, has_spill_address)
+}
+
+fn scan_vreg_limits_and_origins(virtual_registers: &[VirtualRegister]) -> (usize, bool, usize) {
     let mut max_vreg_id = 0usize;
     let mut has_spill_address = false;
+    let mut max_origin_inst = 0usize;
     for register in virtual_registers {
         max_vreg_id = max_vreg_id.max(register.id.0 as usize + 1);
         if matches!(register.origin, VirtualRegisterOrigin::SpillAddress { .. }) {
             has_spill_address = true;
         }
+        if let Some(instruction) = register.origin.origin_instruction() {
+            max_origin_inst = max_origin_inst.max(instruction.0 as usize + 1);
+        }
     }
-    (max_vreg_id, has_spill_address)
+    (max_vreg_id, has_spill_address, max_origin_inst)
 }
 
 fn include_spill_address_targets(

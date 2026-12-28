@@ -170,7 +170,7 @@ pub(crate) fn normalized_source(
                 resolved.path.extend_from_slice(&source.path);
                 resolved.access = source.access;
                 let actual = storage_projection(function, live, types, &resolved);
-                if !actual.is_some_and(|actual| actual.matches(types.values().copied(), expected)) {
+                if !actual.is_some_and(|actual| actual.matches(types.declarations(), expected)) {
                     return Err(LoweringError::BorrowedSourceProjectionMismatch {
                         machine: function.machine,
                         source: source.clone(),
@@ -239,7 +239,7 @@ fn normalized_direct_source(
             };
         };
         if optimization_unit_semantics::structural_borrowed_storage_projection(
-            types.values().copied(),
+            types.declarations(),
             leaf.referent,
             suffix,
             source.access,

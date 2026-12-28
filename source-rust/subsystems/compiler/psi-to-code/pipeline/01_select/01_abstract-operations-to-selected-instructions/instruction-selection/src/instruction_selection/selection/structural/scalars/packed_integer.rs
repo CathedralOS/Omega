@@ -384,7 +384,7 @@ pub(crate) fn emit(
     match &row.kind {
         LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
             terminal_semantics::packed_integer_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -393,7 +393,7 @@ pub(crate) fn emit(
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
             terminal_semantics::packed_integer_unary_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -402,7 +402,7 @@ pub(crate) fn emit(
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
             terminal_semantics::packed_float_binary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedFloatRole::Result,
@@ -411,7 +411,7 @@ pub(crate) fn emit(
         }
         LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
             terminal_semantics::packed_float_unary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedFloatRole::Result,
@@ -420,7 +420,7 @@ pub(crate) fn emit(
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
             terminal_semantics::packed_integer_ternary_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedArrayRole::Result,
@@ -429,7 +429,7 @@ pub(crate) fn emit(
         }
         LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
             terminal_semantics::packed_float_ternary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 terminal_semantics::PackedFloatRole::Result,
@@ -456,7 +456,7 @@ pub(crate) fn emit(
         }))
         .then(|| {
             terminal_semantics::runtime_structural_copy_type(
-                geometry.iter(),
+                geometry.indexed(),
                 root,
                 &argument.path,
                 None,
@@ -477,7 +477,7 @@ pub(crate) fn emit(
                     PackedArrayRole::Input
                 };
                 if terminal_semantics::packed_integer_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -489,7 +489,7 @@ pub(crate) fn emit(
             }
             LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
                 if terminal_semantics::packed_integer_unary_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     PackedArrayRole::Input,
@@ -506,7 +506,7 @@ pub(crate) fn emit(
                     terminal_semantics::PackedFloatRole::SecondInput
                 };
                 if terminal_semantics::packed_float_binary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -518,7 +518,7 @@ pub(crate) fn emit(
             }
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 if terminal_semantics::packed_float_unary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     terminal_semantics::PackedFloatRole::FirstInput,
@@ -535,7 +535,7 @@ pub(crate) fn emit(
                     _ => terminal_semantics::PackedArrayRole::ThirdInput,
                 };
                 if terminal_semantics::packed_integer_ternary_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -552,7 +552,7 @@ pub(crate) fn emit(
                     _ => terminal_semantics::PackedFloatRole::ThirdInput,
                 };
                 if terminal_semantics::packed_float_ternary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,

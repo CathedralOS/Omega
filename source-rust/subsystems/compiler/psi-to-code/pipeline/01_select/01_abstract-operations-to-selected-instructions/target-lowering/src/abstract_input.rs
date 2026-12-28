@@ -572,6 +572,8 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
+    let structural_type_index =
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&unit.structural_types);
 
     let process_function = |function: &optimization_unit::PsiOptimizationFunction,
                             output: &mut CheckedObligations|
@@ -759,7 +761,7 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                             .and_then(|row| row.root_type)
                             .ok_or_else(missing)?;
                         let collection = terminal_semantics::runtime_structural_path_tip(
-                            unit.structural_types.iter(),
+                            &structural_type_index,
                             root,
                             &source.path,
                         )
@@ -771,7 +773,7 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                                 ..
                             },
                         ) = terminal_semantics::element_view_shape_region_geometry(
-                            unit.structural_types.iter(),
+                            &structural_type_index,
                             &collection.shape,
                             *element,
                             *region,
@@ -828,7 +830,7 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                                         abstract_operations::StructuralScalarStoreDestination::OwnedResult { result, .. } => (&result.qualifications, &result.projected_qualifications),
                                     };
                                     terminal_semantics::primitive_store_restriction(
-                                        unit.structural_types.iter(),
+                                        &structural_type_index,
                                         unit.structural_domains.iter(),
                                         destination.structural_type(),
                                         whole,
@@ -845,7 +847,7 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                             } => (
                                 value.value,
                                 terminal_semantics::primitive_projection_restriction(
-                                    unit.structural_types.iter(),
+                                    &structural_type_index,
                                     result.structural_type,
                                     &[],
                                 )?
@@ -857,7 +859,7 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                                     optimization_unit::field_evidence(function, location.root)?
                                         .root_type?;
                                 let cell = terminal_semantics::atomic_cell_type(
-                                    unit.structural_types.iter(),
+                                    &structural_type_index,
                                     root,
                                     &location.path,
                                 )?;

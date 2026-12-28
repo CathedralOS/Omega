@@ -546,7 +546,7 @@ impl LoopWriteScratch {
 pub(super) fn analyze_loop_writes(
     function: &SelectedFunction,
     ordered_loop_blocks: &[usize],
-    loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
+    loop_ptr_origins: LoopPtrOrigins<'_>,
 ) -> LoopWriteSummary {
     let mut scratch = LoopWriteScratch::new();
     analyze_loop_writes_with_scratch(
@@ -561,7 +561,7 @@ pub(super) fn analyze_loop_writes(
 pub(super) fn analyze_loop_writes_with_scratch(
     function: &SelectedFunction,
     ordered_loop_blocks: &[usize],
-    loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
+    loop_ptr_origins: LoopPtrOrigins<'_>,
     scratch: &mut LoopWriteScratch,
     ignore_direct_internal_calls: bool,
 ) -> LoopWriteSummary {
