@@ -362,14 +362,18 @@ machine test_pool_epoch_wrap()
     crashes? Trap
 {
     mutable pool: |prop_pool|::PropositionBytePool;
-    pool.epoch = 65534u32;
+    // The low bits hold index + 1. The remaining bits hold the epoch.
+    let epoch_unit: u32 = (|prop_pool|::MAX_PROP_POOL_CAP as u32) + 1u32;
+    let last_epoch: u32 = 4294967295u32 / epoch_unit;
+    let stale_bucket: u32 = epoch_unit | 1u32;
+    pool.epoch = last_epoch - 1u32;
     pool.count = 1u32;
-    pool.buckets[0] = 65537u32;
-    pool.buckets[3] = 65537u32;
-    pool.buckets[4] = 65537u32;
-    pool.buckets[16383] = 65537u32;
+    pool.buckets[0] = stale_bucket;
+    pool.buckets[3] = stale_bucket;
+    pool.buckets[4] = stale_bucket;
+    pool.buckets[16383] = stale_bucket;
     |prop_pool|::prop_pool_reset(@mutable pool);
-    require_true(pool.epoch == 65535u32 && pool.count == 0u32 && pool.buckets[0] == 65537u32);
+    require_true(pool.epoch == last_epoch && pool.count == 0u32 && pool.buckets[0] == stale_bucket);
     |prop_pool|::prop_pool_reset(@mutable pool);
     require_true(pool.epoch == 1u32 && pool.count == 0u32);
     require_true(pool.buckets[0] == 0u32 && pool.buckets[3] == 0u32 && pool.buckets[4] == 0u32 && pool.buckets[16383] == 0u32);
