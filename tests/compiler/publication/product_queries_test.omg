@@ -1,18 +1,17 @@
 use prepare.omg as handoff;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use publication_helpers.omg as helpers;
+use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {checked_program}/checked_program_verdict.omg as checks;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_codec}/publication/declaration_tags.omg;
 use {checked_program_to_psi}/production/build_requests.omg as requests;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {system}/virtual_memory/virtual_memory.omg;
-use publish_canonical_psiart_test.omg as fixtures;
 
 public trait ProductQueryTests {
     machine run()
@@ -20,40 +19,42 @@ public trait ProductQueryTests {
         crashes? Trap;
 }
 
-machine reflection(
-    sub: u8
+machine reflection_vocabulary(
+    vocabulary_sub: u8
 ) -> |vocabulary|::CoreVocabularyResult {
     |vocabulary|::CoreVocabularyResult {
         found: true,
-        vocab: |vocabulary|::CoreVocabulary { tag: |vocabulary|::CV_REFLECTION, sub: sub }
+        vocab: |vocabulary|::CoreVocabulary { tag: |vocabulary|::CV_REFLECTION, sub: vocabulary_sub }
     }
 }
 
-machine field(
+machine set_stored_view_owner_if_needed(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    field_symbol: u32,
+    owner: u32,
+    field_type: u32
+)
+    requires field_symbol > 0u32
+{
+    match field_type != |types|::TYPE_U64 {
+        true -> {
+            |symbols|::stored_view_owner_set(resolved, (field_symbol - 1) as u64, owner);
+        },
+        false -> {}
+    };
+}
+
+machine append_query_field(
+    fixture: @mutable |handoff|::PublicationFixture,
     owner: u32,
     name: @[u8],
-    ty: u32
+    field_type: u32
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, owner, name);
-    let slot: u64 = program.field_count;
-    |fixtures|::require_ok(field != 0);
-    |fixtures|::require_ok((field as u64) <= typed.sym_types.length);
-    |types|::sym_types_set(typed, (field - 1) as u64, ty);
-    match ty != |types|::TYPE_U64 {
-        true -> {
-            |symbols|::stored_view_owner_set(resolved, (field - 1) as u64, owner);
-        },
-        false -> {}
-    };
-    |fixtures|::require_ok(slot < 65536u64);
-    |fixtures|::require_ok(|ir|::set_fields_at(program, slot, |ir|::SourceField { symbol: field, type_id: ty,.. }));
-    program.field_count = slot + 1;
+    let field_symbol: u32 = |helpers|::append_source_field(fixture, owner, name, field_type);
+    set_stored_view_owner_if_needed(@mutable fixture.resolved, field_symbol, owner, field_type);
 }
 
 machine select_parameter(
@@ -65,168 +66,142 @@ machine select_parameter(
     reaches |virtual_memory|::OsPageMemory
 {
     let name: u32 = |symbols|::intern_name(@mutable typed.selection_names, path);
-    let path_len: u32 = match path.length <= 4294967295u64 {
+    let path_length: u32 = match path.length <= 4294967295u64 {
         true -> path.length as u32,
         false -> 4294967295u32
     };
-    mutable row: |types|::BuildSelection = |types|::BuildSelection {
+    mutable selection: |types|::BuildSelection = |types|::BuildSelection {
         receiver: |types|::SelectionReceiver::Description { declaration: declaration },
         route: |symbols|::CallRoute {
             kind: |symbols|::CALL_PRODUCT,
-            operation: |ops|::BUILD_OP_PARAMETER_DESCRIPTION
+            operation: |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION
         },
-        protocol: |ops|::SEL_PROTO_DESCRIBE_PARAMETER,
+        protocol: |build_ops|::SEL_PROTO_DESCRIBE_PARAMETER,
         names: |syntax|::page_handle_span(0, 1, 3),
         commit: 1,
         ..
     };
-    row.operands.source_span.source_id = 32;
-    row.operands.source_span.span.start = start;
-    row.operands.source_span.span.end = start +| 9u32;
-    row.operands.subject.name = name;
-    row.operands.subject.written.start = start +| 10u32;
-    row.operands.subject.written.end = start +| 10u32 +| path_len;
-    row
+    selection.operands.source_span.source_id = 32;
+    selection.operands.source_span.span.start = start;
+    selection.operands.source_span.span.end = start +| 9u32;
+    selection.operands.subject.name = name;
+    selection.operands.subject.written.start = start +| 10u32;
+    selection.operands.subject.written.end = start +| 10u32 +| path_length;
+    selection
 }
 
 // Two selections in the same machine reuse a single installed requirement.
 // The result has the declaration order and stored lifetime of ParameterInfo.
-machine prepare(
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
-)
+machine open_query_fixture(
+) -> |handoff|::PublicationFixture
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |handoff|::initialize(resolved);
-    |types|::init_typed_side_table(typed);
-    |ir|::init_lowered_program(program);
-    let plan: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "BuildPlan");
-    let caller: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "build");
-    let builder: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_PARAMETER, caller, "builder");
-    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "BuildBindingOperations");
-    let info: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "ParameterInfo");
-    let declaration: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "parameter");
-    |fixtures|::require_ok(plan != 0);
-    |fixtures|::require_ok((plan as u64) <= typed.sym_types.length);
-    |fixtures|::require_ok(caller != 0);
-    |fixtures|::require_ok((caller as u64) <= resolved.machine_name_spans.length);
-    |fixtures|::require_ok((caller as u64) <= typed.sym_types.length);
-    |fixtures|::require_ok(builder != 0);
-    |fixtures|::require_ok((builder as u64) <= typed.sym_types.length);
-    |fixtures|::require_ok(owner != 0);
-    |fixtures|::require_ok((owner as u64) <= resolved.symbol_is_boundary_trait.length);
-    |fixtures|::require_ok(info != 0);
-    |fixtures|::require_ok((info as u64) <= resolved.core_vocabulary.length);
-    |fixtures|::require_ok((info as u64) <= typed.data_parameters.length);
-    |fixtures|::require_ok(declaration != 0);
-    |fixtures|::require_ok((declaration as u64) <= resolved.core_vocabulary.length);
-    resolved.build_plan = plan;
-    resolved.selection_protocol = owner;
-    |symbols|::symbol_is_boundary_trait_set(resolved, (owner - 1) as u64, true);
-    mutable span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(resolved, (caller - 1) as u64);
-    span.source_id = 32;
-    span.span.start = 8;
-    span.span.end = 13;
-    |symbols|::machine_name_spans_set(resolved, (caller - 1) as u64, span);
-    |symbols|::core_vocabulary_set(resolved, (info - 1) as u64, reflection(|vocabulary|::REFL_PARAMETER_INFO));
-    |symbols|::core_vocabulary_set(resolved, (declaration - 1) as u64, reflection(|vocabulary|::REFL_PARAMETER));
-    |symbols|::data_lifetime_count_set(resolved, (info - 1) as u64, 1);
-    mutable dp: |types|::DataParameters = |types|::data_parameters_get(typed, (info - 1) as u64);
-    dp.lifetimes = 1;
-    |types|::data_parameters_set(typed, (info - 1) as u64, dp);
-    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, plan, 0, 0);
-    let borrow: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, record, |types|::REF_ACCESS_MUTABLE, 0);
-    let first: u32 = typed.pool.args_count;
-    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, borrow));
-    |types|::sym_types_set(typed, (plan - 1) as u64, record);
-    |types|::sym_types_set(typed, (caller - 1) as u64, |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, first, 1, |types|::TYPE_UNIT));
-    |types|::sym_types_set(typed, (builder - 1) as u64, borrow);
-    let result: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, info, 0, 0);
-    let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
-    let bytes: u32 = |fixtures|::shared(typed, slice);
-    field(resolved, typed, program, plan, "marker", |types|::TYPE_U64);
-    |ir|::set_record_at(program, (plan - 1) as u64, |ir|::SourceRecord::Fields { first: 0, count: 1 });
-    field(resolved, typed, program, info, "requirement_identity", bytes);
-    field(resolved, typed, program, info, "requirement_application", bytes);
-    field(resolved, typed, program, info, "parameter_identity", bytes);
-    field(resolved, typed, program, info, "qualified_type", bytes);
-    field(resolved, typed, program, info, "declaration_position", |types|::TYPE_U64);
-    field(resolved, typed, program, info, "source_revision", bytes);
-    |ir|::set_record_at(program, (info - 1) as u64, |ir|::SourceRecord::Fields { first: 1, count: 6 });
-    let next: u32 = typed.pool.args_count;
-    let app: u32 = |fixtures|::boundary_application(resolved, typed, owner, "describe_parameter", next, result);
-    |fixtures|::require_ok(app == 1);
-    mutable ba0: |types|::BoundaryApplication = |types|::boundary_applications_get(typed, 0);
-    ba0.description_protocol = |ops|::SEL_PROTO_DESCRIBE_PARAMETER;
-    ba0.description_declaration = declaration;
-    |types|::boundary_applications_set(typed, 0, ba0);
-    typed.selection_count = 2;
-    let allocate_pages_selection: |types|::BuildSelection = select_parameter(typed, declaration, 800, "|uefi_handoff|::UefiBootServices::allocate_pages::this");
-    let free_pages_selection: |types|::BuildSelection = select_parameter(typed, declaration, 900, "|uefi_handoff|::UefiBootServices::free_pages::this");
-    |types|::selections_set(typed, 0, allocate_pages_selection);
-    |types|::selections_set(typed, 1, free_pages_selection);
-    let receiver: u32 = |ir|::append_local(program, builder, borrow, true, false);
-    let block: u32 = |ir|::append_block(program);
-    _ = |ir|::append_inst(program, block, |ir|::OP_PARAM, borrow, receiver, 0, 0);
-    _ = |ir|::append_inst(program, block, |ir|::OP_BOUNDARY_CALL, result, app, 0, 0);
-    _ = |ir|::append_inst(program, block, |ir|::OP_BOUNDARY_CALL, result, app, 0, 0);
-    mutable allocate_pages_call: |ir|::LoweredInst = |ir|::insts_at(program, 1);
-    allocate_pages_call.selection = 1;
-    |fixtures|::require_ok(|ir|::set_insts_at(program, 1, allocate_pages_call));
-    mutable free_pages_call: |ir|::LoweredInst = |ir|::insts_at(program, 2);
-    free_pages_call.selection = 2;
-    |fixtures|::require_ok(|ir|::set_insts_at(program, 2, free_pages_call));
-    |ir|::set_block_terminator(program, block, |ir|::TERM_RETURN, 0, 0, 0, 0);
-    |fixtures|::require_ok(|ir|::set_machines_at(
-        program,
+    mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
+    let plan: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "BuildPlan");
+    let caller: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "build");
+    let builder: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_PARAMETER, caller, "builder");
+    let owner: u32 = |helpers|::declare_boundary_trait(@mutable fixture.resolved, |symbols|::ROOT_SYMBOL, "BuildBindingOperations");
+    let info: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "ParameterInfo");
+    let declaration: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "parameter");
+    fixture.resolved.build_plan = plan;
+    fixture.resolved.selection_protocol = owner;
+    |helpers|::set_machine_name_span(@mutable fixture.resolved, caller, 32, 8, 13);
+    |helpers|::set_core_vocabulary(@mutable fixture.resolved, info, |vocabulary|::CV_REFLECTION, |vocabulary|::REFL_PARAMETER_INFO);
+    |helpers|::set_core_vocabulary(@mutable fixture.resolved, declaration, |vocabulary|::CV_REFLECTION, |vocabulary|::REFL_PARAMETER);
+    |helpers|::set_data_lifetimes(@mutable fixture.resolved, @mutable fixture.typed, info, 1);
+    let record: u32 = |types|::intern_type(@mutable fixture.typed.pool, |types|::TY_KIND_DATA, plan, 0, 0);
+    let borrow: u32 = |helpers|::mutable_ref(@mutable fixture.typed, record);
+    let caller_type: u32 = |helpers|::machine_type_1(@mutable fixture.typed, borrow, |types|::TYPE_UNIT);
+    |helpers|::set_symbol_type(@mutable fixture.typed, plan, record);
+    |helpers|::set_symbol_type(@mutable fixture.typed, caller, caller_type);
+    |helpers|::set_symbol_type(@mutable fixture.typed, builder, borrow);
+    let result: u32 = |types|::intern_type(@mutable fixture.typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, info, 0, 0);
+    let slice: u32 = |helpers|::slice_type(@mutable fixture.typed, |types|::TYPE_U8);
+    let bytes: u32 = |helpers|::shared_ref(@mutable fixture.typed, slice);
+    append_query_field(@mutable fixture, plan, "marker", |types|::TYPE_U64);
+    |helpers|::bind_record_fields(@mutable fixture.program, plan, 0, 1);
+    append_query_field(@mutable fixture, info, "requirement_identity", bytes);
+    append_query_field(@mutable fixture, info, "requirement_application", bytes);
+    append_query_field(@mutable fixture, info, "parameter_identity", bytes);
+    append_query_field(@mutable fixture, info, "qualified_type", bytes);
+    append_query_field(@mutable fixture, info, "declaration_position", |types|::TYPE_U64);
+    append_query_field(@mutable fixture, info, "source_revision", bytes);
+    |helpers|::bind_record_fields(@mutable fixture.program, info, 1, 6);
+    let next_argument: u32 = fixture.typed.pool.args_count;
+    let application: u32 = |helpers|::boundary_application(
+        @mutable fixture.resolved,
+        @mutable fixture.typed,
+        owner,
+        "describe_parameter",
+        next_argument,
+        result
+    );
+    |helpers|::require_ok(application == 1);
+    mutable boundary_application: |types|::BoundaryApplication = |types|::boundary_applications_get(@fixture.typed, 0);
+    boundary_application.description_protocol = |build_ops|::SEL_PROTO_DESCRIBE_PARAMETER;
+    boundary_application.description_declaration = declaration;
+    |types|::boundary_applications_set(@mutable fixture.typed, 0, boundary_application);
+    fixture.typed.selection_count = 2;
+    let allocate_pages_selection: |types|::BuildSelection = select_parameter(
+        @mutable fixture.typed,
+        declaration,
+        800,
+        "|uefi_handoff|::UefiBootServices::allocate_pages::this"
+    );
+    let free_pages_selection: |types|::BuildSelection = select_parameter(
+        @mutable fixture.typed,
+        declaration,
+        900,
+        "|uefi_handoff|::UefiBootServices::free_pages::this"
+    );
+    |types|::selections_set(@mutable fixture.typed, 0, allocate_pages_selection);
+    |types|::selections_set(@mutable fixture.typed, 1, free_pages_selection);
+    let receiver: u32 = |lowered_ir|::append_local(@mutable fixture.program, builder, borrow, true, false);
+    let block: u32 = |lowered_ir|::append_block(@mutable fixture.program);
+    _ = |lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_PARAM, borrow, receiver, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_BOUNDARY_CALL, result, application, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_BOUNDARY_CALL, result, application, 0, 0);
+    |helpers|::set_instruction_selection(@mutable fixture.program, 1, 1);
+    |helpers|::set_instruction_selection(@mutable fixture.program, 2, 2);
+    |helpers|::set_return(@mutable fixture.program, block, 0);
+    |helpers|::require_ok(|lowered_ir|::set_machines_at(
+        @mutable fixture.program,
         0,
-        |ir|::LoweredMachine {
-            sym_id: caller,
-            spec_id: 1,
-            param_count: 1,
-            local_count: 1,
-            return_type: |types|::TYPE_UNIT,
-            entry_block: block,
-            block_count: 1,
-            ..
-        }
+        |helpers|::make_machine(caller, 1, 0, 1, 0, 1, |types|::TYPE_UNIT, block, 0, 1)
     ));
-    program.machine_count = 1;
-    |fixtures|::require_ok(|ir|::set_service_row_symbol(@mutable program.reach, 0, 0, owner as u64));
-    |fixtures|::require_ok(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
+    fixture.program.machine_count = 1;
+    fixture.verdict.checked_machine_count = 1;
+    |helpers|::require_ok(|lowered_ir|::set_service_row_symbol(@mutable fixture.program.reach, 0, 0, owner as u64));
+    |helpers|::require_ok(|lowered_ir|::set_service_row_count(@mutable fixture.program.reach, 0, 1));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    move fixture
 }
 
-machine publish(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
+machine publish_query(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable |helpers|::PublicationBuffers,
     companion_names: @mutable |requests|::CompanionNamePools
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable verdict: |checks|::CheckedProgramVerdict = |handoff|::make_verdict();
-    |checks|::init_checked_verdict(@mutable verdict);
-    verdict.admitted = true;
-    verdict.checked_machine_count = 1;
     let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
-    |handoff|::freeze(resolved, typed, @mutable program.types);
-    let publication: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_build_entry(
-        program,
-        @verdict,
+    let entry_symbol: u32 = |lowered_ir|::machines_at(@fixture.program, 0).sym_id;
+    let plan_symbol: u32 = fixture.resolved.build_plan;
+    let publication: |publisher|::CanonicalPsiCustodyPublishResult = |helpers|::publish_build_entry_frozen(
+        fixture,
         @custody,
         1,
-        |ir|::machines_at(program, 0).sym_id,
-        resolved.build_plan,
-        @mutable bufs.workspace,
-        companion_names,
-        @mutable bufs.out_bytes[..]
+        entry_symbol,
+        plan_symbol,
+        buffers,
+        companion_names
     );
-    |handoff|::release_verdict(move verdict);
-    publication.result.ok && publication.result.written > 0 && |closed|::digest32_eq(@publication.fingerprint, @bufs.workspace.boundaries.requests.fingerprint)
+    publication.result.ok && publication.result.written > 0 && |closed|::digest32_eq(
+        @publication.fingerprint,
+        @buffers.workspace.boundaries.requests.fingerprint
+    )
 }
 
 public machine test_nullary_calls_retain_independent_product_origins()
@@ -234,71 +209,48 @@ public machine test_nullary_calls_retain_independent_product_origins()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
-    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
-    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable buffers: |helpers|::PublicationBuffers;
+    mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
-    prepare(@mutable resolved, @mutable typed, @mutable program);
-    |fixtures|::require_ok(publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    |symbols|::name_pool_clear(@mutable typed.selection_names);
-    |fixtures|::require_ok(bufs.workspace.boundaries.requests.entry_id == 1);
-    |fixtures|::require_ok(bufs.workspace.boundaries.requests.count == 2);
-    |fixtures|::require_ok(bufs.workspace.input.boundary_machine_count == 1);
-    |fixtures|::require_ok(bufs.workspace.input.struct_op_result_count == 2);
-    |fixtures|::require_ok(bufs.workspace.input.boundary_machines[0].param_order_count == 0);
-    |fixtures|::require_ok(bufs.workspace.input.arg_count == 0);
-    |fixtures|::require_ok(bufs.workspace.input.struct_arg_count == 0);
-    let first: |requests|::Call = bufs.workspace.boundaries.requests.calls[0];
-    let next: |requests|::Call = bufs.workspace.boundaries.requests.calls[1];
-    |fixtures|::require_ok(first.machine_id == 1);
-    |fixtures|::require_ok(next.machine_id == 1);
-    |fixtures|::require_ok(first.boundary_id == 1);
-    |fixtures|::require_ok(next.boundary_id == 1);
-    |fixtures|::require_ok(first.operation_id < next.operation_id);
-    let answer: u64 = bufs.workspace.input.boundary_machines[0].result.structural_type;
-    |fixtures|::require_ok(answer != 0);
-    |fixtures|::require_ok(bufs.workspace.input.boundary_machines[0].result.tag == |tags|::CALL_RESULT_STRUCTURAL);
+    |helpers|::require_ok(publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    |symbols|::name_pool_clear(@mutable fixture.typed.selection_names);
+    |helpers|::require_all_2(buffers.workspace.boundaries.requests.entry_id == 1, buffers.workspace.boundaries.requests.count == 2);
+    |helpers|::require_all_2(buffers.workspace.input.boundary_machine_count == 1, buffers.workspace.input.struct_op_result_count == 2);
+    |helpers|::require_all_2(buffers.workspace.input.boundary_machines[0].param_order_count == 0, buffers.workspace.input.arg_count == 0);
+    |helpers|::require_ok(buffers.workspace.input.struct_arg_count == 0);
+    let first: |requests|::Call = buffers.workspace.boundaries.requests.calls[0];
+    let next: |requests|::Call = buffers.workspace.boundaries.requests.calls[1];
+    |helpers|::require_all_4(first.machine_id == 1, next.machine_id == 1, first.boundary_id == 1, next.boundary_id == 1);
+    |helpers|::require_ok(first.operation_id < next.operation_id);
+    let answer: u64 = buffers.workspace.input.boundary_machines[0].result.structural_type;
+    |helpers|::require_all_2(answer != 0, buffers.workspace.input.boundary_machines[0].result.tag == |declaration_tags|::CALL_RESULT_STRUCTURAL);
     match first.request {
         |requests|::Request::ProductQuery { query } -> {
-            |fixtures|::require_ok(query.occurrence == 1);
-            |fixtures|::require_ok(query.operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION);
-            |fixtures|::require_ok(query.result_type == answer);
-            |fixtures|::require_ok(query.selecting_machine.source_id == 32);
-            |fixtures|::require_ok(query.selecting_machine.span.start == 8);
-            |fixtures|::require_ok(query.selecting_machine.span.end == 13);
-            |fixtures|::require_ok(query.operand.source_span.source_id == 32);
-            |fixtures|::require_ok(query.operand.source_span.span.start == 800);
-            |fixtures|::require_ok(query.operand.subject.written.start == 810);
-            |fixtures|::require_ok(|roots|::matches_text(
+            |helpers|::require_all_2(query.occurrence == 1, query.operation == |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION);
+            |helpers|::require_all_3(query.result_type == answer, query.selecting_machine.source_id == 32, query.selecting_machine.span.start == 8);
+            |helpers|::require_all_2(query.selecting_machine.span.end == 13, query.operand.source_span.source_id == 32);
+            |helpers|::require_all_2(query.operand.source_span.span.start == 800, query.operand.subject.written.start == 810);
+            |helpers|::require_ok(|roots|::matches_text(
                 @companion_names.services,
                 query.operand.subject.name,
                 "|uefi_handoff|::UefiBootServices::allocate_pages::this"
             ));
         },
-        _ -> {
-            crash Trap;
-        }
+        _ -> |helpers|::require_ok(false)
     };
     match next.request {
         |requests|::Request::ProductQuery { query } -> {
-            |fixtures|::require_ok(query.occurrence == 2);
-            |fixtures|::require_ok(query.operand.source_span.span.start == 900);
-            |fixtures|::require_ok(query.result_type == answer);
-            |fixtures|::require_ok(|roots|::matches_text(
+            |helpers|::require_all_3(query.occurrence == 2, query.operand.source_span.span.start == 900, query.result_type == answer);
+            |helpers|::require_ok(|roots|::matches_text(
                 @companion_names.services,
                 query.operand.subject.name,
                 "|uefi_handoff|::UefiBootServices::free_pages::this"
             ));
         },
-        _ -> {
-            crash Trap;
-        }
+        _ -> |helpers|::require_ok(false)
     };
     |handoff|::release_companion_names(move companion_names);
-    |handoff|::release_program(move program);
-    |handoff|::release_typed(move typed);
-    |handoff|::release_resolved(move resolved);
+    |handoff|::release_publication_fixture(move fixture);
 }
 
 public machine test_wrong_author_or_core_role_cannot_publish_a_query()
@@ -306,43 +258,32 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
-    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
-    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable buffers: |helpers|::PublicationBuffers;
+    mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
-    prepare(@mutable resolved, @mutable typed, @mutable program);
-    let caller: u32 = |ir|::machines_at(@program, 0).sym_id;
-    let info: u32 = |types|::type_data_a(@typed.pool, |ir|::insts_at(@program, 1).type_id);
-    |fixtures|::require_ok(caller != 0);
-    |fixtures|::require_ok((caller as u64) <= resolved.machine_name_spans.length);
-    |fixtures|::require_ok(info != 0);
-    |fixtures|::require_ok((info as u64) <= resolved.core_vocabulary.length);
-    mutable span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@resolved, (caller - 1) as u64);
-    span.source_id = 31;
-    |symbols|::machine_name_spans_set(@mutable resolved, (caller - 1) as u64, span);
-    let failed_source: bool8 = !publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names);
-    |fixtures|::require_ok(failed_source);
-    |fixtures|::require_ok(bufs.workspace.boundaries.requests.entry_id == 0);
-    span.source_id = 32;
-    |symbols|::machine_name_spans_set(@mutable resolved, (caller - 1) as u64, span);
-    |symbols|::core_vocabulary_set(@mutable resolved, (info - 1) as u64, reflection(|vocabulary|::REFL_FIELD_INFO));
-    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    |symbols|::core_vocabulary_set(@mutable resolved, (info - 1) as u64, reflection(|vocabulary|::REFL_PARAMETER_INFO));
-    mutable sel0: |types|::BuildSelection = |types|::selections_get(@typed, 0);
-    sel0.operands.subject.applied = true;
-    |types|::selections_set(@mutable typed, 0, sel0);
-    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    sel0.operands.subject.applied = false;
-    |types|::selections_set(@mutable typed, 0, sel0);
-    mutable allocate_pages_call: |ir|::LoweredInst = |ir|::insts_at(@program, 1);
-    allocate_pages_call.selection = 0;
-    |fixtures|::require_ok(|ir|::set_insts_at(@mutable program, 1, allocate_pages_call));
-    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
+    let caller: u32 = |lowered_ir|::machines_at(@fixture.program, 0).sym_id;
+    let info: u32 = |types|::type_data_a(@fixture.typed.pool, |lowered_ir|::insts_at(@fixture.program, 1).type_id);
+    |helpers|::set_machine_name_span(@mutable fixture.resolved, caller, 31, 8, 13);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    |helpers|::require_ok(buffers.workspace.boundaries.requests.entry_id == 0);
+    |helpers|::set_machine_name_span(@mutable fixture.resolved, caller, 32, 8, 13);
+    |helpers|::set_core_vocabulary(@mutable fixture.resolved, info, |vocabulary|::CV_REFLECTION, |vocabulary|::REFL_FIELD_INFO);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    |helpers|::set_core_vocabulary(@mutable fixture.resolved, info, |vocabulary|::CV_REFLECTION, |vocabulary|::REFL_PARAMETER_INFO);
+    mutable first_selection: |types|::BuildSelection = |types|::selections_get(@fixture.typed, 0);
+    first_selection.operands.subject.applied = true;
+    |types|::selections_set(@mutable fixture.typed, 0, first_selection);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    first_selection.operands.subject.applied = false;
+    |types|::selections_set(@mutable fixture.typed, 0, first_selection);
+    |helpers|::set_instruction_selection(@mutable fixture.program, 1, 0);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
     |handoff|::release_companion_names(move companion_names);
-    |handoff|::release_program(move program);
-    |handoff|::release_typed(move typed);
-    |handoff|::release_resolved(move resolved);
+    |handoff|::release_publication_fixture(move fixture);
 }
 
 public machine test_imported_description_keeps_the_installed_result_owner()
@@ -350,38 +291,33 @@ public machine test_imported_description_keeps_the_installed_result_owner()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
-    mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
-    mutable program: |ir|::LoweredProgram = |handoff|::make_program();
+    mutable buffers: |helpers|::PublicationBuffers;
+    mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
-    prepare(@mutable resolved, @mutable typed, @mutable program);
-    let owner: u32 = |types|::type_data_a(@typed.pool, |ir|::insts_at(@program, 1).type_id);
+    let owner: u32 = |types|::type_data_a(@fixture.typed.pool, |lowered_ir|::insts_at(@fixture.program, 1).type_id);
     let index: u64 = (owner as u64) -| 1;
-    let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
-    |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL);
-    |fixtures|::require_ok(owner != 0);
-    |fixtures|::require_ok(index < resolved.core_vocabulary.length);
-    |symbols|::symbol_parent_set(@mutable resolved, index, scope);
-    |symbols|::core_vocabulary_set(@mutable resolved, index, |vocabulary|::CoreVocabularyResult { .. });
-    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    |symbols|::core_vocabulary_set(@mutable resolved, index, reflection(|vocabulary|::REFL_FIELD_INFO));
-    |fixtures|::require_ok(!publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    |symbols|::core_vocabulary_set(@mutable resolved, index, reflection(|vocabulary|::REFL_PARAMETER_INFO));
-    |fixtures|::require_ok(publish(@resolved, @typed, @mutable program, @mutable bufs, @mutable companion_names));
-    let answer: u64 = bufs.workspace.input.boundary_machines[0].result.structural_type;
-    |fixtures|::require_ok(answer != 0);
-    |fixtures|::require_ok(answer <= bufs.workspace.input.structural_types.length);
-    let start: u64 = bufs.workspace.input.structural_types[answer - 1].name_start;
-    let size: u64 = bufs.workspace.input.structural_types[answer - 1].name_len;
-    |fixtures|::require_ok(start <= bufs.workspace.input.name_pool.length);
-    |fixtures|::require_ok(size <= bufs.workspace.input.name_pool.length - start);
-    |fixtures|::require_ok(|fixtures|::slices_equal(
-        @bufs.workspace.input.name_pool[start..start + size],
+    let scope: u32 = |symbols|::insert_symbol_raw(@mutable fixture.resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    |helpers|::require_all_3(scope > |symbols|::ROOT_SYMBOL, owner != 0, index < fixture.resolved.core_vocabulary.length);
+    |symbols|::symbol_parent_set(@mutable fixture.resolved, index, scope);
+    |symbols|::core_vocabulary_set(@mutable fixture.resolved, index, |vocabulary|::CoreVocabularyResult { .. });
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    |symbols|::core_vocabulary_set(@mutable fixture.resolved, index, reflection_vocabulary(|vocabulary|::REFL_FIELD_INFO));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    |symbols|::core_vocabulary_set(@mutable fixture.resolved, index, reflection_vocabulary(|vocabulary|::REFL_PARAMETER_INFO));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_ok(publish_query(@fixture, @mutable buffers, @mutable companion_names));
+    let answer: u64 = buffers.workspace.input.boundary_machines[0].result.structural_type;
+    |helpers|::require_all_2(answer != 0, answer <= buffers.workspace.input.structural_types.length);
+    let start: u64 = buffers.workspace.input.structural_types[answer - 1].name_start;
+    let size: u64 = buffers.workspace.input.structural_types[answer - 1].name_len;
+    |helpers|::require_ok(start <= buffers.workspace.input.name_pool.length);
+    |helpers|::require_ok(size <= buffers.workspace.input.name_pool.length - start);
+    |helpers|::require_ok(|helpers|::slices_equal(
+        @buffers.workspace.input.name_pool[start..start + size],
         "named(name(nominal\\(toolchain-owner\\,path\\(ParameterInfo\\)\\)))"
     ));
     |handoff|::release_companion_names(move companion_names);
-    |handoff|::release_program(move program);
-    |handoff|::release_typed(move typed);
-    |handoff|::release_resolved(move resolved);
+    |handoff|::release_publication_fixture(move fixture);
 }

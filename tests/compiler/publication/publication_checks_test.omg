@@ -1,15 +1,15 @@
 use prepare.omg as handoff;
+use publication_helpers.omg as helpers;
 use {lowered_program_names}/lowered_types.omg as facts;
 use {checked_program_to_psi}/production/values/structural_joins.omg as joins;
 use {checked_program_to_psi}/production/values/field_projection.omg as projection;
 use {checked_program_to_psi}/cleanup.omg;
 use {checked_program_to_psi}/production/publication/translation_arenas.omg as arenas_mod;
 use {checked_program_to_psi}/production/publication/values/value_bindings.omg;
-use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_codec}/publication/declaration_tags.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
-use publish_canonical_psiart_test.omg as fixtures;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program_to_psi}/production/publication/structure/machines.omg;
@@ -41,10 +41,10 @@ machine test_custody_requires_matching_deployment()
     crashes? Trap
 {
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
-    |fixtures|::require_ok(|publisher|::validate_publication_custody(@custody));
+    |helpers|::require_ok(|publisher|::validate_publication_custody(@custody));
     custody.requested_target_id = 3;
     custody.selection_target_id = 2;
-    |fixtures|::require_ok(!|publisher|::validate_publication_custody(@custody))
+    |helpers|::require_ok(!|publisher|::validate_publication_custody(@custody))
 }
 
 machine test_local_bindings_belong_to_the_current_machine()
@@ -68,19 +68,18 @@ machine test_local_bindings_belong_to_the_current_machine()
     |arenas_mod|::set_local_places(@mutable arenas, 0, place);
     |arenas_mod|::set_local_val(@mutable arenas, 0, 9);
     |arenas_mod|::set_local_types(@mutable arenas, 0, |value_bindings|::pack_scalar_type(|scalar|::unsigned_type(64)));
-    |fixtures|::require_ok(|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
+    |helpers|::require_ok(|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
 
     // Neither a later machine nor an empty one can use the old place.
     |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 1, 1);
-    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
+    |helpers|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
     |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0, 0);
-    |fixtures|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
+    |helpers|::require_ok(!|place_uses|::writable_record_root(@program, load, 7, @workspace, @arenas));
 
     // Reusing the same interval must discard all three bindings.
     |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0, 1);
-    |fixtures|::require_ok(|arenas_mod|::local_places_at(@arenas, 0).id == 0);
-    |fixtures|::require_ok(|arenas_mod|::local_val_at(@arenas, 0) == 0);
-    |fixtures|::require_ok(|arenas_mod|::local_types_at(@arenas, 0) == 0u16);
+    |helpers|::require_all_2(|arenas_mod|::local_places_at(@arenas, 0).id == 0, |arenas_mod|::local_val_at(@arenas, 0) == 0);
+    |helpers|::require_ok(|arenas_mod|::local_types_at(@arenas, 0) == 0u16);
     |handoff|::release_program(move program);
     |handoff|::release_arenas(move arenas);
 }
@@ -98,9 +97,9 @@ machine test_each_boundary_requires_its_own_supplier()
     workspace.input.boundary_machines[0].selected_provider.candidate = 1;
     workspace.published_native_binding_count = 1;
     workspace.published_native_bindings[0].boundary_id = 2;
-    |fixtures|::require_ok(|publisher|::all_boundaries_discharged(@workspace));
+    |helpers|::require_ok(|publisher|::all_boundaries_discharged(@workspace));
     workspace.published_native_bindings[0].boundary_id = 1;
-    |fixtures|::require_ok(!|publisher|::all_boundaries_discharged(@workspace))
+    |helpers|::require_ok(!|publisher|::all_boundaries_discharged(@workspace))
 }
 
 machine test_join_tracks_the_last_owned_place()
@@ -114,21 +113,23 @@ machine test_join_tracks_the_last_owned_place()
     let place: |projection|::Place = |projection|::Place { id: 1, storage: 1, .. };
     let limit: u64 = |codec|::CANONICAL_MAX_STRUCTURAL_PLACES;
     workspace.input.structural_type_count = 1;
-    workspace.input.structural_types[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    workspace.input.structural_types[0].multiplicity = |declaration_tags|::MULTIPLICITY_AFFINE;
     workspace.input.structural_place_count = limit;
     workspace.input.blocks.count = 2;
     workspace.input.blocks.rows[0].exit = |scalar|::ScalarExit::Jump { successor: |scalar|::ScalarSuccessor { target: 2,.. } };
     workspace.input.block_ext_count = 1;
     workspace.input.block_exts[0].struct_arg_count = 1;
     workspace.input.struct_arg_count = 1;
-    workspace.input.struct_args[0] = |codec|::PublishedStructArg { place_id: limit + 1, access: |tags|::ACCESS_OWNED, .. };
-    |fixtures|::require_ok(!|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
-    |fixtures|::require_ok(roots.inherited.count == 0);
-    |fixtures|::require_ok(join_mark_at(@flow, limit - 1) == 0u64);
+    workspace.input.struct_args[0] = |codec|::PublishedStructArg {
+        place_id: limit + 1,
+        access: |declaration_tags|::ACCESS_OWNED,
+        ..
+    };
+    |helpers|::require_ok(!|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
+    |helpers|::require_all_2(roots.inherited.count == 0, join_mark_at(@flow, limit - 1) == 0u64);
     workspace.input.struct_args[0].place_id = limit;
-    |fixtures|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
-    |fixtures|::require_ok(roots.inherited.count == 1);
-    |fixtures|::require_ok(join_mark_at(@flow, limit - 1) == 1u64);
+    |helpers|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
+    |helpers|::require_all_2(roots.inherited.count == 1, join_mark_at(@flow, limit - 1) == 1u64);
     |handoff|::release_parameter_flow(move flow);
 }
 
@@ -150,24 +151,22 @@ machine test_policy_integer_storage_and_cast()
     |types|::sym_types_set(@mutable typed, 1, wrapped_builtin);
     mutable frozen: |facts|::LoweredTypes = |handoff|::make_lowered_types();
     |handoff|::carriers(@typed, @mutable frozen);
-    |fixtures|::require_ok(|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_U64));
-    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_I64));
-    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, other_policy));
+    |helpers|::require_ok(|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_U64));
+    |helpers|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_I64));
+    |helpers|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, other_policy));
     |types|::sym_types_set(@mutable typed, 1, nested);
     |handoff|::carriers(@typed, @mutable frozen);
-    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, wrapped_u64));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_u64), |scalar|::unsigned_type(64u16)));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_i32), |scalar|::signed_type(32u16)));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_builtin), |scalar|::unsigned_type(64u16)));
-    |fixtures|::require_ok(|storage|::fixed_integer(@frozen, wrapped_u64));
-    |fixtures|::require_ok(|storage|::fixed_integer(@frozen, wrapped_i32));
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_u64) == |types|::TYPE_U64);
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_i32) == |types|::TYPE_I32);
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_builtin) == |types|::TYPE_U64);
+    |helpers|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, wrapped_u64));
+    |helpers|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_u64), |scalar|::unsigned_type(64u16)));
+    |helpers|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_i32), |scalar|::signed_type(32u16)));
+    |helpers|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_builtin), |scalar|::unsigned_type(64u16)));
+    |helpers|::require_all_2(|storage|::fixed_integer(@frozen, wrapped_u64), |storage|::fixed_integer(@frozen, wrapped_i32));
+    |helpers|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_u64) == |types|::TYPE_U64);
+    |helpers|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_i32) == |types|::TYPE_I32);
+    |helpers|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_builtin) == |types|::TYPE_U64);
     // Negative twin: nested policy integer wrapper must fail closed without recursing.
-    |fixtures|::require_ok(|storage|::scalar_type_for_type_id(@frozen, nested).tag == |scalar|::unknown_type().tag);
-    |fixtures|::require_ok(!|storage|::fixed_integer(@frozen, nested));
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, nested) == |types|::TYPE_NONE);
+    |helpers|::require_ok(|storage|::scalar_type_for_type_id(@frozen, nested).tag == |scalar|::unknown_type().tag);
+    |helpers|::require_all_2(!|storage|::fixed_integer(@frozen, nested), |storage|::fixed_cast_scalar(@frozen, nested) == |types|::TYPE_NONE);
     |handoff|::release_lowered_types(move frozen);
     |handoff|::release_typed(move typed);
 }

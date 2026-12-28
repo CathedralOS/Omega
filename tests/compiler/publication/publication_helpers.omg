@@ -1,0 +1,1993 @@
+// Shared fixture builders, IR mutators, and canonical publication verification
+// helpers used across `tests/compiler/publication/`.
+use prepare.omg as handoff;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/relocation.omg as handles;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as canonical_stage07;
+use {checked_program_to_psi}/production/boundary_calls.omg;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/machines/call_arguments.omg;
+use {checked_program_to_psi}/production/machines/machine_results.omg;
+use {checked_program_to_psi}/production/publication/translation_arenas.omg;
+use {checked_program_to_psi}/production/values/field_projection.omg;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as psi_report;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data PublicationBuffers {
+    materialized: [|canonical_stage07|::CanonicalPsiPublishWorkspace; 0];
+    workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace;
+    semantic_decode: |handoff|::SemanticDecodeScratch;
+    out_bytes: [u8; 16384];
+    second_bytes: [u8; 16384];
+    decoded_machines: [|scalar_inspection|::MachineSummary; 64];
+    decoded_params: [|scalar_body|::ScalarValue; 64];
+    decoded_ops: [|scalar_body|::ScalarOperation; 64];
+    // Each decoded argument consumes at least one byte in out_bytes.
+    decoded_arguments: [u64; 16384];
+}
+
+public data DeclaredRecord [copy] {
+    symbol: u32;
+    type_id: u32;
+}
+
+public machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine require_all_2(
+    first: bool8,
+    second: bool8
+)
+    ensures first, second
+    crashes? Trap
+{
+    require_ok(first);
+    require_ok(second);
+}
+
+public machine require_all_3(
+    first: bool8,
+    second: bool8,
+    third: bool8
+)
+    ensures first, second, third
+    crashes? Trap
+{
+    require_ok(first);
+    require_ok(second);
+    require_ok(third);
+}
+
+public machine require_all_4(
+    first: bool8,
+    second: bool8,
+    third: bool8,
+    fourth: bool8
+)
+    ensures first, second, third, fourth
+    crashes? Trap
+{
+    require_ok(first);
+    require_ok(second);
+    require_ok(third);
+    require_ok(fourth);
+}
+
+public machine require_typed_symbol(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    symbol: u32
+)
+    ensures symbol > 0, (symbol as u64) <= typed.sym_types.length
+    crashes? Trap
+{
+    require_ok(symbol > 0);
+    require_ok((symbol as u64) <= typed.sym_types.length);
+}
+
+public machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> scan(left, right, 0u64)
+    }
+
+    machine scan(
+        first: @[u8],
+        second: @[u8],
+        index: u64
+    ) -> bool8
+        requires first.length == second.length && index <= first.length
+        terminates by first.length - index
+    {
+        transition index < first.length {
+            false -> true,
+            true -> scan_advance(first, second, index)
+        }
+
+        machine scan_advance(
+            first: @[u8],
+            second: @[u8],
+            index: u64
+        ) -> bool8
+            requires first.length == second.length && index <= first.length
+            terminates by first.length - index
+            requires index < first.length
+        {
+            transition first[index] == second[index] {
+                true -> scan(first, second, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine release_fixture_tables(
+    program: |lowered_ir|::LoweredProgram,
+    typed: |typed_table|::TypedSyntaxSideTable,
+    resolved: |resolved_table|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |handoff|::release_program(move program);
+    |handoff|::release_typed(move typed);
+    |handoff|::release_resolved(move resolved);
+}
+
+public machine make_machine(
+    symbol_id: u32,
+    specialization_id: u32,
+    parameter_start: u32,
+    parameter_count: u32,
+    local_start: u32,
+    local_count: u32,
+    return_type: u32,
+    entry_block: u32,
+    block_start: u32,
+    block_count: u32
+) -> |lowered_ir|::LoweredMachine {
+    |lowered_ir|::LoweredMachine {
+        sym_id: symbol_id,
+        spec_id: specialization_id,
+        param_start: parameter_start,
+        param_count: parameter_count,
+        local_start: local_start,
+        local_count: local_count,
+        return_type: return_type,
+        entry_block: entry_block,
+        block_start: block_start,
+        block_count: block_count,
+        ..
+    }
+}
+
+public machine build_constant_add_program(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    program: @mutable |lowered_ir|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |handoff|::initialize(resolved);
+    let main_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "main");
+    let main_symbol: u32 = |resolved_table|::insert_symbol_raw(
+        resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        main_name,
+        true,
+        0u32,
+        0u64,
+        4u64
+    );
+    |typed_table|::init_typed_side_table(typed);
+    |lowered_ir|::init_lowered_program(program);
+    match main_symbol > 0 && (main_symbol as u64) <= |lowered_types|::MAX_SYMBOLS {
+        true -> {
+            _ = |lowered_types|::set_declaration(
+                @mutable program.types,
+                (main_symbol - 1) as u64,
+                |lowered_types|::Declaration { entry_name: main_name, default_entry: true, .. }
+            );
+        },
+        false -> {}
+    };
+    let entry_block: u32 = |lowered_ir|::append_block(program);
+    let left_constant: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 19u64);
+    let right_constant: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 23u64);
+    // Structural fixtures start with three scalar leaves. Tests of
+    // checked instructions set the exact policy on their own operation.
+    let sum_value: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_ADD, |typed_table|::TYPE_U64, left_constant, right_constant, 1);
+    |lowered_ir|::set_block_terminator(program, entry_block, |lowered_ir|::TERM_RETURN, sum_value, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::set_machines_at(program, 0, make_machine(main_symbol, 1u32, 0, 0, 0, 0, |typed_table|::TYPE_U64, entry_block, 0u32, 1u32));
+    program.machine_count = 1u32;
+}
+
+public machine open_constant_add_fixture(
+) -> |handoff|::PublicationFixture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
+    build_constant_add_program(@mutable fixture.resolved, @mutable fixture.typed, @mutable fixture.program);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    move fixture
+}
+
+public machine publish_fixture(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..])
+}
+
+public machine require_publish_ok(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(publish_fixture(fixture, buffers).ok);
+}
+
+public machine publish_ok(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u64, result <= 16384u64
+    crashes? Trap
+{
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = publish_fixture(fixture, buffers);
+    require_ok(published.ok);
+    require_ok(published.written > 0u64);
+    require_ok(published.written <= 16384u64);
+    published.written
+}
+
+public machine publish_round_trip(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = publish_fixture(fixture, buffers);
+    require_semantic_round_trip(buffers, published);
+}
+
+public machine require_rejects(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(!publish_fixture(fixture, buffers).ok);
+}
+
+public machine require_rejects_empty(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = publish_fixture(fixture, buffers);
+    require_ok(!published.ok);
+    require_ok(published.written == 0u64);
+}
+
+public machine require_rejects_code(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers,
+    expected_error_code: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = publish_fixture(fixture, buffers);
+    require_ok(!published.ok);
+    require_ok(published.written == 0u64);
+    require_ok(published.error_code == expected_error_code);
+}
+
+public machine publish_custody(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @fixture.program,
+        @fixture.verdict,
+        custody,
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    )
+}
+
+public machine publish_portable_custody(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    publish_custody(fixture, @custody, buffers)
+}
+
+public machine publish_portable_and_admit(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers,
+    entry: u64,
+    count: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u64, result <= 16384u64
+    crashes? Trap
+{
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = publish_portable_custody(fixture, buffers);
+    let written: u64 = published.result.written;
+    require_ok(published.result.ok);
+    require_ok(written > 0u64);
+    require_ok(written <= buffers.out_bytes.length);
+    require_ok(local_admission(@buffers.out_bytes[..written], @published.closed_module.identity, entry, count));
+    written
+}
+
+public machine publish_build_entry_frozen(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    entry_id: u32,
+    entry_symbol: u32,
+    plan_symbol: u32,
+    buffers: @mutable PublicationBuffers,
+    companion_names: @mutable |build_requests|::CompanionNamePools
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_build_entry(
+        @fixture.program,
+        @fixture.verdict,
+        custody,
+        entry_id,
+        entry_symbol,
+        plan_symbol,
+        @mutable buffers.workspace,
+        companion_names,
+        @mutable buffers.out_bytes[..]
+    )
+}
+
+public machine publish_callable(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    purpose: |canonical_stage07|::CallablePurpose,
+    entry_id: u32,
+    entry_symbol: u32,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_checked_callable(
+        @fixture.program,
+        @fixture.verdict,
+        custody,
+        purpose,
+        entry_id,
+        entry_symbol,
+        @buffers.materialized[..],
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    )
+}
+
+public machine publish_for_entry_frozen(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    entry_name: @[u8],
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_for_entry(
+        @fixture.program,
+        @fixture.verdict,
+        custody,
+        entry_name,
+        @buffers.materialized[..],
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    )
+}
+
+public machine require_semantic_round_trip(
+    buffers: @mutable PublicationBuffers,
+    publication: |canonical_stage07|::CanonicalPsiPublishResult
+)
+    crashes? Trap
+{
+    let written: u64 = publication.written;
+    require_ok(publication.ok);
+    require_ok(written > 0);
+    require_ok(written <= buffers.out_bytes.length);
+    let bytes: @[u8] = @buffers.out_bytes[0u64..written];
+    let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(bytes, |closed_module|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let size: u64 = decoded.slices.semantic_len;
+    require_ok(decoded.status == |artifact_envelope|::ENV_OK);
+    require_ok(start <= bytes.length);
+    require_ok(size <= bytes.length - start);
+    let module: |module_catalog|::SemanticModuleResult = |handoff|::decode_semantic_module_simple(
+        @bytes[start..start + size],
+        @mutable buffers.workspace.scratch.identity_slots[..],
+        @mutable buffers.workspace.reopen.tables,
+        @mutable buffers.semantic_decode
+    );
+    require_ok(module.status == 0);
+    require_ok(module.next == size);
+}
+
+public machine verify_closed_module(
+    buffers: @mutable PublicationBuffers,
+    written: u64
+) -> |canonical_stage07|::CanonicalPsiClosedVerification
+    requires written <= 16384u64
+{
+    |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @buffers.out_bytes[..written],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.decoded_params[..],
+        @mutable buffers.decoded_ops[..],
+        @mutable buffers.decoded_arguments[..]
+    )
+}
+
+public machine inspect_native_admission(
+    buffers: @mutable PublicationBuffers,
+    written: u64
+) -> |scalar_inspection|::Inspection
+    requires written <= 16384u64
+{
+    |scalar_inspection|::read_for_native_admission(
+        @buffers.out_bytes[..written],
+        |closed_module|::default_load_limits(),
+        "",
+        @mutable buffers.decoded_machines[..],
+        @mutable buffers.decoded_params[..],
+        @mutable buffers.decoded_ops[..],
+        @mutable buffers.decoded_arguments[..]
+    )
+}
+
+public machine local_admission(
+    bytes: @[u8],
+    expected: @|closed_module|::TerminalPsiIdentity,
+    entry: u64,
+    count: u64
+) -> bool8 {
+    let outcome: bool8 = match |psi_report|::admit_local_publication(bytes, expected, entry, count) {
+        |psi_report|::LocalPublication::Refused -> false,
+        |psi_report|::LocalPublication::Admitted { module } ->
+            |closed_module|::psi_identity_eq(@module.identity, expected) && |closed_module|::closed_is_portable(@module)
+    };
+    outcome
+}
+
+public machine count_struct_op_tag(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    wanted_tag: u8
+) -> u64 {
+    scan(input, wanted_tag, 0u64, 0u64)
+
+    machine scan(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        wanted_tag: u8,
+        operation_index: u64,
+        accumulated: u64
+    ) -> u64
+        requires operation_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - operation_index
+    {
+        transition operation_index >= input.struct_op_count || operation_index >= input.struct_ops.length {
+            true -> accumulated,
+            false -> scan_advance(input, wanted_tag, operation_index, accumulated)
+        }
+
+        machine scan_advance(
+            input: @|canonical_publish|::CanonicalPublishInput,
+            wanted_tag: u8,
+            operation_index: u64,
+            accumulated: u64
+        ) -> u64
+            requires operation_index < input.struct_ops.length
+            terminates by input.struct_ops.length - operation_index
+        {
+            let next_count: u64 = match input.struct_ops[operation_index].op_tag == wanted_tag {
+                true -> accumulated +| 1u64,
+                false -> accumulated
+            };
+            scan(input, wanted_tag, operation_index + 1u64, next_count)
+        }
+    }
+}
+
+machine emit_boundary_call(
+    fixture: @|handoff|::PublicationFixture,
+    instruction_index: u64,
+    machine_id: u64,
+    operation_id: u64,
+    result_value: |scalar_body|::ScalarValue,
+    result_shape: |machine_results|::Shape,
+    arenas: @mutable |translation_arenas|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
+    buffers: @mutable PublicationBuffers
+) -> |call_arguments|::Emitted
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |boundary_calls|::emit(
+        @fixture.program.types.publication,
+        @fixture.program.types,
+        @fixture.program,
+        instruction_index,
+        machine_id,
+        operation_id,
+        false,
+        result_value,
+        result_shape,
+        |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+        |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+        |dynamic_buffer|::as_slice::<|field_projection|::Place>(@arenas.value_places),
+        @arenas.storage_types,
+        @fixture.verdict.moved_into_argument,
+        @mutable buffers.workspace.boundaries,
+        @mutable arenas.pending,
+        companion_names,
+        @mutable buffers.workspace.input
+    )
+}
+
+public machine emit_boundary_u64(
+    fixture: @|handoff|::PublicationFixture,
+    instruction_index: u64,
+    machine_id: u64,
+    operation_id: u64,
+    arenas: @mutable |translation_arenas|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
+    buffers: @mutable PublicationBuffers
+) -> |call_arguments|::Emitted
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let result_value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64), .. };
+    let result_shape: |machine_results|::Shape = |machine_results|::Shape { source: |typed_table|::TYPE_U64, .. };
+    emit_boundary_call(fixture, instruction_index, machine_id, operation_id, result_value, result_shape, arenas, companion_names, buffers)
+}
+
+public machine emit_boundary_unit(
+    fixture: @|handoff|::PublicationFixture,
+    instruction_index: u64,
+    machine_id: u64,
+    operation_id: u64,
+    arenas: @mutable |translation_arenas|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools,
+    buffers: @mutable PublicationBuffers
+) -> |call_arguments|::Emitted
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let result_shape: |machine_results|::Shape = |machine_results|::Shape { source: |typed_table|::TYPE_UNIT, .. };
+    emit_boundary_call(fixture, instruction_index, machine_id, operation_id, |scalar_body|::ScalarValue { .. }, result_shape, arenas, companion_names, buffers)
+}
+
+public machine declare_symbol(
+    table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    kind: u8,
+    owner: u32,
+    text: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+    |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
+}
+
+public machine set_symbol_type(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    symbol: u32,
+    type_id: u32
+)
+    crashes? Trap
+{
+    require_typed_symbol(typed, symbol);
+    |typed_table|::sym_types_set(typed, (symbol - 1u32) as u64, type_id);
+}
+
+public machine declare_typed_symbol(
+    fixture: @mutable |handoff|::PublicationFixture,
+    kind: u8,
+    owner: u32,
+    text: @[u8],
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u32
+    crashes? Trap
+{
+    let symbol: u32 = declare_symbol(@mutable fixture.resolved, kind, owner, text);
+    require_typed_symbol(@fixture.typed, symbol);
+    |typed_table|::sym_types_set(@mutable fixture.typed, (symbol - 1u32) as u64, type_id);
+    symbol
+}
+
+public machine declare_boundary_trait(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    text: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u32
+    crashes? Trap
+{
+    let symbol: u32 = declare_symbol(resolved, |resolved_table|::KIND_TRAIT, owner, text);
+    require_ok(symbol > 0u32);
+    require_ok((symbol as u64) <= resolved.symbol_is_boundary_trait.length);
+    |resolved_table|::symbol_is_boundary_trait_set(resolved, (symbol - 1u32) as u64, true);
+    symbol
+}
+
+public machine declare_record_type(
+    fixture: @mutable |handoff|::PublicationFixture,
+    text: @[u8],
+    multiplicity: u8
+) -> DeclaredRecord
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let symbol: u32 = declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, text);
+    require_all_3(symbol > 0u32, (symbol as u64) <= fixture.resolved.multiplicity.length, (symbol as u64) <= |lowered_types|::MAX_SYMBOLS);
+    require_typed_symbol(@fixture.typed, symbol);
+    |resolved_table|::multiplicity_set(@mutable fixture.resolved, (symbol - 1u32) as u64, multiplicity);
+    let type_id: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, symbol, 0u32, 0u32);
+    require_ok(type_id != |typed_table|::TYPE_NONE);
+    |typed_table|::sym_types_set(@mutable fixture.typed, (symbol - 1u32) as u64, type_id);
+    DeclaredRecord { symbol: symbol, type_id: type_id }
+}
+
+public machine append_source_field(
+    fixture: @mutable |handoff|::PublicationFixture,
+    owner_symbol: u32,
+    text: @[u8],
+    field_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u32
+    crashes? Trap
+{
+    let field_symbol: u32 = declare_typed_symbol(fixture, |resolved_table|::KIND_FIELD, owner_symbol, text, field_type);
+    let slot: u64 = fixture.program.field_count;
+    require_ok(slot < 65536u64);
+    require_ok(|lowered_ir|::set_fields_at(@mutable fixture.program, slot, |lowered_ir|::SourceField { symbol: field_symbol, type_id: field_type,.. }));
+    fixture.program.field_count = slot + 1u64;
+    field_symbol
+}
+
+public machine bind_record_fields(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    owner_symbol: u32,
+    first_field: u32,
+    field_count: u32
+)
+    crashes? Trap
+{
+    require_ok(owner_symbol > 0u32);
+    require_ok((owner_symbol as u64) <= |lowered_types|::MAX_SYMBOLS);
+    |lowered_ir|::set_record_at(program, (owner_symbol - 1u32) as u64, |lowered_ir|::SourceRecord::Fields { first: first_field, count: field_count });
+}
+
+public machine set_multiplicity(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    multiplicity: u8
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    require_ok((symbol as u64) <= resolved.multiplicity.length);
+    |resolved_table|::multiplicity_set(resolved, (symbol - 1u32) as u64, multiplicity);
+}
+
+public machine set_data_lifetimes(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    symbol: u32,
+    lifetime_count: u32
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol - 1u32) as u64;
+    require_ok(slot < resolved.data_lifetime_count.length);
+    require_ok(slot < typed.data_parameters.length);
+    |resolved_table|::data_lifetime_count_set(resolved, slot, lifetime_count);
+    mutable parameters: |typed_table|::DataParameters = |typed_table|::data_parameters_get(typed, slot);
+    parameters.lifetimes = lifetime_count;
+    |typed_table|::data_parameters_set(typed, slot, parameters);
+}
+
+public machine set_data_arguments(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    symbol: u32,
+    argument_count: u32
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol - 1u32) as u64;
+    require_ok(slot < typed.data_parameters.length);
+    mutable parameters: |typed_table|::DataParameters = |typed_table|::data_parameters_get(typed, slot);
+    parameters.arguments = argument_count;
+    |typed_table|::data_parameters_set(typed, slot, parameters);
+}
+
+public machine set_type_parameter_count(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    count: u32
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol - 1u32) as u64;
+    require_ok(slot < resolved.type_parameters.length);
+    mutable span: |handles|::PageHandleSpan = |resolved_table|::type_parameters_get(resolved, slot);
+    span.count = count;
+    |resolved_table|::type_parameters_set(resolved, slot, span);
+}
+
+public machine set_boundary_member_arguments(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    member_arguments: u32
+) {
+    mutable application: |typed_table|::BoundaryApplication = |typed_table|::boundary_applications_get(typed, index);
+    application.member_arguments = member_arguments;
+    |typed_table|::boundary_applications_set(typed, index, application);
+}
+
+public machine set_callable_plain_closed(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    plain_closed: bool8
+) {
+    mutable contract: |typed_table|::CallableContract = |typed_table|::callable_contracts_get(typed, index);
+    contract.plain_closed = plain_closed;
+    |typed_table|::callable_contracts_set(typed, index, contract);
+}
+
+public machine set_core_vocabulary(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    tag: u8,
+    sub: u8
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol - 1u32) as u64;
+    require_ok(slot < resolved.core_vocabulary.length);
+    let vocab: |vocabulary|::CoreVocabulary = |vocabulary|::CoreVocabulary { tag: tag, sub: sub };
+    |resolved_table|::core_vocabulary_set(resolved, slot, |vocabulary|::CoreVocabularyResult { found: true, vocab: vocab });
+}
+
+public machine set_machine_name_span(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    source_id: u32,
+    start: u32,
+    end: u32
+)
+    crashes? Trap
+{
+    require_ok(symbol > 0u32);
+    let slot: u64 = (symbol - 1u32) as u64;
+    require_ok(slot < resolved.machine_name_spans.length);
+    let span: |handles|::SyntaxSpan = |handles|::SyntaxSpan { start: start, end: end };
+    |resolved_table|::machine_name_spans_set(resolved, slot, |handles|::SyntaxSourceSpan { source_id: source_id, span: span });
+}
+
+public machine shared_ref(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    target: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, target, |typed_table|::REF_ACCESS_SHARED, 0u32)
+}
+
+public machine mutable_ref(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    target: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, target, |typed_table|::REF_ACCESS_MUTABLE, 0u32)
+}
+
+public machine reference_type(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    target: u32,
+    access: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, target, access, 0u32)
+}
+
+public machine slice_type(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    element_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, element_type, 0u32, 0u32)
+}
+
+public machine shared_slice(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    element_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice: u32 = slice_type(typed, element_type);
+    shared_ref(typed, slice)
+}
+
+public machine declare_module_scope(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_table|::insert_symbol_raw(resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0u32, false, 0u32, 0u64, 0u64)
+}
+
+public machine require_name_equals(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    name_start: u64,
+    name_length: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(name_start <= input.name_pool.length);
+    require_ok(name_length <= input.name_pool.length - name_start);
+    require_ok(slices_equal(@input.name_pool[name_start..name_start + name_length], expected));
+}
+
+public machine set_boundary_call_inst(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    selection: u32,
+    application: u32,
+    argument_start: u32,
+    argument_count: u64,
+    result_type: u32
+) {
+    let call_op: u8 = |lowered_ir|::OP_BOUNDARY_CALL;
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst {
+        op: call_op,
+        selection: selection,
+        arg_a: application,
+        arg_b: argument_start,
+        imm_u64: argument_count,
+        type_id: result_type,
+        ..
+    };
+    _ = |lowered_ir|::set_insts_at(program, index, inst);
+}
+
+public machine retype_local_and_instruction(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    local_id: u32,
+    instruction_id: u32,
+    type_id: u32
+)
+    crashes? Trap
+{
+    require_ok(local_id > 0u32);
+    require_ok((local_id as u64) <= program.locals.length);
+    require_ok(instruction_id > 0u32);
+    require_ok((instruction_id as u64) <= program.insts.length);
+    set_local_type(program, (local_id - 1u32) as u64, type_id);
+    set_instruction_type(program, (instruction_id - 1u32) as u64, type_id);
+}
+
+public machine append_single_block_machine(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    symbol_id: u32,
+    specialization_id: u32,
+    parameter_start: u32,
+    parameter_count: u32,
+    local_count: u32,
+    return_type: u32,
+    entry_block: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row: |lowered_ir|::LoweredMachine = make_machine(
+        symbol_id,
+        specialization_id,
+        parameter_start,
+        parameter_count,
+        parameter_start,
+        local_count,
+        return_type,
+        entry_block,
+        entry_block -| 1u32,
+        1u32
+    );
+    _ = |lowered_ir|::append_machine(program, row);
+}
+
+public machine fixed_array_type(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    element_type: u32,
+    length: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_array(@mutable typed.pool, element_type, |typed_table|::FixedArrayLength::Literal { value: length })
+}
+
+public machine machine_type_0(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    return_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, return_type)
+}
+
+public machine machine_type_1(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    first_parameter: u32,
+    return_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, first_parameter));
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, start, 1u32, return_type)
+}
+
+public machine prelude_record(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    name: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let symbol: u32 = declare_symbol(resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, name);
+    require_ok(symbol > 0u32);
+    require_ok((symbol as u64) <= resolved.build_prelude_data.length);
+    |resolved_table|::build_prelude_data_set(resolved, (symbol - 1u32) as u64, true);
+    |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, symbol, 0u32, 0u32)
+}
+
+public machine boundary_application(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    name: @[u8],
+    first_argument: u32,
+    result_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let member: u32 = declare_symbol(resolved, |resolved_table|::KIND_STATE, owner, name);
+    require_ok(member > 0u32);
+    require_ok((member as u64) <= typed.boundary_owner.length);
+    require_ok((member as u64) <= typed.sym_types.length);
+    |typed_table|::boundary_owner_set(typed, (member - 1u32) as u64, owner);
+    let argument_count: u32 = typed.pool.args_count -| first_argument;
+    let signature: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, first_argument, argument_count, result_type);
+    |typed_table|::sym_types_set(typed, (member - 1u32) as u64, signature);
+    |typed_table|::retain_boundary_application(typed, member, 0u32, 0u32, signature, 0u64, 0u64)
+}
+
+public machine prepare_selection(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |handoff|::initialize(resolved);
+    |typed_table|::init_typed_side_table(typed);
+    let owner: u32 = declare_boundary_trait(resolved, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    let helper: u32 = declare_symbol(resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    resolved.selection_protocol = owner;
+    resolved.selection_receiver = helper;
+    let plan: u32 = prelude_record(resolved, typed, "BuildPlan");
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    let borrow: u32 = shared_ref(typed, plan);
+    let first_argument: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    boundary_application(resolved, typed, owner, "prepare", first_argument, |typed_table|::TYPE_U64)
+}
+
+public machine set_instruction_type(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.type_id = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_instruction_immediate(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u64
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.imm_u64 = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_instruction_opcode(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u8
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.op = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_instruction_operand_a(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.arg_a = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_instruction_operand_b(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.arg_b = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_instruction_selection(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
+    row.selection = value;
+    _ = |lowered_ir|::set_insts_at(program, index, row);
+}
+
+public machine set_machine_local_count(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+    row.local_count = value;
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_inst(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    opcode: u8,
+    type_id: u32,
+    operand_a: u32,
+    operand_b: u32,
+    immediate: u64
+) {
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst {
+        op: opcode,
+        type_id: type_id,
+        arg_a: operand_a,
+        arg_b: operand_b,
+        imm_u64: immediate,
+        ..
+    };
+    _ = |lowered_ir|::set_insts_at(program, index, inst);
+}
+
+public machine set_single_block_machine(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    symbol_id: u32,
+    specialization_id: u32,
+    parameter_start: u32,
+    parameter_count: u32,
+    local_count: u32,
+    return_type: u32,
+    entry_block: u32,
+    block_start: u32
+) {
+    let row: |lowered_ir|::LoweredMachine = make_machine(
+        symbol_id,
+        specialization_id,
+        parameter_start,
+        parameter_count,
+        parameter_start,
+        local_count,
+        return_type,
+        entry_block,
+        block_start,
+        1u32
+    );
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_machine_counts(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    parameter_count: u32,
+    local_count: u32
+) {
+    mutable row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+    row.param_count = parameter_count;
+    row.local_count = local_count;
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_machine_return_type(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+    row.return_type = value;
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_machine_block_count(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+    row.block_count = value;
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_machine_symbol_id(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, index);
+    row.sym_id = value;
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine set_local_type(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, index);
+    row.type_id = value;
+    _ = |lowered_ir|::set_locals_at(program, index, row);
+}
+
+public machine set_local_mutable(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: bool8
+) {
+    mutable row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, index);
+    row.is_mutable = value;
+    _ = |lowered_ir|::set_locals_at(program, index, row);
+}
+
+public machine set_local_defaulted(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: bool8
+) {
+    mutable row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, index);
+    row.defaulted = value;
+    _ = |lowered_ir|::set_locals_at(program, index, row);
+}
+
+public machine set_local_bounded_range(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    local_id: u32,
+    minimum: i128,
+    maximum: i128
+)
+    crashes? Trap
+{
+    require_ok(local_id > 0u32);
+    require_ok((local_id as u64) <= program.locals.length);
+    |lowered_ir|::set_local_entry_range(program, (local_id - 1u32) as u64, |lowered_ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum });
+}
+
+public machine retype_parameter_slot(
+    fixture: @mutable |handoff|::PublicationFixture,
+    parameter_symbol: u32,
+    local_id: u32,
+    instruction_id: u32,
+    type_id: u32
+)
+    crashes? Trap
+{
+    require_all_2(local_id > 0u32, (local_id as u64) <= fixture.program.locals.length);
+    require_all_2(instruction_id > 0u32, (instruction_id as u64) <= fixture.program.insts.length);
+    set_local_type(@mutable fixture.program, (local_id - 1u32) as u64, type_id);
+    set_instruction_type(@mutable fixture.program, (instruction_id - 1u32) as u64, type_id);
+    set_symbol_type(@mutable fixture.typed, parameter_symbol, type_id);
+}
+
+public machine set_block_terminator_operand_a(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, index);
+    row.term_val_a = value;
+    _ = |lowered_ir|::set_blocks_at(program, index, row);
+}
+
+public machine set_field_type(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(program, index);
+    row.type_id = value;
+    _ = |lowered_ir|::set_fields_at(program, index, row);
+}
+
+public machine set_crash_route(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    slot: u64,
+    machine_id: u32,
+    cause: u32,
+    unconditional: bool8,
+    guaranteed: bool8
+) {
+    let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::LoweredCrashRoute {
+        machine_id: machine_id,
+        cause: cause,
+        unconditional: unconditional,
+        guaranteed: guaranteed
+    };
+    _ = |lowered_ir|::set_crash_routes_at(program, slot, route);
+}
+
+public machine set_crash_route_guaranteed(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    slot: u64,
+    guaranteed: bool8
+) {
+    mutable route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
+    route.guaranteed = guaranteed;
+    _ = |lowered_ir|::set_crash_routes_at(program, slot, route);
+}
+
+public machine set_checked_range(
+    verdict: @mutable |checked_verdict|::CheckedProgramVerdict,
+    instruction_id: u32,
+    minimum: i128,
+    maximum: i128
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(instruction_id > 0u32);
+    require_ok((instruction_id as u64) <= |checked_verdict|::MAX_CHECKED_VALUES);
+    |checked_verdict|::set_value_range_slot(
+        verdict,
+        (instruction_id - 1u32) as u64,
+        |checked_verdict|::Interval { known: true, minimum: minimum, maximum: maximum }
+    );
+}
+
+public machine set_checked_unsigned_const(
+    verdict: @mutable |checked_verdict|::CheckedProgramVerdict,
+    instruction_id: u32,
+    value: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(instruction_id > 0u32);
+    require_ok((instruction_id as u64) <= |checked_verdict|::MAX_CHECKED_VALUES);
+    |checked_verdict|::set_value_range_slot(verdict, (instruction_id - 1u32) as u64, |checked_verdict|::unsigned_interval(value, value));
+}
+
+public machine set_checked_minimum_length(
+    verdict: @mutable |checked_verdict|::CheckedProgramVerdict,
+    instruction_id: u32,
+    minimum_length: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(instruction_id > 0u32);
+    require_ok((instruction_id as u64) <= |checked_verdict|::MAX_CHECKED_VALUES);
+    |checked_verdict|::set_index_minimum_length(verdict, (instruction_id - 1u32) as u64, minimum_length);
+}
+
+public machine append_const_u64(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, value)
+}
+
+public machine append_const_u32(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, value)
+}
+
+public machine append_const_u8(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, value)
+}
+
+public machine append_call_1(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    result_type: u32,
+    callee_spec: u32,
+    argument: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let argument_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(program, argument));
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CALL, result_type, callee_spec, argument_start, 1u64)
+}
+
+public machine set_return(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    return_value: u32
+) {
+    |lowered_ir|::set_block_terminator(program, block, |lowered_ir|::TERM_RETURN, return_value, 0u32, 0u32, 0u32);
+}
+
+public machine set_block_terminator_kind(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u8
+) {
+    mutable row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, index);
+    row.terminator_kind = value;
+    _ = |lowered_ir|::set_blocks_at(program, index, row);
+}
+
+public machine set_block_instruction_count(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, index);
+    row.inst_count = value;
+    _ = |lowered_ir|::set_blocks_at(program, index, row);
+}
+
+public machine set_block_target_false(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    value: u32
+) {
+    mutable row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, index);
+    row.term_target_false = value;
+    _ = |lowered_ir|::set_blocks_at(program, index, row);
+}
+
+public machine set_field_application_type(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    type_id: u32
+) {
+    mutable row: |typed_table|::FieldApplication = |typed_table|::field_applications_get(typed, index);
+    row.type_id = type_id;
+    |typed_table|::field_applications_set(typed, index, row);
+}
+
+public machine set_field_application_receiver(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    receiver: u32
+) {
+    mutable row: |typed_table|::FieldApplication = |typed_table|::field_applications_get(typed, index);
+    row.receiver = receiver;
+    |typed_table|::field_applications_set(typed, index, row);
+}
+
+public machine set_domain_byte_mask(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    byte_mask: u8
+) {
+    mutable row: |typed_table|::DomainPredicate = |typed_table|::domain_predicates_get(typed, index);
+    row.byte_mask = byte_mask;
+    |typed_table|::domain_predicates_set(typed, index, row);
+}
+
+public machine set_waiting_block_modality(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    modality: u8
+) {
+    mutable row: |typed_table|::WaitingContract = |typed_table|::waiting_get(typed, index);
+    row.block_modality = modality;
+    |typed_table|::waiting_set(typed, index, row);
+}
+
+public machine set_waiting_suspend_modality(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    modality: u8
+) {
+    mutable row: |typed_table|::WaitingContract = |typed_table|::waiting_get(typed, index);
+    row.suspend_modality = modality;
+    |typed_table|::waiting_set(typed, index, row);
+}
+
+public machine set_selection_commit(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    commit: u32
+) {
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.commit = commit;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine set_selection_requirement(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    requirement_symbol: u32
+) {
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.requirement_symbol = requirement_symbol;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine set_selection_names(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    names: |handles|::PageHandleSpan
+) {
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.names = names;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine set_selection_provider_name(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    provider_name: u32
+) {
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.operands.provider.name = provider_name;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine set_selection_subject_written_start(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    start: u32
+) {
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.operands.subject.written.start = start;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine set_selection_operands(
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    index: u64,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32,
+    subject_name: @[u8],
+    subject_start: u32,
+    subject_end: u32,
+    subject_applied: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable row: |typed_table|::BuildSelection = |typed_table|::selections_get(typed, index);
+    row.operands.source_span.source_id = source_id;
+    row.operands.source_span.span.start = span_start;
+    row.operands.source_span.span.end = span_end;
+    row.operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, subject_name);
+    row.operands.subject.written.start = subject_start;
+    row.operands.subject.written.end = subject_end;
+    row.operands.subject.applied = subject_applied;
+    |typed_table|::selections_set(typed, index, row);
+}
+
+public machine declare_machine_at(
+    table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    text: @[u8],
+    source_id: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+    |resolved_table|::insert_symbol_raw(table, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, name, true, source_id, span_start, span_end)
+}
+
+public machine set_machine_blocks(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    index: u64,
+    symbol_id: u32,
+    specialization_id: u32,
+    parameter_count: u32,
+    local_count: u32,
+    return_type: u32,
+    entry_block: u32,
+    block_start: u32,
+    block_count: u32
+) {
+    let row: |lowered_ir|::LoweredMachine = make_machine(
+        symbol_id,
+        specialization_id,
+        0u32,
+        parameter_count,
+        0u32,
+        local_count,
+        return_type,
+        entry_block,
+        block_start,
+        block_count
+    );
+    _ = |lowered_ir|::set_machines_at(program, index, row);
+}
+
+public machine publish_v4(
+    buffers: @mutable PublicationBuffers
+) -> |canonical_publish|::CanonicalPublishResult {
+    |canonical_publish|::publish_canonical_psiart_v4(@buffers.workspace.input, @mutable buffers.workspace.scratch, @mutable buffers.out_bytes[..])
+}
+
+public machine publish_v4_second(
+    buffers: @mutable PublicationBuffers
+) -> |canonical_publish|::CanonicalPublishResult {
+    |canonical_publish|::publish_canonical_psiart_v4(@buffers.workspace.input, @mutable buffers.workspace.scratch, @mutable buffers.second_bytes[..])
+}
+
+public machine publish_callable_0(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    purpose: |canonical_stage07|::CallablePurpose,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let entry_symbol: u32 = |lowered_ir|::machines_at(@fixture.program, 0).sym_id;
+    publish_callable(fixture, custody, purpose, 1u32, entry_symbol, buffers)
+}
+
+public machine publish_checked_test_entry(
+    fixture: @|handoff|::PublicationFixture,
+    custody: @|canonical_stage07|::CanonicalPublicationCustody,
+    entry_id: u32,
+    entry_symbol: u32,
+    member_symbol: u32,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiCustodyPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_checked_test(
+        @fixture.program,
+        @fixture.verdict,
+        custody,
+        entry_id,
+        entry_symbol,
+        member_symbol,
+        @buffers.materialized[..],
+        @mutable buffers.workspace,
+        @mutable buffers.out_bytes[..]
+    )
+}
+
+public machine publish_direct_second(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+) -> |canonical_stage07|::CanonicalPsiPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, @mutable buffers.second_bytes[..])
+}
+
+public machine append_param(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    local_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_PARAM, type_id, local_id, 0u32, 0u64)
+}
+
+public machine append_load(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    local_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_LOAD_LOCAL, type_id, local_id, 0u32, 0u64)
+}
+
+public machine append_store(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    local_id: u32,
+    value: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_STORE_LOCAL, type_id, local_id, value, 0u64);
+}
+
+public machine append_field_read(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    base: u32,
+    field_index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_FIELD_READ, type_id, base, field_index, 0u64)
+}
+
+public machine append_field_write(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    base: u32,
+    value: u32,
+    field_index: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_FIELD_WRITE, type_id, base, value, field_index);
+}
+
+public machine append_index_read(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    base: u32,
+    index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_INDEX_READ, type_id, base, index, 0u64)
+}
+
+public machine append_index_write(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    base: u32,
+    index: u32,
+    value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_INDEX_WRITE, type_id, base, index, value as u64)
+}
+
+public machine append_window(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    source: u32,
+    start_value: u32,
+    end_value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_COLLECTION_WINDOW, type_id, source, start_value, end_value)
+}
+
+public machine append_zeroed(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, type_id, 0u32, 0u32, 0u64)
+}
+
+public machine append_const_uint(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_UINT, type_id, 0u32, 0u32, value)
+}
+
+public machine append_const_bool(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0u32, 0u32, value)
+}
+
+public machine append_collection_length(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    collection: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, collection, 0u32, 0u64)
+}
+
+public machine append_borrow(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    target: u32,
+    access_mode: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_BORROW, type_id, target, access_mode, 0u64)
+}
+
+public machine append_cast(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    source: u32,
+    flags: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CAST, type_id, source, 0u32, flags)
+}
+
+public machine declare_machine(
+    fixture: @mutable |handoff|::PublicationFixture,
+    text: @[u8],
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u32
+    crashes? Trap
+{
+    declare_typed_symbol(fixture, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, text, type_id)
+}
+
+public machine declare_parameter(
+    fixture: @mutable |handoff|::PublicationFixture,
+    owner: u32,
+    text: @[u8],
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    ensures result > 0u32
+    crashes? Trap
+{
+    declare_typed_symbol(fixture, |resolved_table|::KIND_PARAMETER, owner, text, type_id)
+}
+
+public machine append_args_2(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    first_argument: u32,
+    second_argument: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let argument_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(program, first_argument));
+    require_ok(|lowered_ir|::append_arg(program, second_argument));
+    argument_start
+}
+
+public machine append_args_3(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    first_argument: u32,
+    second_argument: u32,
+    third_argument: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let argument_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(program, first_argument));
+    require_ok(|lowered_ir|::append_arg(program, second_argument));
+    require_ok(|lowered_ir|::append_arg(program, third_argument));
+    argument_start
+}
+
+public machine append_array_2(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    first_element: u32,
+    second_element: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u32 = append_args_2(program, first_element, second_element);
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_ARRAY_INIT, type_id, start, 2u32, 2u64)
+}
+
+public machine append_const_float(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    bits: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_FLOAT, type_id, 0u32, 0u32, bits)
+}
+
+public machine append_const_int(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_INT, type_id, 0u32, 0u32, value)
+}
+
+public machine append_struct_init(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    arg_start: u32,
+    arg_count: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_STRUCT_INIT, type_id, arg_start, arg_count, 0u64)
+}
+
+public machine append_case_init(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    block: u32,
+    type_id: u32,
+    arg_start: u32,
+    arg_count: u32,
+    case_symbol: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CASE_INIT, type_id, arg_start, arg_count, case_symbol)
+}
+
+public machine open_proved_constant_add_fixture(
+) -> |handoff|::PublicationFixture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: |handoff|::PublicationFixture = open_constant_add_fixture();
+    |checked_verdict|::set_exact_arithmetic_proved(@mutable fixture.verdict, 2u64, true);
+    move fixture
+}
+
+public machine reject_and_release(
+    fixture: |handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable owned: |handoff|::PublicationFixture = move fixture;
+    |handoff|::freeze(@owned.resolved, @owned.typed, @mutable owned.program.types);
+    require_rejects(@owned, buffers);
+    |handoff|::release_publication_fixture(move owned);
+}
+
+public machine declare_root_machine(
+    table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    text: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_symbol(table, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, text)
+}
+
+public machine publish_into(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable PublicationBuffers,
+    output_bytes: @mutable [u8]
+) -> |canonical_stage07|::CanonicalPsiPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, output_bytes)
+}
