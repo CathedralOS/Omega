@@ -67,6 +67,341 @@ machine lookup(
     }
 }
 
+// Only fold recursive groups whose every in-group call is a direct tail call
+// (`ADMIT_TERM_RETURN_UNIT`, or `ADMIT_TERM_RETURN_VALUE` returning the call's
+// own scalar result with no multi-field return list, at the final operation of
+// its block with matching parameter count and return signature) and whose
+// combined register space fits below `MAX_ABSTRACT_VREGS`. Non-tail or join-arm
+// recursive groups remain ordinary machine calls.
+machine clear_group(
+    rows: @mutable [Member],
+    function_count: u64,
+    bad_group: u32,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index >= function_count || index == rows.length {
+        true -> true,
+        false -> {
+            match rows[index].group == bad_group {
+                true -> {
+                    rows[index].group = 0u32;
+                },
+                false -> {}
+            };
+            clear_group(rows, function_count, bad_group, index + 1u64)
+        }
+    };
+    outcome
+}
+
+machine filter_foldable_groups(
+    source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    source_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+    source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+    source_arguments: @[u32],
+    source_bindings: @[|abstract_operation_program|::ScalarBinding],
+    source_evidence_indices: @[u16],
+    source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    source_scalar_types: @[u8],
+    rows: @mutable [Member]
+)
+    requires source_functions.length <= 4294967295u64
+        && source_blocks.length <= 4294967295u64
+        && source_operations.length <= 4294967295u64
+        && source_arguments.length <= 4294967295u64
+        && source_bindings.length <= 4294967295u64
+        && source_evidence_indices.length <= 4294967295u64
+        && source_evidence_rows.length <= 4294967295u64
+{
+    let done: bool8 = scan_functions(
+        source,
+        source_functions,
+        source_blocks,
+        source_operations,
+        source_arguments,
+        source_bindings,
+        source_evidence_indices,
+        source_evidence_rows,
+        source_scalar_types,
+        rows,
+        0u64
+    );
+    match done {
+        true -> {},
+        false -> {}
+    };
+
+    machine scan_ops(
+        source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+        source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+        source_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+        source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+        source_arguments: @[u32],
+        source_bindings: @[|abstract_operation_program|::ScalarBinding],
+        source_evidence_indices: @[u16],
+        source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+        source_scalar_types: @[u8],
+        rows: @[Member],
+        caller_index: u64,
+        group: u32,
+        block_row: |abstract_operation_program|::AdmittedBlockInput,
+        operation_index: u64,
+        operation_end: u64
+    ) -> bool8
+        requires source_functions.length <= 4294967295u64
+            && source_blocks.length <= 4294967295u64
+            && source_operations.length <= 4294967295u64
+            && source_arguments.length <= 4294967295u64
+            && source_bindings.length <= 4294967295u64
+            && source_evidence_indices.length <= 4294967295u64
+            && source_evidence_rows.length <= 4294967295u64
+            && caller_index < source_functions.length
+            && operation_index <= operation_end
+        terminates by operation_end - operation_index
+    {
+        let outcome: bool8 = match operation_index >= operation_end || operation_index >= source_operations.length {
+            true -> true,
+            false -> {
+                let item: |abstract_operation_program|::AdmittedOpInput = source_operations[operation_index];
+                let foldable_op: bool8 = match item.operation_kind == |abstract_operation_program|::ADMIT_OP_CALL_MACHINE {
+                    false -> true,
+                    true -> {
+                        let target: u64 = lookup(
+                            source,
+                            source_functions,
+                            source_blocks,
+                            source_operations,
+                            source_arguments,
+                            source_bindings,
+                            source_evidence_indices,
+                            source_evidence_rows,
+                            source_scalar_types,
+                            item.call_target_id,
+                            0u64
+                        );
+                        match target < rows.length && target < source_functions.length && rows[target].group == group {
+                            false -> true,
+                            true -> {
+                                let caller_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[caller_index];
+                                let target_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[target];
+                                let same_result: bool8 = caller_function.result_kind == target_function.result_kind && caller_function.result_scalar_type == target_function.result_scalar_type
+                                    && caller_function.result_structural_type == target_function.result_structural_type && caller_function.result_fields.count == target_function.result_fields.count;
+                                let tail_return_ok: bool8 = block_row.terminator_kind == |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT
+                                    || (block_row.terminator_kind == |abstract_operation_program|::ADMIT_TERM_RETURN_VALUE && block_row.returned_fields.count == 0u32
+                                    && (block_row.terminator_value_id as u64) == item.result_value_id);
+                                operation_index + 1u64 == operation_end && item.arguments.count == target_function.parameter_types.count && same_result
+                                    && tail_return_ok
+                            }
+                        }
+                    }
+                };
+                match foldable_op {
+                    false -> false,
+                    true ->
+                        scan_ops(
+                            source,
+                            source_functions,
+                            source_blocks,
+                            source_operations,
+                            source_arguments,
+                            source_bindings,
+                            source_evidence_indices,
+                            source_evidence_rows,
+                            source_scalar_types,
+                            rows,
+                            caller_index,
+                            group,
+                            block_row,
+                            operation_index + 1u64,
+                            operation_end
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+        source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+        source_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+        source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+        source_arguments: @[u32],
+        source_bindings: @[|abstract_operation_program|::ScalarBinding],
+        source_evidence_indices: @[u16],
+        source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+        source_scalar_types: @[u8],
+        rows: @[Member],
+        caller_index: u64,
+        group: u32,
+        block_index: u64,
+        block_end: u64
+    ) -> bool8
+        requires source_functions.length <= 4294967295u64
+            && source_blocks.length <= 4294967295u64
+            && source_operations.length <= 4294967295u64
+            && source_arguments.length <= 4294967295u64
+            && source_bindings.length <= 4294967295u64
+            && source_evidence_indices.length <= 4294967295u64
+            && source_evidence_rows.length <= 4294967295u64
+            && caller_index < source_functions.length
+            && block_index <= block_end
+        terminates by block_end - block_index
+    {
+        let outcome: bool8 = match block_index >= block_end || block_index >= source_blocks.length {
+            true -> true,
+            false -> {
+                let block_row: |abstract_operation_program|::AdmittedBlockInput = source_blocks[block_index];
+                let operation_start: u64 = block_row.operations_start as u64;
+                let operation_end: u64 = operation_start +| (block_row.operations_len as u64);
+                let block_ok: bool8 = match operation_end >= operation_start {
+                    true ->
+                        scan_ops(
+                            source,
+                            source_functions,
+                            source_blocks,
+                            source_operations,
+                            source_arguments,
+                            source_bindings,
+                            source_evidence_indices,
+                            source_evidence_rows,
+                            source_scalar_types,
+                            rows,
+                            caller_index,
+                            group,
+                            block_row,
+                            operation_start,
+                            operation_end
+                        ),
+                    false -> false
+                };
+                match block_ok {
+                    false -> false,
+                    true ->
+                        scan_blocks(
+                            source,
+                            source_functions,
+                            source_blocks,
+                            source_operations,
+                            source_arguments,
+                            source_bindings,
+                            source_evidence_indices,
+                            source_evidence_rows,
+                            source_scalar_types,
+                            rows,
+                            caller_index,
+                            group,
+                            block_index + 1u64,
+                            block_end
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine group_registers(
+        rows: @[Member],
+        function_count: u64,
+        group: u32,
+        index: u64,
+        accumulator: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index >= function_count || index == rows.length -> accumulator,
+            rows[index].group == group -> group_registers(rows, function_count, group, index + 1u64, accumulator +| (rows[index].registers as u64)),
+            _ -> group_registers(rows, function_count, group, index + 1u64, accumulator)
+        }
+    }
+
+    machine scan_functions(
+        source: @|abstract_operation_program|::AdmittedNativeInputProgram,
+        source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+        source_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+        source_operations: @[|abstract_operation_program|::AdmittedOpInput],
+        source_arguments: @[u32],
+        source_bindings: @[|abstract_operation_program|::ScalarBinding],
+        source_evidence_indices: @[u16],
+        source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+        source_scalar_types: @[u8],
+        rows: @mutable [Member],
+        index: u64
+    ) -> bool8
+        requires source_functions.length <= 4294967295u64
+            && source_blocks.length <= 4294967295u64
+            && source_operations.length <= 4294967295u64
+            && source_arguments.length <= 4294967295u64
+            && source_bindings.length <= 4294967295u64
+            && source_evidence_indices.length <= 4294967295u64
+            && source_evidence_rows.length <= 4294967295u64
+            && index <= source_functions.length
+        terminates by source_functions.length - index
+    {
+        let outcome: bool8 = match index >= source.function_count || index >= source_functions.length || index >= rows.length {
+            true -> true,
+            false -> {
+                let group: u32 = rows[index].group;
+                match group != 0u32 {
+                    true -> {
+                        let function_row: |abstract_operation_program|::AdmittedFunctionInput = source_functions[index];
+                        let block_end: u64 = function_row.blocks_start +| function_row.blocks_len;
+                        let total_registers: u64 = group_registers(@rows[..], source.function_count, group, 0u64, 0u64);
+                        let foldable: bool8 = total_registers < |abstract_operation_program|::MAX_ABSTRACT_VREGS && block_end >= function_row.blocks_start
+                            && scan_blocks(
+                            source,
+                            source_functions,
+                            source_blocks,
+                            source_operations,
+                            source_arguments,
+                            source_bindings,
+                            source_evidence_indices,
+                            source_evidence_rows,
+                            source_scalar_types,
+                            @rows[..],
+                            index,
+                            group,
+                            function_row.blocks_start,
+                            block_end
+                        );
+                        match foldable {
+                            false -> {
+                                let cleared: bool8 = clear_group(rows, source.function_count, group, 0u64);
+                                match cleared {
+                                    true -> {},
+                                    false -> {}
+                                };
+                            },
+                            true -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_functions(
+                    source,
+                    source_functions,
+                    source_blocks,
+                    source_operations,
+                    source_arguments,
+                    source_bindings,
+                    source_evidence_indices,
+                    source_evidence_rows,
+                    source_scalar_types,
+                    rows,
+                    index + 1u64
+                )
+            }
+        };
+        outcome
+    }
+}
+
 machine discover(
     source: @|abstract_operation_program|::AdmittedNativeInputProgram,
     source_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
@@ -410,7 +745,7 @@ machine copy_evidence_row(
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
     source_evidence_indices: @[u16],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
-    src_scalar_types: @[u8],
+    source_scalar_types: @[u8],
     source_index: u64,
     output_evidence_indices: @mutable [u16],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
@@ -1360,6 +1695,18 @@ public machine fold_into(
             || in_bindings.length > 4294967295u64 || in_evidence_indices.length > 4294967295u64 || in_evidence_rows.length > 4294967295u64 {
         true -> FOLD_INVALID,
         false -> {
+            filter_foldable_groups(
+                input,
+                @in_functions[..],
+                @in_blocks[..],
+                @in_operations[..],
+                @in_arguments[..],
+                @in_bindings[..],
+                @in_evidence_indices[..],
+                @in_evidence_rows[..],
+                in_scalar_types,
+                rows
+            );
             let disc_status: u8 = discover(
                 input,
                 @in_functions[..],
