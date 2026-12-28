@@ -382,8 +382,10 @@ machine encode_companion(
     )
 }
 
-// The wire verification fixture seals Truth with one assumption and one
-// axiom. One row is inline and two rows share the same dictionary page.
+// Rust terminal-wire vectors for Truth with one assumption, one axiom,
+// evidence identity 3 and Primitive(Truth). Format 3 puts the fingerprints
+// before the packed body. Thirteen seals expand to 134 bytes, crossing the
+// 128-byte inline boundary even with the shared proposition pool.
 public machine test_packed_evidence(
     buffers: @mutable |fixture|::PublishTestBufs
 )
@@ -391,27 +393,48 @@ public machine test_packed_evidence(
     crashes? Trap
 {
     let empty: u64 = encode_companion(buffers);
-    check(empty == 49 && buffers.artifact[8] == 2 && buffers.artifact[48] == 0);
+    check(empty == 50 && buffers.artifact[8] == 3 && buffers.artifact[48] == 1 && buffers.artifact[49] == 0);
     check(verify_companion(buffers, empty, 0, 100));
-    let payload: @[u8] = "\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\x01\x01\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x0c\0\x01\0\0\0\x02\0\x01\0\0\0\x01";
+    let payload: @[u8] = "\x00\x01\x01\x00\x01\x01\x00\x03\x0c\x00\x01\x0a\x00";
     check(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 2, payload));
     let inline_length: u64 = encode_companion(buffers);
-    check(inline_length == 141 && buffers.artifact[48] == 92);
+    check(inline_length == 95 && buffers.artifact[80] == 14);
     check(verify_companion(buffers, inline_length, 1, 1000));
-    let fingerprint: @[u8] = "\x52\x77\x80\x4c\xe3\x5d\x7d\xe6\x87\xd5\x1b\xae\x0c\x37\x4d\x42\x7e\xbe\x47\x76\x9f\xb3\x5f\xb2\x36\x61\xfd\x32\x75\x83\x81\xc1";
-    check(same(@buffers.artifact[109..141], fingerprint, 32));
-    buffers.artifact[109] = 0;
+    let fingerprint: @[u8] = "\x9d\xf2\x18\xc4\xaa\xed\x18\xab\x86\x57\x25\xef\xd3\x36\x40\xca\xe9\x28\x7c\x7e\x2c\x08\xa3\xad\x31\x9b\x32\x8e\x82\x51\x46\x0a";
+    check(same(@buffers.artifact[48..80], fingerprint, 32));
+    buffers.artifact[48] = 0;
     check(!verify_companion(buffers, inline_length, 1, 1000));
-    check(|canon|::canonical_push_evidence_seal(@mutable buffers.input, 1, 4, payload));
+    append_seals(@mutable buffers.input, payload, 12);
     let length: u64 = encode_companion(buffers);
-    check(length > 48 && length < 232);
-    check(verify_companion(buffers, length, 2, 1000));
-    check(!verify_companion(buffers, length, 2, 183));
-    check(!verify_companion(buffers, length - 1, 2, 1000));
-    check(!verify_companion(buffers, length + 1, 2, 1000));
-    buffers.artifact[44] = 1;
-    check(!verify_companion(buffers, length, 1, 1000));
-    buffers.artifact[44] = 2;
-    buffers.artifact[8] = 1;
-    check(!verify_companion(buffers, length, 2, 1000))
+    check(length == 508);
+    let compressed: @[u8] = "\x86\x01\x29\x38\x01\x00\x01\x34\xc4\xbd\xc2\xb2\x2e\xa2\x68\x2d\xf3\xb9\x7f\xc5\x9b\x71\x21\xad\x90\x07\x56\xf5\x0f\x0d\xbe\xfa\xf8\x95\xf0\x25\x39\x1a\xe6\x4e\x23\x55\xc7\x00";
+    check(same(@buffers.artifact[464..508], compressed, 44));
+    check(verify_companion(buffers, length, 13, 4096));
+    check(!verify_companion(buffers, length, 13, 133));
+    check(!verify_companion(buffers, length - 1, 13, 4096));
+    check(!verify_companion(buffers, length + 1, 13, 4096));
+    buffers.artifact[44] = 12;
+    check(!verify_companion(buffers, length, 12, 4096));
+    buffers.artifact[44] = 13;
+    buffers.artifact[8] = 2;
+    check(!verify_companion(buffers, length, 13, 4096))
+}
+
+machine append_seals(
+    input: @mutable |canon|::CanonicalPublishInput,
+    payload: @[u8],
+    remaining: u64
+)
+    requires remaining <= 12
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> {},
+        false -> {
+            let obligation: u64 = (14 - remaining) * 2;
+            check(|canon|::canonical_push_evidence_seal(input, 1, obligation, payload));
+            append_seals(input, payload, remaining - 1)
+        }
+    };
 }
