@@ -8,13 +8,14 @@ use punctuation.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// The canonical publisher uses over 175,000 tokens. Keep one kind
-// and one start per token plus the trailing start sentinel.
-public const COMPACT_MAX_TOKENS: u64 = 204800u64;
-public const COMPACT_MAX_STARTS: u64 = COMPACT_MAX_TOKENS + 1u64;
-public const COMPACT_MAX_LITERALS: u64 = COMPACT_MAX_TOKENS / 8u64;
-// Decoded payload size is independent of token count. Installed Build
-// sources pack over 200 KiB into only a few dozen quoted strings.
+// The cursor and start table use 32-bit positions. Reserve one position
+// for the trailing source end. Storage grows with the active input.
+public const COMPACT_MAX_STARTS: u64 = 4294967295u64;
+public const COMPACT_MAX_TOKENS: u64 = COMPACT_MAX_STARTS - 1u64;
+
+// Historical literal sizes used by the growth tests. Literal buffers
+// grow independently of the token cursor domain.
+public const COMPACT_MAX_LITERALS: u64 = 25600u64;
 public const COMPACT_MAX_LITERAL_BYTES: u64 = 262144u64;
 
 public const KIND_IDENTIFIER: u8 = 0u8;
@@ -718,7 +719,7 @@ public machine stream_push_raw(
     reaches |virtual_memory|::OsPageMemory
 {
     let token_count: u64 = stream.token_len;
-    let outcome: bool8 = match !stream.finished && token_count < 4294967294u64 && kind_code < COMPACT_KIND_COUNT && kind_code != KIND_STRING_LITERAL {
+    let outcome: bool8 = match !stream.finished && token_count < COMPACT_MAX_TOKENS && kind_code < COMPACT_KIND_COUNT && kind_code != KIND_STRING_LITERAL {
         false -> false,
         true -> {
             let needed: u64 = token_count + 1u64;
@@ -754,7 +755,7 @@ public machine stream_finish_string_literal(
     let token_count: u64 = stream.token_len;
     let decoded_count: u64 = stream.decoded_len;
     let decoded_byte_count: u64 = stream.decoded_byte_len;
-    let outcome: bool8 = match !stream.finished && token_count < 4294967294u64 && decoded_count < 4294967294u64 && decoded_byte_count <= 4294967295u64
+    let outcome: bool8 = match !stream.finished && token_count < COMPACT_MAX_TOKENS && decoded_count < COMPACT_MAX_TOKENS && decoded_byte_count <= 4294967295u64
             && byte_length <= 4294967295u64 - decoded_byte_count {
         false -> false,
         true -> {
@@ -799,7 +800,7 @@ public machine stream_finish(
     reaches |virtual_memory|::OsPageMemory
 {
     let token_count: u64 = stream.token_len;
-    match !stream.finished && token_count < 4294967295u64 {
+    match !stream.finished && token_count < COMPACT_MAX_STARTS {
         true -> {
             let word_count: u64 = (token_count + 63u64) / 64u64;
             match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|structural|::StructuralWord>(

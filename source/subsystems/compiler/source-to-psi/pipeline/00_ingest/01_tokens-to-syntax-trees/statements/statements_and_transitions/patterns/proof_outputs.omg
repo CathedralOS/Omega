@@ -1,5 +1,6 @@
 // statements/destructuring.rs::try_parse_proof_output_binding.
 // Parse the selectors before the call. The caller owns rollback on failure.
+use patterns/generated_names.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg;
@@ -37,11 +38,7 @@ public machine parse_proof_output_binding(
             match |input|::take_identifier(stream, first, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Result::NoMatch,
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let field: |identifiers|::Identifier = |identifiers|::ident_new_owned(
-                        @mutable table.statements.generated_names,
-                        "value",
-                        |spans|::SyntaxSourceSpan { .. }
-                    );
+                    let field: |identifiers|::Identifier = |generated_names|::intern(@mutable table.statements.generated_names, "value");
                     let output: |flow|::TableProofOutputSelector = |flow|::TableProofOutputSelector { output_field: field, binding: member };
                     match {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON -> Result::NoMatch,

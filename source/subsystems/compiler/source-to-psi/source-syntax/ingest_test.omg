@@ -1674,3 +1674,48 @@ public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
         }
     }
 }
+
+// Every comment and its newline occupy two tokens. A real declaration
+// beyond the former token page must survive lexing and cursor lookahead.
+public machine test_declaration_after_large_trivia_prefix()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created } -> {
+            mutable file: |syntax|::ParsedText = move created;
+            mutable source: [u8; 307232];
+            let prefix: u64 = comments(@mutable source[..], 0u64, 102400u64);
+            let end: u64 = |source_text|::append_bytes(@mutable source[..], prefix, "machine after() {}");
+            check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.tokens.token_len > 204800u64 && file.roots.count == 1u64);
+            check(|tokens|::stream_start(@file.tokens, file.tokens.token_len) as u64 == end);
+            file.tokens.token_len = file.tokens.starts.length;
+            check(|parser|::parse_into(@source[..end], @file.tokens, 0u32, 1u32, @mutable file.roots) in |parser|::ParseResult::Incomplete);
+            check(file.roots.count == 0u64);
+            |syntax|::parsed_text_release(move file);
+        }
+    };
+
+    machine comments(
+        output: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        let result: u64 = match remaining == 0u64 {
+            true -> offset,
+            false -> {
+                let next: u64 = |source_text|::append_bytes(output, offset, "//\n");
+                comments(output, next, remaining - 1u64)
+            }
+        };
+        result
+    }
+}

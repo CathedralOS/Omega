@@ -1,5 +1,6 @@
 // statements/destructuring.rs::parse_data_pattern_let. Publish the optional
 // subject capture, the pattern marker, then only the locals that bind names.
+use patterns/generated_names.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -25,7 +26,7 @@ public machine bind(
         false -> false,
         true -> {
             let count: u64 = (end - first) as u64;
-            let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.statements.generated_names, "__destructure", |spans|::SyntaxSourceSpan { .. });
+            let name: |ids|::Identifier = |generated_names|::intern(@mutable table.statements.generated_names, "__destructure");
             let marker: |flow|::TableLocalData = |flow|::TableLocalData {
                 role: |semantics|::ROLE_RECORD_PATTERN,
                 name: name,
