@@ -3,6 +3,9 @@
 
 use host_platform.omg;
 use x4_tests.omg;
+use x4_tests_audit.omg;
+use x4_tests_deps.omg;
+use x4_tests_graph.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -49,4 +52,30 @@ machine build(
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, suite_group);
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, suite_group);
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, suite_group);
+
+    let audit_group: TestGroup = builder.tests.group::<|x4_tests_audit|::AuditSuite::run>();
+    audit_group.inputs.private_filesystem = true;
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, audit_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, audit_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, audit_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, audit_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, audit_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, audit_group);
+
+    let deps_group: TestGroup = builder.tests.group::<|x4_tests_deps|::DepsSuite::run>();
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, deps_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, deps_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, deps_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, deps_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, deps_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, deps_group);
+
+    let graph_group: TestGroup = builder.tests.group::<|x4_tests_graph|::GraphSuite::run>();
+    graph_group.inputs.private_filesystem = true;
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64, graph_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64, graph_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxX86_64Platform>(builder, linux_x86_64, graph_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::LinuxArm64Platform>(builder, linux_arm64, graph_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosArm64Platform>(builder, macos_arm64, graph_group);
+    Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::MacosX86_64Platform>(builder, macos_x86_64, graph_group);
 }

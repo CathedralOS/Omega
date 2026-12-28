@@ -13,7 +13,6 @@ use host_ceiling/host_ceiling.omg;
 use host_ceiling/host_ceiling_linux.omg;
 use foundation/json.omg;
 use main.omg as app;
-use bootstrap_tools/producer.omg;
 use worktree/provenance.omg;
 use bootstrap_tools/rust_producer_omission.omg as omission;
 use bootstrap_tools/source_closure.omg as closure;
@@ -352,29 +351,6 @@ public machine test_gamma_timeout_float_edge_formats()
         };
         outcome
     }
-}
-
-public machine test_producer_optimized_validation()
-    satisfies Suite::run
-    terminates?
-    crashes? Trap
-{
-    let ok_flags: [@[u8]; 2] = ["-C", "target-cpu=x86-64-v3"];
-    require_true(|producer|::optimized("1", @ok_flags[..]));
-    let bad_split: [@[u8]; 2] = ["-C", "opt-level=0"];
-    require_true(!|producer|::optimized("1", @bad_split[..]));
-    let bad_inline: [@[u8]; 1] = ["-Copt-level=0"];
-    require_true(!|producer|::optimized("1", @bad_inline[..]));
-    let bad_codegen: [@[u8]; 2] = ["--codegen", "opt-level=0"];
-    require_true(!|producer|::optimized("1", @bad_codegen[..]));
-    let bad_codegen_eq: [@[u8]; 1] = ["--codegen=opt-level=0"];
-    require_true(!|producer|::optimized("1", @bad_codegen_eq[..]));
-    let bad_response: [@[u8]; 1] = ["@hidden-options"];
-    require_true(!|producer|::optimized("1", @bad_response[..]));
-    let empty_flags: [@[u8]; 0] = [];
-    require_true(!|producer|::optimized("0", @empty_flags[..]));
-    require_true(|producer|::optimized_fingerprint_json("2", "{\"rustflags\":[\"-C\",\"target-cpu=native\"]}"));
-    require_true(!|producer|::optimized_fingerprint_json("2", "{\"rustflags\":[\"--codegen=opt-level=0\"]}"));
 }
 
 public machine test_json_cargo_artifact_extraction()
