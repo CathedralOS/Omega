@@ -7282,10 +7282,10 @@ machine proves_ensures_field_bounds(
                 true -> false,
                 false -> {
                     let third_ensures_field_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
-                    let shape_ok: bool8 = !third_ensures_field_bound.is_length && third_ensures_field_bound.owner == callee_slot && third_ensures_field_bound.guard_field == |lowered_program|::GUARD_RESULT_BOOL
-                        && third_ensures_field_bound.guard_variant == 0u32 && third_ensures_field_bound.result_peer == 0u32 && !third_ensures_field_bound.has_index
-                        && third_ensures_field_bound.suffix_depth == 0u64 && !third_ensures_field_bound.value_param_is_length && !third_ensures_field_bound.value_param_same_path
-                        && third_ensures_field_bound.prefix_depth == bound.prefix_depth && offsets_match(
+                    let shape_ok: bool8 = !third_ensures_field_bound.is_length && third_ensures_field_bound.owner == callee_slot && (third_ensures_field_bound.guard_field == |lowered_program|::GUARD_RESULT_BOOL
+                        || third_ensures_field_bound.guard_field == 0u32) && third_ensures_field_bound.guard_variant == 0u32 && third_ensures_field_bound.result_peer == 0u32
+                        && !third_ensures_field_bound.has_index && third_ensures_field_bound.suffix_depth == 0u64 && !third_ensures_field_bound.value_param_is_length
+                        && !third_ensures_field_bound.value_param_same_path && third_ensures_field_bound.prefix_depth == bound.prefix_depth && offsets_match(
                         @third_ensures_field_bound.prefix_offsets,
                         @bound.prefix_offsets,
                         bound.prefix_depth
@@ -9206,6 +9206,509 @@ machine proves_ensures_field_bounds(
         }
     }
 
+    // Prove `ensures param.<f1>[.<f2>] >= value_param` for a mutable parameter
+    // path of depth 1 or 2 from:
+    //   1. Unchanged field path + caller entry guard `value_param <= param.<path>`,
+    //   2. Latest straight-line depth-1 `OP_FIELD_WRITE` writing a value `>= value_param`,
+    //   3. Latest straight-line mutating `OP_CALL` on `(param, f1)` carrying either
+    //      a direct lower/equality `EnsuresFieldBound` (`>= value_param`) or a
+    //      same-path transfer (`value_param_same_path`, e.g. `swap_buffer`) whose
+    //      source record/field path is proved `>= value_param` by caller entry guards.
+    machine proves_mutable_param_field_lower_param(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        block_idx: u32,
+        bound: |lowered_program|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> bool8 {
+        let outer_offset: u32 = bound.prefix_offsets[0];
+        let outer_field_1: u64 = (outer_offset as u64) + 1u64;
+        let leaf_field_1: u64 = match bound.prefix_depth == 2u64 {
+            true -> (bound.prefix_offsets[1] as u64) + 1u64,
+            false -> outer_field_1
+        };
+        let prefix_1: u32 = match bound.prefix_depth == 2u64 && outer_field_1 <= 4294967295u64 {
+            true -> outer_field_1 as u32,
+            false -> 0u32
+        };
+        let machine_id: u32 = match owner < 4294967295u64 {
+            true -> (owner + 1u64) as u32,
+            false -> 0u32
+        };
+        let valid_fields: bool8 = machine_id != 0u32 && outer_field_1 <= 4294967295u64 && leaf_field_1 <= 4294967295u64 && (bound.prefix_depth == 1u64
+            || prefix_1 != 0u32);
+        let by_entry: bool8 = valid_fields && |projection_bounds|::unchanged_with_types(
+            program,
+            facts,
+            @workspace.history,
+            workspace.history.latest,
+            0u32,
+            bound.param_local,
+            outer_field_1,
+            |lowered_program|::MAX_LOWERED_INSTS
+        ) && entry_guard_orders_param_le_field(program, machine_id, bound.value_param, bound.param_local, prefix_1, leaf_field_1 as u32, 0u64);
+        let written: u32 = match !by_entry && valid_fields {
+            true -> |projection_bounds|::latest_field_write_value(program, facts, @workspace.history, bound.param_local, outer_field_1),
+            false -> 0u32
+        };
+        let by_write: bool8 = !by_entry && written != 0u32 && match bound.prefix_depth == 1u64 {
+            true -> val_ge_param(program, machine_id, written, bound.value_param),
+            false -> written_outer_field_ge_param(program, machine_id, block_idx, written, bound)
+        };
+        let by_call: bool8 = !by_entry && !by_write && valid_fields && call_ensures_field_ge_param(
+            program,
+            facts,
+            @workspace.history,
+            machine_id,
+            block_idx,
+            bound
+        );
+        by_entry || by_write || by_call
+
+        machine peel_borrow_local(
+            program: @|lowered_program|::LoweredProgram,
+            value_id: u32
+        ) -> u32 {
+            let slot: u64 = (value_id as u64) -| 1u64;
+            let outcome: u32 = match value_id > 0u32 && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_BORROW {
+                true -> |lowered_program|::insts_at(program, slot).arg_a,
+                false -> value_id
+            };
+            outcome
+        }
+
+        machine resolve_immut_val(
+            program: @|lowered_program|::LoweredProgram,
+            block_idx: u32,
+            value_id: u32
+        ) -> u32 {
+            let unique_init: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+            let outcome: u32 = match unique_init != 0u32 {
+                true -> unique_init,
+                false -> |value_origins|::resolve_immutable_local_init(program, block_idx, value_id)
+            };
+            outcome
+        }
+
+        machine lower_offsets_match(
+            left: @[u32; 8],
+            right: @[u32; 8],
+            depth: u64
+        ) -> bool8 {
+            transition depth {
+                1u64 -> left[0] == right[0],
+                2u64 -> left[0] == right[0] && left[1] == right[1],
+                _ -> false
+            }
+        }
+
+        machine is_immutable_param(
+            program: @|lowered_program|::LoweredProgram,
+            local_id: u32
+        ) -> bool8 {
+            let slot: u64 = (local_id as u64) -| 1u64;
+            local_id != 0u32 && slot < program.locals.length && slot < (program.local_count as u64) && |lowered_program|::locals_at(program, slot).is_param
+                && !|lowered_program|::locals_at(program, slot).is_mutable
+        }
+
+        machine prefix_matches_single_field(
+            program: @|lowered_program|::LoweredProgram,
+            upper_prefix: u32,
+            expected_outer_field_1: u32
+        ) -> bool8 {
+            let outcome: bool8 = match expected_outer_field_1 == 0u32 {
+                true -> upper_prefix == 0u32,
+                false -> {
+                    let prefix_slot: u64 = (upper_prefix as u64) -| 1u64;
+                    match upper_prefix != 0u32 && prefix_slot < (program.field_prefix_count as u64) && prefix_slot < program.field_prefixes.length {
+                        false -> false,
+                        true -> {
+                            let prefix_node: |lowered_program|::FieldPath = |lowered_program|::field_prefixes_at(program, prefix_slot);
+                            prefix_node.prefix == 0u32 && prefix_node.field == expected_outer_field_1
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine entry_guard_orders_param_le_field(
+            program: @|lowered_program|::LoweredProgram,
+            machine_id: u32,
+            target_param: u32,
+            owner_local: u32,
+            prefix_1: u32,
+            field_1: u32,
+            slot: u64
+        ) -> bool8
+            requires slot <= program.guards.length
+            terminates by program.guards.length - slot
+        {
+            let outcome: bool8 = match slot >= program.guard_count || slot >= program.guards.length {
+                true -> false,
+                false -> {
+                    let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
+                    let hit: bool8 = match guard.machine_id == machine_id {
+                        false -> false,
+                        true ->
+                            match guard.predicate {
+                                |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                                    lower.local == target_param && lower.field == 0u32 && !lower.is_length && upper.local == owner_local && upper.field == field_1
+                                        && prefix_matches_single_field(program, upper_prefix, prefix_1) && !upper.is_length,
+                                |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } if prefix_1 == 0u32 && left_b.local == 0u32 && right_const == 0u64 ->
+                                    (left_a.local == target_param && left_a.field == 0u32 && !left_a.is_length && right.local == owner_local && right.field == field_1
+                                        && !right.is_length) || (equal && right.local == target_param && right.field == 0u32 && !right.is_length
+                                        && left_a.local == owner_local && left_a.field == field_1 && !left_a.is_length),
+                                _ -> false
+                            }
+                    };
+                    match hit {
+                        true -> true,
+                        false -> entry_guard_orders_param_le_field(program, machine_id, target_param, owner_local, prefix_1, field_1, slot + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine val_ge_param(
+            program: @|lowered_program|::LoweredProgram,
+            machine_id: u32,
+            value_id: u32,
+            target_param: u32
+        ) -> bool8 {
+            let direct_local: u32 = |branch_bounds|::stable_local(program, value_id);
+            let unique_init: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+            let eff_value: u32 = match unique_init != 0u32 {
+                true -> unique_init,
+                false -> value_id
+            };
+            let eff_local: u32 = |branch_bounds|::stable_local(program, eff_value);
+            let same_param: bool8 = direct_local == target_param || eff_local == target_param;
+            let by_guard: bool8 = !same_param && direct_local != 0u32 && is_immutable_param(program, direct_local) && entry_guard_orders_param_le_field(
+                program,
+                machine_id,
+                target_param,
+                direct_local,
+                0u32,
+                0u32,
+                0u64
+            );
+            let slot: u64 = (eff_value as u64) -| 1u64;
+            let by_field_read: bool8 = match !same_param && !by_guard && eff_value != 0u32 && slot < program.insts.length && |lowered_program|::insts_at(
+                    program,
+                    slot
+                ).op == |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, slot).imm_u64 == 0u64 {
+                false -> false,
+                true -> {
+                    let read_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                    let recv_local: u32 = |branch_bounds|::stable_local(program, read_inst.arg_a);
+                    let field_1: u64 = (read_inst.arg_b as u64) + 1u64;
+                    recv_local != 0u32 && is_immutable_param(program, recv_local) && field_1 <= 4294967295u64 && entry_guard_orders_param_le_field(
+                        program,
+                        machine_id,
+                        target_param,
+                        recv_local,
+                        0u32,
+                        field_1 as u32,
+                        0u64
+                    )
+                }
+            };
+            same_param || by_guard || by_field_read
+        }
+
+        machine written_outer_field_ge_param(
+            program: @|lowered_program|::LoweredProgram,
+            machine_id: u32,
+            block_idx: u32,
+            written_outer: u32,
+            bound: |lowered_program|::EnsuresFieldBound
+        ) -> bool8 {
+            let resolved_val: u32 = resolve_immut_val(program, block_idx, written_outer);
+            let resolved_slot: u64 = (resolved_val as u64) -| 1u64;
+            let direct_local: u32 = |branch_bounds|::stable_local(program, written_outer);
+            let inner_offset: u64 = bound.prefix_offsets[1] as u64;
+            let inner_1: u64 = inner_offset + 1u64;
+            let outcome: bool8 = match bound.prefix_depth == 2u64 && inner_1 <= 4294967295u64 {
+                false -> false,
+                true ->
+                    match resolved_val != 0u32 && resolved_slot < program.insts.length && |lowered_program|::insts_at(program, resolved_slot).op == |lowered_program|::OP_STRUCT_INIT {
+                        true -> {
+                            let ctor: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, resolved_slot);
+                            let arg_pos: u64 = (ctor.arg_a as u64) +| inner_offset;
+                            inner_offset < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && val_ge_param(
+                                program,
+                                machine_id,
+                                |lowered_program|::args_at(program, arg_pos),
+                                bound.value_param
+                            )
+                        },
+                        false ->
+                            direct_local != 0u32 && is_immutable_param(program, direct_local) && entry_guard_orders_param_le_field(
+                                program,
+                                machine_id,
+                                bound.value_param,
+                                direct_local,
+                                0u32,
+                                inner_1 as u32,
+                                0u64
+                            )
+                    }
+            };
+            outcome
+        }
+
+        machine source_record_path_ge_param(
+            program: @|lowered_program|::LoweredProgram,
+            machine_id: u32,
+            block_idx: u32,
+            source_value: u32,
+            bound: |lowered_program|::EnsuresFieldBound
+        ) -> bool8 {
+            let resolved_src: u32 = resolve_immut_val(program, block_idx, source_value);
+            let resolved_slot: u64 = (resolved_src as u64) -| 1u64;
+            let direct_local: u32 = |branch_bounds|::stable_local(program, source_value);
+            let outer_offset: u64 = bound.prefix_offsets[0] as u64;
+            let outer_1: u64 = outer_offset + 1u64;
+            let outcome: bool8 = match bound.prefix_depth == 1u64 {
+                true ->
+                    match resolved_src != 0u32 && resolved_slot < program.insts.length && |lowered_program|::insts_at(program, resolved_slot).op == |lowered_program|::OP_STRUCT_INIT {
+                        true -> {
+                            let ctor: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, resolved_slot);
+                            let arg_pos: u64 = (ctor.arg_a as u64) +| outer_offset;
+                            outer_offset < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && val_ge_param(
+                                program,
+                                machine_id,
+                                |lowered_program|::args_at(program, arg_pos),
+                                bound.value_param
+                            )
+                        },
+                        false ->
+                            direct_local != 0u32 && is_immutable_param(program, direct_local) && outer_1 <= 4294967295u64 && entry_guard_orders_param_le_field(
+                                program,
+                                machine_id,
+                                bound.value_param,
+                                direct_local,
+                                0u32,
+                                outer_1 as u32,
+                                0u64
+                            )
+                    },
+                false -> {
+                    let inner_offset: u64 = bound.prefix_offsets[1] as u64;
+                    let inner_1: u64 = inner_offset + 1u64;
+                    match bound.prefix_depth == 2u64 && outer_1 <= 4294967295u64 && inner_1 <= 4294967295u64 {
+                        false -> false,
+                        true ->
+                            match resolved_src != 0u32 && resolved_slot < program.insts.length && |lowered_program|::insts_at(program, resolved_slot).op == |lowered_program|::OP_STRUCT_INIT {
+                                true -> {
+                                    let ctor: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, resolved_slot);
+                                    let arg_pos: u64 = (ctor.arg_a as u64) +| outer_offset;
+                                    match outer_offset < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                                        false -> false,
+                                        true -> {
+                                            let mid_val: u32 = |lowered_program|::args_at(program, arg_pos);
+                                            let resolved_mid: u32 = resolve_immut_val(program, block_idx, mid_val);
+                                            let mid_slot: u64 = (resolved_mid as u64) -| 1u64;
+                                            let mid_local: u32 = |branch_bounds|::stable_local(program, mid_val);
+                                            match {
+                                                resolved_mid != 0u32 && mid_slot < program.insts.length && |lowered_program|::insts_at(program, mid_slot).op == |lowered_program|::OP_STRUCT_INIT -> {
+                                                    let inner_ctor: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, mid_slot);
+                                                    let inner_arg_pos: u64 = (inner_ctor.arg_a as u64) +| inner_offset;
+                                                    inner_offset < (inner_ctor.arg_b as u64) && inner_arg_pos < (program.arg_count as u64) && inner_arg_pos < program.args.length
+                                                        && val_ge_param(
+                                                        program,
+                                                        machine_id,
+                                                        |lowered_program|::args_at(program, inner_arg_pos),
+                                                        bound.value_param
+                                                    )
+                                                },
+                                                resolved_mid != 0u32 && mid_slot < program.insts.length && |lowered_program|::insts_at(program, mid_slot).op == |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, mid_slot).imm_u64 == 0u64 -> {
+                                                    let read_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, mid_slot);
+                                                    let base_local: u32 = |branch_bounds|::stable_local(program, read_inst.arg_a);
+                                                    let src_prefix_1: u64 = (read_inst.arg_b as u64) + 1u64;
+                                                    base_local != 0u32 && is_immutable_param(program, base_local) && src_prefix_1 <= 4294967295u64
+                                                        && entry_guard_orders_param_le_field(
+                                                        program,
+                                                        machine_id,
+                                                        bound.value_param,
+                                                        base_local,
+                                                        src_prefix_1 as u32,
+                                                        inner_1 as u32,
+                                                        0u64
+                                                    )
+                                                },
+                                                mid_local != 0u32 && is_immutable_param(program, mid_local) ->
+                                                    entry_guard_orders_param_le_field(
+                                                        program,
+                                                        machine_id,
+                                                        bound.value_param,
+                                                        mid_local,
+                                                        0u32,
+                                                        inner_1 as u32,
+                                                        0u64
+                                                    ),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    direct_local != 0u32 && is_immutable_param(program, direct_local) && entry_guard_orders_param_le_field(
+                                        program,
+                                        machine_id,
+                                        bound.value_param,
+                                        direct_local,
+                                        outer_1 as u32,
+                                        inner_1 as u32,
+                                        0u64
+                                    )
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine find_passed_mut_param(
+            program: @|lowered_program|::LoweredProgram,
+            call_inst: |lowered_program|::LoweredInst,
+            callee: |lowered_program|::LoweredMachine,
+            canon_local: u32,
+            pos: u64,
+            limit: u64
+        ) -> u32
+            requires pos <= limit
+            terminates by limit - pos
+        {
+            let outcome: u32 = match pos >= limit || canon_local == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let arg_pos: u64 = (call_inst.arg_b as u64) +| pos;
+                    let matched: bool8 = match arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                        false -> false,
+                        true -> {
+                            let arg_loc: u32 = |branch_bounds|::loaded_local(program, peel_borrow_local(program, |lowered_program|::args_at(program, arg_pos)));
+                            arg_loc != 0u32 && |branch_bounds|::canonical_local(program, arg_loc) == canon_local
+                        }
+                    };
+                    match matched {
+                        true -> {
+                            let out_id: u64 = (callee.param_start as u64) +| pos +| 1u64;
+                            match out_id <= 4294967295u64 {
+                                true -> out_id as u32,
+                                false -> 0u32
+                            }
+                        },
+                        false -> find_passed_mut_param(program, call_inst, callee, canon_local, pos + 1u64, limit)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_callee_lower_ensures(
+            program: @|lowered_program|::LoweredProgram,
+            machine_id: u32,
+            block_idx: u32,
+            call_inst: |lowered_program|::LoweredInst,
+            callee: |lowered_program|::LoweredMachine,
+            callee_slot: u64,
+            callee_param: u32,
+            bound: |lowered_program|::EnsuresFieldBound,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= program.ensures_field_bounds.length
+            terminates by limit - index
+        {
+            let outcome: bool8 = match index >= limit {
+                true -> false,
+                false -> {
+                    let ef: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                    let base_ok: bool8 = !ef.is_length && ef.byte_domain_mask == 0u8 && ef.guard_field == 0u32 && ef.guard_variant == 0u32 && ef.result_peer == 0u32
+                        && ef.owner == callee_slot && ef.param_local == callee_param && !ef.has_index && ef.suffix_depth == 0u64 && ef.prefix_depth == bound.prefix_depth
+                        && lower_offsets_match(@ef.prefix_offsets, @bound.prefix_offsets, bound.prefix_depth) && ef.value_param != 0u32 && !ef.value_param_is_length;
+                    let parameter_start: u64 = callee.param_start as u64;
+                    let p_id: u64 = ef.value_param as u64;
+                    let arg_pos: u64 = (call_inst.arg_b as u64) +| ((p_id -| 1u64) -| parameter_start);
+                    let arg_valid: bool8 = base_ok && p_id > parameter_start && p_id <= parameter_start + (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                        && arg_pos < program.args.length;
+                    let direct_ok: bool8 = arg_valid && !ef.value_param_same_path && ((ef.lower && !ef.upper) || (!ef.lower && !ef.upper && !ef.strict
+                        && ef.endpoint == 0u64)) && val_ge_param(program, machine_id, |lowered_program|::args_at(program, arg_pos), bound.value_param);
+                    let same_path_ok: bool8 = arg_valid && !direct_ok && ef.value_param_same_path && ef.value_param != ef.param_local && !ef.lower
+                        && !ef.upper && !ef.strict && ef.endpoint == 0u64 && source_record_path_ge_param(
+                        program,
+                        machine_id,
+                        block_idx,
+                        |lowered_program|::args_at(program, arg_pos),
+                        bound
+                    );
+                    match direct_ok || same_path_ok {
+                        true -> true,
+                        false ->
+                            scan_callee_lower_ensures(program, machine_id, block_idx, call_inst, callee, callee_slot, callee_param, bound, index + 1u64, limit)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine call_ensures_field_ge_param(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            history: @|projection_bounds|::History,
+            machine_id: u32,
+            block_idx: u32,
+            bound: |lowered_program|::EnsuresFieldBound
+        ) -> bool8 {
+            let call_id: u32 = |projection_bounds|::latest_mutating_call_for_field(
+                program,
+                facts,
+                history,
+                bound.param_local,
+                (bound.prefix_offsets[0] as u64) + 1u64
+            );
+            let call_slot: u64 = (call_id as u64) -| 1u64;
+            let outcome: bool8 = match call_id == 0u32 || call_slot >= program.insts.length || call_slot >= program.inst_count {
+                true -> false,
+                false -> {
+                    let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, call_slot);
+                    let callee_id: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
+                    let callee_slot: u64 = (callee_id as u64) -| 1u64;
+                    match call_inst.op != |lowered_program|::OP_CALL || callee_id == 0u32 || callee_slot >= program.machines.length || callee_slot >= program.machine_meta.length
+                            || |lowered_program|::residual_ensures_at(program, callee_slot) {
+                        true -> false,
+                        false -> {
+                            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                            let canon_local: u32 = |branch_bounds|::canonical_local(program, bound.param_local);
+                            let callee_param: u32 = find_passed_mut_param(program, call_inst, callee, canon_local, 0u64, callee.param_count as u64);
+                            let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                true -> program.ensures_field_bound_count,
+                                false -> program.ensures_field_bounds.length
+                            };
+                            callee_param != 0u32 && scan_callee_lower_ensures(
+                                program,
+                                machine_id,
+                                block_idx,
+                                call_inst,
+                                callee,
+                                callee_slot,
+                                callee_param,
+                                bound,
+                                0u64,
+                                lim
+                            )
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine check_all(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -9244,6 +9747,8 @@ machine proves_ensures_field_bounds(
                     bound.guard_field == |lowered_program|::GUARD_RESULT_BOOL ->
                         proves_bool_guarded_param_bound(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.guard_field != 0u32 -> proves_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
+                    bound.param_local != 0u32 && bound.value_param != 0u32 && bound.lower && !bound.upper && !bound.strict && !bound.value_param_is_length && !bound.value_param_same_path && !bound.has_index && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64 && bound.suffix_depth == 0u64 && bound.result_peer == 0u32 && bound.guard_field == 0u32 && bound.guard_variant == 0u32 ->
+                        proves_mutable_param_field_lower_param(program, facts, owner, block_idx, bound, workspace),
                     bound.param_local != 0u32 && bound.value_param != 0u32 && !bound.lower && !bound.strict && !bound.value_param_is_length && !bound.has_index && bound.prefix_depth == 1u64 && bound.suffix_depth == 0u64 && bound.result_peer == 0u32 ->
                         match bound.upper {
                             true -> proves_mutable_param_field_upper_param(program, facts, owner, bound, workspace),
