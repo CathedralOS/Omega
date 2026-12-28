@@ -170,6 +170,67 @@ machine is_unsigned_result_carrier(
     ) == 0u32 && width > 0u32 && width <= 64u32
 }
 
+machine is_signed_result_carrier(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    carrier: u32
+) -> bool8 {
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
+    |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+        @typed.pool,
+        carrier
+    ) == 1u32 && width > 0u32 && width <= 64u32
+}
+
+machine nonneg_int_literal_value(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    carrier: u32,
+    generation: u32,
+    handle: |relocation|::PageHandle
+) -> u64 {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: u64 = match handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length
+            && slot < prepared.expr_const.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|typed_syntax_side_table|::expr_types_get(
+            typed,
+            slot
+        ) == carrier || |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_UNTYPED_INT) {
+        false -> 18446744073709551615u64,
+        true -> {
+            let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, slot);
+            match {
+                folded.kind == |prepared_syntax_side_table|::CONST_UINT -> folded.u64_val,
+                folded.kind == |prepared_syntax_side_table|::CONST_INT && folded.i64_val >= 0i64 -> folded.i64_val as u64,
+                _ -> 18446744073709551615u64
+            }
+        }
+    };
+    outcome
+}
+
+machine has_nonneg_int_literal(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    carrier: u32,
+    generation: u32,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length
+            && slot < prepared.expr_const.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|typed_syntax_side_table|::expr_types_get(
+            typed,
+            slot
+        ) == carrier || |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_UNTYPED_INT) {
+        false -> false,
+        true -> {
+            let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, slot);
+            folded.kind == |prepared_syntax_side_table|::CONST_UINT || (folded.kind == |prepared_syntax_side_table|::CONST_INT && folded.i64_val >= 0i64)
+        }
+    };
+    outcome
+}
+
 machine literal_u64_value(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -1312,9 +1373,11 @@ public machine retain_result_sentinel_or_upper(
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
+    let is_unsigned: bool8 = is_unsigned_result_carrier(typed, carrier);
+    let is_signed: bool8 = !is_unsigned && is_signed_result_carrier(typed, carrier);
     let outcome: bool8 = match {
-        !is_unsigned_result_carrier(typed, carrier) -> false,
-        left_id >= tables.expressions.nodes.length || right_id >= tables.expressions.nodes.length -> false,
+        (!is_unsigned && !is_signed) || left_id >= tables.expressions.nodes.length || right_id >= tables.expressions.nodes.length -> false,
+        is_signed -> try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
         _ -> {
             let left_sent: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, left_id);
             let right_sent: SentinelMatch = match left_sent.valid {
@@ -1328,7 +1391,7 @@ public machine retain_result_sentinel_or_upper(
                 right_sent.valid ->
                     match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program)
                         || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
-                _ -> false
+                _ -> try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program)
             }
         }
     };
@@ -1470,15 +1533,15 @@ public machine retain_result_sentinel_or_upper(
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) ->
                         match {
-                            is_result_expr(resolved, typed, target, carrier, generation, expression.left) && has_literal_u64(tables, typed, prepared, carrier, generation, expression.right) ->
+                            is_result_expr(resolved, typed, target, carrier, generation, expression.left) && has_nonneg_int_literal(tables, typed, prepared, carrier, generation, expression.right) ->
                                 SentinelMatch {
                                     valid: true,
-                                    value: literal_u64_value(tables, typed, prepared, carrier, generation, expression.right)
+                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.right)
                                 },
-                            is_result_expr(resolved, typed, target, carrier, generation, expression.right) && has_literal_u64(tables, typed, prepared, carrier, generation, expression.left) ->
+                            is_result_expr(resolved, typed, target, carrier, generation, expression.right) && has_nonneg_int_literal(tables, typed, prepared, carrier, generation, expression.left) ->
                                 SentinelMatch {
                                     valid: true,
-                                    value: literal_u64_value(tables, typed, prepared, carrier, generation, expression.left)
+                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.left)
                                 },
                             _ -> SentinelMatch { .. }
                         },
