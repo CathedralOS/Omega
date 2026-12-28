@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use publication_test.omg;
+use optimization_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_publication" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict_publication" }));
     _ = builder.tests.group::<|publication_test|::Stage06PublicationTests::run>();
+    _ = builder.tests.group::<|optimization_test|::Stage06OptimizationTests::run>();
 }

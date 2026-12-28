@@ -1,14 +1,27 @@
 // Package entry point for Stage 06 `discharge`.
 //
 // Directory map:
-// - `discharge.omg`: package entry point wiring knowledge indexing and indexed custody checks.
+// - `discharge.omg`: package entry point wiring knowledge indexing, indexed custody
+//   checks, certificate hypothesis resolution, proof DAG verification/grafting,
+//   and `.psi`-native Section 6 (`PSIALN\0\0` rev 4) / Section 4 (`PSIOEVD\0` v3)
+//   modular proof reuse.
 // - `knowledge_index.omg`: dominating knowledge index and cone-of-influence narrowing.
 // - `each_custody.omg`: `Each` / `EachAt` / `SparseEach` / `SparseEachAt` / `EachQuantity`
 //   interval-domain and per-position loan custody checker.
-// - `knowledge_index_test.omg`, `each_custody_test.omg`: Psi + native verification suites.
+// - `goals.omg`: proof goal arena and live hypothesis row resolution.
+// - `verification.omg`: proof search entry, flat-arena `ProofDagNode` kernel
+//   verifier, and Pass 2 DAG-memoized live-subproof / polarity grafting.
+// - `ledger.omg`: Tier 6A `.psi`-native Pass 1 + Pass 2 modular proof reuse,
+//   contract-closure dirty propagation, seal collision rejection, and tamper checks.
+// - `knowledge_index_test.omg`, `each_custody_test.omg`, `verification_test.omg`,
+//   `ledger_test.omg`: Psi + native verification suites.
 
+use {stage06_proof_search}/translation.omg as graph;
 use knowledge_index.omg;
 use each_custody.omg;
+use goals.omg;
+use verification.omg;
+use ledger.omg;
 
 public machine discharge_interval_dominates(
     outer: |knowledge_index|::DominanceInterval,
@@ -58,4 +71,79 @@ public machine discharge_merge_custody_use_verdict(
     ensures result.use_count <= uses.length
 {
     |each_custody|::merge_custody_use_verdict(uses, use_count, operation_id, custody_status)
+}
+
+public machine discharge_verify_psialn_v4_commitment(
+    artifact: @[u8]
+) -> u8 {
+    |ledger|::verify_psialn_v4_commitment(artifact)
+}
+
+public machine discharge_extract_section4_psioevd_v3(
+    publication_payload: @[u8],
+    expected_vocabulary_marker: u16,
+    expected_program_fingerprint: @[u8; 32],
+    check_program_fingerprint: bool8
+) -> |ledger|::Section4EvidenceView {
+    |ledger|::extract_section4_psioevd_v3(publication_payload, expected_vocabulary_marker, expected_program_fingerprint, check_program_fingerprint)
+}
+
+public machine discharge_compute_machine_identity_hash(
+    machine_name: @[u8],
+    state_name: @[u8],
+    has_specialization: bool8,
+    specialization_commitment: @[u8; 32]
+) -> [u8; 32] {
+    |ledger|::compute_machine_identity_hash(machine_name, state_name, has_specialization, specialization_commitment)
+}
+
+public machine discharge_retain_unique_obligation_seals(
+    entries: @mutable [|ledger|::SealIndexEntry],
+    entry_count: u32
+) -> u32 {
+    |ledger|::retain_unique_obligation_seals(entries, entry_count)
+}
+
+public machine discharge_evidence_mode_needs_rows(
+    mode: u8
+) -> bool8 {
+    |goals|::evidence_mode_needs_rows(mode)
+}
+
+public machine discharge_verify_proof_dag(
+    cells: @[|graph|::Cell],
+    prop_count: u32,
+    nodes: @[|verification|::ProofDagNode],
+    node_count: u32,
+    root_node: u32,
+    goal_prop: u32,
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge_index|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge_index|::UsePoint,
+    doms: @[|knowledge_index|::DominanceInterval],
+    inversion_defs: @[|verification|::BooleanInversionDef],
+    inversion_count: u32,
+    predicate_bindings: @[|verification|::PredicateDenotationBinding],
+    predicate_binding_count: u32
+) -> bool8 {
+    |verification|::verify_proof_dag(
+        cells,
+        prop_count,
+        nodes,
+        node_count,
+        root_node,
+        goal_prop,
+        live_cells,
+        live_prop_count,
+        live_rows,
+        live_row_count,
+        point,
+        doms,
+        inversion_defs,
+        inversion_count,
+        predicate_bindings,
+        predicate_binding_count
+    )
 }

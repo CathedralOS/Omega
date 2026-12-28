@@ -1,0 +1,362 @@
+// Stage 06 Pass 2 post-optimization change classification.
+//
+// 1:1 port of `06_lowered-program-to-checked-program/src/publication/optimization.rs`
+// (PRs `#29419` + `#29537`):
+// - Five-level `Recheck` lattice (`None < Proofs < ScalarInputs < BranchPolarity < Body`).
+// - Only `RECHECK_BODY` forces CFG/affine rechecking (and invalidates callers' CFG).
+// - Unqualified plain computational scalar operand substitution and dead pure
+//   scalar constant folds stay at `RECHECK_SCALAR_INPUTS`.
+// - Proven `BooleanNot` complement branch inversions (`branch(neg, T, F)` ->
+//   `branch(cmp, F, T)` with `neg == !cmp`) stay at `RECHECK_BRANCH_POLARITY`.
+// - Rigid/address/callable/qualified scalar types, obligation/suspension/nonlocal
+//   table changes, or unproven branch inversions fail closed to `RECHECK_BODY`.
+
+public const RECHECK_NONE: u8 = 0u8;
+public const RECHECK_PROOFS: u8 = 1u8;
+public const RECHECK_SCALAR_INPUTS: u8 = 2u8;
+public const RECHECK_BRANCH_POLARITY: u8 = 3u8;
+public const RECHECK_BODY: u8 = 4u8;
+
+public const TYPE_KIND_INT: u8 = 0u8;
+public const TYPE_KIND_FLOAT: u8 = 1u8;
+public const TYPE_KIND_BOOL: u8 = 2u8;
+public const TYPE_KIND_AGGREGATE: u8 = 3u8;
+public const TYPE_KIND_RESOURCE: u8 = 4u8;
+public const TYPE_KIND_CALLABLE: u8 = 5u8;
+
+public const OP_COPY: u8 = 0u8;
+public const OP_BINARY: u8 = 1u8;
+public const OP_UNARY: u8 = 2u8;
+public const OP_COMPARE: u8 = 3u8;
+public const OP_CAST: u8 = 4u8;
+public const OP_SELECT: u8 = 5u8;
+public const OP_RETURN: u8 = 6u8;
+public const OP_BRANCH: u8 = 7u8;
+public const OP_SWITCH: u8 = 8u8;
+public const OP_CALL_ARG: u8 = 9u8;
+public const OP_STORE_SCALAR: u8 = 10u8;
+public const OP_ASSERT_GUARD: u8 = 11u8;
+public const OP_PURE_SCALAR_CONST: u8 = 12u8;
+public const OP_RESOURCE_OR_CALL: u8 = 13u8;
+
+public data TypeDescriptor [copy] {
+    type_kind: u8;
+    is_rigid: bool8;
+    is_address_int: bool8;
+    is_callable: bool8;
+    qualification_set_id: u32;
+}
+
+public data OperationSummary [copy] {
+    op_kind: u8;
+    result_value: u32;
+    operand_a: u32;
+    operand_b: u32;
+    target_true: u32;
+    target_false: u32;
+    scalar_type: TypeDescriptor;
+    is_used_anywhere: bool8;
+}
+
+public data InversionPair [copy] {
+    negated_value: u32;
+    inner_value: u32;
+}
+
+public data MachineOptMeta [copy] {
+    block_count: u32;
+    entry_block: u32;
+    obligations_digest_matches: bool8;
+    suspension_frontier_matches: bool8;
+    nonlocal_proof_table_matches: bool8;
+    force_proofs_recheck: bool8;
+}
+
+public machine recheck_merge(
+    left_level: u8,
+    right_level: u8
+) -> u8 {
+    let outcome: u8 = match {
+        left_level > RECHECK_BODY || right_level > RECHECK_BODY -> RECHECK_BODY,
+        left_level >= right_level -> left_level,
+        _ -> right_level
+    };
+    outcome
+}
+
+public machine recheck_requires_cfg_or_affine(
+    level: u8
+) -> bool8 {
+    transition {
+        level == RECHECK_NONE -> false,
+        level == RECHECK_PROOFS -> false,
+        level == RECHECK_SCALAR_INPUTS -> false,
+        level == RECHECK_BRANCH_POLARITY -> false,
+        level == RECHECK_BODY -> true,
+        _ -> true
+    }
+}
+
+public machine recheck_requires_proofs(
+    level: u8
+) -> bool8 {
+    transition {
+        level == RECHECK_NONE -> false,
+        level == RECHECK_PROOFS -> true,
+        level == RECHECK_SCALAR_INPUTS -> true,
+        level == RECHECK_BRANCH_POLARITY -> true,
+        level == RECHECK_BODY -> true,
+        _ -> true
+    }
+}
+
+public machine is_plain_computational_scalar(
+    descriptor: TypeDescriptor
+) -> bool8 {
+    let outcome: bool8 = match descriptor.is_rigid || descriptor.is_address_int || descriptor.is_callable {
+        true -> false,
+        false ->
+            match {
+                descriptor.type_kind == TYPE_KIND_INT -> true,
+                descriptor.type_kind == TYPE_KIND_FLOAT -> true,
+                descriptor.type_kind == TYPE_KIND_BOOL -> true,
+                descriptor.type_kind == TYPE_KIND_AGGREGATE -> false,
+                descriptor.type_kind == TYPE_KIND_RESOURCE -> false,
+                descriptor.type_kind == TYPE_KIND_CALLABLE -> false,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+public machine is_unqualified_plain_scalar(
+    descriptor: TypeDescriptor
+) -> bool8 {
+    is_plain_computational_scalar(descriptor) && descriptor.qualification_set_id == 0u32
+}
+
+machine op_supports_scalar_input_substitution(
+    op_kind: u8
+) -> bool8 {
+    transition {
+        op_kind == OP_COPY -> true,
+        op_kind == OP_BINARY -> true,
+        op_kind == OP_UNARY -> true,
+        op_kind == OP_COMPARE -> true,
+        op_kind == OP_CAST -> true,
+        op_kind == OP_SELECT -> true,
+        op_kind == OP_RETURN -> true,
+        op_kind == OP_BRANCH -> true,
+        op_kind == OP_SWITCH -> true,
+        op_kind == OP_CALL_ARG -> true,
+        op_kind == OP_STORE_SCALAR -> true,
+        op_kind == OP_ASSERT_GUARD -> true,
+        op_kind == OP_PURE_SCALAR_CONST -> false,
+        op_kind == OP_RESOURCE_OR_CALL -> false,
+        _ -> false
+    }
+}
+
+machine is_proven_inversion_pair(
+    inversions: @[InversionPair],
+    inversion_count: u32,
+    before_cond: u32,
+    after_cond: u32
+) -> bool8 {
+    let limit: u64 = inversion_count as u64;
+    let outcome: bool8 = match limit > inversions.length {
+        true -> false,
+        false -> scan_pairs(inversions, limit, before_cond, after_cond, 0u64)
+    };
+    outcome
+
+    machine scan_pairs(
+        inversions: @[InversionPair],
+        limit: u64,
+        before_cond: u32,
+        after_cond: u32,
+        cursor: u64
+    ) -> bool8
+        requires limit <= inversions.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let matched: bool8 = match cursor < limit {
+            false -> false,
+            true -> {
+                let entry: InversionPair = inversions[cursor];
+                match (entry.negated_value == before_cond && entry.inner_value == after_cond) || (entry.negated_value == after_cond && entry.inner_value == before_cond) {
+                    true -> true,
+                    false -> scan_pairs(inversions, limit, before_cond, after_cond, cursor + 1u64)
+                }
+            }
+        };
+        matched
+    }
+}
+
+machine operations_identical(
+    before_op: OperationSummary,
+    after_op: OperationSummary
+) -> bool8 {
+    before_op.op_kind == after_op.op_kind && before_op.result_value == after_op.result_value && before_op.operand_a == after_op.operand_a && before_op.operand_b == after_op.operand_b
+        && before_op.target_true == after_op.target_true && before_op.target_false == after_op.target_false
+}
+
+// Classifies a single paired operation edit between Pass 1 (`before_op`) and
+// post-optimization Pass 2 (`after_op`).
+public machine classify_operation_edit(
+    before_op: OperationSummary,
+    after_op: OperationSummary,
+    inversions: @[InversionPair],
+    inversion_count: u32
+) -> u8 {
+    let outcome: u8 = match operations_identical(before_op, after_op) {
+        true -> RECHECK_NONE,
+        false ->
+            match before_op.op_kind != after_op.op_kind || before_op.result_value != after_op.result_value {
+                true -> RECHECK_BODY,
+                false ->
+                    match before_op.op_kind == OP_BRANCH {
+                        true -> {
+                            let targets_same: bool8 = before_op.target_true == after_op.target_true && before_op.target_false == after_op.target_false;
+                            let targets_swapped: bool8 = before_op.target_true == after_op.target_false && before_op.target_false == after_op.target_true;
+                            match {
+                                targets_same && is_unqualified_plain_scalar(before_op.scalar_type) && is_unqualified_plain_scalar(after_op.scalar_type) ->
+                                    RECHECK_SCALAR_INPUTS,
+                                targets_swapped && is_unqualified_plain_scalar(before_op.scalar_type) && is_unqualified_plain_scalar(after_op.scalar_type) && is_proven_inversion_pair(inversions, inversion_count, before_op.operand_a, after_op.operand_a) ->
+                                    RECHECK_BRANCH_POLARITY,
+                                _ -> RECHECK_BODY
+                            }
+                        },
+                        false ->
+                            match {
+                                before_op.target_true != after_op.target_true || before_op.target_false != after_op.target_false -> RECHECK_BODY,
+                                !op_supports_scalar_input_substitution(before_op.op_kind) -> RECHECK_BODY,
+                                !is_unqualified_plain_scalar(before_op.scalar_type) || !is_unqualified_plain_scalar(after_op.scalar_type) -> RECHECK_BODY,
+                                _ -> RECHECK_SCALAR_INPUTS
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Classifies all post-optimization edits on a machine, allowing removal of dead
+// unused pure unqualified scalar constants (`RECHECK_SCALAR_INPUTS`) without
+// escalating to `RECHECK_BODY`. Any structural/table change fails closed to
+// `RECHECK_BODY`.
+public machine classify_machine_changes(
+    before_meta: MachineOptMeta,
+    after_meta: MachineOptMeta,
+    before_ops: @[OperationSummary],
+    before_count: u32,
+    after_ops: @[OperationSummary],
+    after_count: u32,
+    inversions: @[InversionPair],
+    inversion_count: u32
+) -> u8 {
+    let before_len: u64 = before_count as u64;
+    let after_len: u64 = after_count as u64;
+    let structural_ok: bool8 = before_meta.block_count == after_meta.block_count && before_meta.entry_block == after_meta.entry_block && after_meta.obligations_digest_matches
+        && after_meta.suspension_frontier_matches && after_meta.nonlocal_proof_table_matches && before_len <= before_ops.length && after_len <= after_ops.length
+        && (inversion_count as u64) <= inversions.length;
+    let outcome: u8 = match !structural_ok {
+        true -> RECHECK_BODY,
+        false -> {
+            let base_level: u8 = match after_meta.force_proofs_recheck {
+                true -> RECHECK_PROOFS,
+                false -> RECHECK_NONE
+            };
+            diff_streams(before_ops, before_len, after_ops, after_len, inversions, inversion_count, 0u64, 0u64, before_len + after_len, base_level)
+        }
+    };
+    outcome
+
+    machine is_dead_pure_scalar_const(
+        entry: OperationSummary
+    ) -> bool8 {
+        entry.op_kind == OP_PURE_SCALAR_CONST && !entry.is_used_anywhere && is_unqualified_plain_scalar(entry.scalar_type)
+    }
+
+    machine diff_streams(
+        before_ops: @[OperationSummary],
+        before_len: u64,
+        after_ops: @[OperationSummary],
+        after_len: u64,
+        inversions: @[InversionPair],
+        inversion_count: u32,
+        before_cursor: u64,
+        after_cursor: u64,
+        remaining_steps: u64,
+        current_level: u8
+    ) -> u8
+        requires before_len <= before_ops.length && after_len <= after_ops.length
+        requires before_cursor <= before_len && after_cursor <= after_len
+        terminates by remaining_steps
+    {
+        let level: u8 = match {
+            current_level >= RECHECK_BODY -> RECHECK_BODY,
+            remaining_steps == 0u64 ->
+                match before_cursor == before_len && after_cursor == after_len {
+                    true -> current_level,
+                    false -> RECHECK_BODY
+                },
+            before_cursor == before_len && after_cursor == after_len -> current_level,
+            before_cursor < before_len && after_cursor < after_len -> {
+                let b_op: OperationSummary = before_ops[before_cursor];
+                let a_op: OperationSummary = after_ops[after_cursor];
+                match b_op.result_value != a_op.result_value && is_dead_pure_scalar_const(b_op) {
+                    true ->
+                        diff_streams(
+                            before_ops,
+                            before_len,
+                            after_ops,
+                            after_len,
+                            inversions,
+                            inversion_count,
+                            before_cursor + 1u64,
+                            after_cursor,
+                            remaining_steps - 1u64,
+                            recheck_merge(current_level, RECHECK_SCALAR_INPUTS)
+                        ),
+                    false -> {
+                        let edit_level: u8 = classify_operation_edit(b_op, a_op, inversions, inversion_count);
+                        diff_streams(
+                            before_ops,
+                            before_len,
+                            after_ops,
+                            after_len,
+                            inversions,
+                            inversion_count,
+                            before_cursor + 1u64,
+                            after_cursor + 1u64,
+                            remaining_steps - 1u64,
+                            recheck_merge(current_level, edit_level)
+                        )
+                    }
+                }
+            },
+            before_cursor < before_len -> {
+                let b_op: OperationSummary = before_ops[before_cursor];
+                match is_dead_pure_scalar_const(b_op) {
+                    true ->
+                        diff_streams(
+                            before_ops,
+                            before_len,
+                            after_ops,
+                            after_len,
+                            inversions,
+                            inversion_count,
+                            before_cursor + 1u64,
+                            after_cursor,
+                            remaining_steps - 1u64,
+                            recheck_merge(current_level, RECHECK_SCALAR_INPUTS)
+                        ),
+                    false -> RECHECK_BODY
+                }
+            },
+            _ -> RECHECK_BODY
+        };
+        level
+    }
+}

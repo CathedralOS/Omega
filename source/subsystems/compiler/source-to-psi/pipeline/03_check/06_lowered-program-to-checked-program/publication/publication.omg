@@ -8,6 +8,7 @@
 
 use {stage06_verdict_publication}/advisories_and_math.omg;
 use {stage06_verdict_publication}/verdict_publication.omg;
+use optimization.omg;
 
 public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
@@ -749,4 +750,23 @@ public machine verdict_merge_uniform_arg_state(
     let slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::UniformArgSlot { state: initial_state, value_id: initial_value };
     let merged: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
     merged.state
+}
+
+public machine publication_recheck_requires_cfg_or_affine(
+    level: u8
+) -> bool8 {
+    |optimization|::recheck_requires_cfg_or_affine(level)
+}
+
+public machine publication_classify_machine_changes(
+    before_meta: |optimization|::MachineOptMeta,
+    after_meta: |optimization|::MachineOptMeta,
+    before_ops: @[|optimization|::OperationSummary],
+    before_count: u32,
+    after_ops: @[|optimization|::OperationSummary],
+    after_count: u32,
+    inversions: @[|optimization|::InversionPair],
+    inversion_count: u32
+) -> u8 {
+    |optimization|::classify_machine_changes(before_meta, after_meta, before_ops, before_count, after_ops, after_count, inversions, inversion_count)
 }
