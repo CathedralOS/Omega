@@ -344,11 +344,11 @@ public machine test_imported_wait_and_ambiguous_import()
             place_start: 3u64,
             place_len: 2u64,
             block_start: 2u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
+            block_len: 2u64,
+            entry_block_idx: 1u64
         }
     ];
-    let blocks: [|flow_state|::FlowBlockRow; 3] = [
+    let blocks: [|flow_state|::FlowBlockRow; 4] = [
         |flow_state|::FlowBlockRow {
             block_id: 1u64,
             op_start: 0u64,
@@ -388,6 +388,22 @@ public machine test_imported_wait_and_ambiguous_import()
             term_return_place: 0u64,
             edge_start: 0u64,
             edge_len: 0u64,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64
+        },
+        // Reuse the provider's block-zero slot as a successor of block one.
+        // The receiver must reach the call with its own guard in that slot.
+        |flow_state|::FlowBlockRow {
+            block_id: 2u64,
+            op_start: 1u64,
+            op_len: 0u64,
+            term_kind: |flow_state|::FLOW_TERM_JUMP,
+            term_target_id: 1u64,
+            term_arg_start: 0u64,
+            term_arg_len: 0u64,
+            term_return_place: 0u64,
+            edge_start: 0u64,
+            edge_len: 1u64,
             cleanup_start: 0u64,
             cleanup_len: 0u64
         }
@@ -435,7 +451,7 @@ public machine test_imported_wait_and_ambiguous_import()
         }
     ];
     let arguments: [|flow_state|::FlowStructuralArg; 1] = [|flow_state|::FlowStructuralArg { place_id: 2u64, access_kind: |flow_state|::ACCESS_SHARED_BORROW, path_start: 0u64, path_len: 0u64, tip_owner_tag: |flow_classification|::OWNER_LOCK, tip_type_id: 2u64, has_referent: false }];
-    let edges: [|flow_state|::FlowEdgeRow; 0] = [];
+    let edges: [|flow_state|::FlowEdgeRow; 1] = [|flow_state|::FlowEdgeRow { target_block_idx: 0u64, is_back_edge: false, arg_start: 0u64, arg_len: 0u64, param_start: 0u64, param_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
     let empty_boundaries: [|flow_state|::FlowBoundaryRow; 0] = [];
     let empty_imported: [|flow_state|::FlowSummaryMeta; 0] = [];
     let empty_pre: [|flow_state|::FlowSummaryMeta; 0] = [];

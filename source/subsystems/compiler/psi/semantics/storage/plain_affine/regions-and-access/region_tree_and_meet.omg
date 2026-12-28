@@ -1,226 +1,164 @@
-// 1:1 port of `storage/plain_affine/regions/regions.rs`:
-// `Region` availability/mode/partition/intersection, `Decomposition`, `Root`,
-// and `State::meet` active-order agreement & erased-source retirement.
-//
-// Mode:
-//   0 = Value
-//   1 = Initializing
-//   2 = Components
+// Region handles are u32 indices shared by every frontier in one walk.
+// Leaves occupy no rows. Published node and child ranges are immutable.
+// Reset the cursors only after retiring all frontiers of the prior machine.
+public const NONE: u32 = 0u32;
+public const WHOLE_AVAILABLE: u32 = 1u32;
+public const WHOLE_VACANT: u32 = 2u32;
+public const WHOLE_INITIALIZING: u32 = 3u32;
+public const WHOLE_COMPONENTS_AVAILABLE: u32 = 4u32;
+public const WHOLE_COMPONENTS_VACANT: u32 = 5u32;
+const FIRST_NODE: u32 = 6u32;
+const VALUE: u8 = 0u8;
+const INITIALIZING: u8 = 1u8;
+const COMPONENTS: u8 = 2u8;
+const INVALID: u8 = 3u8;
 
-public const REGION_OK: u64 = 0u64;
-public const REGION_ERR_CAPACITY: u64 = 1u64;
-public const REGION_ERR_CORRUPT_LEN: u64 = 2u64;
-public const REGION_ERR_PARTITION_OVERFLOW: u64 = 3u64;
-
-public data ChildSlot [copy] {
-    segment: u64;
-    available: bool8;
+public data RegionPool [copy] {
+    node_count: u64;
+    child_count: u64;
 }
 
-public data RegionHeader [copy] {
-    mode: u64;
-    partition_count: u64;
+public data RegionNode [copy] {
+    mode: u8;
     base: bool8;
     whole: bool8;
-    unavailable_children: u64;
-    child_len: u64;
+    children_start: u32;
+    children_len: u32;
+    unavailable_children: u32;
+    partition_count: u32;
 }
 
-public machine region_header_new(
+public data RegionChild [copy] {
+    segment: u64;
+    handle: u32;
+}
+
+public machine region_pool_reset(
+    pool: @mutable RegionPool
+) {
+    pool.node_count = 0u64;
+    pool.child_count = 0u64;
+}
+
+public machine region_leaf(
     available: bool8
-) -> RegionHeader {
-    RegionHeader {
-        mode: 0u64,
-        partition_count: 0u64,
-        base: available,
-        whole: available,
-        unavailable_children: 0u64,
-        child_len: 0u64
+) -> u32 {
+    transition available {
+        true -> WHOLE_AVAILABLE,
+        false -> WHOLE_VACANT
     }
 }
 
-public machine region_header_new_initializing(
-) -> RegionHeader {
-    RegionHeader {
-        mode: 1u64,
-        partition_count: 0u64,
-        base: true,
-        whole: false,
-        unavailable_children: 0u64,
-        child_len: 0u64
+public machine valid_handle(
+    pool: RegionPool,
+    handle: u32
+) -> bool8 {
+    transition {
+        handle == NONE -> false,
+        handle < FIRST_NODE -> true,
+        _ -> ((handle - FIRST_NODE) as u64) < pool.node_count
     }
 }
 
-public machine region_available_root_header(
-    handle: RegionHeader
-) -> bool8 {
-    handle.whole
+machine leaf_node(
+    handle: u32
+) -> RegionNode {
+    let components: bool8 = handle == WHOLE_COMPONENTS_AVAILABLE || handle == WHOLE_COMPONENTS_VACANT;
+    let mode: u8 = match {
+        components -> COMPONENTS,
+        handle == WHOLE_INITIALIZING -> INITIALIZING,
+        handle == WHOLE_AVAILABLE || handle == WHOLE_VACANT -> VALUE,
+        _ -> INVALID
+    };
+    let partitions: u32 = match components {
+        true -> 1u32,
+        false -> 0u32
+    };
+    RegionNode {
+        mode: mode,
+        base: handle == WHOLE_AVAILABLE || handle == WHOLE_COMPONENTS_AVAILABLE,
+        whole: handle == WHOLE_AVAILABLE,
+        children_start: 0u32,
+        children_len: 0u32,
+        unavailable_children: 0u32,
+        partition_count: partitions
+    }
 }
 
-public machine region_tag_available_root_header(
-    handle: RegionHeader
-) -> bool8 {
-    handle.mode == 0u64 && handle.base
-}
-
-public machine region_moved_whole_root_header(
-    handle: RegionHeader
-) -> bool8 {
-    (!handle.base) && handle.child_len == 0u64
-}
-
-machine find_child_slice_loop(
-    children: @[ChildSlot],
-    byte_length: u64,
-    seg: u64,
-    index: u64
-) -> u64
-    requires byte_length <= children.length
-    requires index <= byte_length
-    ensures result <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: u64 = match (index >= byte_length) {
-        true -> byte_length,
-        false -> {
-            match (children[index].segment == seg) {
-                true -> index,
-                false -> find_child_slice_loop(children, byte_length, seg, index + 1u64)
+public machine region_node(
+    pool: RegionPool,
+    nodes: @[RegionNode],
+    handle: u32
+) -> RegionNode {
+    let outcome: RegionNode = match {
+        pool.node_count > nodes.length || !valid_handle(pool, handle) -> leaf_node(NONE),
+        handle < FIRST_NODE -> leaf_node(handle),
+        _ -> {
+            let index: u64 = (handle - FIRST_NODE) as u64;
+            match index < nodes.length {
+                false -> leaf_node(NONE),
+                true -> {
+                    let node: RegionNode = nodes[index];
+                    match {
+                        node.mode > COMPONENTS || node.children_len == 0u32 || node.unavailable_children > node.children_len -> leaf_node(NONE),
+                        (node.children_start as u64) + (node.children_len as u64) > pool.child_count -> leaf_node(NONE),
+                        _ -> node
+                    }
+                }
             }
         }
     };
     outcome
 }
 
-/// Caller-owned slice variant of `region_available_child` with no fixed child cap.
-/// Fails closed (`false`) if `h.child_len > children.length`.
-public machine region_available_child_slice(
-    handle: RegionHeader,
-    children: @[ChildSlot],
+// The old version stays live in the entry table while a successor is built.
+machine publish(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    node: RegionNode
+) -> u32 {
+    let index: u64 = pool.node_count;
+    let outcome: u32 = match {
+        node.mode > COMPONENTS -> NONE,
+        node.children_len == 0u32 -> {
+            match {
+                node.mode == COMPONENTS && node.base -> WHOLE_COMPONENTS_AVAILABLE,
+                node.mode == COMPONENTS -> WHOLE_COMPONENTS_VACANT,
+                node.mode == INITIALIZING && !node.base -> WHOLE_INITIALIZING,
+                _ -> region_leaf(node.base)
+            }
+        },
+        index >= nodes.length || index > 4294967289u64 -> NONE,
+        _ -> {
+            nodes[index] = node;
+            pool.node_count = index + 1u64;
+            (index + 6u64) as u32
+        }
+    };
+    outcome
+}
+
+machine child_slot(
+    children: @[RegionChild],
+    start: u64,
+    count: u64,
     segment: u64
-) -> bool8 {
-    let outcome: bool8 = match (handle.child_len > children.length) {
-        true -> false,
-        false -> {
-            let position: u64 = find_child_slice_loop(children, handle.child_len, segment, 0u64);
-            match (position < handle.child_len) {
-                true -> children[position].available,
-                false -> handle.base
-            }
-        }
-    };
-    outcome
-}
-
-machine count_unavail_children_slice_loop(
-    children: @[ChildSlot],
-    byte_length: u64,
-    index: u64,
-    accumulator: u64
 ) -> u64
-    requires byte_length <= children.length
-    requires index <= byte_length
-    requires accumulator <= index
-    ensures result <= byte_length
-    terminates by byte_length - index
+    terminates by count
 {
-    let outcome: u64 = match (index >= byte_length) {
-        true -> accumulator,
-        false -> {
-            match (children[index].available) {
-                true -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator),
-                false -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine refresh_region_header(
-    handle: @mutable RegionHeader,
-    children: @[ChildSlot]
-)
-    requires handle.child_len <= children.length
-    ensures handle.child_len <= children.length
-{
-    let unavail: u64 = count_unavail_children_slice_loop(children, handle.child_len, 0u64, 0u64);
-    let promotes: bool8 = handle.mode == 1u64 && handle.base && unavail == 0u64;
-    match (promotes) {
-        true -> {
-            handle.mode = 0u64;
-            handle.whole = true;
-            handle.unavailable_children = 0u64;
-        },
-        false -> {
-            handle.whole = handle.mode == 0u64 && handle.base && unavail == 0u64;
-            handle.unavailable_children = unavail;
-        }
-    };
-}
-
-machine shift_children_left_slice_loop(
-    children: @mutable [ChildSlot],
-    byte_length: u64,
-    position: u64
-)
-    requires byte_length <= children.length
-    requires position <= byte_length
-    terminates by byte_length - position
-{
-    match (byte_length <= 1u64 || position >= byte_length - 1u64) {
-        true -> {},
-        false -> {
-            children[position] = children[position + 1u64];
-            shift_children_left_slice_loop(children, byte_length, position + 1u64)
-        }
-    };
-}
-
-/// Caller-owned slice variant of `region_set_child` with no fixed child cap.
-/// Updates or prunes when equal to `h.base`; returns `REGION_ERR_CAPACITY` if full
-/// or `REGION_ERR_CORRUPT_LEN` if `h.child_len > children.length`.
-public machine region_set_child_slice(
-    handle: @mutable RegionHeader,
-    children: @mutable [ChildSlot],
-    seg: u64,
-    available: bool8
-) -> u64
-    ensures handle.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN
-{
-    let outcome: u64 = match (handle.child_len > children.length) {
-        true -> REGION_ERR_CORRUPT_LEN,
-        false -> {
-            let position: u64 = find_child_slice_loop(@children[..], handle.child_len, seg, 0u64);
-            match (position < handle.child_len) {
+    let outcome: u64 = match {
+        start > children.length || count > children.length - start -> children.length,
+        count == 0u64 -> start,
+        _ -> {
+            let rest: u64 = count - 1u64;
+            let half: u64 = count / 2u64;
+            match half <= rest && half < children.length - start {
+                false -> children.length,
                 true -> {
-                    match (available == handle.base) {
-                        true -> {
-                            shift_children_left_slice_loop(children, handle.child_len, position);
-                            handle.child_len = handle.child_len - 1u64;
-                            refresh_region_header(handle, @children[..]);
-                            REGION_OK
-                        },
-                        false -> {
-                            children[position] = ChildSlot { segment: seg, available: available };
-                            refresh_region_header(handle, @children[..]);
-                            REGION_OK
-                        }
-                    }
-                },
-                false -> {
-                    match (available == handle.base) {
-                        true -> REGION_OK,
-                        false -> {
-                            match (handle.child_len >= children.length) {
-                                true -> REGION_ERR_CAPACITY,
-                                false -> {
-                                    children[handle.child_len] = ChildSlot { segment: seg, available: available };
-                                    handle.child_len = handle.child_len + 1u64;
-                                    refresh_region_header(handle, @children[..]);
-                                    REGION_OK
-                                }
-                            }
-                        }
+                    let middle: u64 = start + half;
+                    match children[middle].segment < segment {
+                        true -> child_slot(children, middle + 1u64, rest - half, segment),
+                        false -> child_slot(children, start, half, segment)
                     }
                 }
             }
@@ -229,150 +167,138 @@ public machine region_set_child_slice(
     outcome
 }
 
-/// Caller-owned header variant of `region_partition_root`, lifting the 1000-partition cap
-/// to checked `u64` bounds (`REGION_ERR_PARTITION_OVERFLOW` on `u64::MAX`).
-public machine region_partition_root_slice(
-    handle: @mutable RegionHeader
-) -> u64 {
-    let outcome: u64 = match (handle.mode == 2u64) {
-        true -> {
-            handle.whole = false;
-            REGION_OK
+public machine region_child(
+    pool: RegionPool,
+    nodes: @[RegionNode],
+    children: @[RegionChild],
+    handle: u32,
+    segment: u64
+) -> u32 {
+    let node: RegionNode = region_node(pool, nodes, handle);
+    let start: u64 = node.children_start as u64;
+    let count: u64 = node.children_len as u64;
+    let slot: u64 = child_slot(children, start, count, segment);
+    let outcome: u32 = match {
+        node.mode == INVALID || pool.child_count > children.length || slot > start + count -> NONE,
+        slot < start + count && slot < children.length && children[slot].segment == segment -> {
+            let child: u32 = children[slot].handle;
+            match valid_handle(pool, child) && child < handle {
+                true -> child,
+                false -> NONE
+            }
         },
-        false -> {
-            match (handle.partition_count < 18446744073709551615u64) {
-                true -> {
-                    handle.mode = 2u64;
-                    handle.partition_count = handle.partition_count + 1u64;
-                    handle.whole = false;
-                    REGION_OK
-                },
-                false -> REGION_ERR_PARTITION_OVERFLOW
-            }
-        }
+        _ -> region_leaf(node.base)
     };
     outcome
 }
 
-machine apply_other_vacancies_slice_loop(
-    mine_h: @mutable RegionHeader,
-    mine_children: @mutable [ChildSlot],
-    other_children: @[ChildSlot],
-    other_length: u64,
-    index: u64
-) -> u64
-    requires mine_h.child_len <= mine_children.length
-    requires other_length <= other_children.length
-    requires index <= other_length
-    ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
-    terminates by other_length - index
-{
-    let outcome: u64 = match (index >= other_length) {
-        true -> REGION_OK,
-        false -> {
-            let count: ChildSlot = other_children[index];
-            match (count.available) {
-                true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_length, index + 1u64),
-                false -> {
-                    let status: u64 = region_set_child_slice(mine_h, mine_children, count.segment, false);
-                    match (status == REGION_OK && mine_h.child_len <= mine_children.length) {
-                        true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_length, index + 1u64),
-                        false -> status
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-/// Caller-owned slice variant of `region_intersection` with no fixed child cap.
-/// Fails closed with `REGION_ERR_CORRUPT_LEN` on invalid header lengths or
-/// `REGION_ERR_CAPACITY` if `mine_children` cannot hold the merged vacancies.
-public machine region_intersection_slice(
-    mine_h: @mutable RegionHeader,
-    mine_children: @mutable [ChildSlot],
-    other_h: RegionHeader,
-    other_children: @[ChildSlot]
-) -> u64
-    ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
-{
-    let outcome: u64 = match (mine_h.child_len > mine_children.length || other_h.child_len > other_children.length) {
-        true -> REGION_ERR_CORRUPT_LEN,
-        false -> {
-            match (other_h.whole) {
-                true -> REGION_OK,
-                false -> {
-                    match (!other_h.base) {
-                        true -> {
-                            match (other_h.mode == 1u64) {
-                                true -> {
-                                    mine_h.mode = 1u64;
-                                    mine_h.base = false;
-                                    mine_h.whole = false;
-                                    mine_h.unavailable_children = 0u64;
-                                    mine_h.child_len = 0u64;
-                                    REGION_OK
-                                },
-                                false -> {
-                                    mine_h.mode = 0u64;
-                                    mine_h.partition_count = 0u64;
-                                    mine_h.base = false;
-                                    mine_h.whole = false;
-                                    mine_h.unavailable_children = 0u64;
-                                    mine_h.child_len = 0u64;
-                                    REGION_OK
-                                }
-                            }
-                        },
-                        false -> {
-                            let status: u64 = apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_h.child_len, 0u64);
-                            match (status != REGION_OK) {
-                                true -> status,
-                                false -> {
-                                    match (other_h.mode == 1u64 && (!mine_h.whole)) {
-                                        true -> {
-                                            mine_h.mode = 1u64;
-                                            mine_h.whole = false;
-                                            REGION_OK
-                                        },
-                                        false -> REGION_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Mirrors zero-second-Vec active-place order comparison in `State::meet`.
-machine check_other_active_matches_loop(
-    kept_mine: @[u64],
-    other_active: @[u64],
-    other_live_flags: @[bool8],
-    o_idx: u64,
-    m_idx: u64
+machine copy_children(
+    children: @mutable [RegionChild],
+    source: u64,
+    destination: u64,
+    count: u64
 ) -> bool8
-    requires o_idx <= other_active.length
-    requires other_active.length == other_live_flags.length
-    requires m_idx <= kept_mine.length
-    terminates by other_active.length - o_idx
+    terminates by count
 {
-    let outcome: bool8 = match (o_idx >= other_active.length) {
-        true -> {
-            m_idx == kept_mine.length
-        },
-        false -> {
-            match (other_live_flags[o_idx]) {
-                false -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx),
-                true -> {
-                    match (m_idx < kept_mine.length && kept_mine[m_idx] == other_active[o_idx]) {
-                        true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx + 1u64),
-                        false -> false
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        source >= children.length || destination >= children.length -> false,
+        _ -> {
+            children[destination] = children[source];
+            copy_children(children, source + 1u64, destination + 1u64, count - 1u64)
+        }
+    };
+    outcome
+}
+
+machine counted(
+    present: bool8
+) -> u64
+    ensures result <= 1u64
+{
+    transition present {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+
+// Copy only the parent range being changed. Removing the last exception
+// returns a canonical leaf without consuming another node or child row.
+public machine region_replace(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    children: @mutable [RegionChild],
+    handle: u32,
+    segment: u64,
+    replacement: u32
+) -> u32 {
+    mutable node: RegionNode = region_node($pool, @nodes[..], handle);
+    let next: RegionNode = region_node($pool, @nodes[..], replacement);
+    let start: u64 = node.children_start as u64;
+    let count: u64 = node.children_len as u64;
+    let end: u64 = start + count;
+    let slot: u64 = child_slot(@children[..], start, count, segment);
+    let output: u64 = pool.child_count;
+    let outcome: u32 = match {
+        node.mode == INVALID || next.mode == INVALID || output > children.length || output > 4294967295u64 -> NONE,
+        slot < start || slot > end || slot > 4294967295u64 -> NONE,
+        _ -> {
+            let found: bool8 = slot < end && slot < children.length && children[slot].segment == segment;
+            let old_handle: u32 = match found && slot < children.length {
+                true -> children[slot].handle,
+                false -> region_leaf(node.base)
+            };
+            let old: RegionNode = region_node($pool, @nodes[..], old_handle);
+            let keep: bool8 = replacement != region_leaf(node.base);
+            let remove_count: u64 = counted(found);
+            let add_count: u64 = counted(keep);
+            let was_missing: u64 = counted(found && !old.whole);
+            let now_missing: u64 = counted(keep && !next.whole);
+            let partitions: u64 = (node.partition_count as u64) + (next.partition_count as u64);
+            let vacancies: u64 = (node.unavailable_children as u64) + now_missing;
+            match {
+                old.mode == INVALID || (found && old_handle >= handle) || slot + remove_count > end -> NONE,
+                replacement == old_handle -> handle,
+                partitions < (old.partition_count as u64) || vacancies < was_missing -> NONE,
+                _ -> {
+                    let prefix: u64 = slot - start;
+                    let suffix: u64 = end - (slot + remove_count);
+                    let length: u64 = prefix + add_count + suffix;
+                    let partition_count: u64 = partitions - (old.partition_count as u64);
+                    let missing: u64 = vacancies - was_missing;
+                    match {
+                        output + length > children.length || output + length > 4294967295u64 || partition_count > 4294967295u64 || missing > length || missing > 4294967295u64 || length > 4294967295u64 ->
+                            NONE,
+                        !copy_children(children, start, output, prefix) -> NONE,
+                        !copy_children(children, slot + remove_count, output + prefix + add_count, suffix) -> NONE,
+                        keep && output + prefix >= children.length -> NONE,
+                        _ -> {
+                            match keep && output + prefix < children.length {
+                                true -> {
+                                    children[output + prefix] = RegionChild { segment: segment, handle: replacement };
+                                },
+                                false -> {}
+                            };
+                            node.children_start = output as u32;
+                            node.children_len = length as u32;
+                            node.unavailable_children = missing as u32;
+                            node.partition_count = partition_count as u32;
+                            match node.mode == INITIALIZING && node.base && missing == 0u64 {
+                                true -> {
+                                    node.mode = VALUE;
+                                },
+                                false -> {}
+                            };
+                            node.whole = node.mode == VALUE && node.base && missing == 0u64;
+                            let result_handle: u32 = publish(pool, nodes, node);
+                            match result_handle != NONE {
+                                true -> {
+                                    pool.child_count = output + length;
+                                },
+                                false -> {}
+                            };
+                            result_handle
+                        }
                     }
                 }
             }
@@ -381,15 +307,217 @@ machine check_other_active_matches_loop(
     outcome
 }
 
-public machine active_orders_agree(
-    kept_mine: @[u64],
-    other_active: @[u64],
-    other_live_flags: @[bool8]
-) -> bool8 {
-    transition (other_active.length == other_live_flags.length) {
-        false -> false,
-        true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, 0u64, 0u64)
-    }
+public machine region_partition(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    handle: u32
+) -> u32 {
+    mutable node: RegionNode = region_node($pool, @nodes[..], handle);
+    let outcome: u32 = match {
+        node.mode == INVALID -> NONE,
+        node.mode == COMPONENTS -> handle,
+        node.partition_count >= 4294967295u32 -> NONE,
+        _ -> {
+            node.mode = COMPONENTS;
+            node.whole = false;
+            node.partition_count = node.partition_count + 1u32;
+            publish(pool, nodes, node)
+        }
+    };
+    outcome
+}
+
+public machine region_mark_initializing(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    handle: u32
+) -> u32 {
+    mutable node: RegionNode = region_node($pool, @nodes[..], handle);
+    let outcome: u32 = match {
+        node.mode == INVALID -> NONE,
+        node.whole || node.mode == INITIALIZING -> handle,
+        node.mode == COMPONENTS && node.partition_count == 0u32 -> NONE,
+        _ -> {
+            match node.mode == COMPONENTS && node.partition_count > 0u32 {
+                true -> {
+                    node.partition_count = node.partition_count - 1u32;
+                },
+                false -> {}
+            };
+            node.mode = INITIALIZING;
+            node.whole = false;
+            publish(pool, nodes, node)
+        }
+    };
+    outcome
+}
+
+// Compare partition paths before mutating the entry frontier. Equal counts
+// alone cannot distinguish a partition of one field from its sibling.
+// Each frame remembers the parent and the edge to finish on ascent.
+public data RegionFrame [copy] {
+    left: u32;
+    right: u32;
+    offset: u32;
+}
+
+const CORRUPT: u8 = 0u8;
+const DIFFERENT: u8 = 1u8;
+const SAME: u8 = 2u8;
+
+machine compare_regions(
+    pool: RegionPool,
+    nodes: @[RegionNode],
+    children: @[RegionChild],
+    frames: @mutable [RegionFrame],
+    left: u32,
+    right: u32,
+    offset: u32,
+    depth: u64,
+    remaining: u64,
+    partitions_only: bool8
+) -> u8
+    terminates by remaining
+{
+    let mine: RegionNode = region_node(pool, nodes, left);
+    let other: RegionNode = region_node(pool, nodes, right);
+    let outcome: u8 = match {
+        mine.mode == INVALID || other.mode == INVALID || pool.child_count > children.length || remaining == 0u64 -> CORRUPT,
+        mine.partition_count != other.partition_count || (mine.mode == COMPONENTS) != (other.mode == COMPONENTS) -> DIFFERENT,
+        !partitions_only && (mine.mode != other.mode || mine.base != other.base || mine.children_len != other.children_len || mine.whole != other.whole || mine.unavailable_children != other.unavailable_children) ->
+            DIFFERENT,
+        left == right || (partitions_only && mine.partition_count == 0u32) || offset >= other.children_len -> {
+            match {
+                depth == 0u64 -> SAME,
+                depth > frames.length -> CORRUPT,
+                _ -> {
+                    let parent: RegionFrame = frames[depth - 1u64];
+                    compare_regions(pool, nodes, children, frames, parent.left, parent.right, parent.offset, depth - 1u64, remaining - 1u64, partitions_only)
+                }
+            }
+        },
+        _ -> {
+            let position: u64 = (other.children_start as u64) + (offset as u64);
+            match position < children.length && depth < frames.length {
+                false -> CORRUPT,
+                true -> {
+                    let entry: RegionChild = children[position];
+                    let existing: u32 = region_child(pool, nodes, children, left, entry.segment);
+                    match entry.handle >= right || !valid_handle(pool, entry.handle) {
+                        true -> CORRUPT,
+                        false -> {
+                            frames[depth] = RegionFrame { left: left, right: right, offset: offset + 1u32 };
+                            compare_regions(pool, nodes, children, frames, existing, entry.handle, 0u32, depth + 1u64, remaining - 1u64, partitions_only)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Walk the immutable right ranges directly. Handles stay valid while we
+// append to the same slabs, so no per-meet path vector is needed.
+machine intersect_children(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    children: @mutable [RegionChild],
+    frames: @mutable [RegionFrame],
+    left: u32,
+    right: u32,
+    offset: u32,
+    depth: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    let other: RegionNode = region_node($pool, @nodes[..], right);
+    let outcome: u32 = match {
+        left == NONE || other.mode == INVALID || remaining == 0u64 -> NONE,
+        !other.base || offset >= other.children_len -> {
+            let combined: u32 = match {
+                !other.base && other.mode == INITIALIZING -> WHOLE_INITIALIZING,
+                !other.base -> WHOLE_VACANT,
+                other.mode == INITIALIZING -> region_mark_initializing(pool, nodes, left),
+                _ -> left
+            };
+            match {
+                depth == 0u64 || combined == NONE -> combined,
+                depth > frames.length -> NONE,
+                _ -> {
+                    let parent: RegionFrame = frames[depth - 1u64];
+                    let prior: RegionNode = region_node($pool, @nodes[..], parent.right);
+                    let position: u64 = (prior.children_start as u64) + (parent.offset as u64);
+                    match position < children.length && parent.offset < prior.children_len {
+                        false -> NONE,
+                        true -> {
+                            let segment: u64 = children[position].segment;
+                            let updated: u32 = region_replace(pool, nodes, children, parent.left, segment, combined);
+                            intersect_children(pool, nodes, children, frames, updated, parent.right, parent.offset + 1u32, depth - 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let position: u64 = (other.children_start as u64) + (offset as u64);
+            match position < children.length {
+                false -> NONE,
+                true -> {
+                    let entry: RegionChild = children[position];
+                    let existing: u32 = region_child($pool, @nodes[..], @children[..], left, entry.segment);
+                    let child_node: RegionNode = region_node($pool, @nodes[..], entry.handle);
+                    let mine: RegionNode = region_node($pool, @nodes[..], left);
+                    match {
+                        child_node.mode == INVALID || entry.handle >= right || existing == NONE -> NONE,
+                        child_node.whole || (!mine.base && existing == WHOLE_VACANT) ->
+                            intersect_children(pool, nodes, children, frames, left, right, offset + 1u32, depth, remaining - 1u64),
+                        depth >= frames.length -> NONE,
+                        _ -> {
+                            frames[depth] = RegionFrame { left: left, right: right, offset: offset };
+                            intersect_children(pool, nodes, children, frames, existing, entry.handle, 0u32, depth + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// NONE rejects incompatible partitions, malformed handles or exhausted
+// capacity. A failed intersection never publishes a partial result.
+public machine region_intersection(
+    pool: @mutable RegionPool,
+    nodes: @mutable [RegionNode],
+    children: @mutable [RegionChild],
+    frames: @mutable [RegionFrame],
+    left: u32,
+    right: u32
+) -> u32 {
+    let before: RegionPool = $pool;
+    // A shared subtree may occur under many different paths. Count visits
+    // independently of allocated rows and refuse counter exhaustion.
+    let visits: u64 = 18446744073709551615u64;
+    let outcome: u32 = match {
+        compare_regions(before, @nodes[..], @children[..], frames, left, right, 0u32, 0u64, visits, true) != SAME -> NONE,
+        _ -> {
+            let comparison: u8 = compare_regions(before, @nodes[..], @children[..], frames, left, right, 0u32, 0u64, visits, false);
+            match {
+                comparison == SAME -> left,
+                comparison == DIFFERENT -> intersect_children(pool, nodes, children, frames, left, right, 0u32, 0u64, visits),
+                _ -> NONE
+            }
+        }
+    };
+    match outcome == NONE {
+        true -> {
+            $pool = before;
+        },
+        false -> {}
+    };
+    outcome
 }
 
 // Mirrors `Root::can_dispose_remaining_fields`:

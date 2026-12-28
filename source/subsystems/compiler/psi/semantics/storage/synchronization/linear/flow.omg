@@ -340,69 +340,30 @@ public machine verify_flow_summary(
     }
 }
 
-data CheckedOffset [copy] {
-    ok: bool8;
-    value: u64;
+// Each analysis starts with empty cursors over the caller's reusable slabs.
+// Reserve one contiguous window per reached block. A sparse-set membership
+// check rejects stale rows even if the caller changes the active slice sizes.
+data SyncLinearArena [copy] {
+    reached_count: u64;
+    pending_count: u64;
+    live_end: u64;
+    origin_end: u64;
+    occupancy_end: u64;
+    live_stride: u64;
+    origin_stride: u64;
+    occupancy_stride: u64;
 }
 
-machine checked_mul_within(
-    factor: u64,
-    stride: u64,
-    limit: u64
-) -> CheckedOffset {
-    shift_add(factor, stride, limit, 0u64)
-
-    machine shift_add(
-        remaining: u64,
-        doubled: u64,
-        limit: u64,
-        acc: u64
-    ) -> CheckedOffset
-        requires acc <= limit
-        ensures !result.ok || result.value <= limit
-        terminates by remaining
-    {
-        let outcome: CheckedOffset = match remaining == 0u64 {
-            true -> CheckedOffset { ok: true, value: acc },
-            false -> {
-                let next_remaining: u64 = remaining / 2u64;
-                let need_add: bool8 = (remaining % 2u64) != 0u64;
-                match need_add && doubled > limit - acc {
-                    true -> CheckedOffset { ok: false, value: 0u64 },
-                    false -> {
-                        let next_accumulator: u64 = match need_add {
-                            true -> acc + doubled,
-                            false -> acc
-                        };
-                        match next_remaining == 0u64 {
-                            true -> CheckedOffset { ok: true, value: next_accumulator },
-                            false ->
-                                match doubled <= limit && doubled <= limit - doubled && next_remaining < remaining {
-                                    false -> CheckedOffset { ok: false, value: 0u64 },
-                                    true -> shift_add(next_remaining, doubled + doubled, limit, next_accumulator)
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-// Joins working state into a target block's entry slice window (`flow.rs:351-608`).
-// Returns `true` if the target block is newly visited or widened.
-public machine join_block_entry(
-    target_meta: @mutable |flow_state|::FlowBlockEntryMeta,
+// Schedule on first arrival or widening. Edges borrow the outgoing state
+// directly, and all later joins update the same three windows in place.
+machine join_block_entry(
+    arena: @mutable SyncLinearArena,
+    pending_queue: @mutable [u64],
+    target: u64,
+    entry_metas: @mutable [|flow_state|::FlowBlockEntryMeta],
     entry_live: @mutable [|flow_state|::FlowLiveToken],
     entry_origins: @mutable [|flow_state|::FlowOriginEntry],
     entry_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-    live_base: u64,
-    live_cap: u64,
-    origin_base: u64,
-    origin_cap: u64,
-    occ_base: u64,
-    occ_cap: u64,
     out_live: @[|flow_state|::FlowLiveToken],
     output_live_length: u64,
     out_origins: @[|flow_state|::FlowOriginEntry],
@@ -411,16 +372,24 @@ public machine join_block_entry(
     output_occ_length: u64,
     projections: @[|token_wait|::Projection],
     status: @mutable u8
-) -> bool8
-    requires live_base <= entry_live.length && live_cap <= entry_live.length - live_base
-    requires origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base
-    requires occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base
+)
+    requires target < entry_metas.length
     requires output_live_length <= out_live.length && output_origin_length <= out_origins.length && output_occ_length <= out_occupancy.length
 {
-    let previous_metadata: |flow_state|::FlowBlockEntryMeta = $target_meta;
-    let outcome: bool8 = match !previous_metadata.visited {
-        true ->
-            match output_live_length <= live_cap && output_origin_length <= origin_cap && output_occ_length <= occ_cap && output_live_length <= entry_live.length - live_base
+    let slot: u64 = entry_metas[target].reached_slot;
+    let seen: bool8 = slot < arena.reached_count && slot < entry_metas.length && entry_metas[slot].reached_block == target;
+    let live_cap: u64 = arena.live_stride;
+    let origin_cap: u64 = arena.origin_stride;
+    let occ_cap: u64 = arena.occupancy_stride;
+    let schedule: bool8 = match seen {
+        false -> {
+            let next_slot: u64 = arena.reached_count;
+            let live_base: u64 = arena.live_end;
+            let origin_base: u64 = arena.origin_end;
+            let occ_base: u64 = arena.occupancy_end;
+            match next_slot < entry_metas.length && live_base <= entry_live.length && live_cap <= entry_live.length - live_base && origin_base <= entry_origins.length
+                    && origin_cap <= entry_origins.length - origin_base && occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base
+                    && output_live_length <= live_cap && output_origin_length <= origin_cap && output_occ_length <= occ_cap && output_live_length <= entry_live.length - live_base
                     && output_origin_length <= entry_origins.length - origin_base && output_occ_length <= entry_occupancy.length - occ_base {
                 false -> {
                     $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
@@ -430,18 +399,24 @@ public machine join_block_entry(
                     copy_live_to(entry_live, live_base, out_live, output_live_length, 0u64);
                     copy_origins_to(entry_origins, origin_base, out_origins, output_origin_length, 0u64);
                     copy_occ_to(entry_occupancy, occ_base, out_occupancy, output_occ_length, 0u64);
-                    $target_meta = |flow_state|::FlowBlockEntryMeta {
-                        visited: true,
-                        live: |flow_state|::FlowRange { start: live_base, len: output_live_length },
-                        origins: |flow_state|::FlowRange { start: origin_base, len: output_origin_length },
-                        fields: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                        task_pools: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                        occupancy: |flow_state|::FlowRange { start: occ_base, len: output_occ_length }
-                    };
+                    entry_metas[next_slot].reached_block = target;
+                    entry_metas[target].reached_slot = next_slot;
+                    entry_metas[target].live = |flow_state|::FlowRange { start: live_base, len: output_live_length };
+                    entry_metas[target].origins = |flow_state|::FlowRange { start: origin_base, len: output_origin_length };
+                    entry_metas[target].occupancy = |flow_state|::FlowRange { start: occ_base, len: output_occ_length };
+                    arena.reached_count = next_slot + 1u64;
+                    arena.live_end = live_base + live_cap;
+                    arena.origin_end = origin_base + origin_cap;
+                    arena.occupancy_end = occ_base + occ_cap;
                     true
                 }
-            },
-        false -> {
+            }
+        },
+        true -> {
+            let previous_metadata: |flow_state|::FlowBlockEntryMeta = entry_metas[target];
+            let live_base: u64 = previous_metadata.live.start;
+            let origin_base: u64 = previous_metadata.origins.start;
+            let occ_base: u64 = previous_metadata.occupancy.start;
             mutable changed: bool8 = false;
             mutable current_live_length: u64 = previous_metadata.live.len;
             mutable current_origin_length: u64 = previous_metadata.origins.len;
@@ -488,20 +463,29 @@ public machine join_block_entry(
                         status,
                         0u64
                     );
-                    $target_meta = |flow_state|::FlowBlockEntryMeta {
-                        visited: true,
-                        live: |flow_state|::FlowRange { start: live_base, len: current_live_length },
-                        origins: |flow_state|::FlowRange { start: origin_base, len: current_origin_length },
-                        fields: previous_metadata.fields,
-                        task_pools: previous_metadata.task_pools,
-                        occupancy: |flow_state|::FlowRange { start: occ_base, len: current_occupancy_length }
-                    };
+                    entry_metas[target].live.len = current_live_length;
+                    entry_metas[target].origins.len = current_origin_length;
+                    entry_metas[target].occupancy.len = current_occupancy_length;
                     changed
                 }
             }
         }
     };
-    outcome
+    match schedule && $status == |flow_state|::FLOW_STATUS_OK {
+        false -> {},
+        true -> {
+            let pending: u64 = arena.pending_count;
+            match pending < pending_queue.length {
+                false -> {
+                    $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                },
+                true -> {
+                    pending_queue[pending] = target;
+                    arena.pending_count = pending + 1u64;
+                }
+            };
+        }
+    };
 
     machine copy_live_to(
         dst: @mutable [|flow_state|::FlowLiveToken],
@@ -777,9 +761,16 @@ public machine analyze_machine_flow(
                         returned_task_pool: |flow_state|::unknown_path()
                     },
                 false -> {
-                    let live_cap: u64 = entry_live.length / mach.block_len;
-                    let origin_cap: u64 = entry_origins.length / mach.block_len;
-                    let occ_cap: u64 = entry_occupancy.length / mach.block_len;
+                    mutable arena: SyncLinearArena = SyncLinearArena {
+                        reached_count: 0u64,
+                        pending_count: 0u64,
+                        live_end: 0u64,
+                        origin_end: 0u64,
+                        occupancy_end: 0u64,
+                        live_stride: entry_live.length / mach.block_len,
+                        origin_stride: entry_origins.length / mach.block_len,
+                        occupancy_stride: entry_occupancy.length / mach.block_len
+                    };
                     let site_start: u64 = $out_site_used;
                     mutable site_len: u64 = 0u64;
                     mutable has_handlers: bool8 = false;
@@ -788,7 +779,6 @@ public machine analyze_machine_flow(
                     mutable has_ret_pool: bool8 = false;
                     mutable ret_pool: |token_wait|::PlacePath = |flow_state|::unknown_path();
                     mutable next_field_seq: u64 = 0u64;
-                    reset_entry_metas(entry_metas, mach.block_len, 0u64);
                     mutable initial_live_length: u64 = 0u64;
                     mutable initial_origin_length: u64 = 0u64;
                     seed_params(
@@ -824,107 +814,79 @@ public machine analyze_machine_flow(
                         false -> {}
                     };
                     let entry_slot: u64 = mach.entry_block_idx;
-                    mutable entry_meta: |flow_state|::FlowBlockEntryMeta = entry_metas[entry_slot];
                     let empty_occ: [|flow_state|::FlowOccupancyEntry; 0] = [];
-                    let live_mul: CheckedOffset = checked_mul_within(entry_slot, live_cap, entry_live.length);
-                    let origin_mul: CheckedOffset = checked_mul_within(entry_slot, origin_cap, entry_origins.length);
-                    let occ_mul: CheckedOffset = checked_mul_within(entry_slot, occ_cap, entry_occupancy.length);
-                    let live_base: u64 = live_mul.value;
-                    let origin_base: u64 = origin_mul.value;
-                    let occ_base: u64 = occ_mul.value;
-                    let live_mul_ok: bool8 = live_mul.ok && live_base <= entry_live.length && live_cap <= entry_live.length - live_base;
-                    let origin_mul_ok: bool8 = origin_mul.ok && origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base;
-                    let occ_mul_ok: bool8 = occ_mul.ok && occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base;
-                    match live_mul_ok && origin_mul_ok && occ_mul_ok && mach.block_len <= 1000000u64 && initial_live_length <= work_live.length
-                            && initial_origin_length <= work_origins.length {
+                    match mach.block_len <= 1000000u64 && initial_live_length <= work_live.length && initial_origin_length <= work_origins.length {
                         false -> {
                             status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            match live_base <= entry_live.length && live_cap <= entry_live.length - live_base && origin_base <= entry_origins.length
-                                    && origin_cap <= entry_origins.length - origin_base && occ_base <= entry_occupancy.length && occ_cap <= entry_occupancy.length - occ_base {
-                                false -> {
-                                    status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
-                                },
-                                true -> {
-                                    _ = join_block_entry(
-                                        @mutable entry_meta,
-                                        entry_live,
-                                        entry_origins,
-                                        entry_occupancy,
-                                        live_base,
-                                        live_cap,
-                                        origin_base,
-                                        origin_cap,
-                                        occ_base,
-                                        occ_cap,
-                                        @work_live[..],
-                                        initial_live_length,
-                                        @work_origins[..],
-                                        initial_origin_length,
-                                        @empty_occ[..],
-                                        0u64,
-                                        @proj_pool[..],
-                                        @mutable status
-                                    );
-                                    entry_metas[entry_slot] = entry_meta;
-                                    pending_queue[0u64] = entry_slot;
-                                    mutable q_len: u64 = 1u64;
-                                    let max_steps: u64 = (mach.block_len + 1u64) * 64u64;
-                                    run_worklist(
-                                        mach_idx,
-                                        machines,
-                                        places,
-                                        type_rows,
-                                        carries_table,
-                                        blocks,
-                                        ops,
-                                        args,
-                                        edges,
-                                        cleanups,
-                                        callbacks,
-                                        boundaries,
-                                        boundary_params,
-                                        pending_bodies,
-                                        imported_summaries,
-                                        summaries,
-                                        has_summary,
-                                        machine_offsets,
-                                        task_offset,
-                                        proj_pool,
-                                        proj_used,
-                                        entry_metas,
-                                        entry_live,
-                                        entry_origins,
-                                        entry_occupancy,
-                                        live_cap,
-                                        origin_cap,
-                                        occ_cap,
-                                        work_live,
-                                        work_origins,
-                                        work_fields,
-                                        work_pools,
-                                        work_occupancy,
-                                        temp_live,
-                                        actuals_scratch,
-                                        pending_queue,
-                                        @mutable q_len,
-                                        out_live,
-                                        out_live_used,
-                                        out_sites,
-                                        site_start,
-                                        @mutable site_len,
-                                        @mutable has_handlers,
-                                        @mutable has_ret_origin,
-                                        @mutable ret_origin,
-                                        @mutable has_ret_pool,
-                                        @mutable ret_pool,
-                                        @mutable next_field_seq,
-                                        @mutable status,
-                                        max_steps
-                                    );
-                                }
-                            };
+                            join_block_entry(
+                                @mutable arena,
+                                pending_queue,
+                                entry_slot,
+                                entry_metas,
+                                entry_live,
+                                entry_origins,
+                                entry_occupancy,
+                                @work_live[..],
+                                initial_live_length,
+                                @work_origins[..],
+                                initial_origin_length,
+                                @empty_occ[..],
+                                0u64,
+                                @proj_pool[..],
+                                @mutable status
+                            );
+                            let max_steps: u64 = (mach.block_len + 1u64) * 64u64;
+                            run_worklist(
+                                mach_idx,
+                                machines,
+                                places,
+                                type_rows,
+                                carries_table,
+                                blocks,
+                                ops,
+                                args,
+                                edges,
+                                cleanups,
+                                callbacks,
+                                boundaries,
+                                boundary_params,
+                                pending_bodies,
+                                imported_summaries,
+                                summaries,
+                                has_summary,
+                                machine_offsets,
+                                task_offset,
+                                proj_pool,
+                                proj_used,
+                                entry_metas,
+                                entry_live,
+                                entry_origins,
+                                entry_occupancy,
+                                @mutable arena,
+                                work_live,
+                                work_origins,
+                                work_fields,
+                                work_pools,
+                                work_occupancy,
+                                temp_live,
+                                actuals_scratch,
+                                pending_queue,
+                                out_live,
+                                out_live_used,
+                                out_sites,
+                                site_start,
+                                @mutable site_len,
+                                @mutable has_handlers,
+                                @mutable has_ret_origin,
+                                @mutable ret_origin,
+                                @mutable has_ret_pool,
+                                @mutable ret_pool,
+                                @mutable next_field_seq,
+                                @mutable status,
+                                max_steps
+                            );
                         }
                     };
                     match site_start <= out_sites.length && site_len <= out_sites.length - site_start {
@@ -950,30 +912,6 @@ public machine analyze_machine_flow(
             }
     };
     outcome
-
-    machine reset_entry_metas(
-        entry_metas: @mutable [|flow_state|::FlowBlockEntryMeta],
-        count: u64,
-        cursor: u64
-    )
-        requires count <= entry_metas.length && cursor <= count
-        terminates by count - cursor
-    {
-        match cursor >= count {
-            true -> {},
-            false -> {
-                entry_metas[cursor] = |flow_state|::FlowBlockEntryMeta {
-                    visited: false,
-                    live: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                    origins: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                    fields: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                    task_pools: |flow_state|::FlowRange { start: 0u64, len: 0u64 },
-                    occupancy: |flow_state|::FlowRange { start: 0u64, len: 0u64 }
-                };
-                reset_entry_metas(entry_metas, count, cursor + 1u64)
-            }
-        };
-    }
 
     machine seed_params(
         mach: |flow_state|::FlowMachineRow,
@@ -2299,9 +2237,7 @@ public machine analyze_machine_flow(
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
         entry_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        live_cap: u64,
-        origin_cap: u64,
-        occ_cap: u64,
+        arena: @mutable SyncLinearArena,
         work_live: @[|flow_state|::FlowLiveToken],
         live_len: u64,
         work_origins: @[|flow_state|::FlowOriginEntry],
@@ -2313,7 +2249,6 @@ public machine analyze_machine_flow(
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
-        q_len: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
         out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
@@ -2389,34 +2324,19 @@ public machine analyze_machine_flow(
                         $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     true -> {
-                        let dst: u64 = edge.target_block_idx;
-                        let live_mul: CheckedOffset = checked_mul_within(dst, live_cap, entry_live.length);
-                        let origin_mul: CheckedOffset = checked_mul_within(dst, origin_cap, entry_origins.length);
-                        let occ_mul: CheckedOffset = checked_mul_within(dst, occ_cap, entry_occupancy.length);
-                        let live_base: u64 = live_mul.value;
-                        let origin_base: u64 = origin_mul.value;
-                        let occ_base: u64 = occ_mul.value;
-                        let join_bounds_ok: bool8 = live_mul.ok && origin_mul.ok && occ_mul.ok && live_base <= entry_live.length && live_cap <= entry_live.length - live_base
-                            && origin_base <= entry_origins.length && origin_cap <= entry_origins.length - origin_base && occ_base <= entry_occupancy.length
-                            && occ_cap <= entry_occupancy.length - occ_base && live_len <= work_live.length && origin_len <= work_origins.length
-                            && occ_len <= work_occupancy.length;
-                        match join_bounds_ok {
+                        match live_len <= work_live.length && origin_len <= work_origins.length && occ_len <= work_occupancy.length {
                             false -> {
                                 $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                             },
-                            true -> {
-                                mutable target_meta: |flow_state|::FlowBlockEntryMeta = entry_metas[dst];
-                                let changed: bool8 = join_block_entry(
-                                    @mutable target_meta,
+                            true ->
+                                join_block_entry(
+                                    arena,
+                                    pending_queue,
+                                    edge.target_block_idx,
+                                    entry_metas,
                                     entry_live,
                                     entry_origins,
                                     entry_occupancy,
-                                    live_base,
-                                    live_cap,
-                                    origin_base,
-                                    origin_cap,
-                                    occ_base,
-                                    occ_cap,
                                     work_live,
                                     live_len,
                                     work_origins,
@@ -2425,22 +2345,7 @@ public machine analyze_machine_flow(
                                     occ_len,
                                     @proj_pool[..],
                                     status
-                                );
-                                entry_metas[dst] = target_meta;
-                                match changed {
-                                    true ->
-                                        match $q_len < pending_queue.length {
-                                            false -> {
-                                                $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
-                                            },
-                                            true -> {
-                                                pending_queue[$q_len] = dst;
-                                                $q_len = $q_len + 1u64;
-                                            }
-                                        },
-                                    false -> {}
-                                };
-                            }
+                                )
                         };
                     }
                 };
@@ -2463,9 +2368,7 @@ public machine analyze_machine_flow(
                     entry_live,
                     entry_origins,
                     entry_occupancy,
-                    live_cap,
-                    origin_cap,
-                    occ_cap,
+                    arena,
                     work_live,
                     live_len,
                     work_origins,
@@ -2477,7 +2380,6 @@ public machine analyze_machine_flow(
                     temp_live,
                     actuals_scratch,
                     pending_queue,
-                    q_len,
                     out_live,
                     out_live_used,
                     out_sites,
@@ -2517,9 +2419,7 @@ public machine analyze_machine_flow(
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
         entry_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        live_cap: u64,
-        origin_cap: u64,
-        occ_cap: u64,
+        arena: @mutable SyncLinearArena,
         work_live: @mutable [|flow_state|::FlowLiveToken],
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
         work_fields: @mutable [|flow_state|::FlowFieldEntry],
@@ -2528,7 +2428,6 @@ public machine analyze_machine_flow(
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
-        q_len: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
         out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
@@ -2546,16 +2445,18 @@ public machine analyze_machine_flow(
         requires mach_idx < machines.length && mach_idx < machine_offsets.length
         terminates by remaining_steps
     {
-        match $q_len == 0u64 || $status != |flow_state|::FLOW_STATUS_OK {
+        let pending_count: u64 = arena.pending_count;
+        match pending_count == 0u64 || $status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
-                match remaining_steps == 0u64 || $q_len > pending_queue.length {
+                match remaining_steps == 0u64 || pending_count > pending_queue.length {
                     true -> {
                         $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                     },
                     false -> {
-                        $q_len = $q_len - 1u64;
-                        let blk_idx: u64 = pending_queue[$q_len];
+                        let next_pending: u64 = pending_count - 1u64;
+                        arena.pending_count = next_pending;
+                        let blk_idx: u64 = pending_queue[next_pending];
                         let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
                         match blk_idx < mach.block_len && blk_idx < entry_metas.length && mach.block_start <= blocks.length && blk_idx < blocks.length - mach.block_start {
                             false -> {
@@ -2589,9 +2490,7 @@ public machine analyze_machine_flow(
                                     entry_live,
                                     entry_origins,
                                     entry_occupancy,
-                                    live_cap,
-                                    origin_cap,
-                                    occ_cap,
+                                    arena,
                                     work_live,
                                     work_origins,
                                     work_fields,
@@ -2600,7 +2499,6 @@ public machine analyze_machine_flow(
                                     temp_live,
                                     actuals_scratch,
                                     pending_queue,
-                                    q_len,
                                     out_live,
                                     out_live_used,
                                     out_sites,
@@ -2640,9 +2538,7 @@ public machine analyze_machine_flow(
                                     entry_live,
                                     entry_origins,
                                     entry_occupancy,
-                                    live_cap,
-                                    origin_cap,
-                                    occ_cap,
+                                    arena,
                                     work_live,
                                     work_origins,
                                     work_fields,
@@ -2651,7 +2547,6 @@ public machine analyze_machine_flow(
                                     temp_live,
                                     actuals_scratch,
                                     pending_queue,
-                                    q_len,
                                     out_live,
                                     out_live_used,
                                     out_sites,
@@ -2753,9 +2648,7 @@ public machine analyze_machine_flow(
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
         entry_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        live_cap: u64,
-        origin_cap: u64,
-        occ_cap: u64,
+        arena: @mutable SyncLinearArena,
         work_live: @mutable [|flow_state|::FlowLiveToken],
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
         work_fields: @mutable [|flow_state|::FlowFieldEntry],
@@ -2764,7 +2657,6 @@ public machine analyze_machine_flow(
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
-        q_len: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
         out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
@@ -2974,9 +2866,7 @@ public machine analyze_machine_flow(
                             entry_live,
                             entry_origins,
                             entry_occupancy,
-                            live_cap,
-                            origin_cap,
-                            occ_cap,
+                            arena,
                             @work_live[..],
                             live_len,
                             @work_origins[..],
@@ -2988,7 +2878,6 @@ public machine analyze_machine_flow(
                             temp_live,
                             actuals_scratch,
                             pending_queue,
-                            q_len,
                             out_live,
                             out_live_used,
                             out_sites,

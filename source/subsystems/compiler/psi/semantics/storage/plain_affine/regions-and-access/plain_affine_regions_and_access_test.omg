@@ -1,4 +1,4 @@
-use region_tree_and_meet.omg;
+use region_tree_and_meet.omg as regions;
 use access_and_erased.omg;
 use resident_contents.omg;
 use residence_and_decomposition.omg as residence_decomposition;
@@ -26,81 +26,48 @@ public machine test_region_tree_availability_partitions_and_meet()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
 {
-    mutable r0_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    mutable r0_ch: [|region_tree_and_meet|::ChildSlot; 8] = zero_value::<[|region_tree_and_meet|::ChildSlot; 8]>();
-    assert_true(|region_tree_and_meet|::region_available_root_header(r0_h));
+    mutable frames: [|regions|::RegionFrame; 8] = zero_value::<[|regions|::RegionFrame; 8]>();
+    mutable pool: |regions|::RegionPool = zero_value::<|regions|::RegionPool>();
+    mutable nodes: [|regions|::RegionNode; 16] = zero_value::<[|regions|::RegionNode; 16]>();
+    mutable children: [|regions|::RegionChild; 16] = zero_value::<[|regions|::RegionChild; 16]>();
+    let full: u32 = |regions|::WHOLE_AVAILABLE;
+    let vacant: u32 = |regions|::WHOLE_VACANT;
+    assert_true(!|regions|::valid_handle(pool, |regions|::NONE));
+    assert_true(|regions|::region_mark_initializing(@mutable pool, @mutable nodes[..], vacant) == |regions|::WHOLE_INITIALIZING);
+    let partition: u32 = |regions|::region_partition(@mutable pool, @mutable nodes[..], full);
+    assert_true(partition == |regions|::WHOLE_COMPONENTS_AVAILABLE);
+    assert_true(|regions|::region_partition(@mutable pool, @mutable nodes[..], vacant) == |regions|::WHOLE_COMPONENTS_VACANT);
+    assert_true(pool.node_count == 0u64 && pool.child_count == 0u64);
 
-    // Vacating child 1 makes root not whole while child 2 stays available.
-    mutable r1_h: |region_tree_and_meet|::RegionHeader = r0_h;
-    mutable r1_ch: [|region_tree_and_meet|::ChildSlot; 8] = r0_ch;
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable r1_h, @mutable r1_ch[..], 1u64, false) == |region_tree_and_meet|::REGION_OK);
-    assert_true(!|region_tree_and_meet|::region_available_root_header(r1_h));
-    assert_true(!|region_tree_and_meet|::region_available_child_slice(r1_h, @r1_ch[..], 1u64));
-    assert_true(|region_tree_and_meet|::region_available_child_slice(r1_h, @r1_ch[..], 2u64));
-    assert_true(r1_h.child_len == 1u64);
+    // Two predecessors share a pool. Neither predecessor changes at the join.
+    let first: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 1u64, vacant);
+    let second: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 2u64, vacant);
+    let both: u32 = |regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], first, second);
+    assert_true(!|regions|::region_node(pool, @nodes[..], both).whole);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 1u64) == vacant);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 2u64) == vacant);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], first, 2u64) == full);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], second, 1u64) == full);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], first, full) == first);
+    let initializing: u32 = |regions|::region_mark_initializing(@mutable pool, @mutable nodes[..], first);
+    assert_true(|regions|::region_node(pool, @nodes[..], initializing).mode == 1u8);
+    assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], initializing, 1u64, full) == full);
 
-    // Refilling child 1 prunes the child entry and restores whole availability.
-    mutable r2_h: |region_tree_and_meet|::RegionHeader = r1_h;
-    mutable r2_ch: [|region_tree_and_meet|::ChildSlot; 8] = r1_ch;
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable r2_h, @mutable r2_ch[..], 1u64, true) == |region_tree_and_meet|::REGION_OK);
-    assert_true(|region_tree_and_meet|::region_available_root_header(r2_h));
-    assert_true(r2_h.child_len == 0u64);
+    let left: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 1u64, partition);
+    let right: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 2u64, partition);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], left, right) == |regions|::NONE);
+    let nested: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 9u64, both);
+    let joined: u32 = |regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], full, nested);
+    let field: u32 = |regions|::region_child(pool, @nodes[..], @children[..], joined, 9u64);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], field, 2u64) == vacant);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], joined, nested) == joined);
+    |regions|::region_pool_reset(@mutable pool);
+    assert_true(!|regions|::valid_handle(pool, nested));
+    assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 8u64, vacant) == first);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], first, 1u64) == full);
 
-    // Initializing aggregate promotes to Value once its sole vacant child is filled.
-    mutable init_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new_initializing();
-    mutable init_ch: [|region_tree_and_meet|::ChildSlot; 8] = zero_value::<[|region_tree_and_meet|::ChildSlot; 8]>();
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable init_h, @mutable init_ch[..], 1u64, false) == |region_tree_and_meet|::REGION_OK);
-    assert_true(init_h.mode == 1u64 && (!init_h.whole));
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable init_h, @mutable init_ch[..], 1u64, true) == |region_tree_and_meet|::REGION_OK);
-    assert_true(init_h.mode == 0u64 && init_h.whole);
-
-    // Intersection with a whole region preserves mine; intersection with a sibling vacancy keeps both vacancies.
-    mutable a_h: |region_tree_and_meet|::RegionHeader = r0_h;
-    mutable a_ch: [|region_tree_and_meet|::ChildSlot; 8] = r0_ch;
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable a_h, @mutable a_ch[..], 1u64, false) == |region_tree_and_meet|::REGION_OK);
-    mutable b_h: |region_tree_and_meet|::RegionHeader = r0_h;
-    mutable b_ch: [|region_tree_and_meet|::ChildSlot; 8] = r0_ch;
-    assert_true(|region_tree_and_meet|::region_set_child_slice(@mutable b_h, @mutable b_ch[..], 2u64, false) == |region_tree_and_meet|::REGION_OK);
-
-    mutable m_fast_h: |region_tree_and_meet|::RegionHeader = a_h;
-    mutable m_fast_ch: [|region_tree_and_meet|::ChildSlot; 8] = a_ch;
-    assert_true(|region_tree_and_meet|::region_intersection_slice(@mutable m_fast_h, @mutable m_fast_ch[..], r0_h, @r0_ch[..]) == |region_tree_and_meet|::REGION_OK);
-    assert_true((!|region_tree_and_meet|::region_available_child_slice(m_fast_h, @m_fast_ch[..], 1u64)) && |region_tree_and_meet|::region_available_child_slice(
-        m_fast_h,
-        @m_fast_ch[..],
-        2u64
-    ));
-
-    mutable m_both_h: |region_tree_and_meet|::RegionHeader = a_h;
-    mutable m_both_ch: [|region_tree_and_meet|::ChildSlot; 8] = a_ch;
-    assert_true(|region_tree_and_meet|::region_intersection_slice(@mutable m_both_h, @mutable m_both_ch[..], b_h, @b_ch[..]) == |region_tree_and_meet|::REGION_OK);
-    assert_true((!|region_tree_and_meet|::region_available_child_slice(m_both_h, @m_both_ch[..], 1u64)) && (!|region_tree_and_meet|::region_available_child_slice(
-        m_both_h,
-        @m_both_ch[..],
-        2u64
-    )));
-
-    // Active-order reconvergence check (zero-second-Vec comparison).
-    mutable kept: [u64; 2];
-    kept[0u64] = 1u64;
-    kept[1u64] = 3u64;
-    mutable other_a: [u64; 3];
-    other_a[0u64] = 1u64;
-    other_a[1u64] = 2u64;
-    other_a[2u64] = 3u64;
-    mutable other_live: [bool8; 3];
-    other_live[0u64] = true;
-    other_live[1u64] = false;
-    other_live[2u64] = true;
-    assert_true(|region_tree_and_meet|::active_orders_agree(@kept[..], @other_a[..], @other_live[..]));
-
-    // Swapped order at reconvergence is refused.
-    other_a[0u64] = 3u64;
-    other_a[2u64] = 1u64;
-    assert_true(!|region_tree_and_meet|::active_orders_agree(@kept[..], @other_a[..], @other_live[..]));
-
-    assert_true(|region_tree_and_meet|::can_dispose_remaining_fields(false, false, false, 0u64));
-    assert_true(!|region_tree_and_meet|::can_dispose_remaining_fields(true, false, false, 0u64));
+    assert_true(|regions|::can_dispose_remaining_fields(false, false, false, 0u64));
+    assert_true(!|regions|::can_dispose_remaining_fields(true, false, false, 0u64));
 }
 
 public machine test_argument_transfer_and_erased_retirement()
@@ -633,42 +600,20 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
 
     // Flat sorted CSR reference-backing lookup and deduplication.
     mutable backing_entries: [|residence_decomposition|::ReferenceBackingSpan; 16] = zero_value::<[|residence_decomposition|::ReferenceBackingSpan; 16]>();
-    mutable backing_count: u64 = 0u64;
-    mutable place_pool: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable place_used: u64 = 0u64;
-    assert_true(|residence_decomposition|::reference_backing_record_slice(
+    mutable place_pool: [u64; 32];
+    mutable backing_rows: [|residence_decomposition|::ReferenceBackingUse; 4] = [
+        |residence_decomposition|::ReferenceBackingUse { position: position_late, place_id: 30u64 },
+        |residence_decomposition|::ReferenceBackingUse { position: position_early, place_id: 15u64 },
+        |residence_decomposition|::ReferenceBackingUse { position: position_early, place_id: 8u64 },
+        |residence_decomposition|::ReferenceBackingUse { position: position_early, place_id: 15u64 }
+    ];
+    let backing: |residence_decomposition|::ReferenceBackingUses = |residence_decomposition|::reference_backing_build_slice(
+        @mutable backing_rows[..],
         @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        position_late,
-        30u64
-    ));
-    assert_true(|residence_decomposition|::reference_backing_record_slice(
-        @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        position_early,
-        15u64
-    ));
-    assert_true(|residence_decomposition|::reference_backing_record_slice(
-        @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        position_early,
-        8u64
-    ));
-    assert_true(|residence_decomposition|::reference_backing_record_slice(
-        @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        position_early,
-        15u64
-    ));
-    assert_true(backing_count == 2u64 && place_used == 3u64);
+        @mutable place_pool[..]
+    );
+    assert_true(backing.ok && backing.entry_count == 2u64 && backing.place_count == 3u64);
+    let place_used: u64 = backing.place_count;
 
     let hit_early: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
         @backing_entries[0u64..2u64],
@@ -680,17 +625,21 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     assert_true(early_start < 31u64 && place_pool[early_start] == 8u64 && place_pool[early_start + 1u64] == 15u64);
     assert_true(!|residence_decomposition|::reference_backing_lookup_slice(@backing_entries[0u64..2u64], place_used, position_outside).found);
 
-    // Corrupted counts or truncated place_pool_len fail closed.
-    mutable bad_backing_count: u64 = 17u64;
-    assert_true(!|residence_decomposition|::reference_backing_record_slice(
-        @mutable backing_entries[..],
-        @mutable bad_backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        position_outside,
-        1u64
-    ));
+    // Truncated lookup and undersized output fail closed. Rebuild from the
+    // already ordered scratch and reuse the same slabs for an empty machine.
     assert_true(!|residence_decomposition|::reference_backing_lookup_slice(@backing_entries[0u64..2u64], 1u64, position_early).found);
+    let short_table: |residence_decomposition|::ReferenceBackingUses = |residence_decomposition|::reference_backing_build_slice(
+        @mutable backing_rows[..],
+        @mutable backing_entries[..1u64],
+        @mutable place_pool[..]
+    );
+    assert_true(!short_table.ok && short_table.entry_count == 0u64 && short_table.place_count == 0u64);
+    let empty_table: |residence_decomposition|::ReferenceBackingUses = |residence_decomposition|::reference_backing_build_slice(
+        @mutable backing_rows[..0u64],
+        @mutable backing_entries[..],
+        @mutable place_pool[..]
+    );
+    assert_true(empty_table.ok && empty_table.entry_count == 0u64 && empty_table.place_count == 0u64);
 
     // Stable accessor lookup and custody requirement.
     mutable accessor_rows: [|residence_decomposition|::AccessViewOperationRow; 3];
@@ -908,9 +857,8 @@ public machine test_wired_regions_and_access_entrypoints()
     crashes? Trap
 {
     assert_true(|raae|::raa_classify_unavailable_at(false, false, false, true) == 0u64);
-    let r_avail: |region_tree_and_meet|::RegionHeader = |raae|::raa_region_header_new(true);
-    let r_unavail: |region_tree_and_meet|::RegionHeader = |raae|::raa_region_header_new(false);
-    assert_true(r_avail.base && !r_unavail.base);
+    assert_true(|raae|::raa_region_leaf(true) == |regions|::WHOLE_AVAILABLE);
+    assert_true(|raae|::raa_region_leaf(false) == |regions|::WHOLE_VACANT);
     let dp_z: |residence_decomposition|::DescriptorPosition = zero_value::<|residence_decomposition|::DescriptorPosition>();
     assert_true(|raae|::raa_compare_descriptor_position(dp_z, dp_z) == 0i8);
     let sl_z: |resident_contents|::ResidentSlot = zero_value::<|resident_contents|::ResidentSlot>();
@@ -1026,43 +974,35 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     // 3. ReferenceBacking CSR beyond MAX_BACKING_ENTRIES = 16 and MAX_BACKING_PLACES = 8:
     //    20 distinct positions in reverse order + 12 distinct places on position 5 (31 pool slots total).
     mutable backing_entries: [|residence_decomposition|::ReferenceBackingSpan; 20];
-    mutable backing_count: u64 = 0u64;
     mutable place_pool: [u64; 31];
-    mutable place_used: u64 = 0u64;
-    record_20_backing_positions_reverse(@mutable backing_entries[..], @mutable backing_count, @mutable place_pool[..], @mutable place_used, 20u64);
-    assert_true(backing_count == 20u64 && place_used == 20u64);
-    // Add 11 more places (12 total > MAX_BACKING_PLACES = 8) onto position (block_id=5, op=0).
-    record_11_extra_places_on_pos5(@mutable backing_entries[..], @mutable backing_count, @mutable place_pool[..], @mutable place_used, 11u64);
-    assert_true(backing_count == 20u64 && place_used == 31u64);
-
-    // Duplicate place on pos 5 succeeds even at full pool; 13th unique place fails closed.
+    mutable backing_rows: [|residence_decomposition|::ReferenceBackingUse; 33];
+    fill_backing_rows(@mutable backing_rows[..], 0u64);
+    let initial: |residence_decomposition|::ReferenceBackingUses = |raae|::raa_reference_backing_build_slice(
+        @mutable backing_rows[..20u64],
+        @mutable backing_entries[..],
+        @mutable place_pool[..]
+    );
+    assert_true(initial.ok && initial.entry_count == 20u64 && initial.place_count == 20u64);
     let descriptor_position: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition {
         block_id: 5u64,
         operation_ordinal: 0u32
     };
-    assert_true(|raae|::raa_reference_backing_record_slice(
+    // Twelve distinct roots at block five and a duplicate fit exactly.
+    backing_rows[31u64] = |residence_decomposition|::ReferenceBackingUse { position: descriptor_position, place_id: 900u64 };
+    let full_table: |residence_decomposition|::ReferenceBackingUses = |raae|::raa_reference_backing_build_slice(
+        @mutable backing_rows[..32u64],
         @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        descriptor_position,
-        900u64
-    ));
-    assert_true(!|raae|::raa_reference_backing_record_slice(
-        @mutable backing_entries[..],
-        @mutable backing_count,
-        @mutable place_pool[..],
-        @mutable place_used,
-        descriptor_position,
-        9999u64
-    ));
+        @mutable place_pool[..]
+    );
+    assert_true(full_table.ok && full_table.entry_count == 20u64 && full_table.place_count == 31u64);
+    let place_used: u64 = full_table.place_count;
     let look5: |residence_decomposition|::BackingLookupResult = |raae|::raa_reference_backing_lookup_slice(
         @backing_entries[..],
         place_used,
         descriptor_position
     );
     assert_true(look5.found && look5.entry_index == 5u64 && look5.place_count == 12u64);
-    // Verify another entry whose place_start shifted right still points to its own place_id.
+    assert_true(backing_entries[5u64].place_start == 5u64 && place_pool[5u64] == 900u64 && place_pool[16u64] == 1005u64);
     let descriptor_position_2: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition {
         block_id: 19u64,
         operation_ordinal: 0u32
@@ -1075,6 +1015,13 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     assert_true(look19.found && look19.entry_index == 19u64 && look19.place_count == 1u64);
     let p19_start: u64 = backing_entries[19u64].place_start;
     assert_true(p19_start < 31u64 && place_pool[p19_start] == 1019u64);
+    backing_rows[32u64] = |residence_decomposition|::ReferenceBackingUse { position: descriptor_position, place_id: 9999u64 };
+    let overflow: |residence_decomposition|::ReferenceBackingUses = |raae|::raa_reference_backing_build_slice(
+        @mutable backing_rows[..],
+        @mutable backing_entries[..],
+        @mutable place_pool[..]
+    );
+    assert_true(!overflow.ok && overflow.entry_count == 0u64 && overflow.place_count == 0u64);
 
     machine insert_20_long_paths_reverse(
         kind: @mutable u8,
@@ -1155,58 +1102,29 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         };
     }
 
-    machine record_20_backing_positions_reverse(
-        entries: @mutable [|residence_decomposition|::ReferenceBackingSpan],
-        count: @mutable u64,
-        pool: @mutable [u64],
-        used: @mutable u64,
-        remaining: u64
+    machine fill_backing_rows(
+        rows: @mutable [|residence_decomposition|::ReferenceBackingUse],
+        cursor: u64
     )
-        crashes? Trap
-        requires remaining <= 20u64
-        terminates by remaining
+        requires cursor <= 31u64 && rows.length >= 31u64
+        terminates by 31u64 - cursor
     {
-        match remaining == 0u64 {
+        match cursor == 31u64 {
             true -> {},
             false -> {
-                let index: u64 = remaining - 1u64;
-                assert_true(|raae|::raa_reference_backing_record_slice(
-                    entries,
-                    count,
-                    pool,
-                    used,
-                    |residence_decomposition|::DescriptorPosition { block_id: index, operation_ordinal: 0u32 },
-                    1000u64 + index
-                ));
-                record_20_backing_positions_reverse(entries, count, pool, used, index)
-            }
-        };
-    }
-
-    machine record_11_extra_places_on_pos5(
-        entries: @mutable [|residence_decomposition|::ReferenceBackingSpan],
-        count: @mutable u64,
-        pool: @mutable [u64],
-        used: @mutable u64,
-        remaining: u64
-    )
-        crashes? Trap
-        requires remaining <= 11u64
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> {},
-            false -> {
-                let index: u64 = remaining - 1u64;
-                assert_true(|raae|::raa_reference_backing_record_slice(
-                    entries,
-                    count,
-                    pool,
-                    used,
-                    |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 },
-                    900u64 + index
-                ));
-                record_11_extra_places_on_pos5(entries, count, pool, used, index)
+                let block_id: u64 = match cursor < 20u64 {
+                    true -> 19u64 - cursor,
+                    false -> 5u64
+                };
+                let place_id: u64 = match cursor < 20u64 {
+                    true -> 1019u64 - cursor,
+                    false -> 930u64 - cursor
+                };
+                rows[cursor] = |residence_decomposition|::ReferenceBackingUse {
+                    position: |residence_decomposition|::DescriptorPosition { block_id: block_id, operation_ordinal: 0u32 },
+                    place_id: place_id
+                };
+                fill_backing_rows(rows, cursor + 1u64)
             }
         };
     }
@@ -1216,93 +1134,76 @@ public machine test_region_tree_and_meet_unbounded_slices()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
 {
-    mutable mine_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    mutable mine_children: [|region_tree_and_meet|::ChildSlot; 40] = zero_value::<[|region_tree_and_meet|::ChildSlot; 40]>();
-    assert_true(|region_tree_and_meet|::region_available_root_header(mine_h));
-    assert_true(|region_tree_and_meet|::region_tag_available_root_header(mine_h));
+    mutable frames: [|regions|::RegionFrame; 8] = zero_value::<[|regions|::RegionFrame; 8]>();
+    mutable pool: |regions|::RegionPool = zero_value::<|regions|::RegionPool>();
+    mutable nodes: [|regions|::RegionNode; 80] = zero_value::<[|regions|::RegionNode; 80]>();
+    mutable children: [|regions|::RegionChild; 1024] = zero_value::<[|regions|::RegionChild; 1024]>();
+    let full: u32 = |regions|::WHOLE_AVAILABLE;
+    let vacant: u32 = |regions|::WHOLE_VACANT;
+    let first: u32 = set_range(@mutable pool, @mutable nodes[..], @mutable children[..], full, 0u64, 24u64, vacant);
+    let first_node: |regions|::RegionNode = |regions|::region_node(pool, @nodes[..], first);
+    assert_true(first_node.children_len == 24u32 && first_node.unavailable_children == 24u32 && !first_node.whole);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], first, 23u64) == vacant);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], first, 24u64) == full);
+    let mine: u32 = set_range(@mutable pool, @mutable nodes[..], @mutable children[..], first, 0u64, 12u64, full);
+    assert_true(|regions|::region_node(pool, @nodes[..], mine).children_len == 12u32);
+    let other: u32 = set_range(@mutable pool, @mutable nodes[..], @mutable children[..], full, 100u64, 16u64, vacant);
+    let checkpoint: |regions|::RegionPool = pool;
+    // Scratch runs out partway through the join. All cursors roll back.
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[0u64..700u64], @mutable frames[..], mine, other) == |regions|::NONE);
+    assert_true(pool.node_count == checkpoint.node_count && pool.child_count == checkpoint.child_count);
+    let both: u32 = |regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], mine, other);
+    let both_node: |regions|::RegionNode = |regions|::region_node(pool, @nodes[..], both);
+    assert_true(both_node.children_len == 28u32 && both_node.unavailable_children == 28u32);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 11u64) == full);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 12u64) == vacant);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 115u64) == vacant);
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], both, 999u64) == full);
 
-    // Vacate 24 distinct children (> 8-child legacy RegionFlat cap).
-    set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 24u64, false);
-    assert_true(mine_h.child_len == 24u64 && mine_h.unavailable_children == 24u64);
-    assert_true(!|region_tree_and_meet|::region_available_root_header(mine_h));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 0u64));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 23u64));
-    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 24u64));
+    |regions|::region_pool_reset(@mutable pool);
+    let initial: u32 = set_range(@mutable pool, @mutable nodes[..], @mutable children[..], full, 50u64, 12u64, vacant);
+    let pending: u32 = |regions|::region_mark_initializing(@mutable pool, @mutable nodes[..], initial);
+    assert_true(|regions|::region_node(pool, @nodes[..], pending).mode == 1u8);
+    assert_true(set_range(@mutable pool, @mutable nodes[..], @mutable children[..], pending, 50u64, 12u64, full) == full);
+    nodes[0u64].partition_count = 1500u32;
+    let partitioned: u32 = |regions|::region_partition(@mutable pool, @mutable nodes[..], 6u32);
+    assert_true(|regions|::region_node(pool, @nodes[..], partitioned).partition_count == 1501u32);
+    nodes[0u64].partition_count = 4294967295u32;
+    assert_true(|regions|::region_partition(@mutable pool, @mutable nodes[..], 6u32) == |regions|::NONE);
 
-    // Prune the first 12 back to base availability (`true`).
-    set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 12u64, true);
-    assert_true(mine_h.child_len == 12u64 && mine_h.unavailable_children == 12u64);
-    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 0u64));
-    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 11u64));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 12u64));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 23u64));
+    |regions|::region_pool_reset(@mutable pool);
+    assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[0u64..0u64], full, 1u64, vacant) == |regions|::NONE);
+    assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[0u64..0u64], @mutable children[..], full, 1u64, vacant) == |regions|::NONE);
+    assert_true(pool.node_count == 0u64 && pool.child_count == 0u64);
+    let corrupt: u32 = |regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], full, 1u64, vacant);
+    nodes[0u64].children_len = 9u32;
+    assert_true(|regions|::region_child(pool, @nodes[..], @children[..], corrupt, 1u64) == |regions|::NONE);
+    assert_true(|regions|::region_replace(@mutable pool, @mutable nodes[..], @mutable children[..], corrupt, 1u64, full) == |regions|::NONE);
+    assert_true(|regions|::region_intersection(@mutable pool, @mutable nodes[..], @mutable children[..], @mutable frames[..], corrupt, full) == |regions|::NONE);
 
-    // Intersect with another region holding 16 disjoint vacancies (100..116, also > 8).
-    mutable other_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    mutable other_children: [|region_tree_and_meet|::ChildSlot; 20] = zero_value::<[|region_tree_and_meet|::ChildSlot; 20]>();
-    set_child_range(@mutable other_h, @mutable other_children[..], 100u64, 16u64, false);
-    assert_true(other_h.child_len == 16u64);
-
-    assert_true(|raae|::raa_region_intersection_slice(@mutable mine_h, @mutable mine_children[..], other_h, @other_children[..]) == |region_tree_and_meet|::REGION_OK);
-    assert_true(mine_h.child_len == 28u64 && mine_h.unavailable_children == 28u64);
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 12u64));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 100u64));
-    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 115u64));
-    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 999u64));
-
-    // Initializing aggregate beyond 8 children promotes once all 12 vacancies are restored.
-    mutable init_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new_initializing();
-    mutable init_children: [|region_tree_and_meet|::ChildSlot; 16] = zero_value::<[|region_tree_and_meet|::ChildSlot; 16]>();
-    set_child_range(@mutable init_h, @mutable init_children[..], 50u64, 12u64, false);
-    assert_true(init_h.mode == 1u64 && (!init_h.whole) && init_h.child_len == 12u64);
-    set_child_range(@mutable init_h, @mutable init_children[..], 50u64, 12u64, true);
-    assert_true(init_h.mode == 0u64 && init_h.whole && init_h.child_len == 0u64);
-
-    // Partition count beyond the legacy 1000 cap, and fail-closed overflow at u64::MAX.
-    mutable part_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    part_h.partition_count = 1500u64;
-    assert_true(|raae|::raa_region_partition_root_slice(@mutable part_h) == |region_tree_and_meet|::REGION_OK);
-    assert_true(part_h.mode == 2u64 && part_h.partition_count == 1501u64 && (!part_h.whole));
-
-    mutable part_max: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    part_max.partition_count = 18446744073709551615u64;
-    assert_true(|raae|::raa_region_partition_root_slice(@mutable part_max) == |region_tree_and_meet|::REGION_ERR_PARTITION_OVERFLOW);
-    assert_true(part_max.mode == 0u64);
-
-    // Fail-closed capacity on full child slice and undersized intersection target.
-    mutable tiny_h: |region_tree_and_meet|::RegionHeader = |region_tree_and_meet|::region_header_new(true);
-    mutable tiny_children: [|region_tree_and_meet|::ChildSlot; 4] = zero_value::<[|region_tree_and_meet|::ChildSlot; 4]>();
-    set_child_range(@mutable tiny_h, @mutable tiny_children[..], 1u64, 4u64, false);
-    assert_true(|raae|::raa_region_set_child_slice(@mutable tiny_h, @mutable tiny_children[..], 99u64, false) == |region_tree_and_meet|::REGION_ERR_CAPACITY);
-    assert_true(tiny_h.child_len == 4u64);
-    assert_true(|raae|::raa_region_intersection_slice(@mutable tiny_h, @mutable tiny_children[..], other_h, @other_children[..]) == |region_tree_and_meet|::REGION_ERR_CAPACITY);
-
-    // Fail-closed corrupt header length (> backing slice length).
-    mutable bad_h: |region_tree_and_meet|::RegionHeader = tiny_h;
-    bad_h.child_len = 9u64;
-    assert_true(!|raae|::raa_region_available_child_slice(bad_h, @tiny_children[..], 1u64));
-    assert_true(|raae|::raa_region_set_child_slice(@mutable bad_h, @mutable tiny_children[..], 1u64, false) == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN);
-    assert_true(|raae|::raa_region_intersection_slice(@mutable bad_h, @mutable tiny_children[..], other_h, @other_children[..]) == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN);
-
-    machine set_child_range(
-        handle: @mutable |region_tree_and_meet|::RegionHeader,
-        children: @mutable [|region_tree_and_meet|::ChildSlot],
-        base_seg: u64,
+    machine set_range(
+        pool: @mutable |regions|::RegionPool,
+        nodes: @mutable [|regions|::RegionNode],
+        children: @mutable [|regions|::RegionChild],
+        handle: u32,
+        base_segment: u64,
         count: u64,
-        available: bool8
-    )
+        replacement: u32
+    ) -> u32
         crashes? Trap
-        requires base_seg <= 1000000u64 && count <= 1000u64
+        requires base_segment <= 1000000u64 && count <= 1000u64
         terminates by count
     {
-        match count == 0u64 {
-            true -> {},
+        let outcome: u32 = match count == 0u64 {
+            true -> handle,
             false -> {
                 let next: u64 = count - 1u64;
-                assert_true(|raae|::raa_region_set_child_slice(handle, children, base_seg + next, available) == |region_tree_and_meet|::REGION_OK);
-                set_child_range(handle, children, base_seg, next, available)
+                let updated: u32 = |regions|::region_replace(pool, nodes, children, handle, base_segment + next, replacement);
+                assert_true(updated != |regions|::NONE);
+                set_range(pool, nodes, children, updated, base_segment, next, replacement)
             }
         };
+        outcome
     }
 }
 
