@@ -281,7 +281,7 @@ machine link_hosted_image(
                 entry_offset
             );
             match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
-                    || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
+                    || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES || signature_scratch.length < 1024u64 {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
                     |container|::emit_container(
@@ -559,7 +559,8 @@ machine finish_hosted_image_batch(
                                 entry_offset
                             );
                             match !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
-                                    || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
+                                    || container_scratch.length < 8192u64 || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
+                                    || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                 false -> {
                                     mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(
@@ -1079,7 +1080,7 @@ machine link_streamed_hosted_image(
                         entry_offset
                     );
                     match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
-                            || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
+                            || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES || signature_scratch.length < 1024u64 {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                         false -> {
                             mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(

@@ -1426,7 +1426,7 @@ machine emit_container(
         && text_length <= text_store.length
         && entry_offset < text_length
         && container_scratch.length >= 8192u64
-        && container_scratch.length <= 67108864u64
+        && container_scratch.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
         && signature_scratch.length >= 1024u64
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1482,7 +1482,7 @@ machine emit_container_with_unwind(
         && text_length <= text_store.length
         && entry_offset < text_length
         && container_scratch.length >= 8192u64
-        && container_scratch.length <= 67108864u64
+        && container_scratch.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
         && signature_scratch.length >= 1024u64
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1570,9 +1570,9 @@ machine emit_container_with_unwind(
                 image_output
             ),
         // The Mach-O writer bounds the signed text region independently.
-        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length > 67108864u64 ->
+        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length > |pipeline|::MAX_MACHO_TEXT_BYTES ->
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, text_length, selected_profile),
-        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= 67108864u64 -> {
+        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= |pipeline|::MAX_MACHO_TEXT_BYTES -> {
             let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
             let macho_platform: u8 = |target_profile_mod|::profile_macho_platform(selected_profile);
             let libsystem_path: [u8; MACHO_LIBSYSTEM_LEN] = imports.darwin.library;
@@ -1916,10 +1916,11 @@ machine emit_macho_checked(
     encoded_count: u64,
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
-    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= 67108864u64 && data_length <= container_scratch.length && data_length <= 67108864u64
-        && bind_written <= container_scratch.length - data_length && bind_written <= 67108864u64 && symbol_base <= symbol_n_end && symbol_n_end <= container_scratch.length
-        && symbol_n_end - symbol_base <= 67108864u64 && symbol_s_start <= symbol_s_end && symbol_s_end <= container_scratch.length && symbol_s_end - symbol_s_start <= 67108864u64
-        && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
+    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= |pipeline|::MAX_MACHO_TEXT_BYTES && data_length <= container_scratch.length
+        && data_length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES && bind_written <= container_scratch.length - data_length && bind_written <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
+        && symbol_base <= symbol_n_end && symbol_n_end <= container_scratch.length && symbol_n_end - symbol_base <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
+        && symbol_s_start <= symbol_s_end && symbol_s_end <= container_scratch.length && symbol_s_end - symbol_s_start <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
+        && empty_slice.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
         && signature_identifier.length <= 17u64;
     let outcome: |pipeline|::EmittedNativeImage = match !bounds_ok {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
