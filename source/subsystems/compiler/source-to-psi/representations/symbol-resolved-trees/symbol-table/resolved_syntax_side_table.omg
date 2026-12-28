@@ -10751,8 +10751,8 @@ public machine clear_u64_rows(
     requires end <= rows.length
     terminates by end
 {
-    match {
-        end >= 8u64 -> {
+    match end >= 8u64 {
+        true -> {
             rows[end - 1u64] = 0u64;
             rows[end - 2u64] = 0u64;
             rows[end - 3u64] = 0u64;
@@ -10763,11 +10763,14 @@ public machine clear_u64_rows(
             rows[end - 8u64] = 0u64;
             clear_u64_rows(rows, end - 8u64)
         },
-        end > 0u64 -> {
-            rows[end - 1u64] = 0u64;
-            clear_u64_rows(rows, end - 1u64)
-        },
-        end == 0u64 -> {}
+        false ->
+            match end > 0u64 {
+                true -> {
+                    rows[end - 1u64] = 0u64;
+                    clear_u64_rows(rows, end - 1u64)
+                },
+                false -> {}
+            }
     };
 }
 

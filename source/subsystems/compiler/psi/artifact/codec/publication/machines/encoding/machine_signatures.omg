@@ -151,8 +151,9 @@ machine copy_self_bytes(
     requires byte_index <= count, source_offset <= buffer.length, count <= buffer.length - source_offset, destination_offset <= buffer.length, count <= buffer.length - destination_offset
     terminates by count - byte_index
 {
-    match {
-        count >= 16u64 && byte_index <= count - 16u64 && buffer.length >= 16u64 && source_offset <= buffer.length - 16u64 && destination_offset <= buffer.length - 16u64 && ((source_offset <= destination_offset && count <= destination_offset - source_offset) || (destination_offset <= source_offset && count <= source_offset - destination_offset)) -> {
+    match count >= 16u64 && byte_index <= count - 16u64 && buffer.length >= 16u64 && source_offset <= buffer.length - 16u64 && destination_offset <= buffer.length - 16u64
+            && ((source_offset <= destination_offset && count <= destination_offset - source_offset) || (destination_offset <= source_offset && count <= source_offset - destination_offset)) {
+        true -> {
             let src_pos: u64 = source_offset + byte_index;
             let dst_pos: u64 = destination_offset + byte_index;
             match src_pos <= buffer.length - 16u64 && dst_pos <= buffer.length - 16u64 && src_pos <= 18446744073709551599u64 && dst_pos <= 18446744073709551599u64 {
@@ -169,26 +170,34 @@ machine copy_self_bytes(
                 }
             }
         },
-        count >= 8u64 && byte_index <= count - 8u64 && buffer.length >= 8u64 && source_offset <= buffer.length - 8u64 && destination_offset <= buffer.length - 8u64 && ((source_offset <= destination_offset && count <= destination_offset - source_offset) || (destination_offset <= source_offset && count <= source_offset - destination_offset)) -> {
-            let src_pos: u64 = source_offset + byte_index;
-            let dst_pos: u64 = destination_offset + byte_index;
-            match src_pos <= buffer.length - 8u64 && dst_pos <= buffer.length - 8u64 {
+        false ->
+            match count >= 8u64 && byte_index <= count - 8u64 && buffer.length >= 8u64 && source_offset <= buffer.length - 8u64 && destination_offset <= buffer.length - 8u64
+                    && ((source_offset <= destination_offset && count <= destination_offset - source_offset) || (destination_offset <= source_offset
+                    && count <= source_offset - destination_offset)) {
                 true -> {
-                    let word0: u64 = |byte_obs|::load_u64_le(@buffer[..], src_pos);
-                    |byte_obs|::store_u64_le(buffer, dst_pos, word0);
-                    copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 8u64)
+                    let src_pos: u64 = source_offset + byte_index;
+                    let dst_pos: u64 = destination_offset + byte_index;
+                    match src_pos <= buffer.length - 8u64 && dst_pos <= buffer.length - 8u64 {
+                        true -> {
+                            let word0: u64 = |byte_obs|::load_u64_le(@buffer[..], src_pos);
+                            |byte_obs|::store_u64_le(buffer, dst_pos, word0);
+                            copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 8u64)
+                        },
+                        false -> {
+                            buffer[dst_pos] = buffer[src_pos];
+                            copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 1u64)
+                        }
+                    }
                 },
-                false -> {
-                    buffer[dst_pos] = buffer[src_pos];
-                    copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 1u64)
-                }
+                false ->
+                    match byte_index < count {
+                        true -> {
+                            buffer[destination_offset + byte_index] = buffer[source_offset + byte_index];
+                            copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 1u64)
+                        },
+                        false -> {}
+                    }
             }
-        },
-        byte_index < count -> {
-            buffer[destination_offset + byte_index] = buffer[source_offset + byte_index];
-            copy_self_bytes(buffer, destination_offset, source_offset, count, byte_index + 1u64)
-        },
-        byte_index == count -> {}
     };
 }
 
