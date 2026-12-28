@@ -1,0 +1,2644 @@
+// Shared private test fixtures, slice-truncation runners, builders, and assertions
+// for `aegraph_bridge_test.omg` and `placement_alpha_test.omg`.
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use analysis/algebra_values.omg;
+use analysis/flow_dominance.omg;
+use analysis/known_bits_and_entry_ranges.omg;
+use analysis/region_partition.omg;
+use analysis/shared_literal_group.omg;
+use analysis/shift_catalog_and_call_literal.omg;
+use audit/bindings_and_arguments_audit.omg;
+use audit/replay_audit.omg;
+use audit/visits_and_arm_inputs_audit.omg;
+use bytes/byte_capture_and_dag_profile.omg;
+use bytes/byte_matrix_and_report.omg;
+use bytes/copy_transfer_replay.omg;
+use bytes/correspondence_checks.omg;
+use bytes/packed_isolated_replay.omg;
+use bytes/packed_regions_replay.omg;
+use schedule/placement.omg;
+
+// --- Core assertions, slice truncation, and buffer fill utilities ---
+
+public data SliceLimit [copy] {
+    slot: u8;
+    limit: u64;
+}
+
+public machine full_slices(
+) -> SliceLimit {
+    SliceLimit { slot: 0u8, limit: 0u64 }
+}
+
+public machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine zero_u8_slice(
+    target: @mutable [u8]
+) {
+    zero_u8_from(target, 0u64);
+
+    machine zero_u8_from(
+        buffer: @mutable [u8],
+        element_index: u64
+    )
+        requires element_index <= buffer.length
+        terminates by buffer.length - element_index
+    {
+        match element_index < buffer.length {
+            false -> {},
+            true -> {
+                buffer[element_index] = 0u8;
+                zero_u8_from(buffer, element_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine fill_u32_slice(
+    target: @mutable [u32],
+    fill_value: u32
+) {
+    fill_u32_from(target, fill_value, 0u64);
+
+    machine fill_u32_from(
+        buffer: @mutable [u32],
+        element_value: u32,
+        element_index: u64
+    )
+        requires element_index <= buffer.length
+        terminates by buffer.length - element_index
+    {
+        match element_index < buffer.length {
+            false -> {},
+            true -> {
+                buffer[element_index] = element_value;
+                fill_u32_from(buffer, element_value, element_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine fill_u64_slice(
+    target: @mutable [u64],
+    fill_value: u64
+) {
+    fill_u64_from(target, fill_value, 0u64);
+
+    machine fill_u64_from(
+        buffer: @mutable [u64],
+        element_value: u64,
+        element_index: u64
+    )
+        requires element_index <= buffer.length
+        terminates by buffer.length - element_index
+    {
+        match element_index < buffer.length {
+            false -> {},
+            true -> {
+                buffer[element_index] = element_value;
+                fill_u64_from(buffer, element_value, element_index + 1u64)
+            }
+        };
+    }
+}
+
+machine slice_limit_for(
+    truncation: SliceLimit,
+    slot_identifier: u8,
+    full_length: u64
+) -> u64
+    ensures result <= full_length
+{
+    let limit: u64 = match truncation.slot == slot_identifier && truncation.limit <= full_length {
+        true -> truncation.limit,
+        false -> full_length
+    };
+    limit
+}
+
+// --- Region partitioning and placement helpers ---
+
+public data PlacementWorkspace {
+    result_order: [u32; 128];
+    input_has_home: [bool8; 128];
+    input_homes: [u32; 128];
+    deferred: [bool8; 128];
+    replacements: [|placement|::PlacementReplacement; 128];
+}
+
+public machine make_pure_bridge_instruction(
+    instruction_id: u32,
+    instruction_kind: u8,
+    first_operand: u32,
+    second_operand: u32,
+    destination: u32,
+    use_count: u8,
+    implicit_use_mask: u64,
+    clobber_mask: u64
+) -> |region_partition|::BridgeInst {
+    |region_partition|::BridgeInst {
+        id: instruction_id,
+        kind: instruction_kind,
+        op0: first_operand,
+        op1: second_operand,
+        op2: |region_partition|::NONE_U32,
+        dst: destination,
+        use_count: use_count,
+        has_dst: true,
+        cmp_imm: 0u64,
+        implicit_use_mask: implicit_use_mask,
+        implicit_def_mask: 0u64,
+        clobber_mask: clobber_mask,
+        is_eligible_pure: true
+    }
+}
+
+public machine make_compare_bridge_instruction(
+    instruction_id: u32,
+    instruction_kind: u8,
+    first_operand: u32,
+    second_operand: u32,
+    use_count: u8,
+    comparison_immediate: u64,
+    implicit_definition_mask: u64
+) -> |region_partition|::BridgeInst {
+    |region_partition|::BridgeInst {
+        id: instruction_id,
+        kind: instruction_kind,
+        op0: first_operand,
+        op1: second_operand,
+        op2: |region_partition|::NONE_U32,
+        dst: 0u32,
+        use_count: use_count,
+        has_dst: false,
+        cmp_imm: comparison_immediate,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: implicit_definition_mask,
+        clobber_mask: 0u64,
+        is_eligible_pure: false
+    }
+}
+
+public machine make_external_placement_node(
+    virtual_register: u32,
+    is_vector: bool8
+) -> |placement|::PlacementNode {
+    |placement|::PlacementNode {
+        is_external: true,
+        is_vector: is_vector,
+        external_vreg: virtual_register,
+        ..
+    }
+}
+
+public machine make_operation_placement_node(
+    has_price: bool8,
+    byte_price: u32,
+    child_count: u8,
+    first_child: u32,
+    second_child: u32
+) -> |placement|::PlacementNode {
+    |placement|::PlacementNode {
+        has_price: has_price,
+        byte_price: byte_price,
+        child_count: child_count,
+        child0: first_child,
+        child1: second_child,
+        ..
+    }
+}
+
+public machine make_placement_class(
+    nodes_start: u32,
+    nodes_length: u32,
+    best_node: u32
+) -> |placement|::PlacementClassSpan {
+    |placement|::PlacementClassSpan {
+        nodes_start: nodes_start,
+        nodes_len: nodes_length,
+        has_best_node: true,
+        best_node: best_node
+    }
+}
+
+public machine make_placement_output(
+    destination_virtual_register: u32,
+    position: u64
+) -> |placement|::PlacementOutput {
+    |placement|::PlacementOutput {
+        destination_vreg: destination_virtual_register,
+        position: position
+    }
+}
+
+public machine make_placement_input(
+    class_index: u32,
+    source_virtual_register: u32,
+    last_use: u64,
+    has_literal: bool8,
+    literal: u64
+) -> |placement|::PlacementInputRecord {
+    |placement|::PlacementInputRecord {
+        class_index: class_index,
+        source_vreg: source_virtual_register,
+        last_use: last_use,
+        has_literal: has_literal,
+        literal: literal
+    }
+}
+
+public machine run_schedule_placement(
+    selection_flags: |selections|::OptimizationSelections,
+    class_count: u64,
+    classes: @[|placement|::PlacementClassSpan],
+    nodes: @[|placement|::PlacementNode],
+    initial_order: @[u32],
+    outputs: @[|placement|::PlacementOutput],
+    roots: @[u32],
+    architecture: u8,
+    inputs: @[|placement|::PlacementInputRecord],
+    workspace: @mutable PlacementWorkspace
+) -> |placement|::PlacementResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |placement|::schedule_placement(
+        selection_flags,
+        class_count,
+        classes,
+        nodes,
+        initial_order,
+        outputs,
+        roots,
+        architecture,
+        inputs,
+        @mutable workspace.result_order[..],
+        @mutable workspace.input_has_home[..],
+        @mutable workspace.input_homes[..],
+        @mutable workspace.deferred[..],
+        @mutable workspace.replacements[..]
+    )
+}
+
+// --- Flow dominance and shift catalog helpers ---
+
+public data FlowDominanceWorkspace {
+    seen: [bool8; 80];
+    dfs_stack: [u64; 160];
+    predecessors: [|flow_dominance|::Predecessor; 80];
+    evaluation_tasks: [|flow_dominance|::SumEvalTask; 16];
+    evaluation_values: [u64; 16];
+}
+
+public machine make_flow_block(
+    successor_count: u8,
+    first_successor: u64,
+    second_successor: u64,
+    has_test: bool8,
+    test_source: u64,
+    test_limit: u16,
+    test_flags: u32,
+    test_taken_less: bool8,
+    test_unsigned: bool8
+) -> |flow_dominance|::FlowBlockSpec {
+    |flow_dominance|::FlowBlockSpec {
+        succ_count: successor_count,
+        succ0: first_successor,
+        succ1: second_successor,
+        has_test: has_test,
+        test_source: test_source,
+        test_limit: test_limit,
+        test_flags: test_flags,
+        test_taken_less: test_taken_less,
+        test_unsigned: test_unsigned
+    }
+}
+
+public machine make_plain_flow_block(
+    successor_count: u8,
+    first_successor: u64,
+    second_successor: u64
+) -> |flow_dominance|::FlowBlockSpec {
+    |flow_dominance|::FlowBlockSpec {
+        succ_count: successor_count,
+        succ0: first_successor,
+        succ1: second_successor,
+        ..
+    }
+}
+
+public machine make_sum_register(
+    has_producer: bool8,
+    producer_row: u64,
+    has_literal: bool8,
+    literal_value: u64
+) -> |flow_dominance|::SumRegInfo {
+    |flow_dominance|::SumRegInfo {
+        integer: true,
+        unsigned_word: true,
+        definitions: 1u32,
+        has_producer: has_producer,
+        producer: producer_row,
+        has_literal: has_literal,
+        literal: literal_value,
+        ..
+    }
+}
+
+public machine make_sum_row(
+    operation_kind: u8,
+    read_count: u8,
+    first_read: u64,
+    second_read: u64,
+    write_count: u8,
+    first_write: u64,
+    immediate_value: u64
+) -> |flow_dominance|::SumRowInfo {
+    |flow_dominance|::SumRowInfo {
+        op_kind: operation_kind,
+        read_count: read_count,
+        read0: first_read,
+        read1: second_read,
+        write_count: write_count,
+        write0: first_write,
+        imm_u64: immediate_value,
+        ..
+    }
+}
+
+public machine run_prove_erased_unsigned_add(
+    entry_block: u64,
+    block_count: u64,
+    blocks: @[|flow_dominance|::FlowBlockSpec],
+    guards: @[|flow_dominance|::FlowUnsignedGuard],
+    block_starts: @[u64],
+    rows: @[|flow_dominance|::SumRowInfo],
+    registers: @[|flow_dominance|::SumRegInfo],
+    kept_decrements: @[|flow_dominance|::KeptDecrementEntry],
+    site_row: |flow_dominance|::SumRowInfo,
+    flags_unit: u32,
+    task_limit: u64,
+    workspace: @mutable FlowDominanceWorkspace
+) -> |flow_dominance|::SumBoundResult {
+    let clamped_tasks: u64 = slice_limit_for(SliceLimit { slot: 1u8, limit: task_limit }, 1u8, workspace.evaluation_tasks.length);
+    |flow_dominance|::flow_prove_erased_unsigned_add(
+        entry_block,
+        block_count,
+        blocks,
+        guards,
+        block_starts,
+        rows,
+        registers,
+        kept_decrements,
+        site_row,
+        flags_unit,
+        @workspace.predecessors[..],
+        @mutable workspace.seen[..],
+        @mutable workspace.dfs_stack[..],
+        @mutable workspace.evaluation_tasks[0u64..clamped_tasks],
+        @mutable workspace.evaluation_values[..]
+    )
+}
+
+public machine make_shift_action(
+    action_kind: u8,
+    parameter_value: u64,
+    cost_tag: u8,
+    encoded_bytes: u32,
+    child_count: u8,
+    first_child: u64
+) -> |shift_catalog_and_call_literal|::ShiftGraphAction {
+    |shift_catalog_and_call_literal|::ShiftGraphAction {
+        action_kind: action_kind,
+        param_value: parameter_value,
+        cost_tag: cost_tag,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        child_count: child_count,
+        child0: first_child,
+        ..
+    }
+}
+
+public machine make_shift_class(
+    actions_start: u32,
+    actions_length: u32
+) -> |shift_catalog_and_call_literal|::ShiftGraphClassSpan {
+    |shift_catalog_and_call_literal|::ShiftGraphClassSpan { actions_start: actions_start, actions_len: actions_length }
+}
+
+public machine make_shift_register(
+    has_literal: bool8,
+    literal_value: u64,
+    has_producer: bool8,
+    producer_row: u64
+) -> |shift_catalog_and_call_literal|::ShiftRegisterInfo {
+    |shift_catalog_and_call_literal|::ShiftRegisterInfo {
+        is_integer: true,
+        definition_count: 1u32,
+        use_count: 1u32,
+        has_literal: has_literal,
+        literal_value: literal_value,
+        has_producer: has_producer,
+        producer_row: producer_row,
+        ..
+    }
+}
+
+public machine make_shift_region_row(
+    row_kind: u8,
+    read_count: u8,
+    first_read: u64,
+    write_count: u8,
+    first_write: u64,
+    shift_or_width: u32
+) -> |shift_catalog_and_call_literal|::ShiftRegionRow {
+    |shift_catalog_and_call_literal|::ShiftRegionRow {
+        row_kind: row_kind,
+        read_count: read_count,
+        read0: first_read,
+        write_count: write_count,
+        write0: first_write,
+        shift_or_width: shift_or_width,
+        ..
+    }
+}
+
+// --- Replay audit workspace and runners ---
+
+public data ReplayAuditWorkspace {
+    stage_order: [u64; 72];
+    output_order: [u64; 72];
+    visit_order: [u64; 72];
+    input_contract_order: [u64; 72];
+    visit_contract_order: [u64; 72];
+    output_contract_order: [u64; 72];
+    pass_order: [u64; 72];
+}
+
+public machine make_contract_record(
+    serial: u64,
+    machine_id: u64,
+    instruction_id: u32,
+    contract_ordinal: u64,
+    traversal_position: u64,
+    root_owner_id: u64,
+    path_start: u64,
+    path_length: u64,
+    target_id: u64,
+    payload_hash_low: u64
+) -> |replay_audit|::ContractRecord {
+    |replay_audit|::ContractRecord {
+        serial: serial,
+        machine_id: machine_id,
+        instruction_id: instruction_id,
+        contract_ordinal: contract_ordinal,
+        traversal_position: traversal_position,
+        root_site_kind: |replay_audit|::SITE_KIND_OPERATION,
+        root_owner_id: root_owner_id,
+        path_start: path_start,
+        path_len: path_length,
+        target_kind: |replay_audit|::TARGET_KIND_MACHINE,
+        target_id: target_id,
+        payload_hash_lo: payload_hash_low,
+        payload_hash_hi: 0x9e3779b97f4a7c15u64,
+        ..
+    }
+}
+
+public machine run_reconcile_final_outputs(
+    plans: @[|replay_audit|::StagePlanRecord],
+    visits: @[|replay_audit|::FunctionObservationRecord],
+    visit_values: @[|replay_audit|::ScalarObservation],
+    outputs: @[|replay_audit|::FunctionObservationRecord],
+    output_values: @[|replay_audit|::ScalarObservation],
+    workspace: @mutable ReplayAuditWorkspace,
+    truncation: SliceLimit
+) -> |replay_audit|::FinalAuditResult {
+    let stage_limit: u64 = slice_limit_for(truncation, 1u8, workspace.stage_order.length);
+    let output_limit: u64 = slice_limit_for(truncation, 2u8, workspace.output_order.length);
+    let visit_limit: u64 = slice_limit_for(truncation, 3u8, workspace.visit_order.length);
+    |replay_audit|::reconcile_final_outputs_slice(
+        plans,
+        visits,
+        visit_values,
+        outputs,
+        output_values,
+        @mutable workspace.stage_order[0u64..stage_limit],
+        @mutable workspace.output_order[0u64..output_limit],
+        @mutable workspace.visit_order[0u64..visit_limit]
+    )
+}
+
+public machine assert_reconcile_final_capacity(
+    plans: @[|replay_audit|::StagePlanRecord],
+    visits: @[|replay_audit|::FunctionObservationRecord],
+    visit_values: @[|replay_audit|::ScalarObservation],
+    outputs: @[|replay_audit|::FunctionObservationRecord],
+    output_values: @[|replay_audit|::ScalarObservation],
+    workspace: @mutable ReplayAuditWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(plans, visits, visit_values, outputs, output_values, workspace, limits, 0u64);
+
+    machine check_from(
+        stage_plans: @[|replay_audit|::StagePlanRecord],
+        visit_rows: @[|replay_audit|::FunctionObservationRecord],
+        visit_scalars: @[|replay_audit|::ScalarObservation],
+        output_rows: @[|replay_audit|::FunctionObservationRecord],
+        output_scalars: @[|replay_audit|::ScalarObservation],
+        audit_workspace: @mutable ReplayAuditWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_reconcile_final_outputs(
+                    stage_plans,
+                    visit_rows,
+                    visit_scalars,
+                    output_rows,
+                    output_scalars,
+                    audit_workspace,
+                    cases[case_index]
+                ).status == |replay_audit|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+                check_from(stage_plans, visit_rows, visit_scalars, output_rows, output_scalars, audit_workspace, cases, case_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine run_reconcile_contracts(
+    plans: @[|replay_audit|::StagePlanRecord],
+    passes: @[|replay_audit|::VisitPassRecord],
+    inputs: @[|replay_audit|::ContractRecord],
+    input_hops: @[|replay_audit|::InlineHop],
+    visits: @[|replay_audit|::ContractRecord],
+    visit_hops: @[|replay_audit|::InlineHop],
+    outputs: @[|replay_audit|::ContractRecord],
+    output_hops: @[|replay_audit|::InlineHop],
+    workspace: @mutable ReplayAuditWorkspace,
+    truncation: SliceLimit
+) -> |replay_audit|::OriginAuditResult {
+    let input_limit: u64 = slice_limit_for(truncation, 1u8, workspace.input_contract_order.length);
+    let visit_limit: u64 = slice_limit_for(truncation, 2u8, workspace.visit_contract_order.length);
+    let output_limit: u64 = slice_limit_for(truncation, 3u8, workspace.output_contract_order.length);
+    let pass_limit: u64 = slice_limit_for(truncation, 4u8, workspace.pass_order.length);
+    |replay_audit|::reconcile_visit_and_output_contracts_slice(
+        plans,
+        passes,
+        inputs,
+        input_hops,
+        visits,
+        visit_hops,
+        outputs,
+        output_hops,
+        @mutable workspace.input_contract_order[0u64..input_limit],
+        @mutable workspace.visit_contract_order[0u64..visit_limit],
+        @mutable workspace.output_contract_order[0u64..output_limit],
+        @mutable workspace.pass_order[0u64..pass_limit]
+    )
+}
+
+public machine assert_reconcile_contracts_capacity(
+    plans: @[|replay_audit|::StagePlanRecord],
+    passes: @[|replay_audit|::VisitPassRecord],
+    inputs: @[|replay_audit|::ContractRecord],
+    input_hops: @[|replay_audit|::InlineHop],
+    visits: @[|replay_audit|::ContractRecord],
+    visit_hops: @[|replay_audit|::InlineHop],
+    outputs: @[|replay_audit|::ContractRecord],
+    output_hops: @[|replay_audit|::InlineHop],
+    workspace: @mutable ReplayAuditWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(plans, passes, inputs, input_hops, visits, visit_hops, outputs, output_hops, workspace, limits, 0u64);
+
+    machine check_from(
+        stage_plans: @[|replay_audit|::StagePlanRecord],
+        visit_passes: @[|replay_audit|::VisitPassRecord],
+        input_rows: @[|replay_audit|::ContractRecord],
+        input_hop_rows: @[|replay_audit|::InlineHop],
+        visit_rows: @[|replay_audit|::ContractRecord],
+        visit_hop_rows: @[|replay_audit|::InlineHop],
+        output_rows: @[|replay_audit|::ContractRecord],
+        output_hop_rows: @[|replay_audit|::InlineHop],
+        audit_workspace: @mutable ReplayAuditWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_reconcile_contracts(
+                    stage_plans,
+                    visit_passes,
+                    input_rows,
+                    input_hop_rows,
+                    visit_rows,
+                    visit_hop_rows,
+                    output_rows,
+                    output_hop_rows,
+                    audit_workspace,
+                    cases[case_index]
+                ).status == |replay_audit|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+                check_from(
+                    stage_plans,
+                    visit_passes,
+                    input_rows,
+                    input_hop_rows,
+                    visit_rows,
+                    visit_hop_rows,
+                    output_rows,
+                    output_hop_rows,
+                    audit_workspace,
+                    cases,
+                    case_index + 1u64
+                )
+            }
+        };
+    }
+}
+
+// --- Shared literal group workspace and runners ---
+
+public data SharedLiteralGroupWorkspace {
+    nodes: [|shared_literal_group|::GroupTermNode; 64];
+    input_registers: [u32; 64];
+    input_words: [|shared_literal_group|::GroupWord; 64];
+    original_registers: [u32; 80];
+    original_words: [|shared_literal_group|::GroupWord; 80];
+    placed_registers: [u32; 80];
+    placed_words: [|shared_literal_group|::GroupWord; 80];
+    demand_registers: [u32; 80];
+    demand_words: [|shared_literal_group|::GroupWord; 80];
+    members: [u32; 64];
+    group_outputs: [u32; 80];
+}
+
+public machine make_group_copy(
+    source_register: u32,
+    destination: u32,
+    uses: u32,
+    encoded_bytes: u32
+) -> |shared_literal_group|::GroupInstRow {
+    |shared_literal_group|::GroupInstRow {
+        inst_kind: |shared_literal_group|::GINST_COPY_I64,
+        read_count: 1u8,
+        read0: source_register,
+        read1: 0u32,
+        destination: destination,
+        uses: uses,
+        imm_value: 0u64,
+        op_param: 0u8,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: false
+    }
+}
+
+public machine make_group_materialize(
+    destination: u32,
+    uses: u32,
+    immediate_value: u64,
+    encoded_bytes: u32
+) -> |shared_literal_group|::GroupInstRow {
+    |shared_literal_group|::GroupInstRow {
+        inst_kind: |shared_literal_group|::GINST_MATERIALIZE_U64,
+        read_count: 0u8,
+        read0: 0u32,
+        read1: 0u32,
+        destination: destination,
+        uses: uses,
+        imm_value: immediate_value,
+        op_param: 0u8,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: false
+    }
+}
+
+public machine make_group_instruction(
+    instruction_kind: u8,
+    read_count: u8,
+    first_read: u32,
+    second_read: u32,
+    destination: u32,
+    uses: u32,
+    immediate_value: u64,
+    operation_parameter: u8,
+    encoded_bytes: u32,
+    clobbers_flags: bool8
+) -> |shared_literal_group|::GroupInstRow {
+    |shared_literal_group|::GroupInstRow {
+        inst_kind: instruction_kind,
+        read_count: read_count,
+        read0: first_read,
+        read1: second_read,
+        destination: destination,
+        uses: uses,
+        imm_value: immediate_value,
+        op_param: operation_parameter,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: clobbers_flags
+    }
+}
+
+public machine run_prove_shared_literal_group(
+    target_is_x86: bool8,
+    original_rows: @[|shared_literal_group|::GroupInstRow],
+    premises: @[|shared_literal_group|::GroupPremiseLiteral],
+    is_rewrite: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained_rows: @[|shared_literal_group|::GroupInstRow],
+    workspace: @mutable SharedLiteralGroupWorkspace,
+    truncation: SliceLimit
+) -> |shared_literal_group|::GroupProveResult {
+    let input_limit: u64 = slice_limit_for(truncation, 1u8, workspace.input_registers.length);
+    let members_limit: u64 = slice_limit_for(truncation, 2u8, workspace.members.length);
+    let original_limit: u64 = slice_limit_for(truncation, 3u8, workspace.original_registers.length);
+    let demand_limit: u64 = slice_limit_for(truncation, 4u8, workspace.demand_registers.length);
+    let placed_limit: u64 = slice_limit_for(truncation, 5u8, workspace.placed_registers.length);
+    let outputs_limit: u64 = slice_limit_for(truncation, 6u8, workspace.group_outputs.length);
+    |shared_literal_group|::prove_shared_literal_group_slice(
+        target_is_x86,
+        original_rows,
+        premises,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        retained_rows,
+        @mutable workspace.nodes[..],
+        @mutable workspace.input_registers[0u64..input_limit],
+        @mutable workspace.input_words[..],
+        @mutable workspace.original_registers[0u64..original_limit],
+        @mutable workspace.original_words[..],
+        @mutable workspace.placed_registers[0u64..placed_limit],
+        @mutable workspace.placed_words[..],
+        @mutable workspace.demand_registers[0u64..demand_limit],
+        @mutable workspace.demand_words[..],
+        @mutable workspace.members[0u64..members_limit],
+        @mutable workspace.group_outputs[0u64..outputs_limit]
+    )
+}
+
+public machine assert_shared_literal_group_capacity(
+    target_is_x86: bool8,
+    original_rows: @[|shared_literal_group|::GroupInstRow],
+    premises: @[|shared_literal_group|::GroupPremiseLiteral],
+    is_rewrite: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained_rows: @[|shared_literal_group|::GroupInstRow],
+    workspace: @mutable SharedLiteralGroupWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(target_is_x86, original_rows, premises, is_rewrite, before_bytes, after_bytes, retained_rows, workspace, limits, 0u64);
+
+    machine check_from(
+        is_x86: bool8,
+        original: @[|shared_literal_group|::GroupInstRow],
+        premise_rows: @[|shared_literal_group|::GroupPremiseLiteral],
+        rewrite: bool8,
+        initial_bytes: u32,
+        final_bytes: u32,
+        retained: @[|shared_literal_group|::GroupInstRow],
+        group_workspace: @mutable SharedLiteralGroupWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_prove_shared_literal_group(
+                    is_x86,
+                    original,
+                    premise_rows,
+                    rewrite,
+                    initial_bytes,
+                    final_bytes,
+                    retained,
+                    group_workspace,
+                    cases[case_index]
+                ).status == |shared_literal_group|::GROUP_STATUS_CAPACITY_EXCEEDED);
+                check_from(is_x86, original, premise_rows, rewrite, initial_bytes, final_bytes, retained, group_workspace, cases, case_index + 1u64)
+            }
+        };
+    }
+}
+
+// --- Copy transfer replay workspace and runners ---
+
+public data CopyTransferWorkspace {
+    state_registers: [u32; 80];
+    state_expressions: [|copy_transfer_replay|::TransferExpr; 80];
+    source_registers: [u32; 64];
+    source_expressions: [|copy_transfer_replay|::TransferExpr; 64];
+    output_registers: [u32; 80];
+    output_positions: [u64; 80];
+    output_roots: [u64; 80];
+    classes: [|copy_transfer_replay|::TransferExpr; 64];
+    expected_actions: [|copy_transfer_replay|::TransferExpectedAction; 64];
+    written_mask: [bool8; 80];
+    seen_ids: [u32; 72];
+}
+
+public machine make_transfer_copy(
+    instruction_id: u32,
+    source_register: u32,
+    destination: u32,
+    uses: u32,
+    encoded_bytes: u32
+) -> |copy_transfer_replay|::TransferInstRow {
+    |copy_transfer_replay|::TransferInstRow {
+        instruction_id: instruction_id,
+        inst_kind: |copy_transfer_replay|::XINST_COPY_I64,
+        read_count: 1u8,
+        read0: source_register,
+        read1: 0u32,
+        destination: destination,
+        uses: uses,
+        imm_value: 0u64,
+        mask_width: 0u8,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: false
+    }
+}
+
+public machine make_transfer_materialize(
+    instruction_id: u32,
+    destination: u32,
+    uses: u32,
+    immediate_value: u64,
+    encoded_bytes: u32
+) -> |copy_transfer_replay|::TransferInstRow {
+    |copy_transfer_replay|::TransferInstRow {
+        instruction_id: instruction_id,
+        inst_kind: |copy_transfer_replay|::XINST_MATERIALIZE_U64,
+        read_count: 0u8,
+        read0: 0u32,
+        read1: 0u32,
+        destination: destination,
+        uses: uses,
+        imm_value: immediate_value,
+        mask_width: 0u8,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: false
+    }
+}
+
+public machine make_transfer_instruction(
+    instruction_id: u32,
+    instruction_kind: u8,
+    read_count: u8,
+    first_read: u32,
+    second_read: u32,
+    destination: u32,
+    uses: u32,
+    immediate_value: u64,
+    mask_width: u8,
+    encoded_bytes: u32,
+    clobbers_flags: bool8
+) -> |copy_transfer_replay|::TransferInstRow {
+    |copy_transfer_replay|::TransferInstRow {
+        instruction_id: instruction_id,
+        inst_kind: instruction_kind,
+        read_count: read_count,
+        read0: first_read,
+        read1: second_read,
+        destination: destination,
+        uses: uses,
+        imm_value: immediate_value,
+        mask_width: mask_width,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: clobbers_flags
+    }
+}
+
+public machine run_verify_transfer_identities(
+    original_rows: @[|copy_transfer_replay|::TransferInstRow],
+    retained_rows: @[|copy_transfer_replay|::TransferInstRow],
+    workspace: @mutable CopyTransferWorkspace
+) -> u8 {
+    |copy_transfer_replay|::verify_transfer_identities_slice(original_rows, retained_rows, @mutable workspace.seen_ids[..])
+}
+
+public machine run_verify_copy_transfer(
+    original_rows: @[|copy_transfer_replay|::TransferInstRow],
+    retained_rows: @[|copy_transfer_replay|::TransferInstRow],
+    premises: @[|copy_transfer_replay|::TransferPremiseLiteral],
+    target_is_x86: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    workspace: @mutable CopyTransferWorkspace,
+    truncation: SliceLimit
+) -> |copy_transfer_replay|::TransferVerifyResult {
+    let state_limit: u64 = slice_limit_for(truncation, 1u8, workspace.state_registers.length);
+    let output_limit: u64 = slice_limit_for(truncation, 2u8, workspace.output_registers.length);
+    let mask_limit: u64 = slice_limit_for(truncation, 3u8, workspace.written_mask.length);
+    let actions_limit: u64 = slice_limit_for(truncation, 4u8, workspace.expected_actions.length);
+    |copy_transfer_replay|::verify_copy_propagation_transfer_slice(
+        original_rows,
+        retained_rows,
+        premises,
+        target_is_x86,
+        before_bytes,
+        after_bytes,
+        @mutable workspace.state_registers[0u64..state_limit],
+        @mutable workspace.state_expressions[..],
+        @mutable workspace.source_registers[..],
+        @mutable workspace.source_expressions[..],
+        @mutable workspace.output_registers[0u64..output_limit],
+        @mutable workspace.output_positions[..],
+        @mutable workspace.output_roots[..],
+        @mutable workspace.classes[..],
+        @mutable workspace.expected_actions[0u64..actions_limit],
+        @mutable workspace.written_mask[0u64..mask_limit]
+    )
+}
+
+public machine assert_copy_transfer_capacity(
+    original_rows: @[|copy_transfer_replay|::TransferInstRow],
+    retained_rows: @[|copy_transfer_replay|::TransferInstRow],
+    premises: @[|copy_transfer_replay|::TransferPremiseLiteral],
+    target_is_x86: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    workspace: @mutable CopyTransferWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(original_rows, retained_rows, premises, target_is_x86, before_bytes, after_bytes, workspace, limits, 0u64);
+
+    machine check_from(
+        original: @[|copy_transfer_replay|::TransferInstRow],
+        retained: @[|copy_transfer_replay|::TransferInstRow],
+        premise_rows: @[|copy_transfer_replay|::TransferPremiseLiteral],
+        is_x86: bool8,
+        initial_bytes: u32,
+        final_bytes: u32,
+        transfer_workspace: @mutable CopyTransferWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_verify_copy_transfer(
+                    original,
+                    retained,
+                    premise_rows,
+                    is_x86,
+                    initial_bytes,
+                    final_bytes,
+                    transfer_workspace,
+                    cases[case_index]
+                ).status == |copy_transfer_replay|::XFER_STATUS_CAPACITY_EXCEEDED);
+                check_from(original, retained, premise_rows, is_x86, initial_bytes, final_bytes, transfer_workspace, cases, case_index + 1u64)
+            }
+        };
+    }
+}
+
+// --- Packed isolated replay workspace, case bundles, and runners ---
+
+public data PackedIsolatedWorkspace {
+    sources: [u32; 70];
+    destinations: [u32; 70];
+    vector_classes: [u32; 70];
+    original_zeros: [u32; 70];
+    retained_zeros: [u32; 70];
+}
+
+public data X86PackedIsolatedCase [copy] {
+    original: [|packed_isolated_replay|::MixedInstRow; 4];
+    retained: [|packed_isolated_replay|::MixedInstRow; 4];
+    demands: [u32; 3];
+    classes: [|packed_isolated_replay|::MixedGraphClass; 6];
+    forms: [|packed_isolated_replay|::MixedGraphForm; 7];
+    picks: [u32; 6];
+    roots: [u32; 3];
+    vector_bank: u16;
+}
+
+public data ArmPackedIsolatedCase [copy] {
+    original: [|packed_isolated_replay|::MixedInstRow; 3];
+    retained: [|packed_isolated_replay|::MixedInstRow; 3];
+    demands: [u32; 3];
+    classes: [|packed_isolated_replay|::MixedGraphClass; 5];
+    forms: [|packed_isolated_replay|::MixedGraphForm; 6];
+    picks: [u32; 5];
+    roots: [u32; 3];
+    vector_bank: u16;
+}
+
+public machine make_x86_binary_mixed_row(
+    result_class: u32,
+    instruction_id: u32,
+    operation_kind: u8,
+    first_read: u32,
+    second_read: u32,
+    destination: u32,
+    uses: u32,
+    encoded_bytes: u32
+) -> |packed_isolated_replay|::MixedInstRow {
+    |packed_isolated_replay|::MixedInstRow {
+        proof: |packed_isolated_replay|::MixedProof { .. },
+        result_class: result_class,
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read_count: 2u8,
+        read0: first_read,
+        read1: second_read,
+        destination: destination,
+        uses: uses,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: true,
+        clobber_unit: 96u32,
+        ..
+    }
+}
+
+public machine make_x86_unary_mixed_row(
+    result_class: u32,
+    instruction_id: u32,
+    operation_kind: u8,
+    first_read: u32,
+    destination: u32,
+    uses: u32,
+    immediate_bits: u64,
+    encoded_bytes: u32
+) -> |packed_isolated_replay|::MixedInstRow {
+    |packed_isolated_replay|::MixedInstRow {
+        proof: |packed_isolated_replay|::MixedProof { .. },
+        result_class: result_class,
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read_count: 1u8,
+        read0: first_read,
+        destination: destination,
+        uses: uses,
+        imm_bits: immediate_bits,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        clobbers_flags: true,
+        clobber_unit: 96u32,
+        ..
+    }
+}
+
+public machine make_nullary_mixed_row(
+    result_class: u32,
+    instruction_id: u32,
+    operation_kind: u8,
+    bank: u16,
+    destination: u32,
+    uses: u32,
+    immediate_bits: u64,
+    encoded_bytes: u32
+) -> |packed_isolated_replay|::MixedInstRow {
+    |packed_isolated_replay|::MixedInstRow {
+        proof: |packed_isolated_replay|::MixedProof { .. },
+        result_class: result_class,
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read0_bank: bank,
+        read1_bank: bank,
+        read2_bank: bank,
+        destination: destination,
+        destination_bank: bank,
+        uses: uses,
+        imm_bits: immediate_bits,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        ..
+    }
+}
+
+public machine make_unary_mixed_row(
+    result_class: u32,
+    instruction_id: u32,
+    operation_kind: u8,
+    first_read: u32,
+    bank: u16,
+    destination: u32,
+    uses: u32,
+    immediate_bits: u64,
+    encoded_bytes: u32
+) -> |packed_isolated_replay|::MixedInstRow {
+    |packed_isolated_replay|::MixedInstRow {
+        proof: |packed_isolated_replay|::MixedProof { .. },
+        result_class: result_class,
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read_count: 1u8,
+        read0: first_read,
+        read0_bank: bank,
+        read1_bank: bank,
+        read2_bank: bank,
+        destination: destination,
+        destination_bank: bank,
+        uses: uses,
+        imm_bits: immediate_bits,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        ..
+    }
+}
+
+public machine make_mixed_graph_form(
+    operation_kind: u8,
+    immediate_bits: u64,
+    encoded_bytes: u32,
+    latency: u32,
+    child_count: u8,
+    first_child: u32,
+    second_child: u32
+) -> |packed_isolated_replay|::MixedGraphForm {
+    |packed_isolated_replay|::MixedGraphForm {
+        op_kind: operation_kind,
+        imm_bits: immediate_bits,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        latency: latency,
+        child_count: child_count,
+        child0: first_child,
+        child1: second_child,
+        ..
+    }
+}
+
+public machine make_mixed_input_form(
+    operation_kind: u8,
+    input_register: u32
+) -> |packed_isolated_replay|::MixedGraphForm {
+    |packed_isolated_replay|::MixedGraphForm {
+        op_kind: operation_kind,
+        input_register: input_register,
+        has_bytes: true,
+        ..
+    }
+}
+
+public machine make_mixed_graph_class(
+    rank: u32,
+    forms_start: u32,
+    forms_length: u32
+) -> |packed_isolated_replay|::MixedGraphClass {
+    |packed_isolated_replay|::MixedGraphClass {
+        rank: rank,
+        forms_start: forms_start,
+        forms_len: forms_length
+    }
+}
+
+public machine run_verify_packed_isolated(
+    original_rows: @[|packed_isolated_replay|::MixedInstRow],
+    retained_rows: @[|packed_isolated_replay|::MixedInstRow],
+    demand_registers: @[u32],
+    classes: @[|packed_isolated_replay|::MixedGraphClass],
+    forms: @[|packed_isolated_replay|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    workspace: @mutable PackedIsolatedWorkspace,
+    truncation: SliceLimit
+) -> u8 {
+    let sources_limit: u64 = slice_limit_for(truncation, 1u8, workspace.sources.length);
+    let destinations_limit: u64 = slice_limit_for(truncation, 2u8, workspace.destinations.length);
+    let vector_classes_limit: u64 = slice_limit_for(truncation, 3u8, workspace.vector_classes.length);
+    let original_zeros_limit: u64 = slice_limit_for(truncation, 4u8, workspace.original_zeros.length);
+    let retained_zeros_limit: u64 = slice_limit_for(truncation, 5u8, workspace.retained_zeros.length);
+    |packed_isolated_replay|::verify_packed_isolated_slice(
+        original_rows,
+        retained_rows,
+        demand_registers,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        @mutable workspace.sources[0u64..sources_limit],
+        @mutable workspace.destinations[0u64..destinations_limit],
+        @mutable workspace.vector_classes[0u64..vector_classes_limit],
+        @mutable workspace.original_zeros[0u64..original_zeros_limit],
+        @mutable workspace.retained_zeros[0u64..retained_zeros_limit]
+    )
+}
+
+public machine assert_packed_isolated_capacity(
+    original_rows: @[|packed_isolated_replay|::MixedInstRow],
+    retained_rows: @[|packed_isolated_replay|::MixedInstRow],
+    demand_registers: @[u32],
+    classes: @[|packed_isolated_replay|::MixedGraphClass],
+    forms: @[|packed_isolated_replay|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    workspace: @mutable PackedIsolatedWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(original_rows, retained_rows, demand_registers, classes, forms, picks, roots, vector_bank, workspace, limits, 0u64);
+
+    machine check_from(
+        original: @[|packed_isolated_replay|::MixedInstRow],
+        retained: @[|packed_isolated_replay|::MixedInstRow],
+        demands: @[u32],
+        graph_classes: @[|packed_isolated_replay|::MixedGraphClass],
+        graph_forms: @[|packed_isolated_replay|::MixedGraphForm],
+        graph_picks: @[u32],
+        graph_roots: @[u32],
+        bank: u16,
+        isolated_workspace: @mutable PackedIsolatedWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_verify_packed_isolated(
+                    original,
+                    retained,
+                    demands,
+                    graph_classes,
+                    graph_forms,
+                    graph_picks,
+                    graph_roots,
+                    bank,
+                    isolated_workspace,
+                    cases[case_index]
+                ) == |packed_isolated_replay|::MIX_STATUS_CAPACITY_EXCEEDED);
+                check_from(
+                    original,
+                    retained,
+                    demands,
+                    graph_classes,
+                    graph_forms,
+                    graph_picks,
+                    graph_roots,
+                    bank,
+                    isolated_workspace,
+                    cases,
+                    case_index + 1u64
+                )
+            }
+        };
+    }
+}
+
+public machine run_verify_packed_minimum(
+    original_rows: @[|packed_isolated_replay|::MixedInstRow],
+    retained_rows: @[|packed_isolated_replay|::MixedInstRow],
+    demand_registers: @[u32],
+    classes: @[|packed_isolated_replay|::MixedGraphClass],
+    forms: @[|packed_isolated_replay|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    claimed_bytes: u64,
+    workspace: @mutable PackedIsolatedWorkspace
+) -> u8 {
+    |packed_isolated_replay|::verify_packed_minimum_slice(
+        original_rows,
+        retained_rows,
+        demand_registers,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        claimed_bytes,
+        @mutable workspace.sources[..],
+        @mutable workspace.destinations[..],
+        @mutable workspace.vector_classes[..],
+        @mutable workspace.original_zeros[..],
+        @mutable workspace.retained_zeros[..]
+    )
+}
+
+public machine assert_x86_packed_isolated(
+    case_bundle: @X86PackedIsolatedCase,
+    workspace: @mutable PackedIsolatedWorkspace,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    require_true(run_verify_packed_isolated(
+        @case_bundle.original[..],
+        @case_bundle.retained[..],
+        @case_bundle.demands[..],
+        @case_bundle.classes[..],
+        @case_bundle.forms[..],
+        @case_bundle.picks[..],
+        @case_bundle.roots[..],
+        case_bundle.vector_bank,
+        workspace,
+        full_slices()
+    ) == expected_status);
+}
+
+public machine assert_x86_packed_minimum(
+    case_bundle: @X86PackedIsolatedCase,
+    claimed_bytes: u64,
+    workspace: @mutable PackedIsolatedWorkspace,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    require_true(run_verify_packed_minimum(
+        @case_bundle.original[..],
+        @case_bundle.retained[..],
+        @case_bundle.demands[..],
+        @case_bundle.classes[..],
+        @case_bundle.forms[..],
+        @case_bundle.picks[..],
+        @case_bundle.roots[..],
+        case_bundle.vector_bank,
+        claimed_bytes,
+        workspace
+    ) == expected_status);
+}
+
+public machine assert_arm_packed_isolated(
+    case_bundle: @ArmPackedIsolatedCase,
+    workspace: @mutable PackedIsolatedWorkspace,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    require_true(run_verify_packed_isolated(
+        @case_bundle.original[..],
+        @case_bundle.retained[..],
+        @case_bundle.demands[..],
+        @case_bundle.classes[..],
+        @case_bundle.forms[..],
+        @case_bundle.picks[..],
+        @case_bundle.roots[..],
+        case_bundle.vector_bank,
+        workspace,
+        full_slices()
+    ) == expected_status);
+}
+
+public machine assert_arm_packed_minimum(
+    case_bundle: @ArmPackedIsolatedCase,
+    claimed_bytes: u64,
+    workspace: @mutable PackedIsolatedWorkspace,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    require_true(run_verify_packed_minimum(
+        @case_bundle.original[..],
+        @case_bundle.retained[..],
+        @case_bundle.demands[..],
+        @case_bundle.classes[..],
+        @case_bundle.forms[..],
+        @case_bundle.picks[..],
+        @case_bundle.roots[..],
+        case_bundle.vector_bank,
+        claimed_bytes,
+        workspace
+    ) == expected_status);
+}
+
+// --- Packed regions replay workspace and runners ---
+
+public data PackedRegionWorkspace {
+    terms: [|packed_regions_replay|::PackedTerm; 144];
+    inputs: [|packed_regions_replay|::PackedRegBinding; 72];
+    original_state: [|packed_regions_replay|::PackedRegBinding; 72];
+    retained_state: [|packed_regions_replay|::PackedRegBinding; 72];
+    outputs: [|packed_regions_replay|::PackedOutputEntry; 72];
+    assigned_term: [u32; 72];
+    pending: [|packed_regions_replay|::PendingAssignment; 144];
+    seen_terms: [u32; 72];
+    direct: [|packed_regions_replay|::PackedPremiseLiteral; 72];
+    transfer_classes: [|packed_regions_replay|::PackedTransferClass; 72];
+    transfer_class_roots: [u32; 72];
+    generated_leaves: [u32; 72];
+    generated_cutoffs: [u64; 72];
+    generated_picks: [u32; 72];
+    generated_form_starts: [u32; 72];
+    generated_form_lengths: [u32; 72];
+    generated_forms: [|packed_regions_replay|::PackedGraphForm; 144];
+}
+
+public machine make_packed_binary_row(
+    instruction_id: u32,
+    operation_kind: u8,
+    first_read: u32,
+    second_read: u32,
+    bank: u16,
+    destination: u32,
+    uses: u32,
+    encoded_bytes: u32
+) -> |packed_regions_replay|::PackedRegionRow {
+    |packed_regions_replay|::PackedRegionRow {
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read_count: 2u8,
+        read0: first_read,
+        read1: second_read,
+        read0_bank: bank,
+        read1_bank: bank,
+        destination: destination,
+        destination_bank: bank,
+        uses: uses,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        ..
+    }
+}
+
+public machine make_packed_simple_row(
+    instruction_id: u32,
+    operation_kind: u8,
+    read_count: u8,
+    first_read: u32,
+    bank: u16,
+    destination: u32,
+    uses: u32,
+    immediate_u16: u16,
+    encoded_bytes: u32
+) -> |packed_regions_replay|::PackedRegionRow {
+    |packed_regions_replay|::PackedRegionRow {
+        instruction_id: instruction_id,
+        op_kind: operation_kind,
+        read_count: read_count,
+        read0: first_read,
+        read0_bank: bank,
+        read1_bank: bank,
+        destination: destination,
+        destination_bank: bank,
+        uses: uses,
+        imm_u16: immediate_u16,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        ..
+    }
+}
+
+public machine make_packed_binary_form(
+    operation_kind: u8,
+    encoded_bytes: u32,
+    latency: u32,
+    first_child: u32,
+    second_child: u32
+) -> |packed_regions_replay|::PackedGraphForm {
+    |packed_regions_replay|::PackedGraphForm {
+        op_kind: operation_kind,
+        imm_u16: 0u16,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        latency: latency,
+        child_count: 2u8,
+        child0: first_child,
+        child1: second_child
+    }
+}
+
+public machine make_packed_leaf_form(
+    operation_kind: u8,
+    immediate_u16: u16,
+    encoded_bytes: u32,
+    latency: u32
+) -> |packed_regions_replay|::PackedGraphForm {
+    |packed_regions_replay|::PackedGraphForm {
+        op_kind: operation_kind,
+        imm_u16: immediate_u16,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        latency: latency,
+        child_count: 0u8,
+        child0: 0u32,
+        child1: 0u32
+    }
+}
+
+public machine run_verify_packed_region(
+    vector_bank: u16,
+    is_rewrite: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    original_rows: @[|packed_regions_replay|::PackedRegionRow],
+    retained_rows: @[|packed_regions_replay|::PackedRegionRow],
+    premises: @[|packed_regions_replay|::PackedPremiseLiteral],
+    classes: @[|packed_regions_replay|::PackedGraphClass],
+    forms: @[|packed_regions_replay|::PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    leaves: @[u32],
+    cutoffs: @[u64],
+    workspace: @mutable PackedRegionWorkspace,
+    truncation: SliceLimit
+) -> u8 {
+    let terms_limit: u64 = slice_limit_for(truncation, 1u8, workspace.terms.length);
+    let original_state_limit: u64 = slice_limit_for(truncation, 2u8, workspace.original_state.length);
+    let retained_state_limit: u64 = slice_limit_for(truncation, 3u8, workspace.retained_state.length);
+    let outputs_limit: u64 = slice_limit_for(truncation, 4u8, workspace.outputs.length);
+    let assigned_limit: u64 = slice_limit_for(truncation, 5u8, workspace.assigned_term.length);
+    let pending_limit: u64 = slice_limit_for(truncation, 6u8, workspace.pending.length);
+    let direct_limit: u64 = slice_limit_for(truncation, 7u8, workspace.direct.length);
+    let transfer_classes_limit: u64 = slice_limit_for(truncation, 8u8, workspace.transfer_classes.length);
+    let generated_leaves_limit: u64 = slice_limit_for(truncation, 9u8, workspace.generated_leaves.length);
+    let generated_forms_limit: u64 = slice_limit_for(truncation, 10u8, workspace.generated_forms.length);
+    |packed_regions_replay|::verify_packed_region(
+        vector_bank,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        original_rows,
+        retained_rows,
+        premises,
+        classes,
+        forms,
+        picks,
+        roots,
+        leaves,
+        cutoffs,
+        @mutable workspace.terms[0u64..terms_limit],
+        @mutable workspace.inputs[..],
+        @mutable workspace.original_state[0u64..original_state_limit],
+        @mutable workspace.retained_state[0u64..retained_state_limit],
+        @mutable workspace.outputs[0u64..outputs_limit],
+        @mutable workspace.assigned_term[0u64..assigned_limit],
+        @mutable workspace.pending[0u64..pending_limit],
+        @mutable workspace.seen_terms[..],
+        @mutable workspace.direct[0u64..direct_limit],
+        @mutable workspace.transfer_classes[0u64..transfer_classes_limit],
+        @mutable workspace.transfer_class_roots[..],
+        @mutable workspace.generated_leaves[0u64..generated_leaves_limit],
+        @mutable workspace.generated_cutoffs[..],
+        @mutable workspace.generated_picks[..],
+        @mutable workspace.generated_form_starts[..],
+        @mutable workspace.generated_form_lengths[..],
+        @mutable workspace.generated_forms[0u64..generated_forms_limit]
+    )
+}
+
+public machine assert_packed_region_capacity(
+    vector_bank: u16,
+    is_rewrite: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    original_rows: @[|packed_regions_replay|::PackedRegionRow],
+    retained_rows: @[|packed_regions_replay|::PackedRegionRow],
+    premises: @[|packed_regions_replay|::PackedPremiseLiteral],
+    classes: @[|packed_regions_replay|::PackedGraphClass],
+    forms: @[|packed_regions_replay|::PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    leaves: @[u32],
+    cutoffs: @[u64],
+    workspace: @mutable PackedRegionWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(
+        vector_bank,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        original_rows,
+        retained_rows,
+        premises,
+        classes,
+        forms,
+        picks,
+        roots,
+        leaves,
+        cutoffs,
+        workspace,
+        limits,
+        0u64
+    );
+
+    machine check_from(
+        bank: u16,
+        rewrite: bool8,
+        initial_bytes: u32,
+        final_bytes: u32,
+        original: @[|packed_regions_replay|::PackedRegionRow],
+        retained: @[|packed_regions_replay|::PackedRegionRow],
+        premise_rows: @[|packed_regions_replay|::PackedPremiseLiteral],
+        graph_classes: @[|packed_regions_replay|::PackedGraphClass],
+        graph_forms: @[|packed_regions_replay|::PackedGraphForm],
+        graph_picks: @[u32],
+        graph_roots: @[u32],
+        graph_leaves: @[u32],
+        graph_cutoffs: @[u64],
+        region_workspace: @mutable PackedRegionWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_verify_packed_region(
+                    bank,
+                    rewrite,
+                    initial_bytes,
+                    final_bytes,
+                    original,
+                    retained,
+                    premise_rows,
+                    graph_classes,
+                    graph_forms,
+                    graph_picks,
+                    graph_roots,
+                    graph_leaves,
+                    graph_cutoffs,
+                    region_workspace,
+                    cases[case_index]
+                ) == |packed_regions_replay|::PREG_STATUS_CAPACITY_EXCEEDED);
+                check_from(
+                    bank,
+                    rewrite,
+                    initial_bytes,
+                    final_bytes,
+                    original,
+                    retained,
+                    premise_rows,
+                    graph_classes,
+                    graph_forms,
+                    graph_picks,
+                    graph_roots,
+                    graph_leaves,
+                    graph_cutoffs,
+                    region_workspace,
+                    cases,
+                    case_index + 1u64
+                )
+            }
+        };
+    }
+}
+
+// --- Algebra and correspondence helpers ---
+
+public machine require_algebra_literal(
+    workspace: @mutable |algebra_values|::AlgebraWorkspace,
+    bits: u64
+) -> u32
+    crashes? Trap
+{
+    let literal_result: |algebra_values|::AlgebraValueResult = |algebra_values|::algebra_literal(workspace, bits);
+    require_true(literal_result.status == |algebra_values|::ALG_STATUS_OK);
+    literal_result.value_id
+}
+
+public machine make_exact_fact(
+    obligation_id: u32,
+    digest0: u64,
+    digest1: u64,
+    digest2: u64,
+    digest3: u64,
+    operation_kind: u8,
+    first_argument_value: u32,
+    second_argument_value: u32
+) -> |correspondence_checks|::ExactFact {
+    |correspondence_checks|::ExactFact {
+        obligation_id: obligation_id,
+        digest0: digest0,
+        digest1: digest1,
+        digest2: digest2,
+        digest3: digest3,
+        op_kind: operation_kind,
+        arg0_value_id: first_argument_value,
+        arg1_value_id: second_argument_value
+    }
+}
+
+public machine check_bound_operation(
+    workspace: @mutable |algebra_values|::AlgebraWorkspace,
+    operation_kind: u8,
+    left_value: u32,
+    right_value: u32,
+    expected_discharged: u64
+)
+    crashes? Trap
+{
+    let fact: |correspondence_checks|::ExactFact = make_exact_fact(3u32, 1u64, 2u64, 3u64, 4u64, operation_kind, left_value, right_value);
+    let incoming: [|correspondence_checks|::ExactFact; 1] = [fact];
+    mutable bindings: [|correspondence_checks|::ExactBinding; 1] = [|correspondence_checks|::ExactBinding { proof: |packed_isolated_replay|::MixedProof { present: true, obligation_id: 3u32, digest0: 1u64, digest1: 2u64, digest2: 3u64, digest3: 4u64 }, op_kind: operation_kind, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
+    let input_register: |shift_catalog_and_call_literal|::ShiftRegisterInfo = make_shift_register(false, 0u64, false, 0u64);
+    mutable registers: [|shift_catalog_and_call_literal|::ShiftRegisterInfo; 3] = [input_register, input_register, input_register];
+    registers[2u64].has_producer = true;
+    registers[2u64].producer_row = 2u64;
+    let values: [u32; 3] = [
+        left_value,
+        right_value,
+        |correspondence_checks|::CORR_NONE_U32
+    ];
+    let origins: [u32; 0] = [];
+    mutable consumed: [u8; 1];
+    let empty_facts: [|correspondence_checks|::ExactFact; 0] = [];
+    check_discharged(
+        workspace,
+        @incoming[..],
+        @empty_facts[..],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..],
+        expected_discharged
+    );
+    registers[2u64].producer_row = 3u64;
+    check_discharged(workspace, @incoming[..], @empty_facts[..], @origins[..], @bindings[..], @registers[..], @values[..], @mutable consumed[..], 0u64);
+    registers[2u64].producer_row = 2u64;
+    bindings[0u64].left = |correspondence_checks|::CORR_NONE_U32;
+    check_discharged(workspace, @incoming[..], @empty_facts[..], @origins[..], @bindings[..], @registers[..], @values[..], @mutable consumed[..], 0u64);
+
+    machine check_discharged(
+        algebra: @mutable |algebra_values|::AlgebraWorkspace,
+        facts: @[|correspondence_checks|::ExactFact],
+        retained: @[|correspondence_checks|::ExactFact],
+        empty_origins: @[u32],
+        exact_bindings: @[|correspondence_checks|::ExactBinding],
+        register_table: @[|shift_catalog_and_call_literal|::ShiftRegisterInfo],
+        register_values: @[u32],
+        consumed_flags: @mutable [u8],
+        expected: u64
+    )
+        crashes? Trap
+    {
+        let outcome: |correspondence_checks|::FactCompareResult = |correspondence_checks|::compare_bound_indexed_exact_facts(
+            algebra,
+            facts,
+            retained,
+            empty_origins,
+            exact_bindings,
+            register_table,
+            register_values,
+            consumed_flags
+        );
+        require_true(outcome.status == |correspondence_checks|::CORR_STATUS_OK && outcome.discharged_count == expected);
+    }
+}
+
+// --- Known-bits helpers ---
+
+public machine known_bits_constant_node(
+    constant_value: u64
+) -> |known_bits_and_entry_ranges|::KnownBitsNode {
+    |known_bits_and_entry_ranges|::KnownBitsNode {
+        op_kind: |known_bits_and_entry_ranges|::KB_OP_CONST,
+        const_value: constant_value,
+        ..
+    }
+}
+
+public machine known_bits_leaf_node(
+    operation_kind: u8
+) -> |known_bits_and_entry_ranges|::KnownBitsNode {
+    |known_bits_and_entry_ranges|::KnownBitsNode { op_kind: operation_kind, .. }
+}
+
+public machine known_bits_unary_node(
+    operation_kind: u8,
+    child: u32,
+    shift_amount: u8,
+    bit_width: u8
+) -> |known_bits_and_entry_ranges|::KnownBitsNode {
+    |known_bits_and_entry_ranges|::KnownBitsNode {
+        op_kind: operation_kind,
+        child_count: 1u8,
+        child0: child,
+        shift_amount: shift_amount,
+        bit_width: bit_width,
+        ..
+    }
+}
+
+public machine known_bits_binary_node(
+    operation_kind: u8,
+    first_child: u32,
+    second_child: u32
+) -> |known_bits_and_entry_ranges|::KnownBitsNode {
+    |known_bits_and_entry_ranges|::KnownBitsNode {
+        op_kind: operation_kind,
+        child_count: 2u8,
+        child0: first_child,
+        child1: second_child,
+        ..
+    }
+}
+
+public machine known_bits_add_immediate_node(
+    child: u32,
+    immediate_u32: u32
+) -> |known_bits_and_entry_ranges|::KnownBitsNode {
+    |known_bits_and_entry_ranges|::KnownBitsNode {
+        op_kind: |known_bits_and_entry_ranges|::KB_OP_ADD_IMM,
+        child_count: 1u8,
+        child0: child,
+        imm_u32: immediate_u32,
+        ..
+    }
+}
+
+public machine known_bits_class(
+    nodes_start: u32,
+    nodes_length: u32
+) -> |known_bits_and_entry_ranges|::KnownBitsClassInfo {
+    |known_bits_and_entry_ranges|::KnownBitsClassInfo { nodes_start: nodes_start, nodes_len: nodes_length, .. }
+}
+
+public machine known_bits_constant_class(
+    nodes_start: u32
+) -> |known_bits_and_entry_ranges|::KnownBitsClassInfo {
+    |known_bits_and_entry_ranges|::KnownBitsClassInfo {
+        nodes_start: nodes_start,
+        nodes_len: 1u32,
+        has_const_val: true,
+        ..
+    }
+}
+
+public machine known_bits_ranged_class(
+    nodes_start: u32,
+    range_min: u64,
+    range_max: u64
+) -> |known_bits_and_entry_ranges|::KnownBitsClassInfo {
+    |known_bits_and_entry_ranges|::KnownBitsClassInfo {
+        nodes_start: nodes_start,
+        nodes_len: 1u32,
+        has_value_range: true,
+        range_min: range_min,
+        range_max: range_max,
+        ..
+    }
+}
+
+public machine assert_known_bits_transfer(
+    node: |known_bits_and_entry_ranges|::KnownBitsNode,
+    facts: @[|known_bits_and_entry_ranges|::KnownBits],
+    canonical_map: @[u32],
+    expected: |known_bits_and_entry_ranges|::KnownBits
+)
+    crashes? Trap
+{
+    require_true(|known_bits_and_entry_ranges|::known_bits_equal(|known_bits_and_entry_ranges|::known_bits_transfer(node, facts, canonical_map), expected));
+}
+
+public machine has_known_bits_union(
+    items: @[|known_bits_and_entry_ranges|::KnownBitsUnion],
+    count: u64,
+    class_id: u32,
+    target_class: u32
+) -> bool8 {
+    scan(items, 0u64, count, class_id, target_class)
+
+    machine scan(
+        entries: @[|known_bits_and_entry_ranges|::KnownBitsUnion],
+        entry_index: u64,
+        limit: u64,
+        source_class: u32,
+        destination_class: u32
+    ) -> bool8
+        requires entry_index <= limit
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit && entry_index < entries.length {
+            true ->
+                match entries[entry_index].class_id == source_class && entries[entry_index].target_class == destination_class {
+                    true -> true,
+                    false -> scan(entries, entry_index + 1u64, limit, source_class, destination_class)
+                },
+            false -> false
+        };
+        outcome
+    }
+}
+
+public machine has_known_bits_union_for_class(
+    items: @[|known_bits_and_entry_ranges|::KnownBitsUnion],
+    count: u64,
+    class_id: u32
+) -> bool8 {
+    scan(items, 0u64, count, class_id)
+
+    machine scan(
+        entries: @[|known_bits_and_entry_ranges|::KnownBitsUnion],
+        entry_index: u64,
+        limit: u64,
+        source_class: u32
+    ) -> bool8
+        requires entry_index <= limit
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit && entry_index < entries.length {
+            true ->
+                match entries[entry_index].class_id == source_class {
+                    true -> true,
+                    false -> scan(entries, entry_index + 1u64, limit, source_class)
+                },
+            false -> false
+        };
+        outcome
+    }
+}
+
+public machine has_known_bits_equiv_for_class(
+    items: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+    count: u64,
+    class_id: u32
+) -> bool8 {
+    scan(items, 0u64, count, class_id)
+
+    machine scan(
+        entries: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+        entry_index: u64,
+        limit: u64,
+        source_class: u32
+    ) -> bool8
+        requires entry_index <= limit
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit && entry_index < entries.length {
+            true ->
+                match entries[entry_index].class_id == source_class {
+                    true -> true,
+                    false -> scan(entries, entry_index + 1u64, limit, source_class)
+                },
+            false -> false
+        };
+        outcome
+    }
+}
+
+public machine has_known_bits_const_equiv(
+    items: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+    count: u64,
+    class_id: u32,
+    constant_value: u64
+) -> bool8 {
+    scan(items, 0u64, count, class_id, constant_value)
+
+    machine scan(
+        entries: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+        entry_index: u64,
+        limit: u64,
+        source_class: u32,
+        expected_constant: u64
+    ) -> bool8
+        requires entry_index <= limit
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit && entry_index < entries.length {
+            true -> {
+                let item: |known_bits_and_entry_ranges|::KnownBitsEquiv = entries[entry_index];
+                match item.class_id == source_class && item.op_kind == |known_bits_and_entry_ranges|::KB_OP_CONST && item.const_value == expected_constant {
+                    true -> true,
+                    false -> scan(entries, entry_index + 1u64, limit, source_class, expected_constant)
+                }
+            },
+            false -> false
+        };
+        outcome
+    }
+}
+
+public machine has_known_bits_or_equiv(
+    items: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+    count: u64,
+    class_id: u32,
+    first_argument: u32,
+    second_argument: u32
+) -> bool8 {
+    scan(items, 0u64, count, class_id, first_argument, second_argument)
+
+    machine scan(
+        entries: @[|known_bits_and_entry_ranges|::KnownBitsEquiv],
+        entry_index: u64,
+        limit: u64,
+        source_class: u32,
+        left_argument: u32,
+        right_argument: u32
+    ) -> bool8
+        requires entry_index <= limit
+        terminates by limit - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit && entry_index < entries.length {
+            true -> {
+                let item: |known_bits_and_entry_ranges|::KnownBitsEquiv = entries[entry_index];
+                let matches_arguments: bool8 = (item.arg0 == left_argument && item.arg1 == right_argument) || (item.arg0 == right_argument && item.arg1 == left_argument);
+                match item.class_id == source_class && item.op_kind == |known_bits_and_entry_ranges|::KB_OP_OR && matches_arguments {
+                    true -> true,
+                    false -> scan(entries, entry_index + 1u64, limit, source_class, left_argument, right_argument)
+                }
+            },
+            false -> false
+        };
+        outcome
+    }
+}
+
+// --- Bindings, visits, matrix, and capture helpers ---
+
+public data BindingsAuditWorkspace {
+    written_destinations: [u32; 72];
+    expected_operations: [u64; 72];
+    actual_operations: [u64; 72];
+    scratch: [|bindings_and_arguments_audit|::ScratchAllocation; 72];
+    scratch_count: u64;
+    carrier_frames: [|bindings_and_arguments_audit|::CarrierFrame; 72];
+}
+
+public data VisitsAuditWorkspace {
+    integers: [|visits_and_arm_inputs_audit|::ArmSlotEntry; 64];
+    vectors: [|visits_and_arm_inputs_audit|::ArmSlotEntry; 64];
+    scalars: [|visits_and_arm_inputs_audit|::VisitScalarInput; 72];
+    scalar_count: u64;
+    roster_ids: [u32; 144];
+    seen_blocks: [u32; 72];
+}
+
+public data ByteCaptureWorkspace {
+    alpha_ids: [u32; 70];
+    pending_classes: [u32; 70];
+    selected_node_by_class: [u32; 70];
+    output_alpha_ids: [u32; 40];
+    decisions: [u32; 70];
+    leaf_cutoffs: [u64; 40];
+    leaf_virtual_registers: [u32; 40];
+    sorted_alternative_indices: [u64; 52];
+    class_depths: [u64; 70];
+    class_materialized: [u8; 70];
+    class_uses: [u64; 70];
+    region_ids: [u32; 70];
+    producer_position_by_register: [u32; 70];
+    consumer_local: [u64; 70];
+    consumer_separated: [u64; 70];
+    consumer_excluded: [u64; 70];
+}
+
+public machine make_binding_site(
+    instruction_id: u32,
+    kind: u8,
+    read_count: u8,
+    first_read: u32,
+    second_read: u32,
+    write_count: u8,
+    first_write: u32
+) -> |bindings_and_arguments_audit|::BindingSite {
+    |bindings_and_arguments_audit|::BindingSite {
+        instruction_id: instruction_id,
+        kind: kind,
+        read_count: read_count,
+        read0: first_read,
+        read1: second_read,
+        write_count: write_count,
+        write0: first_write,
+        ..
+    }
+}
+
+public machine make_shifted_binding_site(
+    instruction_id: u32,
+    kind: u8,
+    shift_amount: u8,
+    first_read: u32,
+    first_write: u32
+) -> |bindings_and_arguments_audit|::BindingSite {
+    |bindings_and_arguments_audit|::BindingSite {
+        instruction_id: instruction_id,
+        kind: kind,
+        shift_amount: shift_amount,
+        read_count: 1u8,
+        read0: first_read,
+        write_count: 1u8,
+        write0: first_write,
+        ..
+    }
+}
+
+public machine make_region_binding_site(
+    instruction_id: u32,
+    first_write: u32,
+    operation_start: u32
+) -> |bindings_and_arguments_audit|::BindingSite {
+    |bindings_and_arguments_audit|::BindingSite {
+        instruction_id: instruction_id,
+        kind: |bindings_and_arguments_audit|::BIND_SITE_OTHER,
+        write_count: 1u8,
+        write0: first_write,
+        operation_start: operation_start,
+        operation_len: 1u32,
+        ..
+    }
+}
+
+public machine make_binding_register(
+    has_copy: bool8,
+    copy_source: u32,
+    has_producer: bool8,
+    producer_index: u32
+) -> |bindings_and_arguments_audit|::BindingRegister {
+    let zero_bound: |algebra_values|::Signed128 = |algebra_values|::s128_zero();
+    |bindings_and_arguments_audit|::BindingRegister {
+        definition_count: 1u32,
+        use_count: 1u32,
+        has_copy: has_copy,
+        copy_source: copy_source,
+        has_producer: has_producer,
+        producer_index: producer_index,
+        entry_min: zero_bound,
+        entry_max: zero_bound,
+        ..
+    }
+}
+
+public machine run_check_placement(
+    region: @[|bindings_and_arguments_audit|::BindingSite],
+    region_operations: @[u64],
+    retained: @[|bindings_and_arguments_audit|::RetainedPlacementRow],
+    retained_operations: @[u64],
+    register_count: u32,
+    largest_input_id: u32,
+    workspace: @mutable BindingsAuditWorkspace,
+    reset_count: bool8,
+    truncation: SliceLimit
+) -> u8 {
+    mutable scratch_count: u64 = match reset_count {
+        true -> 0u64,
+        false -> workspace.scratch_count
+    };
+    let written_limit: u64 = slice_limit_for(truncation, 1u8, workspace.written_destinations.length);
+    let expected_limit: u64 = slice_limit_for(truncation, 2u8, workspace.expected_operations.length);
+    let actual_limit: u64 = slice_limit_for(truncation, 3u8, workspace.actual_operations.length);
+    let scratch_limit: u64 = slice_limit_for(truncation, 4u8, workspace.scratch.length);
+    let status: u8 = |bindings_and_arguments_audit|::check_placement_slice(
+        region,
+        region_operations,
+        retained,
+        retained_operations,
+        register_count,
+        largest_input_id,
+        @mutable workspace.written_destinations[0u64..written_limit],
+        @mutable workspace.expected_operations[0u64..expected_limit],
+        @mutable workspace.actual_operations[0u64..actual_limit],
+        @mutable workspace.scratch[0u64..scratch_limit],
+        @mutable scratch_count
+    );
+    workspace.scratch_count = scratch_count;
+    status
+}
+
+public machine assert_placement_capacity(
+    region: @[|bindings_and_arguments_audit|::BindingSite],
+    region_operations: @[u64],
+    retained: @[|bindings_and_arguments_audit|::RetainedPlacementRow],
+    retained_operations: @[u64],
+    register_count: u32,
+    largest_input_id: u32,
+    workspace: @mutable BindingsAuditWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(region, region_operations, retained, retained_operations, register_count, largest_input_id, workspace, limits, 0u64);
+
+    machine check_from(
+        region_rows: @[|bindings_and_arguments_audit|::BindingSite],
+        region_ops: @[u64],
+        retained_rows: @[|bindings_and_arguments_audit|::RetainedPlacementRow],
+        retained_ops: @[u64],
+        registers: u32,
+        largest_id: u32,
+        bindings_workspace: @mutable BindingsAuditWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_check_placement(
+                    region_rows,
+                    region_ops,
+                    retained_rows,
+                    retained_ops,
+                    registers,
+                    largest_id,
+                    bindings_workspace,
+                    true,
+                    cases[case_index]
+                ) == |bindings_and_arguments_audit|::BIND_STATUS_CAPACITY);
+                check_from(region_rows, region_ops, retained_rows, retained_ops, registers, largest_id, bindings_workspace, cases, case_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine run_carrier_bounds(
+    source_register: u32,
+    depth: u64,
+    use_parameters: bool8,
+    registers: @[|bindings_and_arguments_audit|::BindingRegister],
+    rows: @[|bindings_and_arguments_audit|::BindingSite],
+    frame_limit: u64,
+    workspace: @mutable BindingsAuditWorkspace
+) -> |bindings_and_arguments_audit|::CarrierBoundsResult {
+    let clamped_frames: u64 = slice_limit_for(SliceLimit { slot: 1u8, limit: frame_limit }, 1u8, workspace.carrier_frames.length);
+    |bindings_and_arguments_audit|::carrier_bounds_slice(
+        source_register,
+        depth,
+        use_parameters,
+        registers,
+        rows,
+        @mutable workspace.carrier_frames[0u64..clamped_frames]
+    )
+}
+
+public machine run_check_arm64_direct_inputs(
+    final_snapshot: bool8,
+    call_inputs: @[|visits_and_arm_inputs_audit|::VisitInputView],
+    inputs_start: u64,
+    inputs_length: u64,
+    locations: @[|visits_and_arm_inputs_audit|::ArmArgumentLocation],
+    locations_start: u64,
+    locations_length: u64,
+    registers: @[|visits_and_arm_inputs_audit|::VisitRegisterMeta],
+    call_position: u32,
+    integers_limit: u64,
+    workspace: @mutable VisitsAuditWorkspace
+) -> |visits_and_arm_inputs_audit|::ArmInputsSummary {
+    mutable scalar_count: u64 = workspace.scalar_count;
+    let clamped_integers: u64 = slice_limit_for(SliceLimit { slot: 1u8, limit: integers_limit }, 1u8, workspace.integers.length);
+    let outcome: |visits_and_arm_inputs_audit|::ArmInputsSummary = |visits_and_arm_inputs_audit|::check_arm64_direct_inputs_slice(
+        final_snapshot,
+        call_inputs,
+        inputs_start,
+        inputs_length,
+        locations,
+        locations_start,
+        locations_length,
+        registers,
+        call_position,
+        @mutable workspace.integers[0u64..clamped_integers],
+        @mutable workspace.vectors[..],
+        @mutable workspace.scalars[..],
+        @mutable scalar_count
+    );
+    workspace.scalar_count = scalar_count;
+    outcome
+}
+
+public machine run_bind_visit(
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
+    sites: @[|visits_and_arm_inputs_audit|::VisitSiteRow],
+    calls: @[|visits_and_arm_inputs_audit|::VisitCall],
+    contracts: @[|visits_and_arm_inputs_audit|::VisitContract],
+    call_inputs: @[|visits_and_arm_inputs_audit|::VisitInputView],
+    arm_locations: @[|visits_and_arm_inputs_audit|::ArmArgumentLocation],
+    operand_rows: @[|visits_and_arm_inputs_audit|::VisitOperandRow],
+    registers: @[|visits_and_arm_inputs_audit|::VisitRegisterMeta],
+    workspace: @mutable VisitsAuditWorkspace,
+    truncation: SliceLimit
+) -> |visits_and_arm_inputs_audit|::VisitBindResult {
+    mutable scalar_count: u64 = 0u64;
+    let roster_limit: u64 = slice_limit_for(truncation, 1u8, workspace.roster_ids.length);
+    let blocks_limit: u64 = slice_limit_for(truncation, 2u8, workspace.seen_blocks.length);
+    let scalars_limit: u64 = slice_limit_for(truncation, 3u8, workspace.scalars.length);
+    let outcome: |visits_and_arm_inputs_audit|::VisitBindResult = |visits_and_arm_inputs_audit|::bind_visit_slice(
+        is_aarch64,
+        final_snapshot,
+        is_bypass,
+        sites,
+        calls,
+        contracts,
+        call_inputs,
+        arm_locations,
+        operand_rows,
+        registers,
+        @mutable workspace.integers[..],
+        @mutable workspace.vectors[..],
+        @mutable workspace.scalars[0u64..scalars_limit],
+        @mutable scalar_count,
+        @mutable workspace.roster_ids[0u64..roster_limit],
+        @mutable workspace.seen_blocks[0u64..blocks_limit]
+    );
+    workspace.scalar_count = scalar_count;
+    outcome
+}
+
+public machine assert_bind_visit_capacity(
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
+    sites: @[|visits_and_arm_inputs_audit|::VisitSiteRow],
+    calls: @[|visits_and_arm_inputs_audit|::VisitCall],
+    contracts: @[|visits_and_arm_inputs_audit|::VisitContract],
+    call_inputs: @[|visits_and_arm_inputs_audit|::VisitInputView],
+    arm_locations: @[|visits_and_arm_inputs_audit|::ArmArgumentLocation],
+    operand_rows: @[|visits_and_arm_inputs_audit|::VisitOperandRow],
+    registers: @[|visits_and_arm_inputs_audit|::VisitRegisterMeta],
+    workspace: @mutable VisitsAuditWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(is_aarch64, final_snapshot, is_bypass, sites, calls, contracts, call_inputs, arm_locations, operand_rows, registers, workspace, limits, 0u64);
+
+    machine check_from(
+        aarch64: bool8,
+        final_pass: bool8,
+        bypass: bool8,
+        site_rows: @[|visits_and_arm_inputs_audit|::VisitSiteRow],
+        call_rows: @[|visits_and_arm_inputs_audit|::VisitCall],
+        contract_rows: @[|visits_and_arm_inputs_audit|::VisitContract],
+        input_rows: @[|visits_and_arm_inputs_audit|::VisitInputView],
+        location_rows: @[|visits_and_arm_inputs_audit|::ArmArgumentLocation],
+        operands: @[|visits_and_arm_inputs_audit|::VisitOperandRow],
+        register_rows: @[|visits_and_arm_inputs_audit|::VisitRegisterMeta],
+        visits_workspace: @mutable VisitsAuditWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_bind_visit(
+                    aarch64,
+                    final_pass,
+                    bypass,
+                    site_rows,
+                    call_rows,
+                    contract_rows,
+                    input_rows,
+                    location_rows,
+                    operands,
+                    register_rows,
+                    visits_workspace,
+                    cases[case_index]
+                ).status == |visits_and_arm_inputs_audit|::VISIT_STATUS_CAPACITY);
+                check_from(
+                    aarch64,
+                    final_pass,
+                    bypass,
+                    site_rows,
+                    call_rows,
+                    contract_rows,
+                    input_rows,
+                    location_rows,
+                    operands,
+                    register_rows,
+                    visits_workspace,
+                    cases,
+                    case_index + 1u64
+                )
+            }
+        };
+    }
+}
+
+public machine make_cost_ok(
+    bytes: u64
+) -> |byte_matrix_and_report|::ByteCostOutcome {
+    |byte_matrix_and_report|::ByteCostOutcome {
+        is_ok: true,
+        bytes: bytes,
+        reason_code: |byte_matrix_and_report|::REPORT_REASON_NONE
+    }
+}
+
+public machine make_cost_error(
+    reason_code: u8
+) -> |byte_matrix_and_report|::ByteCostOutcome {
+    |byte_matrix_and_report|::ByteCostOutcome { is_ok: false, bytes: 0u64, reason_code: reason_code }
+}
+
+public machine run_record_capture_graph(
+    roots: @[u32],
+    schedule: @[u32],
+    nodes: @[|byte_capture_and_dag_profile|::CaptureNode],
+    canonical_map: @[u32],
+    plan_best_node: @[u32],
+    original_last_external_use: @[u64],
+    original_last_external_valid: @[u8],
+    live_output_positions: @[u64],
+    workspace: @mutable ByteCaptureWorkspace,
+    truncation: SliceLimit
+) -> |byte_capture_and_dag_profile|::CaptureRecordSummary {
+    let alpha_limit: u64 = slice_limit_for(truncation, 1u8, workspace.alpha_ids.length);
+    let pending_limit: u64 = slice_limit_for(truncation, 2u8, workspace.pending_classes.length);
+    let selected_limit: u64 = slice_limit_for(truncation, 3u8, workspace.selected_node_by_class.length);
+    let output_limit: u64 = slice_limit_for(truncation, 4u8, workspace.output_alpha_ids.length);
+    let decisions_limit: u64 = slice_limit_for(truncation, 5u8, workspace.decisions.length);
+    let cutoffs_limit: u64 = slice_limit_for(truncation, 6u8, workspace.leaf_cutoffs.length);
+    let alternatives_limit: u64 = slice_limit_for(truncation, 7u8, workspace.sorted_alternative_indices.length);
+    |byte_capture_and_dag_profile|::record_capture_graph_slice(
+        roots,
+        schedule,
+        nodes,
+        canonical_map,
+        plan_best_node,
+        original_last_external_use,
+        original_last_external_valid,
+        live_output_positions,
+        @mutable workspace.alpha_ids[0u64..alpha_limit],
+        @mutable workspace.pending_classes[0u64..pending_limit],
+        @mutable workspace.selected_node_by_class[0u64..selected_limit],
+        @mutable workspace.output_alpha_ids[0u64..output_limit],
+        @mutable workspace.decisions[0u64..decisions_limit],
+        @mutable workspace.leaf_cutoffs[0u64..cutoffs_limit],
+        @mutable workspace.leaf_virtual_registers[..],
+        @mutable workspace.sorted_alternative_indices[0u64..alternatives_limit]
+    )
+}
+
+public machine assert_capture_graph_capacity(
+    roots: @[u32],
+    schedule: @[u32],
+    nodes: @[|byte_capture_and_dag_profile|::CaptureNode],
+    canonical_map: @[u32],
+    plan_best_node: @[u32],
+    original_last_external_use: @[u64],
+    original_last_external_valid: @[u8],
+    live_output_positions: @[u64],
+    workspace: @mutable ByteCaptureWorkspace,
+    limits: @[SliceLimit]
+)
+    crashes? Trap
+{
+    check_from(
+        roots,
+        schedule,
+        nodes,
+        canonical_map,
+        plan_best_node,
+        original_last_external_use,
+        original_last_external_valid,
+        live_output_positions,
+        workspace,
+        limits,
+        0u64
+    );
+
+    machine check_from(
+        graph_roots: @[u32],
+        graph_schedule: @[u32],
+        graph_nodes: @[|byte_capture_and_dag_profile|::CaptureNode],
+        canonical: @[u32],
+        best_nodes: @[u32],
+        last_external_use: @[u64],
+        last_external_valid: @[u8],
+        output_positions: @[u64],
+        capture_workspace: @mutable ByteCaptureWorkspace,
+        cases: @[SliceLimit],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates by cases.length - case_index
+        crashes? Trap
+    {
+        match case_index < cases.length {
+            false -> {},
+            true -> {
+                require_true(run_record_capture_graph(
+                    graph_roots,
+                    graph_schedule,
+                    graph_nodes,
+                    canonical,
+                    best_nodes,
+                    last_external_use,
+                    last_external_valid,
+                    output_positions,
+                    capture_workspace,
+                    cases[case_index]
+                ).status == |byte_capture_and_dag_profile|::CAPTURE_STATUS_CAPACITY_EXCEEDED);
+                check_from(
+                    graph_roots,
+                    graph_schedule,
+                    graph_nodes,
+                    canonical,
+                    best_nodes,
+                    last_external_use,
+                    last_external_valid,
+                    output_positions,
+                    capture_workspace,
+                    cases,
+                    case_index + 1u64
+                )
+            }
+        };
+    }
+}
+
+public machine run_profile_dag_schedule(
+    class_count: u64,
+    roots: @[u32],
+    schedule: @[u32],
+    tree_schedule: @[u32],
+    nodes: @[|byte_capture_and_dag_profile|::CaptureNode],
+    canonical_map: @[u32],
+    plan_best_node: @[u32],
+    tree_best_node: @[u32],
+    workspace: @mutable ByteCaptureWorkspace
+) -> |byte_capture_and_dag_profile|::DagScheduleProfile {
+    |byte_capture_and_dag_profile|::profile_dag_schedule_slice(
+        class_count,
+        roots,
+        schedule,
+        tree_schedule,
+        nodes,
+        canonical_map,
+        plan_best_node,
+        tree_best_node,
+        @mutable workspace.class_depths[..],
+        @mutable workspace.class_materialized[..],
+        @mutable workspace.class_uses[..]
+    )
+}
+
+public machine run_profile_block_regions(
+    instructions: @[|byte_capture_and_dag_profile|::ProfileBlockInst],
+    regions: @[|byte_capture_and_dag_profile|::ProfileRegionSpan],
+    recorded_region_count: u64,
+    protected_ids: @[u32],
+    edge_arguments: @[u8],
+    definitions: @[u32],
+    workspace: @mutable ByteCaptureWorkspace,
+    truncation: SliceLimit
+) -> |byte_capture_and_dag_profile|::BlockProfileSummary {
+    let region_ids_limit: u64 = slice_limit_for(truncation, 1u8, workspace.region_ids.length);
+    |byte_capture_and_dag_profile|::profile_block_regions_slice(
+        instructions,
+        regions,
+        recorded_region_count,
+        protected_ids,
+        edge_arguments,
+        definitions,
+        @mutable workspace.region_ids[0u64..region_ids_limit],
+        @mutable workspace.producer_position_by_register[..],
+        @mutable workspace.consumer_local[..],
+        @mutable workspace.consumer_separated[..],
+        @mutable workspace.consumer_excluded[..]
+    )
+}
