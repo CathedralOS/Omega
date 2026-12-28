@@ -2071,6 +2071,11 @@ impl PreparedAllocationSession {
                         std::borrow::Cow::Borrowed(_) => None,
                     }
                 });
+            let callee_saved =
+                crate::allocation::home_assignment::compute::preservation_preference::active_callee_saved_for_private(
+                    &self.environment,
+                    private_windows_x64,
+                );
             probe_placement(
                 placement_scratch,
                 PlacementInputs {
@@ -2079,6 +2084,7 @@ impl PreparedAllocationSession {
                     ranges,
                     selected,
                     physical,
+                    callee_saved,
                     avoid_mask,
                     avoid_views,
                 },
@@ -2140,6 +2146,10 @@ impl PreparedAllocationSession {
                         &refined,
                         &recovered.ranges,
                         physical,
+                        crate::allocation::home_assignment::compute::preservation_preference::active_callee_saved_for_private(
+                            &self.environment,
+                            private_windows_x64,
+                        ),
                         &mut recovered.homes,
                     )
                     .map_err(|home_err| {

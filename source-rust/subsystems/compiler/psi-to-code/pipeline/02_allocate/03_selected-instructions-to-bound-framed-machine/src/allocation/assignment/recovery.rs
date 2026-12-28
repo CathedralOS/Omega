@@ -49,6 +49,7 @@ pub(crate) fn exceeds_registers(function: AnalyzedFunction<'_>) -> bool {
             ranges: function.ranges,
             selected: Some(function.selected),
             physical: function.physical,
+            callee_saved: None,
             avoid_mask: RegisterMask::EMPTY,
             avoid_views: &[],
         },

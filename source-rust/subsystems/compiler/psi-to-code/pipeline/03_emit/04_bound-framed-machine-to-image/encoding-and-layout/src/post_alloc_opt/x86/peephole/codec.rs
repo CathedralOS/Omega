@@ -1185,7 +1185,10 @@ pub(in crate::post_alloc_opt) fn is_partial_gpr_write(bytes: &[u8]) -> bool {
     let op_idx = usize::from((bytes[0] & 0xf0) == 0x40);
     match bytes.get(op_idx) {
         Some(0x88 | 0x8a) => true,
-        Some(0x0f) => matches!(bytes.get(op_idx + 1), Some(0x90..=0x9f)),
+        Some(0x0f) => {
+            matches!(bytes.get(op_idx + 1), Some(0x90..=0x9f))
+                && crate::post_alloc_opt::x86::decode::materialize_boolean_span(bytes).is_none()
+        }
         _ => false,
     }
 }

@@ -369,6 +369,51 @@ pub(super) fn forward_reloads(
     )
 }
 
+fn compute_forward_slot_states(
+    fragment: &FunctionFragment,
+    architecture: Architecture,
+    register_count: usize,
+    successors: &SuccessorGraph,
+    escape: &FrameSlotEscapeFacts,
+    scratch: &mut ForwardReloadScratch,
+) {
+    let block_count = fragment.blocks.len();
+    scratch.blocks.clear();
+    scratch
+        .blocks
+        .resize(block_count, ForwardReloadBlock::EMPTY);
+    scratch.blocks[0].in_state = Some(SlotState::EMPTY);
+    scratch.blocks[0].flags = 1;
+    scratch.queue.clear();
+    scratch.queue.push_back(0);
+
+    while let Some(block_u32) = scratch.queue.pop_front() {
+        let block_index = block_u32 as usize;
+        scratch.blocks[block_index].flags = 0;
+        let mut state = scratch.blocks[block_index]
+            .in_state
+            .unwrap_or(SlotState::EMPTY);
+        for row in &fragment.blocks[block_index].instructions {
+            step_row_analyze(row, &mut state, architecture, escape);
+        }
+        for &succ_u32 in successors.of(block_index) {
+            let succ = succ_u32 as usize;
+            let entry = &mut scratch.blocks[succ];
+            let merged = match entry.in_state {
+                None => state,
+                Some(existing) => existing.intersect(&state, register_count),
+            };
+            if entry.in_state != Some(merged) {
+                entry.in_state = Some(merged);
+                if entry.flags == 0 {
+                    entry.flags = 1;
+                    scratch.queue.push_back(succ_u32);
+                }
+            }
+        }
+    }
+}
+
 fn forward_reloads_into(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
@@ -410,41 +455,14 @@ fn forward_reloads_into(
         return changed;
     }
 
-    // Forward dataflow fixed point over `SlotState`.
-    scratch.blocks.clear();
-    scratch
-        .blocks
-        .resize(block_count, ForwardReloadBlock::EMPTY);
-    scratch.blocks[0].in_state = Some(SlotState::EMPTY);
-    scratch.blocks[0].flags = 1;
-    scratch.queue.clear();
-    scratch.queue.push_back(0);
-
-    while let Some(block_u32) = scratch.queue.pop_front() {
-        let block_index = block_u32 as usize;
-        scratch.blocks[block_index].flags = 0;
-        let mut state = scratch.blocks[block_index]
-            .in_state
-            .unwrap_or(SlotState::EMPTY);
-        for row in &fragment.blocks[block_index].instructions {
-            step_row_analyze(row, &mut state, architecture, escape);
-        }
-        for &succ_u32 in successors.of(block_index) {
-            let succ = succ_u32 as usize;
-            let entry = &mut scratch.blocks[succ];
-            let merged = match entry.in_state {
-                None => state,
-                Some(existing) => existing.intersect(&state, register_count),
-            };
-            if entry.in_state != Some(merged) {
-                entry.in_state = Some(merged);
-                if entry.flags == 0 {
-                    entry.flags = 1;
-                    scratch.queue.push_back(succ_u32);
-                }
-            }
-        }
-    }
+    compute_forward_slot_states(
+        fragment,
+        architecture,
+        register_count,
+        successors,
+        escape,
+        scratch,
+    );
 
     // Rewrite pass using converged `in_state`.
     let mut changed = false;
@@ -465,6 +483,760 @@ fn forward_reloads_into(
         }
     }
 
+    changed
+}
+
+#[derive(Clone, Copy)]
+struct WriteOnceSlotRecord {
+    slot: SlotKey,
+    def_block: u32,
+    def_row: u32,
+    write_count: u32,
+    read_count: u32,
+    store_rewritable: bool,
+    overlapped_write: bool,
+    unrewritable_read: bool,
+}
+
+impl WriteOnceSlotRecord {
+    #[inline]
+    fn is_canonical(&self) -> bool {
+        self.write_count == 1 && !self.overlapped_write
+    }
+
+    #[inline]
+    fn is_redirectable(&self) -> bool {
+        self.is_canonical()
+            && self.store_rewritable
+            && !self.unrewritable_read
+            && self.read_count > 0
+    }
+}
+
+/// Redirects reads of write-once non-escaping 8-byte x86-64 stack slots that
+/// duplicate another dominating write-once non-escaping 8-byte slot (for
+/// example, storing the same entry parameter or loaded slot into two private
+/// spill slots). Leaves clearing the now-dead duplicate store to
+/// [`eliminate_dead_stack_stores`].
+pub(super) fn dedup_write_once_stack_slots(
+    fragment: &mut FunctionFragment,
+    successors: &SuccessorGraph,
+    escape: &FrameSlotEscapeFacts,
+    scratch: &mut ForwardReloadScratch,
+    foreign_sites: &mut ForeignSiteSet,
+) -> bool {
+    if escape.is_empty() || fragment.blocks.is_empty() {
+        return false;
+    }
+
+    let mut slots: Vec<WriteOnceSlotRecord> = Vec::new();
+    let mut rewritable_reads: Vec<SlotKey> = Vec::new();
+    let mut other_writes: Vec<(i64, u8)> = Vec::new();
+    let mut unrewritable_reads: Vec<(i64, u8)> = Vec::new();
+
+    for (block_index, block) in fragment.blocks.iter().enumerate() {
+        foreign_sites.populate_from_rows(&block.instructions);
+        for (row_index, row) in block.instructions.iter().enumerate() {
+            if row.branch.is_some() {
+                continue;
+            }
+            match row.control {
+                FunctionFragmentControlProvenance::None => {}
+                FunctionFragmentControlProvenance::InternalCall { .. }
+                | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                | FunctionFragmentControlProvenance::Return { .. }
+                | FunctionFragmentControlProvenance::TailCall { .. }
+                | FunctionFragmentControlProvenance::Jump { .. }
+                | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+                | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                | FunctionFragmentControlProvenance::OperationTrap { .. }
+                | FunctionFragmentControlProvenance::Crash { .. }
+                | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                | FunctionFragmentControlProvenance::HostedExitProcess { .. } => continue,
+            }
+            if row.alternative.family.is_external_effect_barrier() {
+                return false;
+            }
+            if row.bytes.is_empty() || row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
+                continue;
+            }
+            if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Store) {
+                if key.size.get() == 8 && key.is_non_escaping(escape) {
+                    let rewritable = is_rewritable_row(row, foreign_sites);
+                    if let Some(record) = slots.iter_mut().find(|record| record.slot == key) {
+                        record.write_count = record.write_count.saturating_add(1);
+                        record.store_rewritable &= rewritable;
+                    } else {
+                        slots.push(WriteOnceSlotRecord {
+                            slot: key,
+                            def_block: block_index as u32,
+                            def_row: row_index as u32,
+                            write_count: 1,
+                            read_count: 0,
+                            store_rewritable: rewritable,
+                            overlapped_write: false,
+                            unrewritable_read: false,
+                        });
+                    }
+                } else {
+                    other_writes.push((i64::from(key.offset), key.size.get()));
+                }
+                continue;
+            }
+            if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Load) {
+                if key.size.get() == 8
+                    && key.is_non_escaping(escape)
+                    && is_rewritable_row(row, foreign_sites)
+                {
+                    rewritable_reads.push(key);
+                } else {
+                    unrewritable_reads.push((i64::from(key.offset), key.size.get()));
+                }
+                continue;
+            }
+            if let Some((source, destination)) = match_x86_64_mov_r64_r64(&row.bytes) {
+                if source == X86_RSP || destination == X86_RSP {
+                    return false;
+                }
+                continue;
+            }
+            if let Some(destination) = match_x86_64_reg_only_write(&row.bytes) {
+                if destination == X86_RSP {
+                    return false;
+                }
+                continue;
+            }
+            if let Some((_, key)) = match_x86_64_stack_operand(&row.bytes, 0x8d) {
+                unrewritable_reads.push((i64::from(key.offset), key.size.get()));
+                continue;
+            }
+            let decoded = super::x86::decode::decode_liveness(&row.bytes);
+            if decoded.is_barrier {
+                if is_x86_64_reg_only_div(&row.bytes) {
+                    continue;
+                }
+                if let Some((offset, size)) = match_x86_64_mov16_stack_store(&row.bytes) {
+                    other_writes.push((offset, size));
+                    continue;
+                }
+                if let Some((offset, size)) = classify_wide_frame_load(&row.bytes) {
+                    unrewritable_reads.push((offset, size));
+                    continue;
+                }
+                match classify_wide_frame_move(&row.bytes)
+                    .or_else(|| classify_vex_simd_mem(&row.bytes))
+                {
+                    Some(VexMemEffect::StoreSp { offset, size }) => {
+                        other_writes.push((offset, size));
+                        continue;
+                    }
+                    Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther)
+                        if super::x86::peephole::decode_vex_simd_gpr_reads(&row.bytes)
+                            .is_some_and(|reads| (reads & (1u16 << X86_RSP)) == 0) =>
+                    {
+                        continue;
+                    }
+                    Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther) | None => {
+                        return false;
+                    }
+                }
+            }
+            if (decoded.writes & (1u128 << X86_RSP)) != 0 {
+                return false;
+            }
+            match decoded.mem {
+                MemAccess::None => {
+                    if (decoded.reads & (1u128 << X86_RSP)) != 0 {
+                        return false;
+                    }
+                }
+                MemAccess::Load(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => unrewritable_reads.push((offset, size)),
+                MemAccess::Load(MemLoc::Unknown) if (decoded.reads & (1u128 << X86_RSP)) != 0 => {
+                    return false;
+                }
+                MemAccess::Load(_) => {}
+                MemAccess::Store(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => other_writes.push((offset, size)),
+                MemAccess::Store(MemLoc::Unknown) if (decoded.reads & (1u128 << X86_RSP)) != 0 => {
+                    return false;
+                }
+                MemAccess::Store(_) => {}
+                MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => {
+                    other_writes.push((offset, size));
+                    unrewritable_reads.push((offset, size));
+                }
+                MemAccess::ReadModifyWrite(MemLoc::Unknown)
+                    if (decoded.reads & (1u128 << X86_RSP)) != 0 =>
+                {
+                    return false;
+                }
+                MemAccess::ReadModifyWrite(_) => {}
+            }
+        }
+    }
+
+    if slots.len() < 2 {
+        return false;
+    }
+    slots.sort_unstable_by_key(|record| record.slot.offset);
+    for read_key in rewritable_reads {
+        if let Ok(position) =
+            slots.binary_search_by_key(&read_key.offset, |record| record.slot.offset)
+        {
+            slots[position].read_count = slots[position].read_count.saturating_add(1);
+        }
+    }
+    for index in 0..slots.len() {
+        let slot = slots[index].slot;
+        for other_index in (index + 1)..slots.len() {
+            let other = slots[other_index].slot;
+            if i64::from(other.offset) >= i64::from(slot.offset) + i64::from(slot.size.get()) {
+                break;
+            }
+            slots[index].overlapped_write = true;
+            slots[other_index].overlapped_write = true;
+        }
+        if other_writes
+            .iter()
+            .any(|&(offset, size)| slot.overlaps(offset, size))
+        {
+            slots[index].overlapped_write = true;
+        }
+        if unrewritable_reads
+            .iter()
+            .any(|&(offset, size)| slot.overlaps(offset, size))
+        {
+            slots[index].unrewritable_read = true;
+        }
+    }
+    if slots.iter().filter(|record| record.is_canonical()).count() < 2
+        || !slots.iter().any(WriteOnceSlotRecord::is_redirectable)
+    {
+        return false;
+    }
+
+    if fragment.blocks.len() > 1 {
+        compute_forward_slot_states(
+            fragment,
+            Architecture::X86_64,
+            16,
+            successors,
+            escape,
+            scratch,
+        );
+    }
+
+    let mut redirect: Vec<Option<usize>> = vec![None; slots.len()];
+    let mut found_redirect = false;
+    for (block_index, block) in fragment.blocks.iter().enumerate() {
+        let mut state = if fragment.blocks.len() == 1 {
+            SlotState::EMPTY
+        } else {
+            scratch.blocks[block_index]
+                .in_state
+                .unwrap_or(SlotState::EMPTY)
+        };
+        for (row_index, row) in block.instructions.iter().enumerate() {
+            if let Some((source_register, slot_b)) =
+                stack_move(&row.bytes, Architecture::X86_64, StackMove::Store)
+                && slot_b.size.get() == 8
+                && let Ok(index_b) =
+                    slots.binary_search_by_key(&slot_b.offset, |record| record.slot.offset)
+                && slots[index_b].is_redirectable()
+                && slots[index_b].def_block == block_index as u32
+                && slots[index_b].def_row == row_index as u32
+                && let Some(slot_a) = state.get(usize::from(source_register))
+                && slot_a != slot_b
+                && slot_a.size.get() == 8
+                && let Ok(index_a) =
+                    slots.binary_search_by_key(&slot_a.offset, |record| record.slot.offset)
+                && slots[index_a].is_canonical()
+            {
+                let def_a = (slots[index_a].def_block, slots[index_a].def_row);
+                let def_b = (slots[index_b].def_block, slots[index_b].def_row);
+                let dominates_write = (def_a.0 == 0 && (def_b.0 != 0 || def_a.1 < def_b.1))
+                    || (def_a.0 == def_b.0 && def_a.1 < def_b.1);
+                if dominates_write {
+                    redirect[index_b] = Some(index_a);
+                    found_redirect = true;
+                }
+            }
+            step_row_analyze(row, &mut state, Architecture::X86_64, escape);
+        }
+    }
+    if !found_redirect {
+        return false;
+    }
+
+    // Resolve transitive redirect chains (`slot_c -> slot_b -> slot_a`).
+    for index in 0..redirect.len() {
+        let Some(mut target) = redirect[index] else {
+            continue;
+        };
+        for _ in 0..redirect.len() {
+            let Some(next) = redirect[target] else {
+                break;
+            };
+            if next == index {
+                target = index;
+                break;
+            }
+            target = next;
+        }
+        redirect[index] = (target != index).then_some(target);
+    }
+
+    let mut changed = false;
+    for block in &mut fragment.blocks {
+        foreign_sites.populate_from_rows(&block.instructions);
+        for row in &mut block.instructions {
+            if is_rewritable_row(row, foreign_sites)
+                && let Some((destination, key)) =
+                    stack_move(&row.bytes, Architecture::X86_64, StackMove::Load)
+                && key.size.get() == 8
+                && let Ok(slot_index) =
+                    slots.binary_search_by_key(&key.offset, |record| record.slot.offset)
+                && let Some(target_index) = redirect[slot_index]
+            {
+                let target_slot = slots[target_index].slot;
+                row.bytes = encode_x86_64_stack_load(destination, target_slot.offset);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn mark_all_slot_bits(bits: &mut [u64], slot_count: usize) {
+    if bits.is_empty() {
+        return;
+    }
+    for word in bits.iter_mut() {
+        *word = u64::MAX;
+    }
+    let remainder = slot_count % 64;
+    if remainder != 0 {
+        let last = bits.len() - 1;
+        bits[last] = (1u64 << remainder) - 1;
+    }
+}
+
+fn set_overlapping_slot_bits(bits: &mut [u64], offset: i64, size: u8, tracked: &[SlotKey]) {
+    for (index, &slot) in tracked.iter().enumerate() {
+        if slot.overlaps(offset, size) {
+            bits[index / 64] |= 1u64 << (index % 64);
+        }
+    }
+}
+
+fn clear_covered_slot_bits(bits: &mut [u64], offset: i64, size: u8, tracked: &[SlotKey]) {
+    let write_end = offset.saturating_add(i64::from(size));
+    for (index, &slot) in tracked.iter().enumerate() {
+        let slot_start = i64::from(slot.offset);
+        let slot_end = slot_start.saturating_add(i64::from(slot.size.get()));
+        if slot_start >= offset && slot_end <= write_end {
+            bits[index / 64] &= !(1u64 << (index % 64));
+        }
+    }
+}
+
+fn step_backward_slot_liveness(
+    row: &FunctionFragmentInstructionSpan,
+    live: &mut [u64],
+    tracked: &[SlotKey],
+    architecture: Architecture,
+) {
+    if row.branch.is_some() {
+        return;
+    }
+    match row.control {
+        FunctionFragmentControlProvenance::None => {}
+        FunctionFragmentControlProvenance::InternalCall { .. }
+        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+        | FunctionFragmentControlProvenance::Jump { .. }
+        | FunctionFragmentControlProvenance::ConditionalBranch { .. } => return,
+        FunctionFragmentControlProvenance::Return { .. }
+        | FunctionFragmentControlProvenance::TailCall { .. }
+        | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+        | FunctionFragmentControlProvenance::OperationTrap { .. }
+        | FunctionFragmentControlProvenance::Crash { .. }
+        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+        | FunctionFragmentControlProvenance::HostedExitProcess { .. } => {
+            live.fill(0);
+            return;
+        }
+    }
+    if row.alternative.family.is_external_effect_barrier() {
+        mark_all_slot_bits(live, tracked.len());
+        return;
+    }
+    if row.bytes.is_empty() {
+        return;
+    }
+    match architecture {
+        Architecture::X86_64 => {
+            if row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
+                return;
+            }
+            if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Load) {
+                set_overlapping_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                return;
+            }
+            if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Store) {
+                clear_covered_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                return;
+            }
+            if let Some((source, destination)) = match_x86_64_mov_r64_r64(&row.bytes) {
+                if source == X86_RSP || destination == X86_RSP {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                return;
+            }
+            if let Some(destination) = match_x86_64_reg_only_write(&row.bytes) {
+                if destination == X86_RSP {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                return;
+            }
+            if let Some((_, key)) = match_x86_64_stack_operand(&row.bytes, 0x8d) {
+                set_overlapping_slot_bits(live, i64::from(key.offset), key.size.get(), tracked);
+                return;
+            }
+            let decoded = super::x86::decode::decode_liveness(&row.bytes);
+            if decoded.is_barrier {
+                if is_x86_64_reg_only_div(&row.bytes) {
+                    return;
+                }
+                if let Some((offset, size)) = match_x86_64_mov16_stack_store(&row.bytes) {
+                    clear_covered_slot_bits(live, offset, size, tracked);
+                    return;
+                }
+                if let Some((offset, size)) = classify_wide_frame_load(&row.bytes) {
+                    set_overlapping_slot_bits(live, offset, size, tracked);
+                    return;
+                }
+                match classify_wide_frame_move(&row.bytes)
+                    .or_else(|| classify_vex_simd_mem(&row.bytes))
+                {
+                    Some(VexMemEffect::StoreSp { offset, size }) => {
+                        clear_covered_slot_bits(live, offset, size, tracked);
+                        return;
+                    }
+                    Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther)
+                        if super::x86::peephole::decode_vex_simd_gpr_reads(&row.bytes)
+                            .is_some_and(|reads| (reads & (1u16 << X86_RSP)) == 0) =>
+                    {
+                        return;
+                    }
+                    Some(VexMemEffect::NoneOrLoad | VexMemEffect::StoreOther) | None => {
+                        mark_all_slot_bits(live, tracked.len());
+                        return;
+                    }
+                }
+            }
+            if (decoded.writes & (1u128 << X86_RSP)) != 0 {
+                mark_all_slot_bits(live, tracked.len());
+                return;
+            }
+            match decoded.mem {
+                MemAccess::None => {
+                    if (decoded.reads & (1u128 << X86_RSP)) != 0 {
+                        mark_all_slot_bits(live, tracked.len());
+                    }
+                }
+                MemAccess::Load(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                MemAccess::Load(MemLoc::Unknown) if (decoded.reads & (1u128 << X86_RSP)) != 0 => {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                MemAccess::Load(_) => {}
+                MemAccess::Store(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => clear_covered_slot_bits(live, offset, size, tracked),
+                MemAccess::Store(_) => {}
+                MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+                    base: X86_RSP,
+                    offset,
+                    size,
+                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                MemAccess::ReadModifyWrite(MemLoc::Unknown)
+                    if (decoded.reads & (1u128 << X86_RSP)) != 0 =>
+                {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                MemAccess::ReadModifyWrite(_) => {}
+            }
+        }
+        Architecture::Aarch64 => {
+            let Some(word) = read_u32_le(&row.bytes) else {
+                mark_all_slot_bits(live, tracked.len());
+                return;
+            };
+            if let Some(mem_op) = match_single_mem_op(word)
+                && mem_op.class == SingleRegClass::X
+                && mem_op.rn == u32::from(AARCH64_SP)
+                && mem_op.rt < 31
+            {
+                if mem_op.is_load {
+                    set_overlapping_slot_bits(live, mem_op.offset, 8, tracked);
+                } else {
+                    clear_covered_slot_bits(live, mem_op.offset, 8, tracked);
+                }
+                return;
+            }
+            if match_aarch64_mov_x(word).is_some() {
+                return;
+            }
+            let decoded = decode_aarch64(word);
+            if decoded.is_barrier || (decoded.writes & REG_SP) != 0 {
+                mark_all_slot_bits(live, tracked.len());
+                return;
+            }
+            match decoded.mem {
+                MemAccess::None => {
+                    if (decoded.reads & REG_SP) != 0 {
+                        mark_all_slot_bits(live, tracked.len());
+                    }
+                }
+                MemAccess::Load(MemLoc::BaseOffset {
+                    base: AARCH64_SP,
+                    offset,
+                    size,
+                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                MemAccess::Load(MemLoc::Unknown) if (decoded.reads & REG_SP) != 0 => {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                MemAccess::Load(_) => {}
+                MemAccess::Store(MemLoc::BaseOffset {
+                    base: AARCH64_SP,
+                    offset,
+                    size,
+                }) => clear_covered_slot_bits(live, offset, size, tracked),
+                MemAccess::Store(_) => {}
+                MemAccess::ReadModifyWrite(MemLoc::BaseOffset {
+                    base: AARCH64_SP,
+                    offset,
+                    size,
+                }) => set_overlapping_slot_bits(live, offset, size, tracked),
+                MemAccess::ReadModifyWrite(MemLoc::Unknown) if (decoded.reads & REG_SP) != 0 => {
+                    mark_all_slot_bits(live, tracked.len());
+                }
+                MemAccess::ReadModifyWrite(_) => {}
+            }
+        }
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => mark_all_slot_bits(live, tracked.len()),
+    }
+}
+
+fn block_has_untracked_exit(
+    block: &machine_code::FunctionFragmentBlockSpan,
+    successors: &[u32],
+) -> bool {
+    let mut has_explicit_exit = false;
+    let mut has_branch = false;
+    for row in &block.instructions {
+        if row.branch.is_some() {
+            has_branch = true;
+        }
+        if matches!(
+            row.control,
+            FunctionFragmentControlProvenance::Return { .. }
+                | FunctionFragmentControlProvenance::TailCall { .. }
+                | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                | FunctionFragmentControlProvenance::OperationTrap { .. }
+                | FunctionFragmentControlProvenance::Crash { .. }
+                | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                | FunctionFragmentControlProvenance::InternalCall {
+                    owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                    ..
+                }
+        ) {
+            has_explicit_exit = true;
+        }
+    }
+    if has_explicit_exit {
+        return false;
+    }
+    if has_branch {
+        return successors.is_empty();
+    }
+    successors.is_empty()
+}
+
+/// CFG-wide backward dead-store elimination over provably non-escaping stack
+/// slots (`FrameSlotEscapeFacts`). Eliminates any rewritable SP-relative store
+/// whose slot is never read on any path before being completely overwritten or
+/// exiting the function. Fails closed on unrecognized barriers, SP writes, and
+/// open/unterminated fragments.
+pub(super) fn eliminate_dead_stack_stores(
+    fragment: &mut FunctionFragment,
+    architecture: Architecture,
+    successors: &SuccessorGraph,
+    escape: &FrameSlotEscapeFacts,
+    foreign_sites: &mut ForeignSiteSet,
+) -> bool {
+    if !matches!(architecture, Architecture::X86_64 | Architecture::Aarch64)
+        || escape.is_empty()
+        || fragment.blocks.is_empty()
+    {
+        return false;
+    }
+
+    let mut tracked: Vec<SlotKey> = Vec::new();
+    for block in &fragment.blocks {
+        foreign_sites.populate_from_rows(&block.instructions);
+        for row in &block.instructions {
+            if is_rewritable_row(row, foreign_sites)
+                && let Some((_, key)) = stack_move(&row.bytes, architecture, StackMove::Store)
+                && key.is_non_escaping(escape)
+            {
+                tracked.push(key);
+            }
+        }
+    }
+    if tracked.is_empty() {
+        return false;
+    }
+    tracked.sort_unstable_by_key(|slot| (slot.offset, slot.size.get()));
+    tracked.dedup();
+    let slot_count = tracked.len();
+    let words = slot_count.div_ceil(64);
+    let block_count = fragment.blocks.len();
+
+    if block_count == 1 {
+        let mut live = vec![0u64; words];
+        if block_has_untracked_exit(&fragment.blocks[0], successors.of(0)) {
+            mark_all_slot_bits(&mut live, slot_count);
+        }
+        foreign_sites.populate_from_rows(&fragment.blocks[0].instructions);
+        let mut changed = false;
+        for row in fragment.blocks[0].instructions.iter_mut().rev() {
+            if is_rewritable_row(row, foreign_sites)
+                && let Some((_, key)) = stack_move(&row.bytes, architecture, StackMove::Store)
+                && key.is_non_escaping(escape)
+                && let Ok(slot_index) = tracked
+                    .binary_search_by_key(&(key.offset, key.size.get()), |slot| {
+                        (slot.offset, slot.size.get())
+                    })
+                && (live[slot_index / 64] & (1u64 << (slot_index % 64))) == 0
+            {
+                row.bytes.clear();
+                changed = true;
+                continue;
+            }
+            step_backward_slot_liveness(row, &mut live, &tracked, architecture);
+        }
+        return changed;
+    }
+
+    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
+    for source in 0..block_count {
+        for &destination in successors.of(source) {
+            pred_builder
+                .count(destination)
+                .expect("dead-store predecessor CSR count fits in u32");
+        }
+    }
+    let mut pred_fill = pred_builder
+        .start_fill::<u32>()
+        .expect("dead-store predecessor CSR offsets fit in u32");
+    for source in 0..block_count {
+        for &destination in successors.of(source) {
+            pred_fill
+                .push(destination, source as u32)
+                .expect("dead-store predecessor CSR scatter matches count");
+        }
+    }
+    let preds = pred_fill
+        .finish()
+        .expect("dead-store predecessor CSR fill matches count");
+
+    let mut live_in = vec![0u64; block_count * words];
+    let mut live_out = vec![0u64; block_count * words];
+    let mut untracked_exit = vec![false; block_count];
+    let mut in_worklist = vec![true; block_count];
+    let mut worklist: VecDeque<u32> = VecDeque::with_capacity(block_count);
+    for block_index in (0..block_count).rev() {
+        untracked_exit[block_index] =
+            block_has_untracked_exit(&fragment.blocks[block_index], successors.of(block_index));
+        worklist.push_back(block_index as u32);
+    }
+
+    let mut current = vec![0u64; words];
+    while let Some(block_u32) = worklist.pop_front() {
+        let block_index = block_u32 as usize;
+        in_worklist[block_index] = false;
+        let out_slice = &mut live_out[block_index * words..(block_index + 1) * words];
+        out_slice.fill(0);
+        if untracked_exit[block_index] {
+            mark_all_slot_bits(out_slice, slot_count);
+        } else {
+            for &succ_u32 in successors.of(block_index) {
+                let succ = succ_u32 as usize;
+                let succ_in = &live_in[succ * words..(succ + 1) * words];
+                for word in 0..words {
+                    out_slice[word] |= succ_in[word];
+                }
+            }
+        }
+        current.copy_from_slice(out_slice);
+        for row in fragment.blocks[block_index].instructions.iter().rev() {
+            step_backward_slot_liveness(row, &mut current, &tracked, architecture);
+        }
+        let in_slice = &mut live_in[block_index * words..(block_index + 1) * words];
+        if in_slice != current.as_slice() {
+            in_slice.copy_from_slice(&current);
+            for &pred_u32 in preds.row(block_u32) {
+                let pred = pred_u32 as usize;
+                if !in_worklist[pred] {
+                    in_worklist[pred] = true;
+                    worklist.push_back(pred_u32);
+                }
+            }
+        }
+    }
+
+    let mut changed = false;
+    for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
+        foreign_sites.populate_from_rows(&block.instructions);
+        current.copy_from_slice(&live_out[block_index * words..(block_index + 1) * words]);
+        for row in block.instructions.iter_mut().rev() {
+            if is_rewritable_row(row, foreign_sites)
+                && let Some((_, key)) = stack_move(&row.bytes, architecture, StackMove::Store)
+                && key.is_non_escaping(escape)
+                && let Ok(slot_index) = tracked
+                    .binary_search_by_key(&(key.offset, key.size.get()), |slot| {
+                        (slot.offset, slot.size.get())
+                    })
+                && (current[slot_index / 64] & (1u64 << (slot_index % 64))) == 0
+            {
+                row.bytes.clear();
+                changed = true;
+                continue;
+            }
+            step_backward_slot_liveness(row, &mut current, &tracked, architecture);
+        }
+    }
     changed
 }
 
@@ -1345,6 +2117,15 @@ fn step_row_rewrite(
         return true;
     }
 
+    if is_rewritable_row(row, foreign_sites)
+        && let Some((source, key)) = stack_move(&row.bytes, architecture, StackMove::Store)
+        && key.size.get() == 8
+        && state.get(usize::from(source)) == Some(key)
+    {
+        row.bytes.clear();
+        return true;
+    }
+
     match architecture {
         Architecture::X86_64 => step_x86_64_bytes(&row.bytes, state, escape),
         Architecture::Aarch64 => step_aarch64_bytes(&row.bytes, state, escape),
@@ -1374,6 +2155,34 @@ fn apply_call_effect(
         | Architecture::Wasm32
         | Architecture::Wasm64 => state.clear(),
     }
+}
+
+// Decode canonical EVEX wide frame loads so dead-store analysis sees 32B/64B stack reads.
+fn classify_wide_frame_load(bytes: &[u8]) -> Option<(i64, u8)> {
+    use isa_x86_64::x86_64_encoding::packed_integer::Instruction;
+    if bytes.first() != Some(&0x62) {
+        return None;
+    }
+    let (instruction, []) = Instruction::decode(bytes)? else {
+        return None;
+    };
+    if let Instruction::LoadIntegerZmm {
+        base: X86_RSP,
+        displacement,
+        ..
+    } = instruction
+    {
+        return Some((i64::from(displacement), 64));
+    }
+    if let Instruction::VmovupsYmmLoad {
+        base: X86_RSP,
+        disp,
+        ..
+    } = instruction
+    {
+        return Some((i64::from(disp), 32));
+    }
+    None
 }
 
 // Decode the canonical packed instruction so EVEX disp8 is scaled exactly once.
@@ -1449,6 +2258,14 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsca
     // even when the scheduler keeps their instruction boundaries fixed.
     let decoded = super::x86::decode::decode_liveness(bytes);
     if decoded.is_barrier {
+        if is_x86_64_reg_only_div(bytes) {
+            state.clear_mask((1u32 << 0) | (1u32 << 2));
+            return;
+        }
+        if let Some((offset, size)) = match_x86_64_mov16_stack_store(bytes) {
+            state.invalidate_overlapping_slot(offset, size);
+            return;
+        }
         match classify_wide_frame_move(bytes).or_else(|| classify_vex_simd_mem(bytes)) {
             Some(VexMemEffect::NoneOrLoad) => return,
             Some(VexMemEffect::StoreSp { offset, size }) => {
@@ -1552,6 +2369,42 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsc
     }
     let written_gprs = (decoded.writes as u32) & 0x7fff_ffff;
     state.clear_mask(written_gprs);
+}
+
+/// Register-only `div`/`idiv r32|r64` (`[REX]? 0xf7 /6|/7`, mod==3).
+/// Remains a scheduling/liveness barrier because it can trap on zero, but
+/// touches no stack memory and modifies only `rax`/`rdx` + flags.
+fn is_x86_64_reg_only_div(bytes: &[u8]) -> bool {
+    let body = match bytes {
+        [0x40..=0x4f, rest @ ..] => rest,
+        _ => bytes,
+    };
+    let &[0xf7, modrm] = body else {
+        return false;
+    };
+    (modrm >> 6) == 3 && matches!((modrm >> 3) & 7, 6 | 7)
+}
+
+/// 16-bit SP-relative store `movw r16, disp(%rsp)` (`0x66 [REX]? 0x89` with unextended RSP base).
+fn match_x86_64_mov16_stack_store(bytes: &[u8]) -> Option<(i64, u8)> {
+    let rest = bytes.strip_prefix(&[0x66])?;
+    let body = match rest {
+        [0x40 | 0x44, tail @ ..] => tail,
+        _ => rest,
+    };
+    let &[0x89, modrm, 0x24, ref displacement @ ..] = body else {
+        return None;
+    };
+    if (modrm & 7) != 4 {
+        return None;
+    }
+    let offset = match (modrm >> 6, displacement) {
+        (0, []) => 0,
+        (1, [byte]) => i64::from(*byte as i8),
+        (2, disp_bytes) => i64::from(i32::from_le_bytes(disp_bytes.try_into().ok()?)),
+        _ => return None,
+    };
+    Some((offset, 2))
 }
 
 /// Exact dword/qword MOV or LEA with no index and an unextended RSP base.

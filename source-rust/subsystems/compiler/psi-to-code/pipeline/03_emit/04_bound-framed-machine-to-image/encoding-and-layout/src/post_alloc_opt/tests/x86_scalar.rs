@@ -438,7 +438,12 @@ fn reused_scan_home_does_not_transfer_the_previous_operands_proof() {
     use super::super::{BitScanFacts, x86::peephole::optimize_with_branch_with_scratch};
     let baseline = [0x0f, 0xbc, 0xc2, 0x75, 5, 0xb8, 32, 0, 0, 0];
     let mut instructions = vec![&[0x48, 0x83, 0xc1, 1][..]; 20];
-    instructions.extend_from_slice(&[&baseline, &[0x48, 0x8b, 0x14, 0x24], &baseline]);
+    instructions.extend_from_slice(&[
+        &baseline,
+        &[0x49, 0x89, 0xc0],       // movq %rax, %r8 (keep first scan live)
+        &[0x48, 0x8b, 0x14, 0x24], // movq (%rsp), %rdx
+        &baseline,
+    ]);
     let mut fragment = make_x86_single_block_fragment(&instructions);
     let mut frame = super::test_frame(fragment.machine, Vec::new());
     let rows = &mut fragment.blocks[0].instructions;
@@ -452,12 +457,12 @@ fn reused_scan_home_does_not_transfer_the_previous_operands_proof() {
     let proved = VirtualRegisterId(5);
     let unknown = VirtualRegisterId(7);
     rows[20].alternative.family = family;
-    rows[22].alternative.family = family;
+    rows[23].alternative.family = family;
     frame.set_allocated_facts(
         Box::new([]),
         Box::new([
             (rows[20].instruction, block, family, proved, source),
-            (rows[22].instruction, block, family, unknown, source),
+            (rows[23].instruction, block, family, unknown, source),
         ]),
     );
     let ranges = SelectedValueRanges {
@@ -478,7 +483,7 @@ fn reused_scan_home_does_not_transfer_the_previous_operands_proof() {
         }),
     );
     assert_eq!(rows[20].bytes, [0x0f, 0xbc, 0xc2]);
-    assert_eq!(rows[22].bytes, baseline);
+    assert_eq!(rows[23].bytes, baseline);
 }
 
 #[test]

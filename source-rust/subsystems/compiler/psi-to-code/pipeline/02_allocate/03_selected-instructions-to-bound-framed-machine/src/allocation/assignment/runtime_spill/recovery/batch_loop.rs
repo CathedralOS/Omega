@@ -316,14 +316,21 @@ fn recover_over_unsealed(
         let env_id = environment.identity();
         let mut failing = Vec::new();
         let mut independent = Vec::with_capacity(if ipra_ctx.is_none() { count } else { 0 });
-        let inputs = |index: usize| PlacementInputs {
+        let inputs = |index: usize| {
+            PlacementInputs {
             function: 0,
             legality: &legality_functions[index],
             ranges: &range_functions[index],
             selected: selected_plan.functions.get(index),
             physical,
+            callee_saved: crate::allocation::home_assignment::compute::preservation_preference::active_callee_saved(
+                environment,
+                selected_plan,
+                legality_functions[index].machine,
+            ),
             avoid_mask: RegisterMask::EMPTY,
             avoid_views: &[],
+        }
         };
         let mut probe_function = |index: usize,
                                   ipra_eligible: bool,
@@ -551,6 +558,11 @@ fn recover_over_unsealed(
                     refined,
                     &item.ranges,
                     physical,
+                    crate::allocation::home_assignment::compute::preservation_preference::active_callee_saved(
+                        environment,
+                        &merged_plan,
+                        item.legality.machine,
+                    ),
                     &mut item.homes,
                 )
                 .map_err(RuntimeSpillAllocationError::Homes)?;
@@ -596,11 +608,10 @@ fn recover_over_unsealed(
         );
     }
     let initial_failure = match home_reuse.probe_all(
-        environment.identity(),
+        environment,
         rewrite.selected().selected_plan(),
         initial_facts.legality_functions(),
         initial_facts.range_functions(),
-        environment.physical(),
         None,
     ) {
         Ok(()) => {
@@ -777,11 +788,10 @@ fn recover_over_unsealed(
                         &selected,
                     )?;
                     match home_reuse.probe_all(
-                        environment.identity(),
+                        environment,
                         selected.selected_plan(),
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
-                        environment.physical(),
                         None,
                     ) {
                         Ok(()) => {
@@ -901,11 +911,10 @@ fn recover_over_unsealed(
                                     &SelectedProgramRef::new(&crossing),
                                 )?;
                                 match home_reuse.probe_all(
-                                    environment.identity(),
+                                    environment,
                                     crossing.selected_plan(),
                                     probe.legality_functions(),
                                     probe.range_functions(),
-                                    environment.physical(),
                                     None,
                                 ) {
                                     Ok(()) => {
@@ -992,11 +1001,10 @@ fn recover_over_unsealed(
                 &rewrite.selected(),
             )?;
             let probe_result = home_reuse.probe_all(
-                environment.identity(),
+                environment,
                 rewrite.selected().selected_plan(),
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
-                environment.physical(),
                 None,
             );
             (unsealed, probe_result)

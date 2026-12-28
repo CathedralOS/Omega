@@ -11,27 +11,36 @@
 // spilled to stack homes reloaded on every loop iteration) and made functions save
 // registers that a free call-clobbered register could have served.
 //
+// When the caller provides the function's active ABI `callee_saved` unit slice
+// (e.g., System V for Linux/macOS x86-64 and Windows x64 private internal
+// functions, Microsoft x64 for public Windows x64 functions, AAPCS64 for ARM64),
+// classification is exact for that function so registers like `rdi`/`rsi` are
+// ranked as Tier 0 caller-saved whenever the active ABI does not save them.
+// When no active convention is supplied (unit tests or targets without a frame
+// preservation convention), we fall back to combining all conventions on the
+// physical register model.
+//
 // The cost of a view, lowest first:
 //
-// 0. Call-clobbered under every preservation convention of the physical model.
-// 1. Callee-saved somewhere, but a view sharing its written units already holds a
-//    value in this function, so the register is saved anyway.
-// 2. Callee-saved under some conventions only (`rsi`/`rdi` are callee-saved on
-//    Microsoft x64 but not System V).
-// 3. Callee-saved under every convention and not yet used.
+// 0. Call-clobbered under the active convention (or every convention in fallback).
+// 1. Callee-saved, but a view sharing its written units already holds a value
+//    in this function, so the register is saved anyway.
+// 2. Callee-saved under some conventions only (multi-convention fallback only).
+// 3. Callee-saved under the active convention (or every convention) and not yet used.
 //
-// The physical model carries every convention its targets can select and home
-// assignment never sees the target, so cost reads the conventions together rather
-// than the one target ABI; this only orders legal candidates and never changes
-// which views are legal, so allocation soundness does not depend on it. Ties at
-// equal cost still fall back to the lowest view.
+// This only orders legal candidates and never changes which views are legal, so
+// allocation soundness does not depend on it. Ties at equal cost still fall back
+// to the lowest view.
 
 use crate::register_mask::RegisterMask;
 use std::cell::RefCell;
 
+use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
-    PhysicalRegisterModelIdentity, RegisterViewId, ValidatedPhysicalRegisterModel,
+    PhysicalRegisterModelIdentity, RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel,
 };
+use selected_instructions::SelectedInstructionPlan;
+use semantic_vocabulary::MachineId;
 
 #[derive(Clone, Copy)]
 struct CachedPreservationBase {
@@ -41,17 +50,50 @@ struct CachedPreservationBase {
     alias_view_count: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreservationCacheKey {
+    identity: PhysicalRegisterModelIdentity,
+    callee_saved_mask: Option<RegisterMask>,
+}
+
 thread_local! {
-    static PRESERVATION_BASE_CACHE: RefCell<Option<(PhysicalRegisterModelIdentity, CachedPreservationBase)>> =
-        const { RefCell::new(None) };
+    static PRESERVATION_BASE_CACHE: RefCell<[Option<(PreservationCacheKey, CachedPreservationBase)>; 2]> =
+        const { RefCell::new([None, None]) };
 }
 
 pub(crate) fn purge_thread_local_scratch() {
     let _ = PRESERVATION_BASE_CACHE.try_with(|cell| {
         if let Ok(mut cached) = cell.try_borrow_mut() {
-            cached.take();
+            *cached = [None, None];
         }
     });
+}
+
+/// Returns the active callee-saved physical register units for `machine` under
+/// `environment` and `selected_plan`, honoring private Windows x64 System V
+/// preservation when applicable.
+pub(crate) fn active_callee_saved<'a>(
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    selected_plan: &SelectedInstructionPlan,
+    machine: MachineId,
+) -> Option<&'a [RegisterUnitId]> {
+    active_callee_saved_for_private(environment, selected_plan.uses_private_windows_x64(machine))
+}
+
+/// Returns the active callee-saved physical register units for a function whose
+/// private Windows x64 status is already known.
+pub(crate) fn active_callee_saved_for_private(
+    environment: &ValidatedTargetRegisterEnvironment,
+    private_windows_x64: bool,
+) -> Option<&[RegisterUnitId]> {
+    if private_windows_x64
+        && let Some(units) = register_environment::private_x64_saved_units(environment.physical())
+    {
+        return Some(units);
+    }
+    register_environment::selected_abi_preservation(environment)
+        .ok()
+        .map(|preservation| preservation.convention.callee_saved.as_slice())
 }
 
 /// A neutral preference that ranks every view equally, so ties fall back to
@@ -127,8 +169,18 @@ pub(crate) struct PreservationPreference {
 }
 
 impl PreservationPreference {
+    #[cfg(test)]
     pub(crate) fn with_avoided_views(
         physical: &ValidatedPhysicalRegisterModel,
+        avoid_mask: RegisterMask,
+        avoid_views: &[bool],
+    ) -> Self {
+        Self::for_convention(physical, None, avoid_mask, avoid_views)
+    }
+
+    pub(crate) fn for_convention(
+        physical: &ValidatedPhysicalRegisterModel,
+        callee_saved: Option<&[RegisterUnitId]>,
         avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Self {
@@ -136,17 +188,51 @@ impl PreservationPreference {
         let view_count = model.views.len();
         if view_count <= RegisterMask::CAPACITY {
             let identity = physical.identity();
-            let base = PRESERVATION_BASE_CACHE.with(|cache| {
-                let mut slot = cache.borrow_mut();
-                if let Some((cached_id, base)) = *slot
-                    && cached_id == identity
-                {
-                    return base;
+            let cache_key = match callee_saved {
+                None => Some(PreservationCacheKey {
+                    identity,
+                    callee_saved_mask: None,
+                }),
+                Some(units) => {
+                    let mut mask = RegisterMask::EMPTY;
+                    let mut all_inline = true;
+                    for &unit in units {
+                        let unit_index = usize::from(unit.0);
+                        if unit_index < RegisterMask::CAPACITY {
+                            mask.set(unit_index);
+                        } else {
+                            all_inline = false;
+                            break;
+                        }
+                    }
+                    all_inline.then_some(PreservationCacheKey {
+                        identity,
+                        callee_saved_mask: Some(mask),
+                    })
                 }
-                let computed = Self::compute_compact_base(model);
-                *slot = Some((identity, computed));
-                computed
-            });
+            };
+            let base = if let Some(key) = cache_key {
+                PRESERVATION_BASE_CACHE.with(|cache| {
+                    let mut slots = cache.borrow_mut();
+                    if let Some((cached_key, base)) = slots[0]
+                        && cached_key == key
+                    {
+                        return base;
+                    }
+                    if let Some((cached_key, base)) = slots[1]
+                        && cached_key == key
+                    {
+                        slots.swap(0, 1);
+                        return base;
+                    }
+                    let computed = Self::compute_compact_base(model, callee_saved);
+                    slots[1] = slots[0];
+                    slots[0] = Some((key, computed));
+                    computed
+                })
+            } else {
+                Self::compute_compact_base(model, callee_saved)
+            };
             return Self {
                 preserved_somewhere_mask: base.preserved_somewhere_mask,
                 preserved_everywhere_mask: base.preserved_everywhere_mask,
@@ -159,19 +245,38 @@ impl PreservationPreference {
                 preserved_views: Vec::new(),
             };
         }
-        Self::compute_wide(model, avoid_mask, avoid_views)
+        Self::compute_wide(model, callee_saved, avoid_mask, avoid_views)
     }
 
     fn compute_compact_base(
         model: &register_model::PhysicalRegisterModel,
+        active_callee_saved: Option<&[RegisterUnitId]>,
     ) -> CachedPreservationBase {
         let conventions = &model.conventions;
+        let convention_count = if active_callee_saved.is_some() {
+            1
+        } else {
+            conventions.len()
+        };
         let alias_view_count = model.views.len();
 
         let mut conv_masks = [RegisterMask::EMPTY; 16];
         let mut conv_has_high = [false; 16];
-        let use_inline_conv = conventions.len() <= conv_masks.len();
-        if use_inline_conv {
+        let use_inline_conv =
+            active_callee_saved.is_some() || conventions.len() <= conv_masks.len();
+        if let Some(saved_units) = active_callee_saved {
+            let mut mask = RegisterMask::EMPTY;
+            let mut high = false;
+            for &unit in saved_units {
+                if usize::from(unit.0) < RegisterMask::CAPACITY {
+                    mask.set(usize::from(unit.0));
+                } else {
+                    high = true;
+                }
+            }
+            conv_masks[0] = mask;
+            conv_has_high[0] = high;
+        } else if use_inline_conv {
             for (ci, convention) in conventions.iter().enumerate() {
                 let mut mask = RegisterMask::EMPTY;
                 let mut high = false;
@@ -206,7 +311,16 @@ impl PreservationPreference {
             view_unit_masks[index] = unit_mask;
             view_has_high_unit[index] = has_high;
             any_high_unit |= has_high;
-            let preserving = if use_inline_conv {
+            let preserving = if let Some(saved_units) = active_callee_saved {
+                let overlaps = unit_mask.intersects(conv_masks[0])
+                    || (has_high
+                        && conv_has_high[0]
+                        && view.write_units.iter().any(|unit| {
+                            usize::from(unit.0) >= RegisterMask::CAPACITY
+                                && saved_units.contains(unit)
+                        }));
+                usize::from(overlaps)
+            } else if use_inline_conv {
                 let mut count = 0usize;
                 for (ci, convention) in conventions.iter().enumerate() {
                     let overlaps = unit_mask.intersects(conv_masks[ci])
@@ -233,7 +347,7 @@ impl PreservationPreference {
             };
             if preserving != 0 {
                 preserved_somewhere_mask.set(index);
-                if preserving == conventions.len() {
+                if preserving == convention_count {
                     preserved_everywhere_mask.set(index);
                 }
             }
@@ -272,17 +386,36 @@ impl PreservationPreference {
 
     fn compute_wide(
         model: &register_model::PhysicalRegisterModel,
+        active_callee_saved: Option<&[RegisterUnitId]>,
         avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Self {
         let conventions = &model.conventions;
+        let convention_count = if active_callee_saved.is_some() {
+            1
+        } else {
+            conventions.len()
+        };
         let view_count = model.views.len();
         let alias_view_count = view_count.min(RegisterMask::CAPACITY);
 
         let mut conv_masks = [RegisterMask::EMPTY; 16];
         let mut conv_has_high = [false; 16];
-        let use_inline_conv = conventions.len() <= conv_masks.len();
-        if use_inline_conv {
+        let use_inline_conv =
+            active_callee_saved.is_some() || conventions.len() <= conv_masks.len();
+        if let Some(saved_units) = active_callee_saved {
+            let mut mask = RegisterMask::EMPTY;
+            let mut high = false;
+            for &unit in saved_units {
+                if usize::from(unit.0) < RegisterMask::CAPACITY {
+                    mask.set(usize::from(unit.0));
+                } else {
+                    high = true;
+                }
+            }
+            conv_masks[0] = mask;
+            conv_has_high[0] = high;
+        } else if use_inline_conv {
             for (ci, convention) in conventions.iter().enumerate() {
                 let mut mask = RegisterMask::EMPTY;
                 let mut high = false;
@@ -325,7 +458,16 @@ impl PreservationPreference {
                 view_has_high_unit[index] = has_high;
                 any_high_unit |= has_high;
             }
-            let preserving = if use_inline_conv {
+            let preserving = if let Some(saved_units) = active_callee_saved {
+                let overlaps = unit_mask.intersects(conv_masks[0])
+                    || (has_high
+                        && conv_has_high[0]
+                        && view.write_units.iter().any(|unit| {
+                            usize::from(unit.0) >= RegisterMask::CAPACITY
+                                && saved_units.contains(unit)
+                        }));
+                usize::from(overlaps)
+            } else if use_inline_conv {
                 let mut count = 0usize;
                 for (ci, convention) in conventions.iter().enumerate() {
                     let overlaps = unit_mask.intersects(conv_masks[ci])
@@ -352,7 +494,7 @@ impl PreservationPreference {
             };
             if index < RegisterMask::CAPACITY && preserving != 0 {
                 preserved_somewhere_mask.set(index);
-                if preserving == conventions.len() {
+                if preserving == convention_count {
                     preserved_everywhere_mask.set(index);
                 }
             }
@@ -363,7 +505,7 @@ impl PreservationPreference {
             };
             let cost = if preserving == 0 {
                 if avoided { 1 } else { 0 }
-            } else if preserving == conventions.len() {
+            } else if preserving == convention_count {
                 4
             } else {
                 3
