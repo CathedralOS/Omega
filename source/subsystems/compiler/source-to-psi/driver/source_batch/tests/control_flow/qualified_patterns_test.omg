@@ -1,43 +1,17 @@
+use driver/source_batch/tests/test_helpers.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 
 public trait QualifiedPatternTests {
     machine run()
         crashes? Trap;
-}
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
 }
 
 machine contains(
@@ -66,7 +40,10 @@ machine fixture(
     requires split <= bytes.length
     crashes? Trap
 {
-    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    mutable files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, split),
+        |test_helpers|::source_file_span(1, split, bytes.length - split)
+    ];
     match same_scope {
         true -> {},
         false -> {
@@ -75,49 +52,29 @@ machine fixture(
     };
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
-                },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check_resolved_fixture(
-                                bytes,
-                                split,
-                                accepted,
-                                @files[..],
-                                @all,
-                                @imports[..],
-                                @mutable pages,
-                                @mutable pages_entry,
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            );
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
-                }
-            };
-            |packed|::block_release(move pages);
-        }
-    };
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    check_resolved_fixture(
+        bytes,
+        split,
+        accepted,
+        @files[..],
+        @all,
+        @imports[..],
+        @mutable pages,
+        @mutable pages_entry,
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 
     machine check_resolved_fixture(
         bytes: @[u8],
@@ -130,14 +87,14 @@ machine fixture(
         pages_entry: @mutable |syntax|::ParsedText,
         first: @mutable |resolve_batch|::ResolvedPage,
         bindings: @mutable [|resolve_batch|::ResolvedPage],
-        symbols: @mutable |side|::ResolvedSyntaxSideTable
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
     )
         requires split <= bytes.length && files.length >= 1 && bindings.length >= 1
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        check(|batch|::parse_selected(files, bytes, all, 1, pages) in |batch|::BatchResult::Complete);
-        check(|packed|::read(|packed|::view(pages), 0, pages_entry));
+        |test_helpers|::require_true(|batch|::parse_selected(files, bytes, all, 1, pages) in |batch|::BatchResult::Complete);
+        |test_helpers|::require_true(|packed|::read(|packed|::view(pages), 0, pages_entry));
         match |resolve_batch|::resolve_imported_with_entry(
                 @bytes[..split],
                 files[0],
@@ -151,17 +108,27 @@ machine fixture(
                 symbols
             ) {
             |resolve_batch|::ModuleResult::Complete -> {
-                check(accepted);
+                |test_helpers|::require_true(accepted);
                 let mode: u32 = |resolve_batch|::symbol_at(symbols, bindings[0].root_syms, 0);
-                let ready: u32 = |side|::find_child_by_name_and_kind(symbols, mode, |side|::lookup_name_id(@symbols.names, "Ready"), |side|::KIND_VARIANT);
-                let idle: u32 = |side|::find_child_by_name_and_kind(symbols, mode, |side|::lookup_name_id(@symbols.names, "Idle"), |side|::KIND_VARIANT);
-                check(mode != 0 && ready != 0 && idle != 0 && ready != idle);
+                let ready: u32 = |resolved_table|::find_child_by_name_and_kind(
+                    symbols,
+                    mode,
+                    |resolved_table|::lookup_name_id(@symbols.names, "Ready"),
+                    |resolved_table|::KIND_VARIANT
+                );
+                let idle: u32 = |resolved_table|::find_child_by_name_and_kind(
+                    symbols,
+                    mode,
+                    |resolved_table|::lookup_name_id(@symbols.names, "Idle"),
+                    |resolved_table|::KIND_VARIANT
+                );
+                |test_helpers|::require_true(mode != 0 && ready != 0 && idle != 0 && ready != idle);
                 let count: u64 = pages_entry.roots.tables.expressions.count;
                 |resolve_batch|::load_binding(first, symbols);
                 match count <= symbols.expr_syms.length {
                     true -> {
-                        check(contains (@|side|::expr_syms_slice(symbols)[..count], ready, 0));
-                        check(contains (@|side|::expr_syms_slice(symbols)[..count], idle, 0));
+                        |test_helpers|::require_true(contains (@|resolved_table|::expr_syms_slice(symbols)[..count], ready, 0));
+                        |test_helpers|::require_true(contains (@|resolved_table|::expr_syms_slice(symbols)[..count], idle, 0));
                     },
                     false -> {
                         crash Trap;
@@ -169,7 +136,7 @@ machine fixture(
                 }
             },
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
-                check(!accepted && source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER),
+                |test_helpers|::require_true(!accepted && source_id == 0 && refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER),
             _ -> {
                 crash Trap;
             }

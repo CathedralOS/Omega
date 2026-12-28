@@ -1,36 +1,10 @@
+use driver/source_batch/tests/test_helpers.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
-use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok {
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
-}
 
 public trait ImportedDomainTests {
     machine run()
@@ -39,7 +13,8 @@ public trait ImportedDomainTests {
 
 public machine test_private_scalar_domain_in_header_cast()
     satisfies ImportedDomainTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_private_cast(true);
     check_private_cast(false);
 }
@@ -47,35 +22,25 @@ public machine test_private_scalar_domain_in_header_cast()
 machine check_private_cast(
     local: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use guard.omg as guard; public boundary trait Ops { machine read(handle: i64 in |guard|::Private) requires (handle as - |guard|::Private) != 0 reaches none; }domain i64::Private requires self != -1;";
     let split: u64 = 158;
-    mutable declaring: |custody|::SourceFile = file(1, split, bytes.length -| split);
+    mutable declaring: |custody|::SourceFile = |test_helpers|::source_file_span(1, split, bytes.length -| split);
     match !local {
         true -> {
             declaring.package_root = |custody|::TextSpan { start: 4, len: 5 };
         },
         false -> {}
     };
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), declaring];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let files: [|custody|::SourceFile; 2] = [|test_helpers|::source_file_span(0, 0, split), declaring];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
     match split <= bytes.length {
         false -> {
             crash Trap;
@@ -94,10 +59,11 @@ machine check_private_cast(
                 @mutable symbols
             );
             match local {
-                true -> check(result in |resolve_batch|::ModuleResult::Complete),
+                true -> |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Complete),
                 false ->
                     match result {
-                        |resolve_batch|::ModuleResult::Refused { refusal,.. } -> check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+                        |resolve_batch|::ModuleResult::Refused { refusal,.. } ->
+                            |test_helpers|::require_true(refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE),
                         _ -> {
                             crash Trap;
                         }
@@ -105,15 +71,11 @@ machine check_private_cast(
             }
         }
     };
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
-                    |syntax|::parsed_text_release(move pages_entry);
-                }
-            };
-            |packed|::block_release(move pages);
-        }
-    };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 }
 
 machine check_domain(
@@ -122,13 +84,13 @@ machine check_domain(
     refusal_at: u64,
     owner_file: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let files: [|custody|::SourceFile; 3] = [
-        file(0, 0, split),
-        file(1, split, 21),
-        file(2, split +| 21, bytes.length -| (split +| 21))
+        |test_helpers|::source_file_span(0, 0, split),
+        |test_helpers|::source_file_span(1, split, 21),
+        |test_helpers|::source_file_span(2, split +| 21, bytes.length -| (split +| 21))
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 2] = [
         |sources|::SourceImportBinding {
             importer_source_id: 0,
@@ -141,70 +103,57 @@ machine check_domain(
             declaration_source_id: 2
         }
     ];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    check(split <= bytes.length);
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
+    |test_helpers|::require_true(split <= bytes.length);
     let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                @bytes[..split],
-                files[0],
-                @pages_entry.roots,
-                bytes,
-                |packed|::tail(|packed|::view(@pages)),
-                |sources|::SourceRoots { .. },
-                @imports[..],
-                @mutable first,
-                @mutable bindings[..],
-                @mutable symbols
-            );
+        @bytes[..split],
+        files[0],
+        @pages_entry.roots,
+        bytes,
+        |packed|::tail(|packed|::view(@pages)),
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
     match refusal_at == 0 {
         true -> {
-            check(result in |resolve_batch|::ModuleResult::Complete);
+            |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Complete);
             let owner: u32 = match owner_file {
                 1 -> bindings[0].module_scope,
                 2 -> bindings[1].module_scope,
                 _ -> first.module_scope
             };
-            check(owner != 0 && bindings[0].module_scope != bindings[1].module_scope);
-            check(symbols.domain_count == 1 && |side|::domain_at(@symbols, 0).owner_scope == owner);
+            |test_helpers|::require_true(owner != 0 && bindings[0].module_scope != bindings[1].module_scope);
+            |test_helpers|::require_true(symbols.domain_count == 1 && |resolved_table|::domain_at(@symbols, 0).owner_scope == owner);
         },
         false ->
             match result {
                 |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE && refusal.span_start == refusal_at);
+                    |test_helpers|::require_true(source_id == 0 && refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE && refusal.span_start == refusal_at);
                 },
                 _ -> {
                     crash Trap;
                 }
             }
     };
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
-                    |syntax|::parsed_text_release(move pages_entry);
-                }
-            };
-            |packed|::block_release(move pages);
-        }
-    };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 }
 
 public machine test_unqualified_domains_require_their_selected_carrier()
     satisfies ImportedDomainTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_domain(
         "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |left|::Device in Live) reaches none; }public data Device {}public data Device {}",
         168,
@@ -240,7 +189,8 @@ public machine test_unqualified_domains_require_their_selected_carrier()
 
 public machine test_imported_alias_keeps_its_domain_carrier()
     satisfies ImportedDomainTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_domain(
         "use left.omg as left; use also.omg as also; public domain |also|::Device::Live; public boundary trait Ops { machine read(device: @|also|::View in Live) reaches none; }public data Device {}public data View = Handle; public data Handle = Device; public data Device {}",
         167,
@@ -264,7 +214,8 @@ public machine test_imported_alias_keeps_its_domain_carrier()
 
 public machine test_qualified_attachment_checks_the_carrier_file()
     satisfies ImportedDomainTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_domain(
         "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in |also|::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
         140,

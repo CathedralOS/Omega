@@ -1,3 +1,4 @@
+use driver/source_batch/tests/test_helpers.omg;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
@@ -9,20 +10,6 @@ public trait OverloadTests {
         crashes? Trap;
 }
 
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 machine declarations(
     path: @[u8],
     source: @[u8],
@@ -31,48 +18,26 @@ machine declarations(
 )
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
-            mutable parsed: |syntax|::ParsedText = move parsed_init;
-            match |symbols|::resolved_syntax_side_table_create() {
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-                    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-                    match |types|::typed_syntax_side_table_create() {
-                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                            check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
-                            |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
-                            check(|symbols|::is_ok(@resolved));
-                            let name: u32 = |symbols|::lookup_name_id(@resolved.names, path);
-                            let first: u32 = |symbols|::lexical_candidate(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
-                            check(|symbols|::overloaded(@resolved, first));
-                            check(|symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE) == |symbols|::SYMBOL_NONE);
-                            |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
-                            match duplicate {
-                                false -> check(|types|::is_ok(@typed)),
-                                true -> {
-                                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
-                                    check(typed.refusal.span_start == at);
-                                }
-                            };
-                            |syntax|::parsed_text_release(move parsed);
-                            |types|::typed_syntax_side_table_release(move typed);
-                        }
-                    };
-                    |symbols|::resolved_syntax_side_table_release(move resolved);
-                }
-            };
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_and_resolve_single(source, @mutable parsed, @mutable resolved);
+    let name: u32 = |symbols|::lookup_name_id(@resolved.names, path);
+    let first: u32 = |symbols|::lexical_candidate(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
+    |test_helpers|::require_true(|symbols|::overloaded(@resolved, first));
+    |test_helpers|::require_true(|symbols|::lookup_lexical(@resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE) == |symbols|::SYMBOL_NONE);
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    match duplicate {
+        false -> |test_helpers|::require_true(|types|::is_ok(@typed)),
+        true -> {
+            |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+            |test_helpers|::require_true(typed.refusal.span_start == at);
         }
     };
+    |syntax|::parsed_text_release(move parsed);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_file_local_overload_declarations()
@@ -114,22 +79,15 @@ public machine test_policy_integer_uses_the_declared_result_domain()
     satisfies OverloadTests::run
     crashes? Trap
 {
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-            |types|::init_typed_side_table(@mutable typed);
-            let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I8, 7, 0);
-            let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, tagged);
-            |type_declarations|::set_sym_type(@mutable typed, 1, signature);
-            check(|type_declarations|::result_dispatch(@typed, 1) == 7);
-            check(|type_declarations|::scalar_dispatch(@typed, 2, tagged) == 7);
-            check(|type_declarations|::scalar_dispatch(@typed, 2, |types|::TYPE_I8) == 0);
-            |types|::typed_syntax_side_table_release(move typed);
-        }
-    };
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |types|::init_typed_side_table(@mutable typed);
+    let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I8, 7, 0);
+    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, tagged);
+    |type_declarations|::set_sym_type(@mutable typed, 1, signature);
+    |test_helpers|::require_true(|type_declarations|::result_dispatch(@typed, 1) == 7);
+    |test_helpers|::require_true(|type_declarations|::scalar_dispatch(@typed, 2, tagged) == 7);
+    |test_helpers|::require_true(|type_declarations|::scalar_dispatch(@typed, 2, |types|::TYPE_I8) == 0);
+    |types|::typed_syntax_side_table_release(move typed);
 }
 
 public machine test_operator_declarations_share_the_named_signature_group()
@@ -154,82 +112,44 @@ public machine test_ambiguous_machine_name_and_conflicting_constant()
     satisfies OverloadTests::run
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
-            mutable parsed: |syntax|::ParsedText = move parsed_init;
-            match |symbols|::resolved_syntax_side_table_create() {
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-                    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-                    let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool8) -> bool8 { x } machine main() { let f:u8 = choose; }";
-                    check(|syntax|::parse_text(bare, @mutable parsed) in |syntax|::ParseResult::Complete);
-                    |envelope|::resolve_parsed_file(bare, @parsed.roots, @mutable resolved);
-                    check(resolved.refusal.kind == |symbols|::REFUSAL_AMBIGUOUS_NAME);
-                    let clash: @[u8] = "const choose: u8 = 1u8; machine choose(x: u8) -> u8 { x } machine main() {}";
-                    check(|syntax|::parse_text(clash, @mutable parsed) in |syntax|::ParseResult::Complete);
-                    |envelope|::resolve_parsed_file(clash, @parsed.roots, @mutable resolved);
-                    check(resolved.refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION);
-                    |syntax|::parsed_text_release(move parsed);
-                    |symbols|::resolved_syntax_side_table_release(move resolved);
-                }
-            };
-        }
-    };
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool8) -> bool8 { x } machine main() { let f:u8 = choose; }";
+    |test_helpers|::require_true(|syntax|::parse_text(bare, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(bare, @parsed.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == |symbols|::REFUSAL_AMBIGUOUS_NAME);
+    let clash: @[u8] = "const choose: u8 = 1u8; machine choose(x: u8) -> u8 { x } machine main() {}";
+    |test_helpers|::require_true(|syntax|::parse_text(clash, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(clash, @parsed.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION);
+    |syntax|::parsed_text_release(move parsed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_qualified_overloads_keep_the_full_machine_path()
     satisfies OverloadTests::run
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
-            mutable parsed: |syntax|::ParsedText = move parsed_init;
-            match |symbols|::resolved_syntax_side_table_create() {
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-                    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-                    match |types|::typed_syntax_side_table_create() {
-                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                            let family: @[u8] = "machine N::convert(v:i8); machine N::convert(v:i16); machine N::convert(v:i32); machine N::convert(v:i64); machine N::convert(v:u8); machine N::convert(v:u16); machine N::convert(v:u32); machine N::convert(v:u64); machine M::convert(v:i8);";
-                            check(|syntax|::parse_text(family, @mutable parsed) in |syntax|::ParseResult::Complete);
-                            |envelope|::resolve_parsed_file(family, @parsed.roots, @mutable resolved);
-                            check(|symbols|::is_ok(@resolved));
-                            let name: u32 = |symbols|::lookup_name_id(@resolved.names, "N::convert");
-                            let other: u32 = |symbols|::lookup_name_id(@resolved.names, "M::convert");
-                            check(name != 0 && other != 0 && name != other);
-                            check(group_size(@resolved, name, 0, 0) == 8);
-                            check(group_size(@resolved, other, 0, 0) == 0);
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    let family: @[u8] = "machine N::convert(v:i8); machine N::convert(v:i16); machine N::convert(v:i32); machine N::convert(v:i64); machine N::convert(v:u8); machine N::convert(v:u16); machine N::convert(v:u32); machine N::convert(v:u64); machine M::convert(v:i8);";
+    |test_helpers|::parse_and_resolve_single(family, @mutable parsed, @mutable resolved);
+    let name: u32 = |symbols|::lookup_name_id(@resolved.names, "N::convert");
+    let other: u32 = |symbols|::lookup_name_id(@resolved.names, "M::convert");
+    |test_helpers|::require_true(name != 0 && other != 0 && name != other);
+    |test_helpers|::require_true(group_size(@resolved, name, 0, 0) == 8);
+    |test_helpers|::require_true(group_size(@resolved, other, 0, 0) == 0);
 
-                            let duplicate: @[u8] = "machine N::convert(x:u8) -> u8 { x } machine N::convert(y:u8) -> bool8 { true }";
-                            check(|syntax|::parse_text(duplicate, @mutable parsed) in |syntax|::ParseResult::Complete);
-                            |envelope|::resolve_parsed_file(duplicate, @parsed.roots, @mutable resolved);
-                            check(|symbols|::is_ok(@resolved));
-                            |envelope|::type_resolved_file(duplicate, @parsed.roots, @resolved, @mutable typed);
-                            check(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    let duplicate: @[u8] = "machine N::convert(x:u8) -> u8 { x } machine N::convert(y:u8) -> bool8 { true }";
+    |test_helpers|::parse_and_resolve_single(duplicate, @mutable parsed, @mutable resolved);
+    |envelope|::type_resolved_file(duplicate, @parsed.roots, @resolved, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
 
-                            |syntax|::parsed_text_release(move parsed);
-                            |types|::typed_syntax_side_table_release(move typed);
-                        }
-                    };
-                    |symbols|::resolved_syntax_side_table_release(move resolved);
-                }
-            };
-        }
-    };
+    |syntax|::parsed_text_release(move parsed);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 
     machine group_size(
         resolved: @|symbols|::ResolvedSyntaxSideTable,

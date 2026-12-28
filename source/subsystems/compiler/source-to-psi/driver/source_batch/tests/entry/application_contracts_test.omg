@@ -1,3 +1,4 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
 use source_to_psi_envelope.omg as frontend;
 
 public trait ApplicationContractTests {
@@ -7,7 +8,8 @@ public trait ApplicationContractTests {
 
 public machine test_application_entry_must_prove_every_precondition()
     satisfies ApplicationContractTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check("machine main() requires true {}", true);
     check("machine main() requires !false {}", true);
     check("machine main() requires 1u32 == 1u32 {}", true);
@@ -22,11 +24,9 @@ machine check(
     source: @[u8],
     expected: bool8
 )
-    crashes? Trap {
-    match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
-            mutable work: |frontend|::Stage06Workspace = move work_init;
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     mutable application: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     match |frontend|::parse_through_check_text(source, @mutable work) {
@@ -42,7 +42,5 @@ machine check(
             crash Trap;
         }
     };
-            |frontend|::stage06_workspace_release(move work);
-        }
-    };
+    |frontend|::stage06_workspace_release(move work);
 }

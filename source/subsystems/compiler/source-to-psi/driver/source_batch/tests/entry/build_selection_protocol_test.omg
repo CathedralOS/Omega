@@ -1,3 +1,5 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
 use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
@@ -6,20 +8,19 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {prepared_source}/prepared_syntax_side_table.omg as prep;
-use {omega_source_text}/source_text.omg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-use {lowered_program_names}/lowered_types.omg as ltypes;
+use {lowered_program_names}/lowered_types.omg;
 
 public trait BuildSelectionProtocolTests {
     machine run()
@@ -29,32 +30,6 @@ public trait BuildSelectionProtocolTests {
 public trait RegisteredGroupOperandsTests {
     machine run()
         crashes? Trap;
-}
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
 }
 
 public trait ProductDescriptionTests {
@@ -70,159 +45,123 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     crashes? Trap
 {
     let source: @[u8] = "data ParameterInfo<'text> { name: @'text [u8]; } boundary trait BuildBindingOperations { machine describe_parameter() -> ParameterInfo reaches none; } machine parameter(declaration: ()) -> ParameterInfo crashes? Trap { crash Trap; } machine f() { _ = |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this); }";
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as parsed_init } -> {
-            mutable parsed: |syntax|::ParsedText = move parsed_init;
-            mutable headers: [u32; 3];
-            match |side|::resolved_syntax_side_table_create() {
-                |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                    mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
-                    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable headers[..], @mutable symbols);
-                    check(|side|::is_ok(@symbols));
-                    let result: u32 = headers[0];
-                    let declaration: u32 = headers[2];
-                    let count: u64 = parsed.roots.tables.expressions.count;
-                    check(result > 0);
-                    check((result as u64) <= symbols.core_vocabulary.length);
-                    check(declaration > 0);
-                    check((declaration as u64) <= symbols.core_vocabulary.length);
-                    check((declaration as u64) <= symbols.machine_bodies.length);
-                    check(count > 0);
-                    check(count <= symbols.call_routes.length);
-                    check(count <= symbols.expr_syms.length);
-                    symbols.selection_protocol = headers[1];
-                    |side|::machine_bodies_set(@mutable symbols, (declaration - 1) as u64, |side|::MachineBody::Deferred);
-                    |side|::core_vocabulary_set(
-                        @mutable symbols,
-                        (result - 1) as u64,
-                        |vocabulary|::CoreVocabularyResult {
-                            found: true,
-                            vocab: |vocabulary|::CoreVocabulary {
-                                tag: |vocabulary|::CV_REFLECTION,
-                                sub: |vocabulary|::REFL_PARAMETER_INFO
-                            }
-                        }
-                    );
-                    |side|::core_vocabulary_set(
-                        @mutable symbols,
-                        (declaration - 1) as u64,
-                        |vocabulary|::CoreVocabularyResult {
-                            found: true,
-                            vocab: |vocabulary|::CoreVocabulary {
-                                tag: |vocabulary|::CV_REFLECTION,
-                                sub: |vocabulary|::REFL_PARAMETER
-                            }
-                        }
-                    );
-                    |side|::expr_syms_set(@mutable symbols, count - 1, declaration);
-                    |side|::call_routes_set(
-                        @mutable symbols,
-                        count - 1,
-                        |side|::CallRoute {
-                            kind: |side|::CALL_PRODUCT,
-                            operation: |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION
-                        }
-                    );
-
-                    match |types|::typed_syntax_side_table_create() {
-                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                            |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
-                            check(|types|::is_ok(@typed));
-                            check(typed.selection_count == 1);
-                            check(typed.boundary_count == 1);
-                            let row: |types|::BuildSelection = |types|::selections_get(@typed, 0);
-                            check(|types|::valid_description(@typed, row));
-                            check(row.protocol == |build_ops|::SEL_PROTO_DESCRIBE_PARAMETER);
-                            check(row.commit == 1);
-                            check(row.builder.arena_index == 0);
-                            check(row.values.count == 0);
-                            check(row.prepare == 0);
-                            let subject: |types|::ProductOperand = row.operands.subject;
-                            check(|side|::name_equals(@typed.selection_names, subject.name, "|uefi_handoff|::UefiBootServices::allocate_pages::this"));
-                            check(subject.written.start < subject.written.end);
-                            check(subject.written.end <= source.length);
-                            check(|side|::name_equals(@typed.selection_names, subject.name, @source[subject.written.start..subject.written.end]));
-
-                            match |prep|::prepared_syntax_side_table_create() {
-                                |prep|::PreparedCreateOutcome::Failed -> {
-                                    crash Trap;
-                                },
-                                |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
-                                    mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                    |prepare|::prepare_typed_file(@parsed.roots, @symbols, @mutable typed, @mutable prepared);
-                                    check(|prep|::is_ok(@prepared));
-                                    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
-                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
-                                    };
-                                    |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
-                                    check(|lowered_program|::is_ok(@program));
-                                    mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
-                                        |verdict|::VerdictCreateOutcome::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
-                                    };
-                                    |checking|::check_lowered_program(@program, @mutable checked);
-                                    check(|checking|::is_admitted(@checked));
-                                    let entry_position: u64 = occurrence(@program, 0);
-                                    check(entry_position < program.insts.length);
-                                    check(|lowered_program|::insts_at(@program, entry_position).imm_u64 == 0);
-                                    check(|lowered_program|::insts_at(@program, entry_position).arg_a == row.commit);
-                                    let selections_mutable_152: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
-
-                                    check(0 < selections_mutable_152.length);
-
-                                    selections_mutable_152[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
-                                    |checking|::check_lowered_program(@program, @mutable checked);
-                                    check(!|checking|::is_admitted(@checked));
-                                    let selections_mutable_155: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
-
-                                    check(0 < selections_mutable_155.length);
-
-                                    selections_mutable_155[0].protocol = row.protocol;
-                                    mutable updated_row_156: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, entry_position);
-                                    updated_row_156.selection = 0;
-                                    _ = |lowered_program|::set_insts_at(@mutable program, entry_position, updated_row_156);
-                                    |checking|::check_lowered_program(@program, @mutable checked);
-                                    check(!|checking|::is_admitted(@checked));
-
-                                    mutable cv_row: |vocabulary|::CoreVocabularyResult = |side|::core_vocabulary_get(@symbols, (result - 1) as u64);
-                                    cv_row.vocab.sub = |vocabulary|::REFL_FIELD_INFO;
-                                    |side|::core_vocabulary_set(@mutable symbols, (result - 1) as u64, cv_row);
-                                    |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
-                                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NOT_CALLABLE);
-
-                                    |syntax|::parsed_text_release(move parsed);
-                                    |prep|::prepared_syntax_side_table_release(move prepared);
-                                    |lowered_program|::lowered_program_release(move program);
-                                    |verdict|::verdict_release(move checked);
-                                }
-                            };
-                            |types|::typed_syntax_side_table_release(move typed);
-                        }
-                    };
-                    |side|::resolved_syntax_side_table_release(move symbols);
-                }
-            };
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable headers: [u32; 3];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable headers[..], @mutable symbols);
+    |test_helpers|::require_true(|resolved_table|::is_ok(@symbols));
+    let result: u32 = headers[0];
+    let declaration: u32 = headers[2];
+    let count: u64 = parsed.roots.tables.expressions.count;
+    |test_helpers|::require_true(result > 0);
+    |test_helpers|::require_true((result as u64) <= symbols.core_vocabulary.length);
+    |test_helpers|::require_true(declaration > 0);
+    |test_helpers|::require_true((declaration as u64) <= symbols.core_vocabulary.length);
+    |test_helpers|::require_true((declaration as u64) <= symbols.machine_bodies.length);
+    |test_helpers|::require_true(count > 0);
+    |test_helpers|::require_true(count <= symbols.call_routes.length);
+    |test_helpers|::require_true(count <= symbols.expr_syms.length);
+    symbols.selection_protocol = headers[1];
+    |resolved_table|::machine_bodies_set(@mutable symbols, (declaration - 1) as u64, |resolved_table|::MachineBody::Deferred);
+    |resolved_table|::core_vocabulary_set(
+        @mutable symbols,
+        (result - 1) as u64,
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_PARAMETER_INFO
+            }
         }
-    };
+    );
+    |resolved_table|::core_vocabulary_set(
+        @mutable symbols,
+        (declaration - 1) as u64,
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_PARAMETER
+            }
+        }
+    );
+    |resolved_table|::expr_syms_set(@mutable symbols, count - 1, declaration);
+    |resolved_table|::call_routes_set(
+        @mutable symbols,
+        count - 1,
+        |resolved_table|::CallRoute {
+            kind: |resolved_table|::CALL_PRODUCT,
+            operation: |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION
+        }
+    );
+
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(|types|::is_ok(@typed));
+    |test_helpers|::require_true(typed.selection_count == 1);
+    |test_helpers|::require_true(typed.boundary_count == 1);
+    let row: |types|::BuildSelection = |types|::selections_get(@typed, 0);
+    |test_helpers|::require_true(|types|::valid_description(@typed, row));
+    |test_helpers|::require_true(row.protocol == |build_ops|::SEL_PROTO_DESCRIBE_PARAMETER);
+    |test_helpers|::require_true(row.commit == 1);
+    |test_helpers|::require_true(row.builder.arena_index == 0);
+    |test_helpers|::require_true(row.values.count == 0);
+    |test_helpers|::require_true(row.prepare == 0);
+    let subject: |types|::ProductOperand = row.operands.subject;
+    |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, "|uefi_handoff|::UefiBootServices::allocate_pages::this"));
+    |test_helpers|::require_true(subject.written.start < subject.written.end);
+    |test_helpers|::require_true(subject.written.end <= source.length);
+    |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, @source[subject.written.start..subject.written.end]));
+
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |prepare|::prepare_typed_file(@parsed.roots, @symbols, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+    |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
+    |test_helpers|::require_true(|lowered_ir|::is_ok(@program));
+    mutable checked: |verdict|::CheckedProgramVerdict = |envelope_test_helpers|::open_checked_verdict();
+    |checking|::check_lowered_program(@program, @mutable checked);
+    |test_helpers|::require_true(|checking|::is_admitted(@checked));
+    let at: u64 = occurrence(@program, 0);
+    |test_helpers|::require_true(at < program.insts.length);
+    |test_helpers|::require_true(|lowered_ir|::insts_at(@program, at).imm_u64 == 0);
+    |test_helpers|::require_true(|lowered_ir|::insts_at(@program, at).arg_a == row.commit);
+    let selections_mut_152: @mutable [|lowered_types|::BuildSelection] = |lowered_types|::selections_mut_slice(@mutable program.types);
+
+    |test_helpers|::require_true(0 < selections_mut_152.length);
+
+    selections_mut_152[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
+    |checking|::check_lowered_program(@program, @mutable checked);
+    |test_helpers|::require_true(!|checking|::is_admitted(@checked));
+    let selections_mut_155: @mutable [|lowered_types|::BuildSelection] = |lowered_types|::selections_mut_slice(@mutable program.types);
+
+    |test_helpers|::require_true(0 < selections_mut_155.length);
+
+    selections_mut_155[0].protocol = row.protocol;
+    mutable updated_entry_0: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(@program, at);
+    updated_entry_0.selection = 0;
+    _ = |lowered_ir|::set_insts_at(@mutable program, at, updated_entry_0);
+    |checking|::check_lowered_program(@program, @mutable checked);
+    |test_helpers|::require_true(!|checking|::is_admitted(@checked));
+
+    mutable cv_row: |vocabulary|::CoreVocabularyResult = |resolved_table|::core_vocabulary_get(@symbols, (result - 1) as u64);
+    cv_row.vocab.sub = |vocabulary|::REFL_FIELD_INFO;
+    |resolved_table|::core_vocabulary_set(@mutable symbols, (result - 1) as u64, cv_row);
+    |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == |types|::TYPE_REFUSAL_NOT_CALLABLE);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |lowered_ir|::lowered_program_release(move program);
+    |verdict|::verdict_release(move checked);
+
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
 
     machine occurrence(
-        program: @|lowered_program|::LoweredProgram,
+        program: @|lowered_ir|::LoweredProgram,
         index: u64
     ) -> u64
         requires index <= program.insts.length
@@ -230,7 +169,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     {
         let outcome: u64 = match {
             index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
-            |lowered_program|::insts_at(program, index).selection == 1 -> index,
+            |lowered_ir|::insts_at(program, index).selection == 1 -> index,
             _ -> occurrence(program, index + 1)
         };
         outcome
@@ -462,7 +401,7 @@ public machine test_group_registration_borrows_the_installed_tests_facet()
         bytes,
         50,
         true,
-        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
     );
 }
 
@@ -482,13 +421,22 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
     crashes? Trap
 {
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {}";
-    verify_pages("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", false, "", 0, bytes, 50, false, |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    verify_pages(
+        "machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }",
+        false,
+        "",
+        0,
+        bytes,
+        50,
+        false,
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<1u64>(b); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
 }
 
 machine has_service(
-    rows: @[|lowered_program|::ServiceClosure],
+    rows: @[|lowered_ir|::ServiceClosure],
     count: u64,
     owner: u64
 ) -> bool8
@@ -513,114 +461,76 @@ machine verify_pages(
 )
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
+    mutable main: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    match bytes.length > start && start >= 15 {
+        true -> {},
+        false -> {
             crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as main_init } -> {
-            mutable main: |syntax|::ParsedText = move main_init;
-            match |packed|::block_create() {
-                |packed|::BlockCreateOutcome::Failed -> {
-                    crash Trap;
-                },
-                |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-                    mutable pages: |packed|::Block = move pages_init;
-                    match |syntax|::parsed_text_create() {
-                        |syntax|::ParsedTextCreateOutcome::Failed -> {
-                            |packed|::block_release(move pages);
-                            crash Trap;
-                        },
-                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                            mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                            match bytes.length > start && start >= 15 {
-                                true -> {},
-                                false -> {
-                                    crash Trap;
-                                }
-                            };
-                            mutable first_source_file: |custody|::SourceFile = file(1, start, bytes.length - start);
-                            first_source_file.path = |custody|::TextSpan { start: 0, len: 15 };
-                            first_source_file.origin = match installed {
-                                true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
-                                false -> |custody|::SOURCE_ORIGIN_USER
-                            };
-                            first_source_file.resolution_stratum = |custody|::STRATUM_BASE;
-                            first_source_file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-                            check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
-                            check(|syntax|::parse_page(@bytes[start..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
-                            check(|packed|::append(@mutable pages, 0, first_source_file, @pages_entry));
-                            mutable selection: |sources|::SourceRoots = |sources|::SourceRoots {
-                                shared_count: 1,
-                                deferred_bodies: |sources|::DeferredBodies::Imported,
-                                ..
-                            };
-                            let count_pages: u64 = maybe_parse_second_page(start, bytes, trusted, @mutable pages, @mutable pages_entry, @mutable selection);
-                            check(count_pages <= 2);
-                            let imports: [|sources|::SourceImportBinding; 0] = [];
-                            mutable first: |resolve_batch|::ResolvedPage;
-                            mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-                            match |side|::resolved_syntax_side_table_create() {
-                                |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                                    crash Trap;
-                                },
-                                |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                                    mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                                    match |types|::typed_syntax_side_table_create() {
-                                        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
-                                            crash Trap;
-                                        },
-                                        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                                            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-                                            mutable output: |type_batch|::TypedBatch = match |type_batch|::create_batch() {
-                                                |type_batch|::BatchAllocation::Failed -> {
-                                                    crash Trap;
-                                                },
-                                                |type_batch|::BatchAllocation::Ready { storage as created_types } -> move created_types
-                                            };
-                                            let result_resolve: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                                                entry,
-                                                file(0, 0, entry.length),
-                                                @main.roots,
-                                                bytes,
-                                                |packed|::prefix(|packed|::view(@pages), count_pages),
-                                                selection,
-                                                @imports[..],
-                                                @mutable first,
-                                                @mutable bindings[..count_pages],
-                                                @mutable symbols
-                                            );
-                                            check_sel_resolution(
-                                                result_resolve,
-                                                resolution_error,
-                                                installed,
-                                                error,
-                                                operation,
-                                                entry,
-                                                bytes,
-                                                @main,
-                                                @first,
-                                                |packed|::prefix(|packed|::view(@pages), count_pages),
-                                                @bindings[..count_pages],
-                                                @mutable output,
-                                                @mutable symbols,
-                                                @mutable typed
-                                            );
-                                            |syntax|::parsed_text_release(move main);
-                                            |type_batch|::release_batch(move output);
-                                            |types|::typed_syntax_side_table_release(move typed);
-                                        }
-                                    };
-                                    |side|::resolved_syntax_side_table_release(move symbols);
-                                }
-                            };
-                            |syntax|::parsed_text_release(move pages_entry);
-                        }
-                    };
-                    |packed|::block_release(move pages);
-                }
-            };
         }
     };
+    mutable sf0: |custody|::SourceFile = |test_helpers|::source_file_span(1, start, bytes.length - start);
+    sf0.path = |custody|::TextSpan { start: 0, len: 15 };
+    sf0.origin = match installed {
+        true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        false -> |custody|::SOURCE_ORIGIN_USER
+    };
+    sf0.resolution_stratum = |custody|::STRATUM_BASE;
+    sf0.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    |test_helpers|::require_true(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
+    |test_helpers|::require_true(|syntax|::parse_page(@bytes[start..], 1, 2, @mutable pages_entry) in |syntax|::ParseResult::Complete);
+    |test_helpers|::require_true(|packed|::append(@mutable pages, 0, sf0, @pages_entry));
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots {
+        shared_count: 1,
+        deferred_bodies: |sources|::DeferredBodies::Imported,
+        ..
+    };
+    let count_pages: u64 = maybe_parse_second_page(start, bytes, trusted, @mutable pages, @mutable pages_entry, @mutable selection);
+    |test_helpers|::require_true(count_pages <= 2);
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    let result_resolve: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+        entry,
+        |test_helpers|::source_file_span(0, 0, entry.length),
+        @main.roots,
+        bytes,
+        |packed|::prefix(|packed|::view(@pages), count_pages),
+        selection,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..count_pages],
+        @mutable symbols
+    );
+    check_sel_resolution(
+        result_resolve,
+        resolution_error,
+        installed,
+        error,
+        operation,
+        entry,
+        bytes,
+        @main,
+        @first,
+        |packed|::prefix(|packed|::view(@pages), count_pages),
+        @bindings[..count_pages],
+        @mutable output,
+        @mutable symbols,
+        @mutable typed
+    );
+    |syntax|::parsed_text_release(move main);
+    |type_batch|::release_batch(move output);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 
     machine check_sel_resolution(
         result_resolve: |resolve_batch|::ModuleResult,
@@ -635,21 +545,22 @@ machine verify_pages(
         pages_prefix: |packed|::View,
         bindings: @[|resolve_batch|::ResolvedPage],
         output: @mutable |type_batch|::TypedBatch,
-        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match result_resolve {
-            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(resolution_error != 0 && source_id == 0 && refusal.kind == resolution_error),
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+                |test_helpers|::require_true(resolution_error != 0 && source_id == 0 && refusal.kind == resolution_error),
             |resolve_batch|::ModuleResult::Complete -> {
-                check(resolution_error == 0);
-                check((symbols.selection_protocol != 0) == installed);
-                check((symbols.selection_receiver != 0) == installed);
-                let request_name: u32 = |side|::lookup_name_id(@symbols.names, "BuildRequestOperations");
-                check((symbols.request_protocol != 0) == (installed && request_name != 0));
-                check(symbols.request_protocol == 0 || symbols.request_protocol != symbols.selection_protocol);
+                |test_helpers|::require_true(resolution_error == 0);
+                |test_helpers|::require_true((symbols.selection_protocol != 0) == installed);
+                |test_helpers|::require_true((symbols.selection_receiver != 0) == installed);
+                let request_name: u32 = |resolved_table|::lookup_name_id(@symbols.names, "BuildRequestOperations");
+                |test_helpers|::require_true((symbols.request_protocol != 0) == (installed && request_name != 0));
+                |test_helpers|::require_true(symbols.request_protocol == 0 || symbols.request_protocol != symbols.selection_protocol);
                 let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
                     entry,
                     @main.roots,
@@ -662,266 +573,279 @@ machine verify_pages(
                     output
                 );
                 match result {
-                    |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(error != 0 && source_id == 0 && refusal.kind == error),
+                    |type_batch|::ModuleResult::Refused { source_id, refusal } ->
+                        |test_helpers|::require_true(error != 0 && source_id == 0 && refusal.kind == error),
                     |type_batch|::ModuleResult::Complete -> {
-                        check(error == 0);
+                        |test_helpers|::require_true(error == 0);
                         let count: u64 = main.roots.tables.expressions.count;
-                        check(count > 0);
+                        |test_helpers|::require_true(count > 0);
                         let targets0: @[u32] = |type_batch|::page_at(output, 0).call_targets;
-                        check(count <= targets0.length);
+                        |test_helpers|::require_true(count <= targets0.length);
                         let picked: u32 = targets0[count - 1];
-                        check(picked != 0);
-                        check(picked == |side|::find_child_by_name_and_kind(
+                        |test_helpers|::require_true(picked != 0);
+                        |test_helpers|::require_true(picked == |resolved_table|::find_child_by_name_and_kind(
                             symbols,
                             symbols.selection_protocol,
-                            |side|::lookup_name_id(@symbols.names, operation),
-                            |side|::KIND_STATE
+                            |resolved_table|::lookup_name_id(@symbols.names, operation),
+                            |resolved_table|::KIND_STATE
                         ));
-                        match |prep|::prepared_syntax_side_table_create() {
-                            |prep|::PreparedCreateOutcome::Failed -> {
-                                crash Trap;
-                            },
-                            |prep|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
-                                mutable prepared: |prep|::PreparedSyntaxSideTable = move prepared_init;
-                                mutable facts: |prepare|::PreparedBatch = match |prepare|::create_batch() {
-                                    |prepare|::BatchAllocation::Failed -> {
+                        mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+                        mutable facts: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
+                        |test_helpers|::require_true(|prepare|::prepare_with_entry(
+                            @main.roots,
+                            first,
+                            pages_prefix,
+                            bindings,
+                            output,
+                            symbols,
+                            typed,
+                            @mutable prepared,
+                            @mutable facts
+                        ) in |prepare|::ModuleResult::Complete);
+                        let entry_facts: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
+                        |test_helpers|::require_true(entry_facts.valid && count > 0 && count <= entry_facts.calls.length);
+                        let selected_call: |prepared_table|::PreparedCall = |page_rows|::at::<|prepared_table|::PreparedCall>(entry_facts.calls, count - 1);
+                        match selected_call.target {
+                            |prepared_table|::CallTarget::Selection { request } -> {
+                                let entry_id: u64 = match request > 0 {
+                                    true -> (request - 1) as u64,
+                                    false -> typed.selections.length
+                                };
+                                |test_helpers|::require_true(entry_id < typed.selection_count);
+                                |test_helpers|::require_true(entry_id < typed.selections.length);
+                                let row: |types|::BuildSelection = |types|::selections_get(typed, entry_id);
+                                let local: u32 = |resolved_table|::lookup_name_id(@symbols.names, "LocalService");
+                                match local != 0 {
+                                    true ->
+                                        |test_helpers|::require_true(row.requirement_symbol != 0 && row.requirement_symbol == |resolved_table|::find_child_by_name_and_kind(
+                                            symbols,
+                                            |resolved_table|::ROOT_SYMBOL,
+                                            local,
+                                            |resolved_table|::KIND_TRAIT
+                                        )),
+                                    false -> |test_helpers|::require_true(row.requirement_symbol == 0)
+                                };
+                                |test_helpers|::require_true(|resolved_table|::body_deferred(symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
+                                match symbols.selection_target != 0 {
+                                    true ->
+                                        |test_helpers|::require_true(|resolved_table|::body_deferred(symbols, symbols.selection_target) == (row.target == 0)),
+                                    false -> {}
+                                };
+                                |test_helpers|::require_true(row.commit > 0);
+                                |test_helpers|::require_true((row.commit as u64) <= typed.boundary_applications.length);
+                                |test_helpers|::require_true(row.prepare != 0);
+                                match row.receiver {
+                                    |types|::SelectionReceiver::Description { .. } -> {
                                         crash Trap;
                                     },
-                                    |prepare|::BatchAllocation::Ready { storage } -> move storage
+                                    |types|::SelectionReceiver::Helper { symbol } ->
+                                        |test_helpers|::require_true(symbol != 0 && symbol == symbols.selection_receiver),
+                                    |types|::SelectionReceiver::Tests { shared } -> {
+                                        |test_helpers|::require_true(row.values.count == 0);
+                                        |test_helpers|::require_true((row.prepare as u64) <= typed.boundary_applications.length);
+                                        let prepare: u32 = |types|::boundary_applications_get(typed, (row.prepare - 1) as u64).symbol;
+                                        |test_helpers|::require_true(prepare != 0);
+                                        |test_helpers|::require_true(prepare == |resolved_table|::find_child_by_name_and_kind(
+                                            symbols,
+                                            symbols.selection_protocol,
+                                            |resolved_table|::lookup_name_id(@symbols.names, "prepare_tests"),
+                                            |resolved_table|::KIND_STATE
+                                        ));
+                                        |test_helpers|::require_true(|types|::type_kind(@typed.pool, shared) == |types|::TY_KIND_REFERENCE);
+                                    }
                                 };
-                                check(|prepare|::prepare_with_entry(
-                                    @main.roots,
-                                    first,
-                                    pages_prefix,
-                                    bindings,
-                                    output,
-                                    symbols,
-                                    typed,
-                                    @mutable prepared,
-                                    @mutable facts
-                                ) in |prepare|::ModuleResult::Complete);
-                                let entry_facts: |prepare|::PreparedPage = |prepare|::page_at(@facts, 0);
-                                check(entry_facts.valid && count > 0 && count <= entry_facts.calls.length);
-                                let selected_call: |prep|::PreparedCall = |page_rows|::at::<|prep|::PreparedCall>(entry_facts.calls, count - 1);
-                                match selected_call.target {
-                                    |prep|::CallTarget::Selection { request } -> {
-                                        let entry_id: u64 = match request > 0 {
-                                            true -> (request - 1) as u64,
-                                            false -> typed.selections.length
-                                        };
-                                        check(entry_id < typed.selection_count);
-                                        check(entry_id < typed.selections.length);
-                                        let row: |types|::BuildSelection = |types|::selections_get(typed, entry_id);
-                                        let local: u32 = |side|::lookup_name_id(@symbols.names, "LocalService");
-                                        match local != 0 {
+                                |test_helpers|::require_true(|types|::boundary_applications_get(typed, (row.commit - 1) as u64).symbol == picked);
+                                |test_helpers|::require_true(row.builder.generation == 1);
+                                |test_helpers|::require_true(row.builder.arena_index > 0);
+                                |test_helpers|::require_true(row.names.count > 0);
+                                |test_helpers|::require_true(row.names.start.generation == 1);
+                                match row.route.kind != |resolved_table|::CALL_PRODUCT {
+                                    true -> {
+                                        let at: u64 = row.root.source_span.span.start as u64;
+                                        let end: u64 = row.root.source_span.span.end as u64;
+                                        |test_helpers|::require_true(at < end);
+                                        |test_helpers|::require_true(end <= entry.length);
+                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                            @symbols.names,
+                                            |resolved_table|::lookup_name_id(@symbols.names, "bind"),
+                                            @entry[at..end]
+                                        ));
+                                        match row.route.kind == |resolved_table|::CALL_ROOT_DESCRIPTION {
                                             true ->
-                                                check(row.requirement_symbol != 0 && row.requirement_symbol == |side|::find_child_by_name_and_kind(
-                                                    symbols,
-                                                    |side|::ROOT_SYMBOL,
-                                                    local,
-                                                    |side|::KIND_TRAIT
-                                                )),
-                                            false -> check(row.requirement_symbol == 0)
-                                        };
-                                        check(|side|::body_deferred(symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
-                                        match symbols.selection_target != 0 {
-                                            true -> check(|side|::body_deferred(symbols, symbols.selection_target) == (row.target == 0)),
-                                            false -> {}
-                                        };
-                                        check(row.commit > 0);
-                                        check((row.commit as u64) <= typed.boundary_applications.length);
-                                        check(row.prepare != 0);
-                                        match row.receiver {
-                                            |types|::SelectionReceiver::Description { .. } -> {
-                                                crash Trap;
-                                            },
-                                            |types|::SelectionReceiver::Helper { symbol } -> check(symbol != 0 && symbol == symbols.selection_receiver),
-                                            |types|::SelectionReceiver::Tests { shared } -> {
-                                                check(row.values.count == 0);
-                                                check((row.prepare as u64) <= typed.boundary_applications.length);
-                                                let prepare: u32 = |types|::boundary_applications_get(typed, (row.prepare - 1) as u64).symbol;
-                                                check(prepare != 0);
-                                                check(prepare == |side|::find_child_by_name_and_kind(
-                                                    symbols,
-                                                    symbols.selection_protocol,
-                                                    |side|::lookup_name_id(@symbols.names, "prepare_tests"),
-                                                    |side|::KIND_STATE
-                                                ));
-                                                check(|types|::type_kind(@typed.pool, shared) == |types|::TY_KIND_REFERENCE);
-                                            }
-                                        };
-                                        check(|types|::boundary_applications_get(typed, (row.commit - 1) as u64).symbol == picked);
-                                        check(row.builder.generation == 1);
-                                        check(row.builder.arena_index > 0);
-                                        check(row.names.count > 0);
-                                        check(row.names.start.generation == 1);
-                                        match row.route.kind != |side|::CALL_PRODUCT {
-                                            true -> {
-                                                let at: u64 = row.root.source_span.span.start as u64;
-                                                let end: u64 = row.root.source_span.span.end as u64;
-                                                check(at < end);
-                                                check(end <= entry.length);
-                                                check(|side|::name_equals(@symbols.names, |side|::lookup_name_id(@symbols.names, "bind"), @entry[at..end]));
-                                                match row.route.kind == |side|::CALL_ROOT_DESCRIPTION {
-                                                    true ->
-                                                        check(row.root.implementation == 0 && |side|::name_equals(@typed.selection_names, row.root.slot, "Slot")),
-                                                    false ->
-                                                        match |side|::name_equals(@typed.selection_names, row.root.slot, "Slot") {
-                                                            true -> check(|side|::name_equals(@typed.selection_names, row.root.implementation, "main")),
-                                                            false ->
-                                                                check(|side|::name_equals(@typed.selection_names, row.root.slot, "linux_x86_64::ProgramEntry")
-                                                                    && |side|::name_equals(@typed.selection_names, row.root.implementation, "|app|::main"))
-                                                        }
-                                                };
-                                            },
-                                            false -> check(row.root.slot == 0 && row.root.implementation == 0)
-                                        };
-                                        match row.route.kind == |side|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION {
-                                            true -> {
-                                                let subject: |types|::ProductOperand = row.operands.subject;
-                                                let supplied: |types|::ProductOperand = row.operands.provider;
-                                                check(row.operands.source_span.source_id == 0);
-                                                check(row.operands.source_span.span.end < subject.written.start);
-                                                check(subject.written.start < subject.written.end);
-                                                check(subject.written.end < supplied.written.start);
-                                                check(supplied.written.start < supplied.written.end);
-                                                check(supplied.written.end <= entry.length);
-                                                check(!subject.applied);
-                                                check(|side|::name_equals(@typed.selection_names, subject.name, "|app|::Contract"));
-                                                check(|side|::name_equals(
+                                                |test_helpers|::require_true(row.root.implementation == 0 && |resolved_table|::name_equals(
                                                     @typed.selection_names,
-                                                    subject.name,
-                                                    @entry[subject.written.start..subject.written.end]
-                                                ));
-                                                match supplied.applied {
-                                                    true -> {
-                                                        check(|side|::name_equals(@typed.selection_names, supplied.name, "|impl|::Service"));
-                                                        check(supplied.written.end - supplied.written.start == "|impl|::Service<u64>".length);
-                                                    },
-                                                    false -> {
-                                                        check(|side|::name_equals(
-                                                            @typed.selection_names,
-                                                            supplied.name,
-                                                            @entry[supplied.written.start..supplied.written.end]
-                                                        ));
-                                                        check(|side|::name_equals(@typed.selection_names, supplied.name, "|impl|::Service") || |side|::name_equals(
-                                                            @typed.selection_names,
-                                                            supplied.name,
-                                                            "|app|::Provider"
-                                                        ));
-                                                    }
-                                                };
-                                            },
+                                                    row.root.slot,
+                                                    "Slot"
+                                                )),
                                             false ->
-                                                match row.route.kind == |side|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION {
-                                                    true -> {
-                                                        let service: |types|::ProductOperand = row.operands.subject;
-                                                        check(row.operands.provider.name == 0);
-                                                        check(row.operands.source_span.source_id == 0);
-                                                        check(row.operands.source_span.span.end < service.written.start);
-                                                        check(service.written.start < service.written.end);
-                                                        check(service.written.end <= entry.length);
-                                                        match local == 0 {
-                                                            true -> check(|side|::name_equals(@typed.selection_names, service.name, "|app|::Channel")),
-                                                            false -> check(|side|::name_equals(@typed.selection_names, service.name, "LocalService"))
-                                                        };
-                                                        match service.applied {
-                                                            true -> check(service.written.end - service.written.start == "|app|::Channel<u64>".length),
-                                                            false ->
-                                                                check(|side|::name_equals(
-                                                                    @typed.selection_names,
-                                                                    service.name,
-                                                                    @entry[service.written.start..service.written.end]
-                                                                ))
-                                                        }
-                                                    },
+                                                match |resolved_table|::name_equals(@typed.selection_names, row.root.slot, "Slot") {
+                                                    true ->
+                                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                            @typed.selection_names,
+                                                            row.root.implementation,
+                                                            "main"
+                                                        )),
                                                     false ->
-                                                        match row.receiver in |types|::SelectionReceiver::Tests {
-                                                            true -> check(|types|::valid_test_group(typed, row)),
-                                                            false -> check_other_operands(typed, row, entry)
-                                                        }
+                                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                            @typed.selection_names,
+                                                            row.root.slot,
+                                                            "linux_x86_64::ProgramEntry"
+                                                        ) && |resolved_table|::name_equals(@typed.selection_names, row.root.implementation, "|app|::main"))
                                                 }
                                         };
-                                        match row.route.kind {
-                                            |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
-                                            |side|::CALL_ROOT_DESCRIPTION -> check(row.names.count == 1 && row.values.count == 1),
-                                            |side|::CALL_PRODUCT -> check(row.target == 0 || (row.target == symbols.selection_target && row.values.count > 0)),
-                                            _ -> {
-                                                crash Trap;
+                                    },
+                                    false -> |test_helpers|::require_true(row.root.slot == 0 && row.root.implementation == 0)
+                                };
+                                match row.route.kind == |resolved_table|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION {
+                                    true -> {
+                                        let subject: |types|::ProductOperand = row.operands.subject;
+                                        let supplied: |types|::ProductOperand = row.operands.provider;
+                                        |test_helpers|::require_true(row.operands.source_span.source_id == 0);
+                                        |test_helpers|::require_true(row.operands.source_span.span.end < subject.written.start);
+                                        |test_helpers|::require_true(subject.written.start < subject.written.end);
+                                        |test_helpers|::require_true(subject.written.end < supplied.written.start);
+                                        |test_helpers|::require_true(supplied.written.start < supplied.written.end);
+                                        |test_helpers|::require_true(supplied.written.end <= entry.length);
+                                        |test_helpers|::require_true(!subject.applied);
+                                        |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, "|app|::Contract"));
+                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                            @typed.selection_names,
+                                            subject.name,
+                                            @entry[subject.written.start..subject.written.end]
+                                        ));
+                                        match supplied.applied {
+                                            true -> {
+                                                |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                    @typed.selection_names,
+                                                    supplied.name,
+                                                    "|impl|::Service"
+                                                ));
+                                                |test_helpers|::require_true(supplied.written.end - supplied.written.start == "|impl|::Service<u64>".length);
+                                            },
+                                            false -> {
+                                                |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                    @typed.selection_names,
+                                                    supplied.name,
+                                                    @entry[supplied.written.start..supplied.written.end]
+                                                ));
+                                                |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                    @typed.selection_names,
+                                                    supplied.name,
+                                                    "|impl|::Service"
+                                                ) || |resolved_table|::name_equals(@typed.selection_names, supplied.name, "|app|::Provider"));
                                             }
                                         };
-                                        mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
-                                            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } -> move created_program
-                                        };
-                                        check(|lower|::lower_with_entry(
-                                            entry,
-                                            main,
-                                            first,
-                                            bytes,
-                                            pages_prefix,
-                                            bindings,
-                                            output,
-                                            @facts,
-                                            symbols,
-                                            typed,
-                                            @mutable prepared,
-                                            @mutable program
-                                        ) in |lower|::ModuleResult::Complete);
-                                        match row.requirement_symbol != 0 {
-                                            true -> {
-                                                check(symbols.build_plan != 0);
-                                                check(has_service(
-                                                    |lowered_program|::service_closures_slice(@program),
-                                                    program.service_closure_count,
-                                                    row.requirement_symbol as u64
-                                                ));
-                                                check(|lowered_program|::service_row_count(@program.reach, 0) == 0);
-                                                check(|lowered_program|::service_row_count(@program.entries, 0) == 0);
-                                            },
-                                            false -> {}
-                                        };
-                                        mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
-                                            |verdict|::VerdictCreateOutcome::Failed -> {
-                                                crash Trap;
-                                            },
-                                            |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
-                                        };
-                                        |checking|::check_lowered_program(@program, @mutable checked);
-                                        check(|checking|::is_admitted(@checked));
-                                        let at: u64 = find_commit(@program, request, 0);
-                                        check(at > 0);
-                                        check(at < program.insts.length);
-                                        match row.target != 0 {
-                                            true -> check_targeted_pair(@program, at),
-                                            false -> {}
-                                        };
-                                        verify_selection_operands(
-                                            row.receiver in |types|::SelectionReceiver::Tests,
-                                            @mutable program,
-                                            typed,
-                                            @mutable checked,
-                                            entry_id,
-                                            entry
-                                        );
-                                        mutable updated_row_767: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, at - 1);
-                                        updated_row_767.selection = 0;
-                                        _ = |lowered_program|::set_insts_at(@mutable program, at - 1, updated_row_767);
-                                        |checking|::check_lowered_program(@program, @mutable checked);
-                                        check(!|checking|::is_admitted(@checked));
-                                        |lowered_program|::lowered_program_release(move program);
-                                        |verdict|::verdict_release(move checked);
                                     },
+                                    false ->
+                                        match row.route.kind == |resolved_table|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION {
+                                            true -> {
+                                                let service: |types|::ProductOperand = row.operands.subject;
+                                                |test_helpers|::require_true(row.operands.provider.name == 0);
+                                                |test_helpers|::require_true(row.operands.source_span.source_id == 0);
+                                                |test_helpers|::require_true(row.operands.source_span.span.end < service.written.start);
+                                                |test_helpers|::require_true(service.written.start < service.written.end);
+                                                |test_helpers|::require_true(service.written.end <= entry.length);
+                                                match local == 0 {
+                                                    true ->
+                                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                            @typed.selection_names,
+                                                            service.name,
+                                                            "|app|::Channel"
+                                                        )),
+                                                    false ->
+                                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                            @typed.selection_names,
+                                                            service.name,
+                                                            "LocalService"
+                                                        ))
+                                                };
+                                                match service.applied {
+                                                    true ->
+                                                        |test_helpers|::require_true(service.written.end - service.written.start == "|app|::Channel<u64>".length),
+                                                    false ->
+                                                        |test_helpers|::require_true(|resolved_table|::name_equals(
+                                                            @typed.selection_names,
+                                                            service.name,
+                                                            @entry[service.written.start..service.written.end]
+                                                        ))
+                                                }
+                                            },
+                                            false ->
+                                                match row.receiver in |types|::SelectionReceiver::Tests {
+                                                    true -> |test_helpers|::require_true(|types|::valid_test_group(typed, row)),
+                                                    false -> check_other_operands(typed, row, entry)
+                                                }
+                                        }
+                                };
+                                match row.route.kind {
+                                    |resolved_table|::CALL_ROOT_PATH -> |test_helpers|::require_true(row.names.count == 2 && row.values.count == 0),
+                                    |resolved_table|::CALL_ROOT_DESCRIPTION -> |test_helpers|::require_true(row.names.count == 1 && row.values.count == 1),
+                                    |resolved_table|::CALL_PRODUCT ->
+                                        |test_helpers|::require_true(row.target == 0 || (row.target == symbols.selection_target && row.values.count > 0)),
                                     _ -> {
                                         crash Trap;
                                     }
                                 };
-                                |prepare|::release_batch(move facts);
-                                |prep|::prepared_syntax_side_table_release(move prepared);
+                                mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+                                |test_helpers|::require_true(|lower|::lower_with_entry(
+                                    entry,
+                                    main,
+                                    first,
+                                    bytes,
+                                    pages_prefix,
+                                    bindings,
+                                    output,
+                                    @facts,
+                                    symbols,
+                                    typed,
+                                    @mutable prepared,
+                                    @mutable program
+                                ) in |lower|::ModuleResult::Complete);
+                                match row.requirement_symbol != 0 {
+                                    true -> {
+                                        |test_helpers|::require_true(symbols.build_plan != 0);
+                                        |test_helpers|::require_true(has_service(
+                                            |lowered_ir|::service_closures_slice(@program),
+                                            program.service_closure_count,
+                                            row.requirement_symbol as u64
+                                        ));
+                                        |test_helpers|::require_true(|lowered_ir|::service_row_count(@program.reach, 0) == 0);
+                                        |test_helpers|::require_true(|lowered_ir|::service_row_count(@program.entries, 0) == 0);
+                                    },
+                                    false -> {}
+                                };
+                                mutable checked: |verdict|::CheckedProgramVerdict = |envelope_test_helpers|::open_checked_verdict();
+                                |checking|::check_lowered_program(@program, @mutable checked);
+                                |test_helpers|::require_true(|checking|::is_admitted(@checked));
+                                let at: u64 = find_commit(@program, request, 0);
+                                |test_helpers|::require_true(at > 0);
+                                |test_helpers|::require_true(at < program.insts.length);
+                                match row.target != 0 {
+                                    true -> check_targeted_pair(@program, at),
+                                    false -> {}
+                                };
+                                verify_selection_operands(
+                                    row.receiver in |types|::SelectionReceiver::Tests,
+                                    @mutable program,
+                                    typed,
+                                    @mutable checked,
+                                    entry_id,
+                                    entry
+                                );
+                                mutable updated_entry_1: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(@program, at - 1);
+                                updated_entry_1.selection = 0;
+                                _ = |lowered_ir|::set_insts_at(@mutable program, at - 1, updated_entry_1);
+                                |checking|::check_lowered_program(@program, @mutable checked);
+                                |test_helpers|::require_true(!|checking|::is_admitted(@checked));
+                                |lowered_ir|::lowered_program_release(move program);
+                                |verdict|::verdict_release(move checked);
+                            },
+                            _ -> {
+                                crash Trap;
                             }
-                        }
+                        };
+                        |prepare|::release_batch(move facts);
+                        |prepared_table|::prepared_syntax_side_table_release(move prepared);
                     },
                     _ -> {
                         crash Trap;
@@ -948,18 +872,18 @@ machine verify_pages(
         let outcome: u64 = match start > 15 {
             false -> 1,
             true -> {
-                check(start >= 29);
-                check(start < bytes.length);
-                mutable second_source_file: |custody|::SourceFile = file(2, 29, start - 29);
-                second_source_file.path = |custody|::TextSpan { start: 0, len: 29 };
-                second_source_file.origin = match trusted {
+                |test_helpers|::require_true(start >= 29);
+                |test_helpers|::require_true(start < bytes.length);
+                mutable sf1: |custody|::SourceFile = |test_helpers|::source_file_span(2, 29, start - 29);
+                sf1.path = |custody|::TextSpan { start: 0, len: 29 };
+                sf1.origin = match trusted {
                     true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                     false -> |custody|::SOURCE_ORIGIN_USER
                 };
-                second_source_file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-                second_source_file.resolution_stratum = |custody|::STRATUM_BASE;
-                check(|syntax|::parse_page(@bytes[29..start], 2, 3, pages_entry) in |syntax|::ParseResult::Complete);
-                check(|packed|::append(pages, 1, second_source_file, pages_entry));
+                sf1.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+                sf1.resolution_stratum = |custody|::STRATUM_BASE;
+                |test_helpers|::require_true(|syntax|::parse_page(@bytes[29..start], 2, 3, pages_entry) in |syntax|::ParseResult::Complete);
+                |test_helpers|::require_true(|packed|::append(pages, 1, sf1, pages_entry));
                 selection.namespace_count = 1;
                 selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
                 2
@@ -979,36 +903,36 @@ machine check_other_operands(
     let subject: |types|::ProductOperand = row.operands.subject;
     let binding: bool8 = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
     match binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
-        false -> check(subject.name == 0 && row.operands.provider.name == 0),
+        false -> |test_helpers|::require_true(subject.name == 0 && row.operands.provider.name == 0),
         true -> {
-            check(row.route.kind == |side|::CALL_PRODUCT);
-            check(row.names.count == 1);
-            check(row.values.count == 2);
-            check(row.target != 0);
-            check(row.operands.provider.name == 0);
-            check(row.operands.source_span.source_id == 0);
+            |test_helpers|::require_true(row.route.kind == |resolved_table|::CALL_PRODUCT);
+            |test_helpers|::require_true(row.names.count == 1);
+            |test_helpers|::require_true(row.values.count == 2);
+            |test_helpers|::require_true(row.target != 0);
+            |test_helpers|::require_true(row.operands.provider.name == 0);
+            |test_helpers|::require_true(row.operands.source_span.source_id == 0);
             let start: u64 = subject.written.start as u64;
             let end: u64 = subject.written.end as u64;
-            check(row.operands.source_span.span.end < start);
-            check(start < end);
-            check(end <= entry.length);
+            |test_helpers|::require_true(row.operands.source_span.span.end < start);
+            |test_helpers|::require_true(start < end);
+            |test_helpers|::require_true(end <= entry.length);
             match binding {
                 true ->
-                    check(row.route.operation == |build_ops|::BUILD_OP_NATIVE_BINDING && |side|::name_equals(
+                    |test_helpers|::require_true(row.route.operation == |build_ops|::BUILD_OP_NATIVE_BINDING && |resolved_table|::name_equals(
                         @typed.selection_names,
                         subject.name,
                         "|io|::Channel::read"
                     )),
                 false ->
-                    check(row.route.operation == |build_ops|::BUILD_OP_NATIVE_EXPORT && !subject.applied && |side|::name_equals(
+                    |test_helpers|::require_true(row.route.operation == |build_ops|::BUILD_OP_NATIVE_EXPORT && !subject.applied && |resolved_table|::name_equals(
                         @typed.selection_names,
                         subject.name,
                         "|app|::start"
                     ))
             };
             match subject.applied {
-                true -> check(end - start == "|io|::Channel<u64>::read".length),
-                false -> check(|side|::name_equals(@typed.selection_names, subject.name, @entry[start..end]))
+                true -> |test_helpers|::require_true(end - start == "|io|::Channel<u64>::read".length),
+                false -> |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, @entry[start..end]))
             }
         }
     };
@@ -1016,7 +940,7 @@ machine check_other_operands(
 
 machine verify_selection_operands(
     group: bool8,
-    program: @mutable |lowered_program|::LoweredProgram,
+    program: @mutable |lowered_ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     index: u64,
@@ -1031,7 +955,7 @@ machine verify_selection_operands(
 }
 
 machine verify_group_operands(
-    program: @mutable |lowered_program|::LoweredProgram,
+    program: @mutable |lowered_ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     index: u64,
@@ -1047,38 +971,38 @@ machine verify_group_operands(
             let row: |types|::BuildSelection = |types|::selections_get(typed, index);
             let requirement: |types|::ProductOperand = row.operands.subject;
             let adapter: |types|::ProductOperand = row.operands.provider;
-            check(row.operands.source_span.source_id == 0);
-            check(|side|::name_equals(@typed.selection_names, requirement.name, "|suite|::Tests::run"));
+            |test_helpers|::require_true(row.operands.source_span.source_id == 0);
+            |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, requirement.name, "|suite|::Tests::run"));
             let start: u64 = requirement.written.start as u64;
             let end: u64 = requirement.written.end as u64;
-            check(start < end);
-            check(end <= entry.length);
+            |test_helpers|::require_true(start < end);
+            |test_helpers|::require_true(end <= entry.length);
             match requirement.applied {
-                true -> check(end - start == "|suite|::Tests<u64>::run".length),
-                false -> check(|side|::name_equals(@typed.selection_names, requirement.name, @entry[start..end]))
+                true -> |test_helpers|::require_true(end - start == "|suite|::Tests<u64>::run".length),
+                false -> |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, requirement.name, @entry[start..end]))
             };
             match row.names.count == 2 {
                 true -> {
-                    check(|side|::name_equals(@typed.selection_names, adapter.name, "|suite|::setup"));
-                    check(!adapter.applied);
-                    check(end < adapter.written.start);
-                    check(adapter.written.start < adapter.written.end);
-                    check(adapter.written.end <= entry.length);
+                    |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, adapter.name, "|suite|::setup"));
+                    |test_helpers|::require_true(!adapter.applied);
+                    |test_helpers|::require_true(end < adapter.written.start);
+                    |test_helpers|::require_true(adapter.written.start < adapter.written.end);
+                    |test_helpers|::require_true(adapter.written.end <= entry.length);
                 },
-                false -> check(adapter.name == 0)
+                false -> |test_helpers|::require_true(adapter.name == 0)
             };
-            let selections_mutable_903: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+            let selections_mut_903: @mutable [|lowered_types|::BuildSelection] = |lowered_types|::selections_mut_slice(@mutable program.types);
 
-            check(index < selections_mutable_903.length);
+            |test_helpers|::require_true(index < selections_mut_903.length);
 
-            selections_mutable_903[index].test_operands_valid = false;
+            selections_mut_903[index].test_operands_valid = false;
             |checking|::check_lowered_program(program, checked);
-            check(!|checking|::is_admitted(checked));
-            let selections_mutable_906: @mutable [|ltypes|::BuildSelection] = |ltypes|::selections_mut_slice(@mutable program.types);
+            |test_helpers|::require_true(!|checking|::is_admitted(checked));
+            let selections_mut_906: @mutable [|lowered_types|::BuildSelection] = |lowered_types|::selections_mut_slice(@mutable program.types);
 
-            check(index < selections_mutable_906.length);
+            |test_helpers|::require_true(index < selections_mut_906.length);
 
-            selections_mutable_906[index].test_operands_valid = true;
+            selections_mut_906[index].test_operands_valid = true;
         }
     };
 }
@@ -1086,29 +1010,29 @@ machine verify_group_operands(
 // The commit takes the activation and target in protocol order. The
 // preceding prepare must take the receiver returned immediately before it.
 machine check_targeted_pair(
-    program: @|lowered_program|::LoweredProgram,
+    program: @|lowered_ir|::LoweredProgram,
     commit: u64
 )
     crashes? Trap
 {
-    check(commit >= 3);
-    check(commit < program.insts.length);
-    let prepare: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, commit - 1);
+    |test_helpers|::require_true(commit >= 3);
+    |test_helpers|::require_true(commit < program.insts.length);
+    let prepare: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, commit - 1);
     let receiver: u64 = prepare.arg_b as u64;
-    let first: u64 = |lowered_program|::insts_at(program, commit).arg_b as u64;
-    check(prepare.op == |lowered_program|::OP_BOUNDARY_CALL);
-    check(prepare.imm_u64 == 1);
-    check(|lowered_program|::insts_at(program, commit - 2).op == |lowered_program|::OP_CALL);
-    check(|lowered_program|::insts_at(program, commit - 3).op == |lowered_program|::OP_CALL);
-    check(receiver < program.args.length);
-    check(first + 1 < program.args.length);
-    check((|lowered_program|::args_at(program, receiver) as u64) == commit - 1);
-    check((|lowered_program|::args_at(program, first) as u64) == commit);
-    check((|lowered_program|::args_at(program, first + 1) as u64) == commit - 2);
+    let first: u64 = |lowered_ir|::insts_at(program, commit).arg_b as u64;
+    |test_helpers|::require_true(prepare.op == |lowered_ir|::OP_BOUNDARY_CALL);
+    |test_helpers|::require_true(prepare.imm_u64 == 1);
+    |test_helpers|::require_true(|lowered_ir|::insts_at(program, commit - 2).op == |lowered_ir|::OP_CALL);
+    |test_helpers|::require_true(|lowered_ir|::insts_at(program, commit - 3).op == |lowered_ir|::OP_CALL);
+    |test_helpers|::require_true(receiver < program.args.length);
+    |test_helpers|::require_true(first + 1 < program.args.length);
+    |test_helpers|::require_true((|lowered_ir|::args_at(program, receiver) as u64) == commit - 1);
+    |test_helpers|::require_true((|lowered_ir|::args_at(program, first) as u64) == commit);
+    |test_helpers|::require_true((|lowered_ir|::args_at(program, first + 1) as u64) == commit - 2);
 }
 
 machine find_commit(
-    program: @|lowered_program|::LoweredProgram,
+    program: @|lowered_ir|::LoweredProgram,
     request: u32,
     index: u64
 ) -> u64
@@ -1117,8 +1041,7 @@ machine find_commit(
 {
     let outcome: u64 = match {
         index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
-        index > 0 && |lowered_program|::insts_at(program, index).selection == request && |lowered_program|::insts_at(program, index - 1).selection == request ->
-            index,
+        index > 0 && |lowered_ir|::insts_at(program, index).selection == request && |lowered_ir|::insts_at(program, index - 1).selection == request -> index,
         _ -> find_commit(program, request, index + 1)
     };
     outcome
@@ -1128,60 +1051,46 @@ public machine test_qualified_spelling_retains_the_head_and_each_member()
     satisfies NativeSelectionOperandsTests::run
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-            check(|syntax|::parse_page("machine f() { |io|::Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
-            let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
-            check(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
-            let head: @[u8] = |string_pool|::spelling(pool, 14, 27);
-            let alias: @[u8] = |string_pool|::spelling(pool, 15, 17);
-            let member: @[u8] = |string_pool|::spelling(pool, 29, 33);
-            check(head.length == 13);
-            check(head[0] == 124);
-            check(head[4] == 58);
-            check(head[12] == 108);
-            check(alias.length == 2);
-            check(alias[0] == 105);
-            check(alias[1] == 111);
-            check(member.length == 4);
-            check(member[0] == 114);
-            check(member[3] == 100);
-            check(|string_pool|::spelling(pool, 14, 100).length == 0);
-            // In occurrence-table mode (non-direct), spans cannot bridge distinct entries.
-            |string_pool|::clear(@mutable page.roots.tables.spellings);
-            check(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::Channel"));
-            check(|string_pool|::intern(@mutable page.roots.tables.spellings, 29, "read"));
-            check(|string_pool|::spelling(@page.roots.tables.spellings, 14, 34).length == 0);
-            |syntax|::parsed_text_release(move page);
-        }
-    };
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|syntax|::parse_page("machine f() { |io|::Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
+    let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
+    |test_helpers|::require_true(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
+    let head: @[u8] = |string_pool|::spelling(pool, 14, 27);
+    let alias: @[u8] = |string_pool|::spelling(pool, 15, 17);
+    let member: @[u8] = |string_pool|::spelling(pool, 29, 33);
+    |test_helpers|::require_true(head.length == 13);
+    |test_helpers|::require_true(head[0] == 124);
+    |test_helpers|::require_true(head[4] == 58);
+    |test_helpers|::require_true(head[12] == 108);
+    |test_helpers|::require_true(alias.length == 2);
+    |test_helpers|::require_true(alias[0] == 105);
+    |test_helpers|::require_true(alias[1] == 111);
+    |test_helpers|::require_true(member.length == 4);
+    |test_helpers|::require_true(member[0] == 114);
+    |test_helpers|::require_true(member[3] == 100);
+    |test_helpers|::require_true(|string_pool|::spelling(pool, 14, 100).length == 0);
+    // In occurrence-table mode (non-direct), spans cannot bridge distinct entries.
+    |string_pool|::clear(@mutable page.roots.tables.spellings);
+    |test_helpers|::require_true(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::Channel"));
+    |test_helpers|::require_true(|string_pool|::intern(@mutable page.roots.tables.spellings, 29, "read"));
+    |test_helpers|::require_true(|string_pool|::spelling(@page.roots.tables.spellings, 14, 34).length == 0);
+    |syntax|::parsed_text_release(move page);
 }
 
 public machine test_qualified_spelling_cannot_cross_trivia()
     satisfies NativeSelectionOperandsTests::run
     crashes? Trap
 {
-    match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
-            mutable page: |syntax|::ParsedText = move page_init;
-            check(|syntax|::parse_page("machine f() { |io|:: Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
-            let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
-            check(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
-            check(|string_pool|::spelling(pool, 21, 28).length == 7);
-            // In occurrence-table mode, spans cannot cross trivia separating two occurrences.
-            |string_pool|::clear(@mutable page.roots.tables.spellings);
-            check(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::"));
-            check(|string_pool|::intern(@mutable page.roots.tables.spellings, 21, "Channel"));
-            check(|string_pool|::spelling(@page.roots.tables.spellings, 14, 28).length == 0);
-            check(|string_pool|::spelling(@page.roots.tables.spellings, 21, 28).length == 7);
-            |syntax|::parsed_text_release(move page);
-        }
-    };
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|syntax|::parse_page("machine f() { |io|:: Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
+    let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
+    |test_helpers|::require_true(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
+    |test_helpers|::require_true(|string_pool|::spelling(pool, 21, 28).length == 7);
+    // In occurrence-table mode, spans cannot cross trivia separating two occurrences.
+    |string_pool|::clear(@mutable page.roots.tables.spellings);
+    |test_helpers|::require_true(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::"));
+    |test_helpers|::require_true(|string_pool|::intern(@mutable page.roots.tables.spellings, 21, "Channel"));
+    |test_helpers|::require_true(|string_pool|::spelling(@page.roots.tables.spellings, 14, 28).length == 0);
+    |test_helpers|::require_true(|string_pool|::spelling(@page.roots.tables.spellings, 21, 28).length == 7);
+    |syntax|::parsed_text_release(move page);
 }

@@ -1,38 +1,11 @@
+use driver/source_batch/tests/test_helpers.omg;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/support/packed_syntax.omg as packed;
-use {wire}/codec_bytes.omg as wire;
-use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/stages/parse_source_batch.omg as batch;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
-
-machine check(
-    ok: bool8
-)
-    crashes? Trap
-    ensures ok
-{
-    transition ok {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine file(
-    id: u64,
-    start: u64,
-    length: u64
-) -> |custody|::SourceFile {
-    |custody|::SourceFile {
-        source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: length },
-        ..
-    }
-}
 
 // Keep this focused on the two uses of implementation-valued const
 // arguments. The parser owns every page handle, including the formal slot.
@@ -42,7 +15,7 @@ public trait ImplementationArgumentTests {
 }
 
 machine refers(
-    symbols: @|side|::ResolvedSyntaxSideTable,
+    symbols: @|resolved_table|::ResolvedSyntaxSideTable,
     page: @|resolve_batch|::ResolvedPage,
     declaration: u32,
     end: u64
@@ -64,79 +37,60 @@ machine check_application(
     requires 429 <= bytes.length
     crashes? Trap
 {
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 171), file(1, 171, 258)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, 171),
+        |test_helpers|::source_file_span(1, 171, 258)
+    ];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {
-            crash Trap;
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::parse_selected_entry(@files[..], bytes, 7, @mutable pages, @mutable pages_entry);
+    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+        @bytes[..171],
+        files[0],
+        @pages_entry.roots,
+        bytes,
+        |packed|::tail(|packed|::view(@pages)),
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    match refusal_at == 0 {
+        true -> {
+            |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Complete);
+            let supplied: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 6);
+            let local: u32 = |resolve_batch|::symbol_at(@symbols, first.root_syms, 2);
+            |test_helpers|::require_true(supplied != 0);
+            |test_helpers|::require_true((supplied as u64) <= |resolved_table|::MAX_SYMBOLS);
+            |test_helpers|::require_true(local != 0);
+            |test_helpers|::require_true((local as u64) <= |resolved_table|::MAX_SYMBOLS);
+            |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, (supplied - 1) as u64) == |resolved_table|::KIND_CONFORMANCE);
+            |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, (local - 1) as u64) == |resolved_table|::KIND_CONFORMANCE);
+            |test_helpers|::require_true(refers(@symbols, @first, supplied, first.type_syms.length));
+            |test_helpers|::require_true(refers(@symbols, @first, local, first.type_syms.length));
         },
-        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
-            mutable pages: |packed|::Block = move pages_init;
-            match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |packed|::block_release(move pages);
-                    crash Trap;
+        false ->
+            match result {
+                |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    |test_helpers|::require_true(source_id == 0);
+                    |test_helpers|::require_true(refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+                    |test_helpers|::require_true(refusal.span_start == refusal_at);
                 },
-                |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
-                    mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-                    mutable first: |resolve_batch|::ResolvedPage;
-                    match |side|::resolved_syntax_side_table_create() {
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                            crash Trap;
-                        },
-                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-                            let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-                                @bytes[..171],
-                                files[0],
-                                @pages_entry.roots,
-                                bytes,
-                                |packed|::tail(|packed|::view(@pages)),
-                                |sources|::SourceRoots { .. },
-                                @imports[..],
-                                @mutable first,
-                                @mutable bindings[..],
-                                @mutable symbols
-                            );
-                            match refusal_at == 0 {
-                                true -> {
-                                    check(result in |resolve_batch|::ModuleResult::Complete);
-                                    let supplied: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 6);
-                                    let local: u32 = |resolve_batch|::symbol_at(@symbols, first.root_syms, 2);
-                                    check(supplied != 0);
-                                    check((supplied as u64) <= |side|::MAX_SYMBOLS);
-                                    check(local != 0);
-                                    check((local as u64) <= |side|::MAX_SYMBOLS);
-                                    check(|side|::symbol_kind_get(@symbols, (supplied - 1) as u64) == |side|::KIND_CONFORMANCE);
-                                    check(|side|::symbol_kind_get(@symbols, (local - 1) as u64) == |side|::KIND_CONFORMANCE);
-                                    check(refers(@symbols, @first, supplied, first.type_syms.length));
-                                    check(refers(@symbols, @first, local, first.type_syms.length));
-                                },
-                                false ->
-                                    match result {
-                                        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                                            check(source_id == 0);
-                                            check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
-                                            check(refusal.span_start == refusal_at);
-                                        },
-                                        _ -> {
-                                            crash Trap;
-                                        }
-                                    }
-                            };
-                            |side|::resolved_syntax_side_table_release(move symbols);
-                        }
-                    };
-                    |syntax|::parsed_text_release(move pages_entry);
+                _ -> {
+                    crash Trap;
                 }
-            };
-            |packed|::block_release(move pages);
-        }
+            }
     };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+
+    |syntax|::parsed_text_release(move pages_entry);
+
+    |packed|::block_release(move pages);
 }
 
 public machine test_imported_const_roles_select_exact_implementations()
@@ -146,10 +100,10 @@ public machine test_imported_const_roles_select_exact_implementations()
     mutable source: [u8; 429] = "use policy.omg as p; public boundary trait Device: |p|::Calling<|p|::Chosen> {} public Local satisfies |p|::Layout<u8> {} public data DeviceView = |p|::Storage<u8, Local>;public trait Policy {} public trait Wrong {} public trait Layout<T> {} public trait Calling<const P: Policy> {} public trait Mapping<T> {} public boundary data Storage<T, const P: Layout<T>>; public Chosen satisfies Policy {} public Reject satisfies Wrong {}";
     check_application(@source[..], 0);
     // Reject is a different policy, although its name resolves in this file.
-    _ = |wire|::write_bytes(@mutable source[..], 69, "Reject");
+    _ = |codec_bytes|::write_bytes(@mutable source[..], 69, "Reject");
     check_application(@source[..], 69);
     // The original implementation cannot satisfy an ordinary type slot.
-    _ = |wire|::write_bytes(@mutable source[..], 69, "Chosen");
-    _ = |wire|::write_bytes(@mutable source[..], 56, "Mapping");
+    _ = |codec_bytes|::write_bytes(@mutable source[..], 69, "Chosen");
+    _ = |codec_bytes|::write_bytes(@mutable source[..], 56, "Mapping");
     check_application(@source[..], 69);
 }
