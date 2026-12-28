@@ -1257,6 +1257,7 @@ public machine payload_case(
 
     machine immutable_local_of(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         value: u32
     ) -> u32 {
         let entry_index: u64 = value as u64;
@@ -1265,13 +1266,22 @@ public machine payload_case(
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_index - 1u64);
                 let local_slot: u64 = instruction.arg_a as u64;
-                match (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_PARAM) && local_slot > 0u64
-                        && local_slot <= (program.local_count as u64) && local_slot <= program.locals.length && !|lowered_program|::locals_at(
-                        program,
-                        local_slot - 1u64
-                    ).is_mutable && |lowered_program|::locals_at(program, local_slot - 1u64).type_id == instruction.type_id {
-                    true -> instruction.arg_a,
-                    false -> 0u32
+                let has_local: bool8 = (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_PARAM) && local_slot > 0u64
+                    && local_slot <= (program.local_count as u64) && local_slot <= program.locals.length;
+                match has_local {
+                    false -> 0u32,
+                    true -> {
+                        let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot - 1u64);
+                        let local_type: u32 = local_row.type_id as u32;
+                        let writable_reference: bool8 = |types|::type_kind(@facts.pool, local_type) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                            @facts.pool,
+                            local_type
+                        ) != |types|::REF_ACCESS_SHARED;
+                        match !local_row.is_mutable && !writable_reference && local_row.type_id == instruction.type_id {
+                            true -> instruction.arg_a,
+                            false -> 0u32
+                        }
+                    }
                 }
             }
         };
@@ -1280,6 +1290,7 @@ public machine payload_case(
 
     machine same_immutable_case_subject(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         left_value: u32,
         right_value: u32
     ) -> bool8
@@ -1294,14 +1305,14 @@ public machine payload_case(
                         || left_operand_index > program.insts.length || right_operand_index > program.insts.length {
                     true -> false,
                     false -> {
-                        let direct_left: u32 = immutable_local_of(program, left_value);
-                        let direct_right: u32 = immutable_local_of(program, right_value);
+                        let direct_left: u32 = immutable_local_of(program, facts, left_value);
+                        let direct_right: u32 = immutable_local_of(program, facts, right_value);
                         let left_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left_operand_index - 1u64);
                         let right_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right_operand_index - 1u64);
                         match {
                             direct_left != 0u32 && direct_left == direct_right -> true,
                             left_row.op == |lowered_program|::OP_FIELD_READ && right_row.op == |lowered_program|::OP_FIELD_READ && left_row.arg_b == right_row.arg_b && left_row.imm_u64 == right_row.imm_u64 && left_row.type_id == right_row.type_id && left_row.arg_a < left_value && right_row.arg_a < right_value ->
-                                same_immutable_case_subject(program, left_row.arg_a, right_row.arg_a),
+                                same_immutable_case_subject(program, facts, left_row.arg_a, right_row.arg_a),
                             _ -> false
                         }
                     }
@@ -1313,6 +1324,7 @@ public machine payload_case(
 
     machine tested(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         branches: @[Branch],
         edges: @BlockSet,
         subject: u32,
@@ -1326,9 +1338,9 @@ public machine payload_case(
             _ -> {
                 let index: u64 = remaining - 1;
                 let branch: Branch = branches[index];
-                match branch.variant == variant && has_block(edges, index) && same_immutable_case_subject(program, branch.case_subject, subject) {
+                match branch.variant == variant && has_block(edges, index) && same_immutable_case_subject(program, facts, branch.case_subject, subject) {
                     true -> true,
-                    false -> tested(program, branches, edges, subject, variant, index)
+                    false -> tested(program, facts, branches, edges, subject, variant, index)
                 }
             }
         };
@@ -1339,6 +1351,7 @@ public machine payload_case(
     // test cannot account for a different case.
     machine remaining_case(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         branches: @[Branch],
         negative: @BlockSet,
         read: |lowered_program|::LoweredInst,
@@ -1354,9 +1367,9 @@ public machine payload_case(
             _ -> {
                 let variant: u64 = |lowered_program|::cases_at(program, end - 1).symbol as u64;
                 match {
-                    variant == read.imm_u64 -> remaining_case(program, branches, negative, read, start, end - 1, true),
-                    !tested(program, branches, negative, read.arg_a, variant, negative.limit) -> false,
-                    _ -> remaining_case(program, branches, negative, read, start, end - 1, found)
+                    variant == read.imm_u64 -> remaining_case(program, facts, branches, negative, read, start, end - 1, true),
+                    !tested(program, facts, branches, negative, read.arg_a, variant, negative.limit) -> false,
+                    _ -> remaining_case(program, facts, branches, negative, read, start, end - 1, found)
                 }
             }
         };
@@ -1374,8 +1387,8 @@ public machine payload_case(
         let subject: u64 = read.arg_a as u64;
         let outcome: bool8 = match {
             read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> false,
-            tested(program, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> false,
-            tested(program, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> true,
+            tested(program, facts, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> false,
+            tested(program, facts, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> true,
             _ -> {
                 let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject - 1);
                 let type_id: u32 = |types|::reference_carrier(@facts.pool, base.type_id as u32);
@@ -1384,7 +1397,7 @@ public machine payload_case(
                     |lowered_program|::SourceRecord::Cases { first, count } -> {
                         let start: u64 = first as u64;
                         let end: u64 = start + (count as u64);
-                        end <= program.case_count && end <= program.cases.length && remaining_case(program, branches, negative, read, start, end, false)
+                        end <= program.case_count && end <= program.cases.length && remaining_case(program, facts, branches, negative, read, start, end, false)
                     },
                     _ -> false
                 }

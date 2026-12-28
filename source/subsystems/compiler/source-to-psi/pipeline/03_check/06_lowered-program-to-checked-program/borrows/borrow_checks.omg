@@ -237,31 +237,41 @@ machine different_fields(
     outcome
 }
 
-// Case-payload projections and element indices cannot be reduced to a flat
-// top-level struct field offset: two case payloads with different variant tags
-// share overlapping union storage even when their payload offsets differ.
-machine projection_uses_case_or_index(
+// Case-payload projections and element indices directly on the root cannot be
+// reduced to a flat top-level struct field offset: two case payloads with
+// different variant tags share overlapping union storage even when their
+// payload offsets differ. When a projection first selects a plain struct field
+// on the root and only indexes or matches beneath it, the top-level field
+// offset remains sound and disjoint from sibling struct fields.
+machine root_step_uses_case_or_index(
     program: @|lowered_program|::LoweredProgram,
     root: u32,
     value: u32,
+    top_step_is_case_or_index: bool8,
     remaining: u64
 ) -> bool8
     terminates by remaining
 {
     let wide: u64 = value as u64;
-    let outcome: bool8 = match remaining == 0u64 || wide == 0u64 || wide > program.insts.length || (|bounds|::loaded_local(program, value) == root
-            && root != 0u32) {
-        true -> false,
-        false -> {
-            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, wide - 1u64);
-            match {
-                row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 != 0u64 -> true,
-                row.op == |lowered_program|::OP_INDEX_READ -> true,
-                row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_FIELD_WRITE || row.op == |lowered_program|::OP_BORROW ->
-                    projection_uses_case_or_index(program, root, row.arg_a, remaining - 1u64),
-                _ -> false
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false ->
+            match wide == 0u64 || wide > program.insts.length || (|bounds|::loaded_local(program, value) == root && root != 0u32) {
+                true -> top_step_is_case_or_index,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, wide - 1u64);
+                    match {
+                        row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 != 0u64 ->
+                            root_step_uses_case_or_index(program, root, row.arg_a, true, remaining - 1u64),
+                        row.op == |lowered_program|::OP_INDEX_READ -> root_step_uses_case_or_index(program, root, row.arg_a, true, remaining - 1u64),
+                        row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_FIELD_WRITE ->
+                            root_step_uses_case_or_index(program, root, row.arg_a, false, remaining - 1u64),
+                        row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY || row.op == |lowered_program|::OP_CAST || row.op == |lowered_program|::OP_DEREF ->
+                            root_step_uses_case_or_index(program, root, row.arg_a, top_step_is_case_or_index, remaining - 1u64),
+                        _ -> top_step_is_case_or_index
+                    }
+                }
             }
-        }
     };
     outcome
 }
@@ -275,8 +285,14 @@ machine matches_loan(
     requested: Projection,
     query: LoanQuery
 ) -> bool8 {
-    let existing_plain: bool8 = existing.field && !projection_uses_case_or_index(program, existing.root, existing.value, 64u64);
-    let requested_plain: bool8 = requested.field && !projection_uses_case_or_index(program, requested.root, requested.value, 64u64);
+    let existing_plain: bool8 = existing.field && (existing.value == 0u32 || !root_step_uses_case_or_index(program, existing.root, existing.value, false, 64u64));
+    let requested_plain: bool8 = requested.field && (requested.value == 0u32 || !root_step_uses_case_or_index(
+        program,
+        requested.root,
+        requested.value,
+        false,
+        64u64
+    ));
     let existing_norm: Projection = Projection {
         root: existing.root,
         field: existing_plain,
