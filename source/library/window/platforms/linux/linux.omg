@@ -28,7 +28,9 @@ public LinuxPointerCursor satisfies |api|::PointerCursor {
                     |api|::Cursor::Move -> 52,
                     |api|::Cursor::NoDrop -> 24,
                     |api|::Cursor::ResizeHorizontal -> 108,
-                    |api|::Cursor::ResizeVertical -> 116
+                    |api|::Cursor::ResizeVertical -> 116,
+                    |api|::Cursor::ResizeNorthWestSouthEast -> 134,
+                    |api|::Cursor::ResizeNorthEastSouthWest -> 136
                 };
                 let changed: bool8 = match window.cache {
                     |imports|::Cache::Ready { symbols } -> window.x11_cursor_shape == shape || define_cursor(window.display, window.handle, shape, @symbols),

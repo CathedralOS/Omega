@@ -2,6 +2,8 @@ use {system}/window/platforms/windows/gui.omg;
 use {system}/window/desktop.omg;
 use {system}/input/platforms/windows/input.omg as native;
 use platforms/windows/input.omg as events;
+use platforms/windows/client_frame.omg;
+use platforms/windows/sizing.omg;
 use input.omg;
 use window.omg as api;
 use {system}/window/platforms/windows/gui_host.omg as win;
@@ -79,6 +81,7 @@ public Win32DragCapture satisfies |api|::DragCapture {
 machine release_drag(
     window: @mutable |api|::Window
 ) -> bool8 {
+    window.win32_sizing.edge = 0;
     let active: bool8 = window.input.drag_capture;
     window.input.drag_capture = false;
     window.backend == 3 && active && |native|::UserInput::captured_window() == window.handle && |native|::UserInput::release_capture() != 0
@@ -100,6 +103,7 @@ machine lost(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool8 {
+    window.win32_sizing.edge = 0;
     window.input.drag_capture = false;
     window.input.buttons = |input|::PointerButtons { .. };
     event.input.timestamp_ms = 0;
@@ -135,7 +139,9 @@ public Win32PointerCursor satisfies |api|::PointerCursor {
             |api|::Cursor::Move -> 32646,
             |api|::Cursor::NoDrop -> 32648,
             |api|::Cursor::ResizeHorizontal -> 32644,
-            |api|::Cursor::ResizeVertical -> 32645
+            |api|::Cursor::ResizeVertical -> 32645,
+            |api|::Cursor::ResizeNorthWestSouthEast -> 32642,
+            |api|::Cursor::ResizeNorthEastSouthWest -> 32643
         };
         let outcome: bool8 = match window.backend == 3 && !window.hidden && |win|::WindowsGuiHost::is_window(window.handle) {
             true -> {
@@ -215,9 +221,10 @@ public Win32WindowControls satisfies |api|::WindowControls {
             let kind: u64 = |win|::windows_message_kind(@window.win32_message);
             let primary: bool8 = window.win32_dispatched && window.input.buttons.left && (kind == 0x200 || kind == 0x201 || kind == 0x203) && |win|::windows_message_window(@window.win32_message) == window.handle;
             let allowed: bool8 = primary && (hit == 2 || |gui|::WindowsGuiIo::is_zoomed(window.handle) == 0);
-            transition allowed {
-                true -> handoff(window, hit),
-                false -> false
+            transition {
+                !allowed -> false,
+                hit != 2 && window.client_frame -> |sizing|::begin(window, hit),
+                _ -> handoff(window, hit)
             }
         }
 
@@ -242,16 +249,16 @@ public Win32WindowControls satisfies |api|::WindowControls {
             let time_and_left: u64 = window.win32_message.words[4];
             let top: u64 = window.win32_message.words[5] & 0xFFFF_FFFF;
             let position: u64 = ((time_and_left >> 32) & 0xFFFF) | ((top & 0xFFFF) << 16);
-            // A client-drawn title has no native caption for WM_NCLBUTTONDOWN
-            // to hit. Start the mouse-driven move loop with WM_SYSCOMMAND
-            // (SC_MOVE | HTCAPTION). Keep native border hit tests for sizing.
-            let request: |win|::WindowsMessage = match hit == 2 {
-                true -> |win|::WindowsMessage {
-                        words: [window.handle, 0x0112, 0xF012, position, time_and_left, top]
-                    },
-                false -> |win|::WindowsMessage {
-                        words: [window.handle, 0x00A1, hit, position, time_and_left, top]
-                    }
+            // A client frame has no native caption or sizing border to hit.
+            // WM_SYSCOMMAND uses SC_MOVE | HTCAPTION for movement and
+            // SC_SIZE | WMSZ_* for sizing. HTLEFT..HTBOTTOMRIGHT (10..17)
+            // have the same order as WMSZ_LEFT..WMSZ_BOTTOMRIGHT (1..8).
+            let command: u64 = match hit == 2 {
+                true -> 0xF012,
+                false -> 0xF000 | (hit -| 9)
+            };
+            let request: |win|::WindowsMessage = |win|::WindowsMessage {
+                words: [window.handle, 0x0112, command, position, time_and_left, top]
             };
             // User32 runs its own move/size loop and may consume button-up.
             window.input.drag_capture = false;
@@ -285,14 +292,23 @@ public Win32WindowHost satisfies |api|::WindowHost {
         let outcome: bool8 = match |api|::valid_start(window, title, bounds) {
             false -> false,
             true -> {
-                // WS_POPUP replaces the system caption. Keep WS_THICKFRAME,
-                // the system menu and minimize/maximize support on both paths.
+                // WS_OVERLAPPEDWINDOW preserves native maximize/restore
+                // transitions. The client subclass takes over frame layout.
                 // SS_NOTIFY delivers pointer events to the STATIC client.
-                let style: u32 = match window.client_frame {
-                    true -> 0x800F0100,
-                    false -> 0x00CF0100
-                };
+                let style: u32 = 0x00CF0100;
                 window.handle = |gui|::window_create_client_utf8("STATIC", title, style, bounds.left, bounds.top, bounds.width as i32, bounds.height as i32);
+                let failed: bool8 = window.handle != 0 && window.client_frame && !|client_frame|::configure_client(
+                    window.handle,
+                    bounds.width as i32,
+                    bounds.height as i32
+                );
+                match failed {
+                    true -> {
+                        destroy(window);
+                        window.handle = 0;
+                    },
+                    false -> {}
+                };
                 adopt(window, bounds.width, bounds.height, true)
             }
         };
@@ -387,7 +403,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
                 _ = release_drag(window);
                 match |win|::WindowsGuiHost::is_window(window.handle) {
                     true -> {
-                        _ = |win|::WindowsGuiHost::window_destroy(window.handle);
+                        destroy(window);
                     },
                     false -> {}
                 };
@@ -403,6 +419,16 @@ public Win32WindowHost satisfies |api|::WindowHost {
             false -> {}
         };
     }
+}
+
+machine destroy(
+    window: @|api|::Window
+) {
+    match window.client_frame {
+        true -> |client_frame|::remove_client(window.handle),
+        false -> {}
+    };
+    _ = |win|::WindowsGuiHost::window_destroy(window.handle);
 }
 
 machine disconnected(
@@ -429,6 +455,18 @@ machine message_event(
             event.input.timestamp_ms = 0;
             event.kind = |input|::CANCEL;
             true
+        },
+        window.win32_sizing.edge != 0 && (kind == 0x0200 || kind == 0x0202 || (kind == 0x0100 && window.win32_message.words[2] == 27)) -> {
+            let cancel: bool8 = kind == 0x0100;
+            let moved: bool8 = |sizing|::update(window, cancel);
+            match !moved || kind != 0x0200 || (window.win32_message.words[2] & 1) == 0 {
+                true -> {
+                    _ = release_drag(window);
+                    window.input.buttons.left = false;
+                },
+                false -> {}
+            };
+            resized(window, event)
         },
         kind == 15 -> {
             event.kind = |api|::REDRAW;

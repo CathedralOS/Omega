@@ -58,7 +58,9 @@ windows return false.
   the original button-down event and uses the standard zoom action for
   maximize.
 - For a sizing border, send the matching action, such as
-  `WindowAction::ResizeBottomRight`, on the initial press. AppKit keeps its
+  `WindowAction::ResizeBottomRight`, on the initial press. Win32 client
+  frames deliver resize events throughout a captured drag. Keep polling and
+  repaint on resize. Escape restores the starting bounds. AppKit keeps its
   native edge handling and declines explicit resize requests.
 - End the application gesture at handoff. Native window management may
   consume the release. Win32 can dispatch messages before the call returns.
@@ -72,7 +74,8 @@ result means the host could not apply the request. No cursor handle
 transfers to the caller.
 
 The shapes are `Default`, `Text`, `Pointer`, `Grab`, `Grabbing`, `Move`,
-`NoDrop`, `ResizeHorizontal` and `ResizeVertical`. Shapes are hints.
+`NoDrop`, `ResizeHorizontal`, `ResizeVertical`, `ResizeNorthWestSouthEast`
+and `ResizeNorthEastSouthWest`. Shapes are hints.
 For example, Win32 uses its hand for Grab and its move cursor for
 Grabbing. X11 uses core cursor glyphs and inherits the parent cursor
 for Default. AppKit uses the closed hand for Move.

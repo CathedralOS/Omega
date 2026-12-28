@@ -51,6 +51,8 @@ public data Cursor [copy] {
     case NoDrop;
     case ResizeHorizontal;
     case ResizeVertical;
+    case ResizeNorthWestSouthEast;
+    case ResizeNorthEastSouthWest;
 }
 
 // Set the client cursor while handling pointer input. A host may
@@ -97,6 +99,13 @@ public boundary trait WindowControls {
         terminates?;
 }
 
+public data Win32Sizing {
+    edge: u64;
+    initial: |win32|::WindowsRectangle;
+    start_x: i32;
+    start_y: i32;
+}
+
 public data Window {
     client_frame: bool8;
     wayland_button_serial: u32;
@@ -105,7 +114,8 @@ public data Window {
     x11_pointer_root: u64;
     selection: WaylandSelection;
     scale: WaylandScale;
-    // Optional Linux startup hints in client coordinates. Zero leaves an axis unrestricted.
+    // Minimum client dimensions for Linux startup and Win32 client resizing.
+    // Zero leaves an axis unrestricted.
     minimum_width: u32;
     minimum_height: u32;
     input: |input|::State;
@@ -159,6 +169,7 @@ public data Window {
     pending_height: u32;
     busy: [bool8; 2];
     // Only inspect the native message when this poll dispatched one.
+    win32_sizing: Win32Sizing;
     win32_dispatched: bool8;
     win32_message: |win32|::WindowsMessage;
 }
