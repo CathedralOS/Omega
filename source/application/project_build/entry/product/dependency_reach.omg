@@ -555,10 +555,11 @@ machine bindings(
                 let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index);
                 let first: u64 = block.first_edge;
                 let count: u64 = block.edge_count as u64;
-                match {
-                    first > program.service_edges.length || count > program.service_edges.length - first -> Result::Unresolved,
-                    _ -> {
-                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, first + count);
+                let end_edge: u64 = first +| count;
+                match first > program.service_edges.length || count > program.service_edges.length - first || end_edge < first || end_edge > program.service_edges.length {
+                    true -> Result::Unresolved,
+                    false -> {
+                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, end_edge);
                         match result in Result::Admitted {
                             true -> blocks_in_body(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
