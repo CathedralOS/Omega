@@ -14,12 +14,12 @@ use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/records/result_choices.omg as choices;
-use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
+use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 
 public trait ScalarResultsTests {
     machine run()
@@ -34,97 +34,93 @@ public machine test_rust_ensures_result_bound()
     // SHA-256 f7f7f170f64844ba67d6570582da56678fcb86d23baaf82e046f2ec32e84da8c.
     // Checked declaration 57675..57738, machine 99509..99918.
     mutable encoded: [u8; 472];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable encoded[..],
         0,
         "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x6b\xf8\xdf\x47\x6c\x96\x4a\xff\x0f\x9f\x1e\xad\x1c\x0c\xb9\xcc\x86\xb0\x5e\x82\x69\x95\x91\xae\x57\xec\xdd\x95\xdd\x94\x5a\x2c\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         63,
         "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         137,
         "\0\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\x04"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         211,
         "\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x6b\xf8\xdf\x47\x6c\x96\x4a\xff\x0f\x9f\x1e\xad\x1c\x0c\xb9\xcc\x86\xb0\x5e\x82\x69\x95\x91\xae\x57\xec\xdd\x95\xdd\x94\x5a\x2c\0\0\0\0\x01\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         285,
         "\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         359,
         "\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
-        @mutable encoded[..],
-        433,
-        "\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
+    );
+    |support|::write_chunk(@mutable encoded[..], 433, "\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
-    |fixtures|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    |fixtures|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 4);
+    |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 4);
     // Combine result <= 4 with 4 <= result, preserving two distinct
     // obligation IDs. Neither a duplicate ID nor an empty interval is valid.
     mutable pair: [u8; 527];
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable pair[..], 0, @encoded[..468]).ok);
+    |support|::write_chunk(@mutable pair[..], 0, @encoded[..468]);
     pair[409] = 2;
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable pair[..], 468, @encoded[413..426]).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable pair[..], 481, @encoded[443..468]).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable pair[..], 506, @encoded[426..443]).ok);
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
+    |support|::write_chunk(@mutable pair[..], 468, @encoded[413..426]);
+    |support|::write_chunk(@mutable pair[..], 481, @encoded[443..468]);
+    |support|::write_chunk(@mutable pair[..], 506, @encoded[426..443]);
+    |support|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
     pair[468] = 2;
     let both: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @pair[..]);
-    |fixtures|::require_true(both.ok && both.result_bound.count == 2 && both.result_bound.range.lo == 4 && both.result_bound.range.hi == 4);
+    |support|::require_true(both.ok && both.result_bound.count == 2 && both.result_bound.range.lo == 4 && both.result_bound.range.hi == 4);
     pair[490] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @pair[..]).ok);
     // Equal uses the same term order as LessOrEqual but an exact witness.
     encoded[425] = 4;
     let equal: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
-    |fixtures|::require_true(equal.ok && equal.result_bound.range.lo == 4 && equal.result_bound.range.hi == 4);
+    |support|::require_true(equal.ok && equal.result_bound.range.lo == 4 && equal.result_bound.range.hi == 4);
     encoded[171] = 3;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[425] = 6;
     // Changing only the returned constant invalidates the proof.
     encoded[171] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[171] = 4;
     // The declared result cannot also name a formal parameter.
     encoded[287] = 2;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[287] = 1;
     // Require the obligation, the declared result ID and the same carrier.
     encoded[413] = 0;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[413] = 1;
     encoded[431] = 1;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[431] = 2;
     encoded[449] = 16;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[449] = 8;
     encoded[453] = 1;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[453] = 0;
     encoded[460] = 1;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[460] = 0;
     // A strict limit of four fails, while five is sufficient.
     encoded[425] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[452] = 5;
-    |fixtures|::require_true(|fixtures|::decode_row(2, @encoded[..]).ok);
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..471]).ok);
+    |support|::require_true(|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..471]).ok);
     encoded[468] = 1;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 
 public machine test_rust_minimum_result_bound()
@@ -135,45 +131,45 @@ public machine test_rust_minimum_result_bound()
     // SHA-256 b2495fd0c6fba75818ca7eb9593228c2ed26b866edacc0cf531c4847de996c54.
     // Checked declaration 57675..57738, machine 99509..99868.
     mutable encoded: [u8; 422];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable encoded[..],
         0,
         "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\xd2\x6e\x0a\x60\x1e\xca\x1a\x99\x53\xd6\x3b\x69\xf0\xf6\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         63,
         "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         137,
         "\0\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\xd2\x6e\x0a\x60\x1e\xca\x1a\x99\x53\xd6\x3b\x69\xf0\xf6"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         211,
         "\x2a\xa9\xfa\xa1\xee\x45\x64\x2d\xa7\x86\x12\x0d\xcf\x64\x51\xa4\x20\x17\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         285,
         "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         359,
         "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x08\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0"
-    ).ok);
+    );
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
-    |fixtures|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    |fixtures|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
+    |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // The bare formal does not establish a nonzero minimum.
     encoded[385] = 1;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[385] = 0;
     encoded[375] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 
 public machine test_rust_identity_result_bound()
@@ -184,80 +180,80 @@ public machine test_rust_identity_result_bound()
     // SHA-256 b525c74c02b80dae02cda858f51186f5c25efa2e67393c3bbfb866fb316c9442.
     // Checked declaration 57675..57738, machine 99509..99868.
     mutable encoded: [u8; 422];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable encoded[..],
         0,
         "\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x84\x44\x33\x43\xee\xab\x67\xa0\x22\x73\xb3\x1c\x10\xdb\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         63,
         "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         137,
         "\0\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\x98\x01\0\0\x99\x01\0\0\x97\x01\0\0\x01\0\0\0\x9a\x01\0\0\x9b\x01\0\0\x9a\x01\0\0\x84\x44\x33\x43\xee\xab\x67\xa0\x22\x73\xb3\x1c\x10\xdb"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         211,
         "\xe6\x33\x69\xc5\xab\xfa\x0e\xa7\xfe\xa4\x4e\xf0\x39\xa7\x44\x1e\xb8\x5f\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         285,
         "\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable encoded[..],
         359,
         "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\xff\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
+    );
     let decoded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @encoded[..]);
-    |fixtures|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    |fixtures|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
+    |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
+    |support|::require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // Replace the literal comparison by x == result. A promise to
     // return x is stronger than a range containing every possible x.
     mutable identity: [u8; 414];
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable identity[..], 0, @encoded[..376]).ok);
+    |support|::write_chunk(@mutable identity[..], 0, @encoded[..376]);
     identity[375] = 4;
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable identity[..], 376, @encoded[376..393]).ok);
+    |support|::write_chunk(@mutable identity[..], 376, @encoded[376..393]);
     identity[381] = 1;
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable identity[..], 393, @encoded[376..393]).ok);
+    |support|::write_chunk(@mutable identity[..], 393, @encoded[376..393]);
     let forwarded: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @identity[..]);
-    |fixtures|::require_true(forwarded.ok && forwarded.next_offset == identity.length && |conditions|::value_id(forwarded.result_bound.expression) == 1);
+    |support|::require_true(forwarded.ok && forwarded.next_offset == identity.length && |conditions|::value_id(forwarded.result_bound.expression) == 1);
     // x <= result is witnessed by returning x. It promises no equality
     // to callers. Strengthening it to x < result must fail on this exit.
     identity[375] = 6;
     let ordered: |body|::ScalarBodyResult = |fixtures|::decode_row(2, @identity[..]);
-    |fixtures|::require_true(ordered.ok && ordered.result_bound.expression in |conditions|::Term::Invalid);
-    |fixtures|::require_true(ordered.result_bound.exit_conditions.count == 1);
+    |support|::require_true(ordered.ok && ordered.result_bound.expression in |conditions|::Term::Invalid);
+    |support|::require_true(ordered.result_bound.exit_conditions.count == 1);
     identity[375] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
     identity[375] = 6;
     identity[381] = 2;
     identity[398] = 1;
-    |fixtures|::require_true(|fixtures|::decode_row(2, @identity[..]).ok);
+    |support|::require_true(|fixtures|::decode_row(2, @identity[..]).ok);
     // The second operand must be an entry formal, never a private SSA ID.
     identity[398] = 3;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
     identity[398] = 2;
     identity[375] = 4;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @identity[..]).ok);
     identity[375] = 2;
     identity[376] = 0;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @identity[..380]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @identity[..380]).ok);
     // A returned parameter need not equal its maximum.
     encoded[375] = 4;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[375] = 6;
     // Both a narrower inclusive limit and a strict limit reject 255.
     encoded[402] = 254;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
     encoded[402] = 255;
     encoded[375] = 5;
-    |fixtures|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
+    |support|::require_true(!|fixtures|::decode_row(2, @encoded[..]).ok);
 }
 
 public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
@@ -268,55 +264,17 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
     let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10, .. };
     let operations: [|body|::ScalarOperation; 2] = [
-        |body|::ScalarOperation {
-            id: 1,
-            kind: |body|::INTEGER_CONSTANT,
-            constant: 10,
-            result: |body|::ScalarValue { id: 3, scalar_type: word },
-            ..
-        },
-        |body|::ScalarOperation {
-            id: 2,
-            kind: |body|::INTEGER_LESS_THAN,
-            left: 1,
-            right: 3,
-            result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
-            ..
-        }
+        |support|::constant_operation(1, 3, word, |body|::INTEGER_CONSTANT, 10),
+        |support|::binary_operation(2, 4, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 3)
     ];
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
-    table.intervals.rows[0] = literal;
-    table.count = 4;
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.intervals.rows[0] = literal;
+    store.blocks.count = 4;
     // Use an offset within a linked module, with block IDs local to this body.
-    table_rows[1] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 2,
-        exit: |body|::ScalarExit::Conditional {
-            condition: 4,
-            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
-            when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
-        },
-        ..
-    };
-    table_rows[2] = |body|::ScalarBlock {
-        id: 2,
-        first_op: 2,
-        exit: |body|::ScalarExit::Return { edge: 3, value: 3 },
-        ..
-    };
-    table_rows[3] = |body|::ScalarBlock {
-        id: 3,
-        first_op: 2,
-        exit: |body|::ScalarExit::Return { edge: 4, value: 1 },
-        ..
-    };
+    store.rows[1] = |support|::conditional_block(1, 0, 2, 4, 1, 2, 2, 3);
+    store.rows[2] = |support|::return_block(2, 2, 0, 3, 3);
+    store.rows[3] = |support|::return_block(3, 2, 0, 4, 1);
     mutable required: |ranges|::ScalarInterval = |ranges|::full_range(word);
     required.lo = 10;
     let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
@@ -330,64 +288,16 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         ..
     };
     mutable bytes_in: [u8; 0];
-    mutable args: [u64; 0];
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @bytes_in[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @operations[..],
-        @args[..]
-    ));
+    mutable arguments: [u64; 0];
+    |support|::require_normal_bound(true, @bytes_in[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
     // The constant on the first edge satisfies the range but is not the input.
     mutable identity: |body|::ScalarBodyResult = row;
     identity.result_bound.expression = |conditions|::Term::Value { id: 1 };
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @bytes_in[..],
-        @identity,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @operations[..],
-        @args[..]
-    ));
-    table_rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @bytes_in[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @operations[..],
-        @args[..]
-    ));
-    table_rows[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } };
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @bytes_in[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @operations[..],
-        @args[..]
-    ));
+    |support|::require_normal_bound(false, @bytes_in[..], @identity, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
+    |support|::require_normal_bound(false, @bytes_in[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.rows[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } };
+    |support|::require_normal_bound(false, @bytes_in[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
 }
 
 public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
@@ -397,7 +307,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
     let values: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 4, scalar_type: word }];
-    let operations: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { id: 1, kind: |body|::INTEGER_CONSTANT, constant: 40, result: |body|::ScalarValue { id: 3, scalar_type: word },.. }];
+    let operations: [|body|::ScalarOperation; 1] = [|support|::constant_operation(1, 3, word, |body|::INTEGER_CONSTANT, 40)];
     let arguments: [u64; 2] = [3, 4];
     mutable table: |body|::ScalarBlocks;
     table.count = 3;
@@ -460,7 +370,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
         right: |conditions|::Term::Constant { bits: 63 },
         ..
     };
-    |fixtures|::require_true(|body|::proves_normal_bound_with_facts(
+    |support|::require_true(|body|::proves_normal_bound_with_facts(
         @facts[..],
         "",
         @row,
@@ -476,7 +386,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
         @arguments[..]
     ));
     row.result_bound.range.hi = 62;
-    |fixtures|::require_true(!|body|::proves_normal_bound_with_facts(
+    |support|::require_true(!|body|::proves_normal_bound_with_facts(
         @facts[..],
         "",
         @row,
@@ -493,7 +403,7 @@ public machine test_result_uses_only_the_bound_of_the_returned_loop_parameter()
     ));
     row.result_bound.range.hi = 63;
     facts[0].left = |conditions|::Term::Value { id: 3 };
-    |fixtures|::require_true(!|body|::proves_normal_bound_with_facts(
+    |support|::require_true(!|body|::proves_normal_bound_with_facts(
         @facts[..],
         "",
         @row,
@@ -516,36 +426,18 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
 {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
-    mutable ops: [|body|::ScalarOperation; 2];
-    ops[0] = |body|::ScalarOperation {
-        id: 1,
-        kind: |body|::INTEGER_CONSTANT,
-        constant: 40,
-        result: |body|::ScalarValue { id: 3, scalar_type: word },
-        ..
-    };
-    ops[1] = |body|::ScalarOperation {
-        id: 2,
-        kind: |body|::INTEGER_CONSTANT,
-        constant: 63,
-        result: |body|::ScalarValue { id: 4, scalar_type: word },
-        ..
-    };
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
-    table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40, .. };
-    table.intervals.rows[1] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63, .. };
-    table.count = 3;
-    table.param_count = 3;
-    table_params[1] = |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() };
-    table_params[2] = |body|::ScalarValue { id: 6, scalar_type: word };
-    table_rows[1] = |body|::ScalarBlock {
+    mutable operations: [|body|::ScalarOperation; 2];
+    operations[0] = |support|::constant_operation(1, 3, word, |body|::INTEGER_CONSTANT, 40);
+    operations[1] = |support|::constant_operation(2, 4, word, |body|::INTEGER_CONSTANT, 63);
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40, .. };
+    store.blocks.intervals.rows[1] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63, .. };
+    store.blocks.count = 3;
+    store.blocks.param_count = 3;
+    store.parameters[1] = |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() };
+    store.parameters[2] = |body|::ScalarValue { id: 6, scalar_type: word };
+    store.rows[1] = |body|::ScalarBlock {
         id: 1,
         op_count: 2,
         exit: |body|::ScalarExit::Conditional {
@@ -555,7 +447,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         },
         ..
     };
-    table_rows[2] = |body|::ScalarBlock {
+    store.rows[2] = |body|::ScalarBlock {
         id: 2,
         first_op: 2,
         first_param: 1,
@@ -579,76 +471,28 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         ..
     };
     let arguments: [u64; 4] = [1, 3, 1, 4];
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    |support|::require_normal_bound(true, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
     row.result_bound.range.hi = 62;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
     row.result_bound.range.hi = 63;
     row.result_bound.range.lo = 41;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
     row.result_bound.range.lo = 40;
-    table.intervals.rows[1].valid = false;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    store.blocks.intervals.rows[1].valid = false;
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
 
     // Forward the second parameter twice. Both outgoing edges share
     // the same source, whose two incoming values still matter.
-    table.intervals.rows[1].valid = true;
-    table.count = 4;
-    table.param_count = 4;
-    table_params[3] = |body|::ScalarValue { id: 7, scalar_type: word };
-    table_rows[2].exit = |body|::ScalarExit::Conditional {
+    store.blocks.intervals.rows[1].valid = true;
+    store.blocks.count = 4;
+    store.blocks.param_count = 4;
+    store.parameters[3] = |body|::ScalarValue { id: 7, scalar_type: word };
+    store.rows[2].exit = |body|::ScalarExit::Conditional {
         condition: 5,
         when_true: |body|::ScalarSuccessor { edge: 3, target: 3, argument_start: 4, argument_count: 1 },
         when_false: |body|::ScalarSuccessor { edge: 4, target: 3, argument_start: 5, argument_count: 1 }
     };
-    table_rows[3] = |body|::ScalarBlock {
+    store.rows[3] = |body|::ScalarBlock {
         id: 3,
         first_op: 2,
         first_param: 3,
@@ -658,77 +502,17 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
     };
     row.block_count = 3;
     let forwarded: [u64; 6] = [1, 3, 1, 4, 6, 6];
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @forwarded[..]
-    ));
+    |support|::require_normal_bound(true, "", @row, @store, @parameters[..], @operations[..], @forwarded[..]);
     row.result_bound.range.hi = 62;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @forwarded[..]
-    ));
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @forwarded[..]);
     row.result_bound.range.hi = 63;
     let missing: [u64; 6] = [1, 3, 1, 4, 6, 8];
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @missing[..]
-    ));
-    table_params[3].scalar_type = |body|::signed_type(32);
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @forwarded[..]
-    ));
-    table_params[3].scalar_type = word;
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @missing[..]);
+    store.parameters[3].scalar_type = |body|::signed_type(32);
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @forwarded[..]);
+    store.parameters[3].scalar_type = word;
     row.cyclic = true;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @parameters[..],
-        @ops[..],
-        @forwarded[..]
-    ));
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @forwarded[..]);
 }
 
 // Rust export of CaseFactory.produce in transparent_generic_aliases/
@@ -739,17 +523,17 @@ public machine test_rust_case_guarantee_follows_each_return()
     crashes? Trap
 {
     mutable raw: [u8; 137];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable raw[..],
         0,
         "\x01\0\0\0\0\0\0\0\x09\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x08\0\0\0\0\x01\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable raw[..],
         63,
         "\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x02\x08\x03\0\0\0\x04\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x08\x05\0\0\0\x06\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 124, "\x07\x02\0\0\0\x02\0\0\0\x07\0\0\0").ok);
+    );
+    |support|::write_chunk(@mutable raw[..], 124, "\x07\x02\0\0\0\x02\0\0\0\x07\0\0\0");
 
     mutable locals: |homes|::Locals;
     locals.count = 3;
@@ -761,25 +545,25 @@ public machine test_rust_case_guarantee_follows_each_return()
     locals.slots[2] = |homes|::Place { case_count: 2, selected_case: 2, .. };
     let yes: |guarantees|::Witness = |guarantees|::Witness { source: 2, parameter: 1, expected: true, .. };
     let no: |guarantees|::Witness = |guarantees|::Witness { source: 3, parameter: 1, expected: false, .. };
-    |fixtures|::require_true(check(@raw[..], @locals, yes));
-    |fixtures|::require_true(check(@raw[..], @locals, no));
-    |fixtures|::require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 3, parameter: 1, expected: true,.. }));
-    |fixtures|::require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 2,.. }));
-    |fixtures|::require_true(!check(@raw[..136], @locals, yes));
+    |support|::require_true(check(@raw[..], @locals, yes));
+    |support|::require_true(check(@raw[..], @locals, no));
+    |support|::require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 3, parameter: 1, expected: true,.. }));
+    |support|::require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 2,.. }));
+    |support|::require_true(!check(@raw[..136], @locals, yes));
     raw[107] = 1;
-    |fixtures|::require_true(check(@raw[..], @locals, yes) && !check(@raw[..], @locals, no));
+    |support|::require_true(check(@raw[..], @locals, yes) && !check(@raw[..], @locals, no));
     // An invalid case or subject is malformed even on a vacuous branch.
     raw[107] = 3;
-    |fixtures|::require_true(!check(@raw[..], @locals, yes));
+    |support|::require_true(!check(@raw[..], @locals, yes));
     raw[107] = 2;
     raw[95] = 2;
-    |fixtures|::require_true(!check(@raw[..], @locals, yes));
+    |support|::require_true(!check(@raw[..], @locals, yes));
     raw[95] = 1;
     raw[133] = 6;
-    |fixtures|::require_true(!check(@raw[..], @locals, yes));
+    |support|::require_true(!check(@raw[..], @locals, yes));
     raw[133] = 7;
     raw[0] = 2;
-    |fixtures|::require_true(!check(@raw[..], @locals, yes));
+    |support|::require_true(!check(@raw[..], @locals, yes));
 
     machine check(
         bytes: @[u8],
@@ -798,11 +582,11 @@ public machine test_rust_record_result_clauses()
     crashes? Trap
 {
     mutable clauses: [u8; 205];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable clauses[..],
         0,
         "\x03\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x5a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
+    );
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable fields: [|predicates|::Field; 1];
     fields[0] = |predicates|::Field {
@@ -811,13 +595,13 @@ public machine test_rust_record_result_clauses()
         key: |homes|::direct_field(3),
         value: |body|::literal_range(40, word)
     };
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == clauses.length);
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..], 2, @fields[..]) == 0);
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..204], 1, @fields[..]) == 0);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == clauses.length);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..], 2, @fields[..]) == 0);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..204], 1, @fields[..]) == 0);
     let result: |predicates|::Subject = |predicates|::Subject { root: 1, .. };
     let exact: |ranges|::ScalarInterval = |record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(3), word);
-    |fixtures|::require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
-    |fixtures|::require_true(|record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(2), word).hi > 90);
+    |support|::require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
+    |support|::require_true(|record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(2), word).hi > 90);
     // Return two fields in order. Only the second is constrained by these clauses.
     mutable pair: [|predicates|::Field; 2];
     pair[0] = |predicates|::Field {
@@ -827,21 +611,21 @@ public machine test_rust_record_result_clauses()
     };
     pair[1] = fields[0];
     mutable output: [|ranges|::ScalarInterval; 2];
-    |fixtures|::require_true(|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
-    |fixtures|::require_true(output[0].valid && output[0].lo == 0 && output[0].hi > 90);
-    |fixtures|::require_true(output[1].valid && output[1].lo == 40 && output[1].hi == 40);
-    |fixtures|::require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..1], 0));
+    |support|::require_true(|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
+    |support|::require_true(output[0].valid && output[0].lo == 0 && output[0].hi > 90);
+    |support|::require_true(output[1].valid && output[1].lo == 40 && output[1].hi == 40);
+    |support|::require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..1], 0));
     pair[1].key = |homes|::FieldKey { .. };
-    |fixtures|::require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
+    |support|::require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
 
     fields[0].value = |body|::literal_range(41, word);
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
     fields[0].value = |body|::literal_range(40, word);
     clauses[71] = 1;
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
     clauses[71] = 2;
     clauses[102] = 2;
-    |fixtures|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
+    |support|::require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
 }
 
 public machine test_result_alternatives_reject_holes_and_wider_callees()
@@ -852,27 +636,16 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
     let low: |ranges|::ScalarInterval = |body|::literal_range(4, word);
     let high: |ranges|::ScalarInterval = |body|::literal_range(8, word);
     let allowed: |choices|::Span = |choices|::Span { first: 0, count: 2, .. };
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
-    table.count = 1;
-    table_rows[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 1,
-        exit: |body|::ScalarExit::Return { edge: 1, value: 2 },
-        ..
-    };
-    table.choices.values[0] = 4;
-    table.choices.values[1] = 8;
-    table.choices.values[2] = 8;
-    table.choices.values[3] = 4;
-    table.choices.values[4] = 6;
-    table.choices.count = 5;
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_block(1, 0, 1, 1, 2);
+    store.blocks.choices.values[0] = 4;
+    store.blocks.choices.values[1] = 8;
+    store.blocks.choices.values[2] = 8;
+    store.blocks.choices.values[3] = 4;
+    store.blocks.choices.values[4] = 6;
+    store.blocks.choices.count = 5;
     let range: |ranges|::ScalarInterval = |ranges|::hull(low, high);
     let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         entry_block: 1,
@@ -882,142 +655,34 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
         result_bound: |body|::ResultBound { present: true, count: 1, range: range, choices: allowed, .. },
         ..
     };
-    mutable ops: [|body|::ScalarOperation; 1];
-    table.intervals.rows[0] = range;
-    ops[0] = |body|::ScalarOperation {
+    mutable operations: [|body|::ScalarOperation; 1];
+    store.blocks.intervals.rows[0] = range;
+    operations[0] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
         result: |body|::ScalarValue { id: 2, scalar_type: word },
         ..
     };
     mutable input: [u8; 0];
-    mutable params: [|body|::ScalarValue; 0];
-    mutable args: [u64; 0];
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].choices = |choices|::Span { first: 2, count: 2, .. };
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].choices.count = 3;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].choices.count = 4;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].choices = |choices|::Span { .. };
-    table.intervals.rows[0] = low;
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    table.intervals.rows[0] = high;
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    table.intervals.rows[0] = |body|::literal_range(5, word);
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    table.intervals.rows[0] = |body|::literal_range(6, word);
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    table.intervals.rows[0] = |body|::literal_range(7, word);
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
+    mutable parameters: [|body|::ScalarValue; 0];
+    mutable arguments: [u64; 0];
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].choices = |choices|::Span { first: 2, count: 2, .. };
+    |support|::require_normal_bound(true, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].choices.count = 3;
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].choices.count = 4;
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].choices = |choices|::Span { .. };
+    store.blocks.intervals.rows[0] = low;
+    |support|::require_normal_bound(true, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.blocks.intervals.rows[0] = high;
+    |support|::require_normal_bound(true, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.blocks.intervals.rows[0] = |body|::literal_range(5, word);
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.blocks.intervals.rows[0] = |body|::literal_range(6, word);
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    store.blocks.intervals.rows[0] = |body|::literal_range(7, word);
+    |support|::require_normal_bound(false, @input[..], @row, @store, @parameters[..], @operations[..], @arguments[..]);
 }
 
 public machine test_mathematical_equation_preserves_both_operand_types()
@@ -1046,22 +711,22 @@ public machine test_mathematical_equation_preserves_both_operand_types()
     wire[49] = 3;
     wire[54] = 1;
     mutable locals: |homes|::Locals;
-    let sum: |conditions|::Comparison = read(@wire[..], @locals);
-    |fixtures|::require_true(sum.relation == 4 && |body|::same_type(sum.ty, |body|::signed_type(16)));
-    |fixtures|::require_true(|conditions|::value_id(sum.left) == 3 && |conditions|::same(sum.right, expression(false)));
+    let sum: |conditions|::Comparison = |support|::read_comparison(@wire[..], @locals, 0);
+    |support|::require_true(sum.relation == 4 && |body|::same_type(sum.ty, |body|::signed_type(16)));
+    |support|::require_true(|conditions|::value_id(sum.left) == 3 && |conditions|::same(sum.right, expression(false)));
     wire[49] = 4;
-    |fixtures|::require_true(|conditions|::same(read(@wire[..], @locals).right, expression(true)));
+    |support|::require_true(|conditions|::same(|support|::read_comparison(@wire[..], @locals, 0).right, expression(true)));
     wire[38] = 2;
-    |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 0).relation == 0);
     wire[38] = 1;
     wire[11] = 32;
-    |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 0).relation == 0);
     wire[11] = 16;
     wire[4] = 15;
-    |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 0).relation == 0);
     wire[4] = 14;
     wire[54] = 0;
-    |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
+    |support|::require_true(|support|::read_comparison(@wire[..], @locals, 0).relation == 0);
 
     machine expression(
         subtract: bool8
@@ -1071,14 +736,6 @@ public machine test_mathematical_equation_preserves_both_operand_types()
             right: |conditions|::Operand::Value { id: 2 },
             subtract: subtract
         }
-    }
-
-    machine read(
-        bytes: @[u8],
-        locals: @|homes|::Locals
-    ) -> |conditions|::Comparison {
-        mutable cursor_position: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 0, @mutable cursor_position)
     }
 }
 
@@ -1101,21 +758,10 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         right: |conditions|::Operand::Value { id: 2 },
         subtract: true
     };
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
-    table.count = 1;
-    table_rows[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 1,
-        exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
-        ..
-    };
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_block(1, 0, 1, 1, 4);
     let full: |ranges|::ScalarInterval = |ranges|::full_range(word);
     let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         entry_block: 1,
@@ -1132,38 +778,38 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         },
         ..
     };
-    mutable ops: [|body|::ScalarOperation; 1];
+    mutable operations: [|body|::ScalarOperation; 1];
     let linked: |conditions|::Term = |body|::substitute(
         source,
         @params[..],
         @arguments[..],
-        @table,
-        @table_rows[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @row,
         @arguments[..],
         |inputs|::Span { .. },
-        @ops[..0]
+        @operations[..0]
     );
-    |fixtures|::require_true(|conditions|::same(expected, linked));
-    |fixtures|::require_true(|body|::substitute(
+    |support|::require_true(|conditions|::same(expected, linked));
+    |support|::require_true(|body|::substitute(
         source,
         @params[..],
         @arguments[..1],
-        @table,
-        @table_rows[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @row,
         @arguments[..],
         |inputs|::Span { .. },
-        @ops[..0]
+        @operations[..0]
     ) in |conditions|::Term::Invalid);
-    table.intervals.rows[0] = full;
-    ops[0] = |body|::ScalarOperation {
+    store.blocks.intervals.rows[0] = full;
+    operations[0] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
         left: 1,
         right: 2,
@@ -1171,43 +817,19 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         ..
     };
     mutable input: [u8; 0];
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    |support|::require_normal_bound(true, @input[..], @row, @store, @params[..], @operations[..], @arguments[..]);
     // The normal branch of trapping subtraction carries the same
     // equation. A different primitive or a wrapping result cannot use it.
-    ops[0].kind = |structural|::OP_TRAPPING_INTEGER;
-    ops[0].constant = |structural|::TRAPPING_SUBTRACT as u64;
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @arguments[..]
-    ));
+    operations[0].kind = |structural|::OP_TRAPPING_INTEGER;
+    operations[0].constant = |structural|::TRAPPING_SUBTRACT as u64;
+    |support|::require_normal_bound(true, @input[..], @row, @store, @params[..], @operations[..], @arguments[..]);
     // Both arms pass through the same block parameter. Replacing one
     // argument with another i32 preserves the range but loses the equation.
     mutable joined: |body|::ScalarBodyResult = row;
     joined.block_count = 2;
     joined.operation_count = 2;
     mutable prior: [|body|::ScalarOperation; 2];
-    prior[0] = ops[0];
+    prior[0] = operations[0];
     prior[1] = |body|::ScalarOperation {
         kind: |body|::INTEGER_EQUAL,
         left: 1,
@@ -1215,17 +837,17 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
         ..
     };
-    let original: |body|::ScalarBlock = table_rows[0];
-    table.count = 2;
-    table.param_count = 1;
-    table_params[0] = |body|::ScalarValue { id: 6, scalar_type: word };
-    table_rows[0].op_count = 2;
-    table_rows[0].exit = |body|::ScalarExit::Conditional {
+    let original: |body|::ScalarBlock = store.rows[0];
+    store.blocks.count = 2;
+    store.blocks.param_count = 1;
+    store.parameters[0] = |body|::ScalarValue { id: 6, scalar_type: word };
+    store.rows[0].op_count = 2;
+    store.rows[0].exit = |body|::ScalarExit::Conditional {
         condition: 5,
         when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. },
         when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_count: 1, argument_start: 1 }
     };
-    table_rows[1] = |body|::ScalarBlock {
+    store.rows[1] = |body|::ScalarBlock {
         id: 2,
         first_op: 2,
         param_count: 1,
@@ -1233,95 +855,57 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         ..
     };
     mutable transfers: [u64; 2] = [4, 4];
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        @input[..],
-        @joined,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @prior[..],
-        @transfers[..]
-    ));
+    |support|::require_normal_bound(true, @input[..], @joined, @store, @params[..], @prior[..], @transfers[..]);
     transfers[1] = 1;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @joined,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @prior[..],
-        @transfers[..]
-    ));
-    table.count = 1;
-    table.param_count = 0;
-    table_rows[0] = original;
-    ops[0].constant = |structural|::TRAPPING_ADD as u64;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @arguments[..]
-    ));
-    ops[0].constant = 0;
-    ops[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        @input[..],
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @arguments[..]
-    ));
-    ops[0].kind = |body|::SCALAR_CALL;
+    |support|::require_normal_bound(false, @input[..], @joined, @store, @params[..], @prior[..], @transfers[..]);
+    store.blocks.count = 1;
+    store.blocks.param_count = 0;
+    store.rows[0] = original;
+    operations[0].constant = |structural|::TRAPPING_ADD as u64;
+    |support|::require_normal_bound(false, @input[..], @row, @store, @params[..], @operations[..], @arguments[..]);
+    operations[0].constant = 0;
+    operations[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
+    |support|::require_normal_bound(false, @input[..], @row, @store, @params[..], @operations[..], @arguments[..]);
+    operations[0].kind = |body|::SCALAR_CALL;
     mutable expr_rows: [|conditions|::Term; 8];
-    |fixtures|::require_true(|conditions|::set_expression(@mutable table.expressions, @mutable expr_rows[..], @mutable ops[0].expression_slot, source));
-    |fixtures|::require_true(!|body|::proves_normal_bound_with_expressions(
+    |support|::require_true(|conditions|::set_expression(
+        @mutable store.blocks.expressions,
+        @mutable expr_rows[..],
+        @mutable operations[0].expression_slot,
+        source
+    ));
+    |support|::require_true(!|body|::proves_normal_bound_with_expressions(
         @input[..],
         @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @expr_rows[..],
         @params[..],
-        @ops[..],
+        @operations[..],
         @arguments[..]
     ));
-    |fixtures|::require_true(|conditions|::set_expression(@mutable table.expressions, @mutable expr_rows[..], @mutable ops[0].expression_slot, linked));
-    |fixtures|::require_true(|body|::proves_normal_bound_with_expressions(
+    |support|::require_true(|conditions|::set_expression(
+        @mutable store.blocks.expressions,
+        @mutable expr_rows[..],
+        @mutable operations[0].expression_slot,
+        linked
+    ));
+    |support|::require_true(|body|::proves_normal_bound_with_expressions(
         @input[..],
         @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @expr_rows[..],
         @params[..],
-        @ops[..],
+        @operations[..],
         @arguments[..]
     ));
 }
@@ -1332,14 +916,14 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
 {
     // Rust inline_member_helper: (result as i64) == (a as i64) + (b as i64).
     mutable wire: [u8; 97];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable wire[..],
         0,
         "\x01\0\0\0\x04\x02\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\0\0\0\0\x05\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\x02\0\0\0\x19\x01\x40\0\x01\0\0\0\x03\0\0\0"
-    ).ok);
-    let eq: |conditions|::Comparison = read(@wire[..]);
-    |fixtures|::require_true(eq.relation == 4 && |body|::same_type(eq.ty, |body|::signed_type(32)));
-    |fixtures|::require_true(|conditions|::value_id(eq.left) == 3 && |conditions|::same(
+    );
+    let eq: |conditions|::Comparison = |support|::read_comparison_without_locals(@wire[..]);
+    |support|::require_true(eq.relation == 4 && |body|::same_type(eq.ty, |body|::signed_type(32)));
+    |support|::require_true(|conditions|::value_id(eq.left) == 3 && |conditions|::same(
         eq.right,
         |conditions|::Term::Additive {
             left: |conditions|::Operand::Value { id: 1 },
@@ -1348,16 +932,16 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
         }
     ));
     wire[4] = 6;
-    |fixtures|::require_true(read(@wire[..]).relation == 0);
+    |support|::require_true(|support|::read_comparison_without_locals(@wire[..]).relation == 0);
     wire[4] = 4;
     wire[20] = 16;
     wire[24] = 16;
-    |fixtures|::require_true(read(@wire[..]).relation == 0);
+    |support|::require_true(|support|::read_comparison_without_locals(@wire[..]).relation == 0);
     wire[20] = 32;
     wire[24] = 32;
     wire[72] = 16;
     wire[76] = 16;
-    |fixtures|::require_true(read(@wire[..]).relation == 0);
+    |support|::require_true(|support|::read_comparison_without_locals(@wire[..]).relation == 0);
     wire[72] = 32;
     wire[76] = 32;
     // A signed target cannot silently change the source interpretation.
@@ -1367,7 +951,7 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
     wire[51] = 2;
     wire[71] = 2;
     wire[75] = 2;
-    |fixtures|::require_true(read(@wire[..]).relation == 0);
+    |support|::require_true(|support|::read_comparison_without_locals(@wire[..]).relation == 0);
     wire[19] = 1;
     wire[23] = 1;
     wire[47] = 1;
@@ -1378,15 +962,7 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
     wire[55] = 16;
     wire[79] = 16;
     wire[87] = 16;
-    |fixtures|::require_true(read(@wire[..]).relation == 0);
-
-    machine read(
-        bytes: @[u8]
-    ) -> |conditions|::Comparison {
-        mutable locals: |homes|::Locals;
-        mutable cursor_position: |cursor|::Cursor;
-        |conditions|::read(bytes, @locals, 0, @mutable cursor_position)
-    }
+    |support|::require_true(|support|::read_comparison_without_locals(@wire[..]).relation == 0);
 }
 
 public machine test_literal_operand_survives_call_substitution()
@@ -1398,39 +974,33 @@ public machine test_literal_operand_survives_call_substitution()
     let data: [u8; 72] = "\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19\x02\x40\0\0\0\0\0\x01\0\0\0";
     mutable locals: |homes|::Locals;
     mutable cursor_position: |cursor|::Cursor;
-    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 0, @mutable cursor_position);
-    |fixtures|::require_true(cursor_position.offset == data.length && equation.relation == 4 && |conditions|::value_id(equation.left) == 2);
+    let equation: |conditions|::Comparison = |conditions|::read(@data[..], @locals, 0, @mutable cursor_position);
+    |support|::require_true(cursor_position.offset == data.length && equation.relation == 4 && |conditions|::value_id(equation.left) == 2);
     let arguments: [u64; 1] = [17];
     let scalar_type_2: |body|::ScalarType = |body|::unsigned_type(64);
     let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: scalar_type_2 }];
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
+    mutable store: |support|::ScalarBlockStore;
     mutable caller: |body|::ScalarBodyResult;
-    mutable ops: [|body|::ScalarOperation; 0];
+    mutable operations: [|body|::ScalarOperation; 0];
     let actual: |conditions|::Term = |body|::substitute(
         equation.right,
         @parameters[..],
         @arguments[..],
-        @table,
-        @table_rows[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @caller,
         @arguments[..],
         |inputs|::Span { .. },
-        @ops[..]
+        @operations[..]
     );
     let value: |conditions|::Operand = |conditions|::Operand::Value { id: 17 };
     let one: |conditions|::Operand = |conditions|::Operand::Constant { bits: 1 };
-    |fixtures|::require_true(|conditions|::same(actual, |conditions|::Term::Additive { left: one, right: value, subtract: false }));
-    |fixtures|::require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: value, subtract: false }));
-    |fixtures|::require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: one, subtract: true }));
+    |support|::require_true(|conditions|::same(actual, |conditions|::Term::Additive { left: one, right: value, subtract: false }));
+    |support|::require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: value, subtract: false }));
+    |support|::require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: one, subtract: true }));
 }
 
 public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
@@ -1478,27 +1048,16 @@ public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
     mutable locals: |homes|::Locals;
     mutable cursor_position: |cursor|::Cursor;
     let goal: |conditions|::Comparison = |conditions|::read(@wire[..], @locals, 0, @mutable cursor_position);
-    |fixtures|::require_true(cursor_position.offset == wire.length && goal.relation == 4);
-    |fixtures|::require_true(|conditions|::same(goal.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 0 }));
+    |support|::require_true(cursor_position.offset == wire.length && goal.relation == 4);
+    |support|::require_true(|conditions|::same(goal.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 0 }));
     wire[81] = 6;
     cursor_position.offset = 0;
     let shifted: |conditions|::Comparison = |conditions|::read(@wire[..], @locals, 0, @mutable cursor_position);
-    |fixtures|::require_true(|conditions|::same(shifted.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 6 }));
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
-    table.count = 1;
-    table_rows[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 5,
-        exit: |body|::ScalarExit::Return { edge: 1, value: 7 },
-        ..
-    };
+    |support|::require_true(|conditions|::same(shifted.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 6 }));
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_block(1, 0, 5, 1, 7);
     let full: |ranges|::ScalarInterval = |ranges|::full_range(target);
     let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         entry_block: 1,
@@ -1515,130 +1074,64 @@ public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
         },
         ..
     };
-    mutable params: [|body|::ScalarValue; 1];
-    params[0] = |body|::ScalarValue { id: 1, scalar_type: source };
-    mutable args: [u64; 0];
-    mutable ops: [|body|::ScalarOperation; 5];
-    ops[0] = |body|::ScalarOperation {
+    mutable parameters: [|body|::ScalarValue; 1];
+    parameters[0] = |body|::ScalarValue { id: 1, scalar_type: source };
+    mutable arguments: [u64; 0];
+    mutable operations: [|body|::ScalarOperation; 5];
+    operations[0] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         constant: 2,
         result: |body|::ScalarValue { id: 3, scalar_type: source },
         ..
     };
-    ops[1] = |body|::ScalarOperation {
+    operations[1] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_MULTIPLY,
         left: 1,
         right: 3,
         result: |body|::ScalarValue { id: 4, scalar_type: source },
         ..
     };
-    ops[2] = |body|::ScalarOperation {
+    operations[2] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         constant: 6,
         result: |body|::ScalarValue { id: 5, scalar_type: source },
         ..
     };
-    ops[3] = |body|::ScalarOperation {
+    operations[3] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_ADD,
         left: 4,
         right: 5,
         result: |body|::ScalarValue { id: 6, scalar_type: source },
         ..
     };
-    table.intervals.rows[4] = full;
-    ops[4] = |body|::ScalarOperation {
+    store.blocks.intervals.rows[4] = full;
+    operations[4] = |body|::ScalarOperation {
         kind: |structural|::OP_INTEGER_EXACT_CAST,
         left: 6,
         result: |body|::ScalarValue { id: 7, scalar_type: target },
         ..
     };
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    let swapped: u64 = ops[1].left;
-    ops[1].left = ops[1].right;
-    ops[1].right = swapped;
-    |fixtures|::require_true(|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].constant = 4;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[0].constant = 2;
-    ops[2].constant = 0;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
-    ops[2].constant = 6;
-    ops[4].kind = |body|::INTEGER_WIDEN;
-    |fixtures|::require_true(!|body|::proves_normal_bound(
-        "",
-        @row,
-        @table,
-        @table_rows[..],
-        @table_params[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
-        @params[..],
-        @ops[..],
-        @args[..]
-    ));
+    |support|::require_normal_bound(true, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    let swapped: u64 = operations[1].left;
+    operations[1].left = operations[1].right;
+    operations[1].right = swapped;
+    |support|::require_normal_bound(true, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].constant = 4;
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[0].constant = 2;
+    operations[2].constant = 0;
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
+    operations[2].constant = 6;
+    operations[4].kind = |body|::INTEGER_WIDEN;
+    |support|::require_normal_bound(false, "", @row, @store, @parameters[..], @operations[..], @arguments[..]);
 }
 
 public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     satisfies ScalarResultsTests::run
     crashes? Trap
 {
-    mutable table: |body|::ScalarBlocks;
-    mutable table_rows: [|body|::ScalarBlock; 128];
-    mutable table_params: [|body|::ScalarValue; 128];
-    mutable table_literals: [u8; 256];
-    mutable table_records_rows: [|inputs|::Input; 128];
-    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
-    mutable table_rr_rows: [|inputs|::RecordResult; 128];
-    |body|::reset_blocks(@mutable table);
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
     mutable caller: |body|::ScalarBodyResult;
     mutable params: [|body|::ScalarValue; 1];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -1646,54 +1139,54 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     let arguments: [u64; 1] = [5];
     mutable prior: [|body|::ScalarOperation; 1];
     prior[0].result = |body|::ScalarValue { id: 5, scalar_type: word };
-    table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
+    store.blocks.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
     let formula: |conditions|::Term = |conditions|::Term::Affine { id: 1, width: 64, scale: 4, offset: 6 };
     let linked: |conditions|::Term = |body|::substitute(
         formula,
         @params[..],
         @arguments[..],
-        @table,
-        @table_rows[..],
-        @table_records_rows[..],
-        @table_rt_rows[..],
-        @table_rr_rows[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @caller,
         @arguments[..],
         |inputs|::Span { .. },
         @prior[..]
     );
-    |fixtures|::require_true(|conditions|::same(linked, |conditions|::Term::Affine { id: 5, width: 64, scale: 4, offset: 6 }));
+    |support|::require_true(|conditions|::same(linked, |conditions|::Term::Affine { id: 5, width: 64, scale: 4, offset: 6 }));
     let half: |ranges|::ScalarInterval = |body|::term_range(
         linked,
         |body|::unsigned_type(16),
-        @table,
-        @table_rows[..],
-        @table_params[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
         @caller,
         @arguments[..],
         @params[..0],
         @prior[..]
     );
-    |fixtures|::require_true(half.valid && half.lo == 10 && half.hi == 16386 && |ranges|::factor(half) == 2);
+    |support|::require_true(half.valid && half.lo == 10 && half.hi == 16386 && |ranges|::factor(half) == 2);
     let byte: |ranges|::ScalarInterval = |body|::term_range(
         linked,
         |body|::unsigned_type(8),
-        @table,
-        @table_rows[..],
-        @table_params[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
         @caller,
         @arguments[..],
         @params[..0],
         @prior[..]
     );
-    |fixtures|::require_true(byte.valid && byte.lo == 0 && byte.hi == 255 && |ranges|::factor(byte) == 1);
-    table.intervals.rows[0].ty = |body|::signed_type(64);
-    |fixtures|::require_true(!|body|::term_range(
+    |support|::require_true(byte.valid && byte.lo == 0 && byte.hi == 255 && |ranges|::factor(byte) == 1);
+    store.blocks.intervals.rows[0].ty = |body|::signed_type(64);
+    |support|::require_true(!|body|::term_range(
         linked,
         |body|::unsigned_type(16),
-        @table,
-        @table_rows[..],
-        @table_params[..],
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
         @caller,
         @arguments[..],
         @params[..0],
@@ -1715,9 +1208,9 @@ public machine test_array_return_requires_the_whole_receiving_range()
         relation: |proposition|::LESS_OR_EQUAL
     };
     rows[1] = rows[0];
-    |fixtures|::require_true(|array_guarantees|::coverage(@rows[..], 1, 2) == 0);
+    |support|::require_true(|array_guarantees|::coverage(@rows[..], 1, 2) == 0);
     rows[1].left = |conditions|::Term::ArrayElement { place: 1, extent: 2, index: 1 };
-    |fixtures|::require_true(|array_guarantees|::coverage(@rows[..], 1, 2) == 4);
+    |support|::require_true(|array_guarantees|::coverage(@rows[..], 1, 2) == 4);
     mutable body: |body|::ScalarBodyResult;
     body.layout.parameters.span.count = 1;
     body.layout.array_elements[0] = byte;
@@ -1732,12 +1225,7 @@ public machine test_array_return_requires_the_whole_receiving_range()
     body.result_bound.exit_conditions.rows[0] = rows[0];
     body.result_bound.exit_conditions.rows[1] = rows[1];
     mutable blocks: [|body|::ScalarBlock; 2];
-    blocks[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 2,
-        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
-        ..
-    };
+    blocks[0] = |support|::return_unit_block(1, 0, 2, 1);
     mutable records: [|inputs|::Input; 3];
     records[0] = |inputs|::Input {
         access: |tags|::ACCESS_MUTABLE_BORROW,
@@ -1747,9 +1235,9 @@ public machine test_array_return_requires_the_whole_receiving_range()
         ..
     };
     records[1] = records[0];
-    |fixtures|::require_true(|array_guarantees|::bind_entry(@rows[..], @body, @mutable records[..]));
-    mutable ops: [|body|::ScalarOperation; 2];
-    ops[0] = |body|::ScalarOperation {
+    |support|::require_true(|array_guarantees|::bind_entry(@rows[..], @body, @mutable records[..]));
+    mutable operations: [|body|::ScalarOperation; 2];
+    operations[0] = |body|::ScalarOperation {
         left: 1,
         right: 3,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
@@ -1757,20 +1245,20 @@ public machine test_array_return_requires_the_whole_receiving_range()
         store_predicates: 4,
         ..
     };
-    ops[1] = |body|::ScalarOperation {
+    operations[1] = |body|::ScalarOperation {
         kind: |body|::UNIT_CALL,
         callee: 3,
         record_arguments: |inputs|::Span { first: 1, count: 1, .. },
         restored_bytes: |array_guarantees|::returned(@body, @records[..]),
         ..
     };
-    |fixtures|::require_true(|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 0, rows[1]));
-    ops[0].store_obligation = 0;
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 0, rows[1]));
-    ops[0].store_obligation = 4;
-    ops[0].store_predicates = 2;
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 0, rows[1]));
-    ops[0].store_predicates = 4;
+    |support|::require_true(|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 0, rows[1]));
+    operations[0].store_obligation = 0;
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 0, rows[1]));
+    operations[0].store_obligation = 4;
+    operations[0].store_predicates = 2;
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 0, rows[1]));
+    operations[0].store_predicates = 4;
     // Branching back to the same formal is sound only with an
     // established entry bound and preservation on the whole loop.
     body.cyclic = true;
@@ -1787,25 +1275,25 @@ public machine test_array_return_requires_the_whole_receiving_range()
     blocks[1].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { target: 2, edge: 2,.. } };
     mutable carried: |conditions|::Comparison = rows[1];
     carried.left = |conditions|::Term::ArrayElement { place: 2, extent: 2, index: 1 };
-    ops[0].left = 2;
-    |fixtures|::require_true(|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 1, carried));
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..1], 1, carried));
+    operations[0].left = 2;
+    |support|::require_true(|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 1, carried));
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..1], 1, carried));
     records[1].place = 2;
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 1, carried));
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 1, carried));
     records[1].place = 1;
     records[1].projection.position = 1;
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 1, carried));
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 1, carried));
     records[1].projection.position = 0;
-    ops[1].restored_bytes = 0;
-    |fixtures|::require_true(|transfers|::request_bytes(@records[..], @blocks[..], @body, @mutable ops[..], 2, false));
-    |fixtures|::require_true(!|transfers|::complete(@ops[..], 2));
-    ops[1].restored_bytes = |array_guarantees|::returned(@body, @records[..]);
-    |fixtures|::require_true(|transfers|::bytes_discharged(ops[1], false));
-    |fixtures|::require_true(!|transfers|::bytes_discharged(ops[1], true));
+    operations[1].restored_bytes = 0;
+    |support|::require_true(|transfers|::request_bytes(@records[..], @blocks[..], @body, @mutable operations[..], 2, false));
+    |support|::require_true(!|transfers|::complete(@operations[..], 2));
+    operations[1].restored_bytes = |array_guarantees|::returned(@body, @records[..]);
+    |support|::require_true(|transfers|::bytes_discharged(operations[1], false));
+    |support|::require_true(!|transfers|::bytes_discharged(operations[1], true));
     body.result_bound.exit_conditions.rows[1].right = |conditions|::Term::Constant { bits: 128 };
-    ops[1].restored_bytes = |array_guarantees|::returned(@body, @records[..]);
-    |fixtures|::require_true(!|transfers|::bytes_discharged(ops[1], false));
-    |fixtures|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @ops[..], 0, rows[1]));
+    operations[1].restored_bytes = |array_guarantees|::returned(@body, @records[..]);
+    |support|::require_true(!|transfers|::bytes_discharged(operations[1], false));
+    |support|::require_true(!|array_guarantees|::proves(@records[..], @body, @blocks[..], @operations[..], 0, rows[1]));
 }
 
 public machine test_returned_cast_preserves_both_orders()
@@ -1839,26 +1327,26 @@ public machine test_returned_cast_preserves_both_orders()
     clauses[79] = 2;
     clauses[80] = 32;
     clauses[82] = 2;
-    |fixtures|::require_true(proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
-    |fixtures|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 4, 1));
-    |fixtures|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 0));
+    |support|::require_true(proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
+    |support|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 4, 1));
+    |support|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 0));
     clauses[12] = 15;
-    |fixtures|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
+    |support|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
     clauses[12] = 16;
     clauses[80] = 16;
-    |fixtures|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
+    |support|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
 
     // Each embedding carries its own signedness even though both orders
     // follow from the very same exact conversion.
     clauses[80] = 32;
     clauses[18] = 1;
     clauses[79] = 1;
-    |fixtures|::require_true(proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1, true));
-    |fixtures|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 0, true));
-    |fixtures|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 4, 1, true));
-    |fixtures|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
+    |support|::require_true(proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1, true));
+    |support|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 0, true));
+    |support|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 4, 1, true));
+    |support|::require_true(!proves_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1));
     clauses[63] = 1;
-    |fixtures|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1, true));
+    |support|::require_true(!proves_typed_exit(@clauses[..], |structural|::OP_INTEGER_EXACT_CAST, 1, 1, true));
 }
 
 public machine test_returned_measurement_requires_its_declared_source()
@@ -1867,24 +1355,24 @@ public machine test_returned_measurement_requires_its_declared_source()
 {
     // Rust's result == (input as u64), followed by result == bytes.length.
     mutable widened: [u8; 58];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable widened[..],
         0,
         "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x20\0\x16\x02\x20\0\x02\x40\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(proves_exit(@widened[..], |body|::INTEGER_WIDEN, 1, 0));
-    |fixtures|::require_true(!proves_exit(@widened[..], |body|::INTEGER_WIDEN, 4, 0));
+    );
+    |support|::require_true(proves_exit(@widened[..], |body|::INTEGER_WIDEN, 1, 0));
+    |support|::require_true(!proves_exit(@widened[..], |body|::INTEGER_WIDEN, 4, 0));
     widened[45] = 16;
     widened[49] = 16;
-    |fixtures|::require_true(!proves_exit(@widened[..], |body|::INTEGER_WIDEN, 1, 0));
+    |support|::require_true(!proves_exit(@widened[..], |body|::INTEGER_WIDEN, 1, 0));
     mutable measured: [u8; 50];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable measured[..],
         0,
         "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x24\x01\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0"
-    ).ok);
-    |fixtures|::require_true(proves_exit(@measured[..], |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 0));
-    |fixtures|::require_true(!proves_exit(@measured[..], |structural|::OP_SCALAR_STRUCTURAL_FIELD, 2, 0));
+    );
+    |support|::require_true(proves_exit(@measured[..], |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 0));
+    |support|::require_true(!proves_exit(@measured[..], |structural|::OP_SCALAR_STRUCTURAL_FIELD, 2, 0));
 }
 
 machine proves_exit(
@@ -1905,23 +1393,14 @@ machine proves_typed_exit(
 ) -> bool8 {
     mutable locals: |homes|::Locals;
     mutable cursor_position: |cursor|::Cursor;
-    mutable table: |body|::ScalarBlocks;
-    mutable blocks: [|body|::ScalarBlock; 1];
-    mutable params: [|body|::ScalarValue; 1];
-    mutable records: [|inputs|::Input; 0];
-    mutable indices: [|body|::RuntimeIndex; 0];
-    mutable results: [|inputs|::RecordResult; 0];
+    mutable store: |support|::ScalarBlockStore;
+    mutable parameters: [|body|::ScalarValue; 1];
     mutable transfers: [|inputs|::BlockInputs; 0];
-    mutable args: [u64; 0];
-    mutable ops: [|body|::ScalarOperation; 1];
-    |body|::reset_blocks(@mutable table);
-    table.count = 1;
-    blocks[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 1,
-        exit: |body|::ScalarExit::Return { edge: 1, value: 3 },
-        ..
-    };
+    mutable arguments: [u64; 0];
+    mutable operations: [|body|::ScalarOperation; 1];
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_block(1, 0, 1, 1, 3);
     let length: bool8 = kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD;
     let narrow: bool8 = kind == |structural|::OP_INTEGER_EXACT_CAST;
     let target: |body|::ScalarType = match {
@@ -1954,7 +1433,7 @@ machine proves_typed_exit(
         },
         ..
     };
-    params[0] = |body|::ScalarValue {
+    parameters[0] = |body|::ScalarValue {
         id: 1,
         scalar_type: |body|::unsigned_type(
             match narrow {
@@ -1972,8 +1451,8 @@ machine proves_typed_exit(
         },
         false -> {}
     };
-    table.intervals.rows[0] = |ranges|::full_range(target);
-    ops[0] = |body|::ScalarOperation {
+    store.blocks.intervals.rows[0] = |ranges|::full_range(target);
+    operations[0] = |body|::ScalarOperation {
         kind: kind,
         constant: match length {
             true -> 1,
@@ -1987,16 +1466,16 @@ machine proves_typed_exit(
     mutable scratch: [u64; 0];
     |contracts|::normal_clauses(
         @locals,
-        @mutable table,
-        @blocks[..],
-        @params[..0],
-        @records[..],
-        @indices[..],
-        @results[..],
+        @mutable store.blocks,
+        @store.rows[..],
+        @parameters[..0],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
         @transfers[..],
-        @args[..],
-        @params[..],
-        @mutable ops[..],
+        @arguments[..],
+        @parameters[..],
+        @mutable operations[..],
         bytes,
         @mutable cursor_position,
         @mutable row,
@@ -2004,15 +1483,15 @@ machine proves_typed_exit(
     ) && cursor_position.offset == bytes.length && |body|::proves_normal_bound(
         bytes,
         @row,
-        @table,
-        @blocks[..],
-        @params[..0],
-        @records[..],
-        @indices[..],
-        @results[..],
-        @params[..],
-        @ops[..],
-        @args[..]
+        @store.blocks,
+        @store.rows[..],
+        @parameters[..0],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        @parameters[..],
+        @operations[..],
+        @arguments[..]
     )
 }
 
@@ -2023,30 +1502,30 @@ public machine test_guarded_result_choice_checks_every_return()
     crashes? Trap
 {
     mutable clauses: [u8; 285];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable clauses[..],
         0,
         "\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable clauses[..],
         94,
         "\x03\0\0\0\0\0\0\0\x07\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable clauses[..],
         189,
         "\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x07\x02\0\0\0\x03\0\0\0\x04\0\0\0\x0a\x02\0\0\0\x02\0\0\0\x05\0\0\0"
-    ).ok);
-    |fixtures|::require_true(endpoint(1, 2));
-    |fixtures|::require_true(!endpoint(2, 1));
-    |fixtures|::require_true(proves(@clauses[..], 1, 2));
-    |fixtures|::require_true(!proves(@clauses[..], 2, 2));
-    |fixtures|::require_true(!proves(@clauses[..], 1, 1));
+    );
+    |support|::require_true(endpoint(1, 2));
+    |support|::require_true(!endpoint(2, 1));
+    |support|::require_true(proves(@clauses[..], 1, 2));
+    |support|::require_true(!proves(@clauses[..], 2, 2));
+    |support|::require_true(!proves(@clauses[..], 1, 1));
     // Keep both unconditional bounds but reverse the strict comparison.
     clauses[147] = 1;
     clauses[164] = 2;
-    |fixtures|::require_true(!proves(@clauses[..], 1, 2));
+    |support|::require_true(!proves(@clauses[..], 1, 2));
 
     // Returning the lower endpoint preserves the upper bound only
     // when the entry contract orders those same two scalar inputs.
@@ -2054,134 +1533,66 @@ public machine test_guarded_result_choice_checks_every_return()
         lower: u64,
         upper: u64
     ) -> bool8 {
-        mutable table: |body|::ScalarBlocks;
-        mutable blocks: [|body|::ScalarBlock; 1];
-        mutable params: [|body|::ScalarValue; 2];
-        mutable records: [|inputs|::Input; 0];
-        mutable indices: [|body|::RuntimeIndex; 0];
-        mutable results: [|inputs|::RecordResult; 0];
-        mutable args: [u64; 0];
-        mutable ops: [|body|::ScalarOperation; 0];
-        let ty: |body|::ScalarType = |body|::signed_type(32);
-        blocks[0].id = 1;
-        blocks[0].exit = |body|::ScalarExit::Return { edge: 1, value: 1 };
-        table.count = 1;
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: ty };
-        params[1] = |body|::ScalarValue { id: 2, scalar_type: ty };
-        mutable row: |body|::ScalarBodyResult;
-        row.entry_block = 1;
-        row.block_count = 1;
-        row.parameter_count = 2;
-        row.result = |body|::ScalarValue { id: 3, scalar_type: ty };
+        let scalar_type: |body|::ScalarType = |body|::signed_type(32);
+        let blocks: [|body|::ScalarBlock; 1] = [|support|::return_block(1, 0, 0, 1, 1)];
+        let parameters: [|body|::ScalarValue; 2] = [
+            |support|::scalar_value(1, scalar_type),
+            |support|::scalar_value(2, scalar_type)
+        ];
+        mutable operations: [|body|::ScalarOperation; 0];
+        mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+            entry_block: 1,
+            block_count: 1,
+            parameter_count: 2,
+            result: |support|::scalar_value(3, scalar_type),
+            ..
+        };
         row.requirements.count = 1;
         row.requirements.rows[0] = |conditions|::Comparison {
             left: |conditions|::Term::Value { id: lower },
             right: |conditions|::Term::Value { id: upper },
-            ty: ty,
+            ty: scalar_type,
             relation: |proposition|::LESS_OR_EQUAL
         };
         row.result_bound.present = true;
         row.result_bound.count = 1;
-        row.result_bound.range = |ranges|::full_range(ty);
+        row.result_bound.range = |ranges|::full_range(scalar_type);
         row.result_bound.exit_conditions.count = 1;
         row.result_bound.exit_conditions.rows[0] = |conditions|::Comparison {
             left: |conditions|::Term::Value { id: 3 },
             right: |conditions|::Term::Value { id: 2 },
-            ty: ty,
+            ty: scalar_type,
             relation: |proposition|::LESS_OR_EQUAL
         };
-        |body|::proves_normal_bound("", @row, @table, @blocks[..], @params[..0], @records[..], @indices[..], @results[..], @params[..], @ops[..], @args[..])
+        |support|::proves_simple_normal_bound("", @row, @blocks[..], @parameters[..], @operations[..])
     }
 
     machine proves(
-        bytes: @[u8],
+        encoded: @[u8],
         on_true: u64,
         on_false: u64
     ) -> bool8 {
-        mutable locals: |homes|::Locals;
-        mutable cursor_position: |cursor|::Cursor;
-        mutable table: |body|::ScalarBlocks;
-        mutable blocks: [|body|::ScalarBlock; 3];
-        mutable params: [|body|::ScalarValue; 2];
-        mutable records: [|inputs|::Input; 0];
-        mutable indices: [|body|::RuntimeIndex; 0];
-        mutable results: [|inputs|::RecordResult; 0];
-        mutable transfers: [|inputs|::BlockInputs; 0];
-        mutable args: [u64; 0];
-        mutable ops: [|body|::ScalarOperation; 1];
-        |body|::reset_blocks(@mutable table);
-        table.count = 3;
-        blocks[0] = |body|::ScalarBlock {
-            id: 1,
-            op_count: 1,
-            exit: |body|::ScalarExit::Conditional {
-                condition: 4,
-                when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
-                when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
-            },
-            ..
-        };
-        blocks[1] = |body|::ScalarBlock {
-            id: 2,
-            first_op: 1,
-            exit: |body|::ScalarExit::Return { edge: 3, value: on_true },
-            ..
-        };
-        blocks[2] = |body|::ScalarBlock {
-            id: 3,
-            first_op: 1,
-            exit: |body|::ScalarExit::Return { edge: 4, value: on_false },
-            ..
-        };
         let target: |body|::ScalarType = |body|::signed_type(32);
+        let blocks: [|body|::ScalarBlock; 3] = [
+            |support|::conditional_block(1, 0, 1, 4, 1, 2, 2, 3),
+            |support|::return_block(2, 1, 0, 3, on_true),
+            |support|::return_block(3, 1, 0, 4, on_false)
+        ];
+        let parameters: [|body|::ScalarValue; 2] = [
+            |support|::scalar_value(1, target),
+            |support|::scalar_value(2, target)
+        ];
+        mutable operations: [|body|::ScalarOperation; 1] = [|support|::binary_operation(0, 4, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 2, 1)];
         mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
             entry_block: 1,
             block_count: 3,
             parameter_count: 2,
             operation_count: 1,
-            result: |body|::ScalarValue { id: 3, scalar_type: target },
+            result: |support|::scalar_value(3, target),
             result_bound: |body|::ResultBound { present: true, count: 3, .. },
             ..
         };
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: target };
-        params[1] = |body|::ScalarValue { id: 2, scalar_type: target };
-        ops[0] = |body|::ScalarOperation {
-            kind: |body|::INTEGER_LESS_THAN,
-            left: 2,
-            right: 1,
-            result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
-            ..
-        };
-        mutable scratch: [u64; 0];
-        |contracts|::normal_clauses(
-            @locals,
-            @mutable table,
-            @blocks[..],
-            @params[..0],
-            @records[..],
-            @indices[..],
-            @results[..],
-            @transfers[..],
-            @args[..],
-            @params[..],
-            @mutable ops[..],
-            bytes,
-            @mutable cursor_position,
-            @mutable row,
-            @mutable scratch[..]
-        ) && cursor_position.offset == bytes.length && |body|::proves_normal_bound(
-            bytes,
-            @row,
-            @table,
-            @blocks[..],
-            @params[..0],
-            @records[..],
-            @indices[..],
-            @results[..],
-            @params[..],
-            @ops[..],
-            @args[..]
-        )
+        |support|::check_simple_normal_clauses(encoded, @blocks[..], @parameters[..], @mutable operations[..], @mutable row, true)
     }
 }
 
@@ -2191,120 +1602,53 @@ public machine test_guarded_arithmetic_checks_the_expression_on_the_negative_edg
     crashes? Trap
 {
     mutable clauses: [u8; 295];
-    |fixtures|::require_true(|bytes|::write_bytes(
+    |support|::write_chunk(
         @mutable clauses[..],
         0,
         "\x01\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x02\0\0\0\0\0\0\0\x07\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable clauses[..],
         100,
         "\x20\0\x06\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x07\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x03\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    ).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(
+    );
+    |support|::write_chunk(
         @mutable clauses[..],
         200,
         "\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x1a\x01\x20\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x02\0\0\0\x03\0\0\0\x04\0\0\0\x0a\x02\0\0\0\x02\0\0\0\x05\0\0\0"
-    ).ok);
-    |fixtures|::require_true(proves(@clauses[..], |structural|::OP_EXACT_INTEGER_SUBTRACT, 0));
-    |fixtures|::require_true(!proves(@clauses[..], |structural|::OP_EXACT_INTEGER_ADD, 0));
-    |fixtures|::require_true(!proves(@clauses[..], |structural|::OP_EXACT_INTEGER_SUBTRACT, 1));
+    );
+    |support|::require_true(proves(@clauses[..], |structural|::OP_EXACT_INTEGER_SUBTRACT, 0));
+    |support|::require_true(!proves(@clauses[..], |structural|::OP_EXACT_INTEGER_ADD, 0));
+    |support|::require_true(!proves(@clauses[..], |structural|::OP_EXACT_INTEGER_SUBTRACT, 1));
 
     machine proves(
-        bytes: @[u8],
+        encoded: @[u8],
         arithmetic: u8,
         threshold: u64
     ) -> bool8 {
-        mutable locals: |homes|::Locals;
-        mutable cursor_position: |cursor|::Cursor;
-        mutable table: |body|::ScalarBlocks;
-        mutable blocks: [|body|::ScalarBlock; 3];
-        mutable params: [|body|::ScalarValue; 1];
-        mutable records: [|inputs|::Input; 0];
-        mutable indices: [|body|::RuntimeIndex; 0];
-        mutable results: [|inputs|::RecordResult; 0];
-        mutable transfers: [|inputs|::BlockInputs; 0];
-        mutable args: [u64; 0];
-        mutable ops: [|body|::ScalarOperation; 4];
-        |body|::reset_blocks(@mutable table);
-        table.count = 3;
-        blocks[0] = |body|::ScalarBlock {
-            id: 1,
-            op_count: 2,
-            exit: |body|::ScalarExit::Conditional {
-                condition: 4,
-                when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
-                when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
-            },
-            ..
-        };
-        blocks[1] = |body|::ScalarBlock {
-            id: 2,
-            first_op: 2,
-            op_count: 2,
-            exit: |body|::ScalarExit::Return { edge: 3, value: 6 },
-            ..
-        };
-        blocks[2] = |body|::ScalarBlock {
-            id: 3,
-            first_op: 4,
-            exit: |body|::ScalarExit::Return { edge: 4, value: 1 },
-            ..
-        };
         let target: |body|::ScalarType = |body|::signed_type(32);
+        let blocks: [|body|::ScalarBlock; 3] = [
+            |support|::conditional_block(1, 0, 2, 4, 1, 2, 2, 3),
+            |support|::return_block(2, 2, 2, 3, 6),
+            |support|::return_block(3, 4, 0, 4, 1)
+        ];
+        let parameters: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, target)];
+        mutable operations: [|body|::ScalarOperation; 4] = [
+            |support|::constant_operation(0, 3, target, |body|::INTEGER_CONSTANT, threshold),
+            |support|::binary_operation(0, 4, |body|::boolean_type(), |body|::INTEGER_LESS_THAN, 1, 3),
+            |support|::typed_operation(0, 5, target, |body|::INTEGER_CONSTANT),
+            |support|::binary_operation(0, 6, target, arithmetic, 5, 1)
+        ];
         mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
             entry_block: 1,
             block_count: 3,
             parameter_count: 1,
             operation_count: 4,
-            result: |body|::ScalarValue { id: 2, scalar_type: target },
+            result: |support|::scalar_value(2, target),
             result_bound: |body|::ResultBound { present: true, count: 2, .. },
             ..
         };
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: target };
-        ops[0] = |body|::ScalarOperation {
-            kind: |body|::INTEGER_CONSTANT,
-            constant: threshold,
-            result: |body|::ScalarValue { id: 3, scalar_type: target },
-            ..
-        };
-        ops[1] = |body|::ScalarOperation {
-            kind: |body|::INTEGER_LESS_THAN,
-            left: 1,
-            right: 3,
-            result: |body|::ScalarValue { id: 4, scalar_type: |body|::boolean_type() },
-            ..
-        };
-        ops[2] = |body|::ScalarOperation {
-            kind: |body|::INTEGER_CONSTANT,
-            result: |body|::ScalarValue { id: 5, scalar_type: target },
-            ..
-        };
-        ops[3] = |body|::ScalarOperation {
-            kind: arithmetic,
-            left: 5,
-            right: 1,
-            result: |body|::ScalarValue { id: 6, scalar_type: target },
-            ..
-        };
-        mutable scratch: [u64; 0];
-        |contracts|::normal_clauses(
-            @locals,
-            @mutable table,
-            @blocks[..],
-            @params[..0],
-            @records[..],
-            @indices[..],
-            @results[..],
-            @transfers[..],
-            @args[..],
-            @params[..],
-            @mutable ops[..],
-            bytes,
-            @mutable cursor_position,
-            @mutable row,
-            @mutable scratch[..]
-        ) && cursor_position.offset == bytes.length
+        |support|::check_simple_normal_clauses(encoded, @blocks[..], @parameters[..], @mutable operations[..], @mutable row, false)
     }
 }
 
@@ -2316,73 +1660,58 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
 {
     mutable clause: [u8; 59] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x03\x02\x20\0\x02\0\0\xc0\x7f\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x01\x2e\x01\0\0\0\0";
     mutable position: |cursor|::Cursor;
-    mutable table: |body|::ScalarBlocks;
-    mutable rows: [|body|::ScalarBlock; 1];
-    mutable params: [|body|::ScalarValue; 1];
-    mutable args: [u64; 1];
-    mutable ops: [|body|::ScalarOperation; 2];
-    mutable records: [|inputs|::Input; 1];
-    mutable indices: [|body|::RuntimeIndex; 1];
-    mutable results: [|inputs|::RecordResult; 1];
-    let scalar_type_2: |body|::ScalarType = |body|::float_type(32);
+    mutable store: |support|::ScalarBlockStore;
+    mutable parameters: [|body|::ScalarValue; 1];
+    mutable arguments: [u64; 1];
+    mutable operations: [|body|::ScalarOperation; 2];
+    let float_type: |body|::ScalarType = |body|::float_type(32);
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let guarantee: |body|::BitReturn = |body|::BitReturn::FromWord { parameter: 1 };
-    |body|::reset_blocks(@mutable table);
-    table.count = 1;
-    rows[0] = |body|::ScalarBlock {
-        id: 1,
-        op_count: 2,
-        exit: |body|::ScalarExit::Return { edge: 1, value: 3 },
-        ..
-    };
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_block(1, 0, 2, 1, 3);
     mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         entry_block: 1,
         block_count: 1,
         operation_count: 2,
-        result: |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 },
+        result: |support|::scalar_value(1, float_type),
         result_bound: |body|::ResultBound { present: true, count: 1, .. },
         ..
     };
-    params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
-    args[0] = 2;
-    ops[0] = |body|::ScalarOperation {
-        kind: |body|::INTEGER_CONSTANT,
-        constant: 2143289344,
-        result: |body|::ScalarValue { id: 2, scalar_type: word },
-        ..
-    };
-    ops[1] = |body|::ScalarOperation {
+    parameters[0] = |support|::scalar_value(1, word);
+    arguments[0] = 2;
+    operations[0] = |support|::constant_operation(0, 2, word, |body|::INTEGER_CONSTANT, 2143289344);
+    operations[1] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
-        result: |body|::ScalarValue { id: 3, scalar_type: scalar_type_2 },
+        result: |support|::scalar_value(3, float_type),
         argument_count: 1,
         ..
     };
-    |fixtures|::require_true(|float_results|::bit_equality(
+    |support|::require_true(|float_results|::bit_equality(
         @clause[..],
         @mutable position,
         @mutable row,
-        @table,
-        @rows[..],
-        @records[..0],
-        @indices[..0],
-        @results[..0],
-        @params[..0],
-        @ops[..],
-        @args[..]
+        @store.blocks,
+        @store.rows[..1],
+        @store.records[..0],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @parameters[..0],
+        @operations[..],
+        @arguments[..]
     ));
-    |fixtures|::require_true(position.offset == clause.length && !row.result_bound.direct_proved);
+    |support|::require_true(position.offset == clause.length && !row.result_bound.direct_proved);
     let expected: u64 = match row.result_bound.bit_return {
         |body|::BitReturn::Literal { bits } -> bits,
         _ -> 0
     };
-    |fixtures|::require_true(expected == 2143289344);
-    |fixtures|::require_true(!|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
-    ops[1].bit_argument = |float_results|::linked_word(guarantee, @params[..], @args[..], scalar_type_2);
-    |fixtures|::require_true(|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
-    ops[0].constant = 2143289345;
-    |fixtures|::require_true(!|float_results|::proves_literal(@row, @rows[..], @ops[..], expected));
-    params[0].scalar_type = |body|::unsigned_type(64);
-    |fixtures|::require_true(|float_results|::linked_word(guarantee, @params[..], @args[..], scalar_type_2) == 0);
+    |support|::require_true(expected == 2143289344);
+    |support|::require_true(!|float_results|::proves_literal(@row, @store.rows[..1], @operations[..], expected));
+    operations[1].bit_argument = |float_results|::linked_word(guarantee, @parameters[..], @arguments[..], float_type);
+    |support|::require_true(|float_results|::proves_literal(@row, @store.rows[..1], @operations[..], expected));
+    operations[0].constant = 2143289345;
+    |support|::require_true(!|float_results|::proves_literal(@row, @store.rows[..1], @operations[..], expected));
+    parameters[0].scalar_type = |body|::unsigned_type(64);
+    |support|::require_true(|float_results|::linked_word(guarantee, @parameters[..], @arguments[..], float_type) == 0);
 }
 
 public machine test_float_bits_follow_the_value_in_the_borrowed_scalar()
@@ -2390,55 +1719,43 @@ public machine test_float_bits_follow_the_value_in_the_borrowed_scalar()
     crashes? Trap
 {
     mutable clause: [u8; 51] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x20\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\x01\x2e\x01\0\0\0\0";
-    |fixtures|::require_true(proves(@clause[..], 1, 1));
-    |fixtures|::require_true(!proves(@clause[..], 0, 1));
-    |fixtures|::require_true(!proves(@clause[..], 1, 2));
+    |support|::require_true(proves(@clause[..], 1, 1));
+    |support|::require_true(!proves(@clause[..], 0, 1));
+    |support|::require_true(!proves(@clause[..], 1, 2));
     clause[46] = 2;
-    |fixtures|::require_true(!proves(@clause[..], 1, 1));
+    |support|::require_true(!proves(@clause[..], 1, 1));
 
     machine proves(
-        bytes: @[u8],
+        encoded: @[u8],
         owner: u16,
         argument: u64
     ) -> bool8 {
         mutable cursor_position: |cursor|::Cursor;
-        mutable table: |body|::ScalarBlocks;
-        mutable rows: [|body|::ScalarBlock; 1];
-        mutable params: [|body|::ScalarValue; 1];
-        mutable args: [u64; 1];
-        mutable ops: [|body|::ScalarOperation; 3];
-        mutable records: [|inputs|::Input; 1];
-        mutable indices: [|body|::RuntimeIndex; 1];
-        mutable results: [|inputs|::RecordResult; 1];
-        |body|::reset_blocks(@mutable table);
-        table.count = 1;
-        table.records.count = 1;
-        rows[0] = |body|::ScalarBlock {
-            id: 1,
-            op_count: 3,
-            exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
-            ..
-        };
+        mutable store: |support|::ScalarBlockStore;
+        let parameters: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, |body|::unsigned_type(32))];
+        let arguments: [u64; 1] = [argument];
+        mutable operations: [|body|::ScalarOperation; 3];
+        store.blocks.count = 1;
+        store.blocks.records.count = 1;
+        store.rows[0] = |support|::return_block(1, 0, 3, 1, 4);
+        store.records[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
         mutable row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
             entry_block: 1,
             block_count: 1,
             parameter_count: 1,
             operation_count: 3,
-            result: |body|::ScalarValue { id: 2, scalar_type: |body|::float_type(32) },
+            result: |support|::scalar_value(2, |body|::float_type(32)),
             result_bound: |body|::ResultBound { present: true, count: 1, .. },
             ..
         };
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(32) };
-        args[0] = argument;
-        records[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
-        ops[0] = |body|::ScalarOperation {
+        operations[0] = |body|::ScalarOperation {
             kind: |structural|::OP_ESTABLISH_RECORD,
             left: 1,
             constant: 1,
             argument_count: 1,
             ..
         };
-        ops[1] = |body|::ScalarOperation {
+        operations[1] = |body|::ScalarOperation {
             kind: |storage_ops|::OP_ESTABLISH_REFERENCE,
             left: 2,
             right: 1,
@@ -2446,26 +1763,26 @@ public machine test_float_bits_follow_the_value_in_the_borrowed_scalar()
             record_arguments: |inputs|::Span { count: 1, .. },
             ..
         };
-        ops[2] = |body|::ScalarOperation {
+        operations[2] = |body|::ScalarOperation {
             kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
             left: 2,
             storage_place: owner,
-            result: |body|::ScalarValue { id: 4, scalar_type: |body|::float_type(32) },
+            result: |support|::scalar_value(4, |body|::float_type(32)),
             ..
         };
         |float_results|::bit_equality(
-            bytes,
+            encoded,
             @mutable cursor_position,
             @mutable row,
-            @table,
-            @rows[..],
-            @records[..],
-            @indices[..0],
-            @results[..0],
-            @params[..],
-            @ops[..],
-            @args[..]
-        ) && cursor_position.offset == bytes.length && match row.result_bound.bit_return {
+            @store.blocks,
+            @store.rows[..1],
+            @store.records[..1],
+            @store.runtime_indices[..0],
+            @store.record_results[..0],
+            @parameters[..],
+            @operations[..],
+            @arguments[..]
+        ) && cursor_position.offset == encoded.length && match row.result_bound.bit_return {
             |body|::BitReturn::FromWord { parameter } -> parameter == 1,
             _ -> false
         }
@@ -2477,75 +1794,60 @@ public machine test_float_return_requires_the_exact_semantic_application()
     crashes? Trap
 {
     mutable clause: [u8; 251] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\x17\x04\0\0\0\x03\x02\x04\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\x02\x40\0\x02\x02\x01\0\x39\x67\x98\x58\x0f\x5b\x97\x99\x4d\xbf\x93\x6c\xc3\x90\x63\x26\x14\x06\xaa\x59\x7f\xde\x1c\xf7\x24\x02\x47\xf5\x48\x58\xc9\x4d\x03\x02\x04\x01\0\x09\x02\0\x5f\x3c\x63\xc3\x0e\xb1\xe4\x6e\x2f\x1f\x5c\xa8\x75\x9a\x01\x90\xcd\0\x1b\xb9\x38\xcb\xa2\x44\xd2\x93\x3f\xcc\xea\xdc\xd1\xe4\x02\x02\0\0\0\x01\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x03\0\0\0";
-    |fixtures|::require_true(proves(@clause[..], 9, 2, 1, 2));
-    |fixtures|::require_true(!proves(@clause[..], 10, 2, 1, 2));
-    |fixtures|::require_true(!proves(@clause[..], 9, 1, 1, 2));
-    |fixtures|::require_true(!proves(@clause[..], 9, 2, 2, 1));
-    |fixtures|::require_true(!proves(@clause[..250], 9, 2, 1, 2));
+    |support|::require_true(proves(@clause[..], 9, 2, 1, 2));
+    |support|::require_true(!proves(@clause[..], 10, 2, 1, 2));
+    |support|::require_true(!proves(@clause[..], 9, 1, 1, 2));
+    |support|::require_true(!proves(@clause[..], 9, 2, 2, 1));
+    |support|::require_true(!proves(@clause[..250], 9, 2, 1, 2));
     clause[234] = 2;
-    |fixtures|::require_true(!proves(@clause[..], 9, 2, 1, 2));
+    |support|::require_true(!proves(@clause[..], 9, 2, 1, 2));
     clause[234] = 1;
     clause[42] = 0;
-    |fixtures|::require_true(!proves(@clause[..], 9, 2, 1, 2));
+    |support|::require_true(!proves(@clause[..], 9, 2, 1, 2));
     clause[42] = 57;
     clause[205] = 0;
-    |fixtures|::require_true(!proves(@clause[..], 9, 2, 1, 2));
+    |support|::require_true(!proves(@clause[..], 9, 2, 1, 2));
 
     machine proves(
-        bytes: @[u8],
+        encoded: @[u8],
         semantic: u8,
         format: u8,
         left: u64,
         right: u64
     ) -> bool8 {
-        let scalar_type_2: |body|::ScalarType = |body|::float_type(64);
+        let float_type: |body|::ScalarType = |body|::float_type(64);
         mutable cursor_position: |cursor|::Cursor;
-        mutable table: |body|::ScalarBlocks;
-        mutable rows: [|body|::ScalarBlock; 1];
-        mutable params: [|body|::ScalarValue; 2];
-        mutable args: [u64; 2];
+        mutable store: |support|::ScalarBlockStore;
+        let parameters: [|body|::ScalarValue; 2] = [
+            |support|::scalar_value(1, float_type),
+            |support|::scalar_value(2, float_type)
+        ];
+        let arguments: [u64; 2] = [left, right];
         mutable scratch: [u64; 12];
-        mutable ops: [|body|::ScalarOperation; 1];
-        |body|::reset_blocks(@mutable table);
-        table.count = 1;
-        rows[0] = |body|::ScalarBlock {
-            id: 1,
-            op_count: 1,
-            exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
-            ..
-        };
+        let operations: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { kind: |body|::SCALAR_CALL, external: |body|::ExternalCall::FloatBuiltin { semantic: semantic, format: format }, argument_count: 2, result: |support|::scalar_value(4, float_type),.. }];
+        store.blocks.count = 1;
+        store.rows[0] = |support|::return_block(1, 0, 1, 1, 4);
         let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
             entry_block: 1,
             block_count: 1,
             parameter_count: 2,
             operation_count: 1,
-            result: |body|::ScalarValue { id: 3, scalar_type: scalar_type_2 },
+            result: |support|::scalar_value(3, float_type),
             result_bound: |body|::ResultBound { present: true, count: 1, .. },
             ..
         };
-        params[0] = |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 };
-        params[1] = |body|::ScalarValue { id: 2, scalar_type: scalar_type_2 };
-        args[0] = left;
-        args[1] = right;
-        ops[0] = |body|::ScalarOperation {
-            kind: |body|::SCALAR_CALL,
-            external: |body|::ExternalCall::FloatBuiltin { semantic: semantic, format: format },
-            argument_count: 2,
-            result: |body|::ScalarValue { id: 4, scalar_type: scalar_type_2 },
-            ..
-        };
         |float_results|::normal_clauses(
-            bytes,
+            encoded,
             @mutable cursor_position,
             @row,
-            @table,
-            @rows[..],
-            @params[..0],
-            @params[..],
-            @ops[..],
-            @args[..],
+            @store.blocks,
+            @store.rows[..1],
+            @parameters[..0],
+            @parameters[..],
+            @operations[..],
+            @arguments[..],
             @mutable scratch[..]
-        ) && cursor_position.offset == bytes.length
+        ) && cursor_position.offset == encoded.length
     }
 }
 
@@ -2553,10 +1855,10 @@ public machine test_boolean_literal_satisfies_only_its_own_result()
     satisfies ScalarResultsTests::run
     crashes? Trap
 {
-    |fixtures|::require_true(proves(0, 0));
-    |fixtures|::require_true(proves(1, 1));
-    |fixtures|::require_true(!proves(1, 0));
-    |fixtures|::require_true(!proves(0, 1));
+    |support|::require_true(proves(0, 0));
+    |support|::require_true(proves(1, 1));
+    |support|::require_true(!proves(1, 0));
+    |support|::require_true(!proves(0, 1));
 
     machine proves(
         literal: u64,
@@ -2568,48 +1870,26 @@ public machine test_boolean_literal_satisfies_only_its_own_result()
             entry_block: 1,
             block_count: 1,
             operation_count: 1,
-            result: |body|::ScalarValue { id: 1, scalar_type: flag },
+            result: |support|::scalar_value(1, flag),
             result_bound: |body|::ResultBound { present: true, count: 1, range: range, .. },
             ..
         };
-        mutable table: |body|::ScalarBlocks;
-        mutable rows: [|body|::ScalarBlock; 1];
-        mutable params: [|body|::ScalarValue; 0];
-        mutable args: [u64; 0];
-        mutable ops: [|body|::ScalarOperation; 1];
-        mutable records: [|inputs|::Input; 0];
-        mutable indices: [|body|::RuntimeIndex; 0];
-        mutable results: [|inputs|::RecordResult; 0];
-        |body|::reset_blocks(@mutable table);
-        table.count = 1;
-        rows[0] = |body|::ScalarBlock {
-            id: 1,
-            op_count: 1,
-            exit: |body|::ScalarExit::Return { edge: 1, value: 2 },
-            ..
-        };
-        ops[0] = |body|::ScalarOperation {
-            kind: |body|::BOOLEAN_CONSTANT,
-            constant: literal,
-            result: |body|::ScalarValue { id: 2, scalar_type: flag },
-            ..
-        };
-        let actual: |ranges|::ScalarInterval = |body|::result_interval_at(
+        mutable store: |support|::ScalarBlockStore;
+        mutable parameters: [|body|::ScalarValue; 0];
+        mutable arguments: [u64; 0];
+        let operations: [|body|::ScalarOperation; 1] = [|support|::constant_operation(0, 2, flag, |body|::BOOLEAN_CONSTANT, literal)];
+        store.blocks.count = 1;
+        store.rows[0] = |support|::return_block(1, 0, 1, 1, 2);
+        store.blocks.intervals.rows[0] = |support|::result_interval_at(
             @row.requirements.rows[..0],
             "",
             @row,
-            @table,
-            @rows[..],
-            @params[..],
-            @records[..],
-            @indices[..],
-            @results[..],
-            @args[..],
-            @params[..],
-            @ops[..],
+            @store,
+            @arguments[..],
+            @parameters[..],
+            @operations[..],
             0
         );
-        table.intervals.rows[0] = actual;
-        |body|::proves_normal_bound("", @row, @table, @rows[..], @params[..], @records[..], @indices[..], @results[..], @params[..], @ops[..], @args[..])
+        |support|::proves_normal_bound("", @row, @store, @parameters[..], @operations[..], @arguments[..])
     }
 }

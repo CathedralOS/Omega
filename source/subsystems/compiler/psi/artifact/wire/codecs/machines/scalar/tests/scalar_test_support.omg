@@ -1,0 +1,1462 @@
+// Shared test harnesses, storage bundles, and wire-buffer helpers for the
+// scalar machine-body codec test suites under `codecs/machines/scalar/tests/`.
+
+use codecs/layout/native_record_places.omg as native_places;
+use codecs/layout/record_inputs.omg;
+use codecs/machines/records/closed_callbacks.omg;
+use codecs/machines/records/field_sources.omg;
+use codecs/machines/records/record_obligations.omg;
+use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
+use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
+use codecs/machines/scalar/calls/scalar_contracts.omg;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use codecs/machines/scalar/calls/scalar_requirements.omg;
+use codecs/machines/scalar/rows/scalar_crash_routes.omg;
+use codecs/machines/scalar/rows/scalar_intervals.omg;
+use codecs/machines/scalar_machine_body.omg as scalar_body;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude_catalog;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_and_crash;
+use codecs/sections/structure/structural_catalog.omg;
+use codecs/values/semantic_prefix.omg;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as structural_result;
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
+
+// Bundled backing arrays for a `ScalarBlocks` table used across scalar tests.
+public data ScalarBlockStore {
+    blocks: |scalar_body|::ScalarBlocks;
+    rows: [|scalar_body|::ScalarBlock; 128];
+    parameters: [|scalar_body|::ScalarValue; 128];
+    literals: [u8; 256];
+    records: [|record_inputs|::Input; 128];
+    runtime_indices: [|scalar_body|::RuntimeIndex; 128];
+    record_results: [|record_inputs|::RecordResult; 128];
+}
+
+// Bundled backing pool and row buffer for `RuntimeIndexPool` codec tests.
+public data RuntimeIndexStore {
+    pool: |scalar_body|::RuntimeIndexPool;
+    rows: [|scalar_body|::RuntimeIndex; 64];
+}
+
+// Bundled backing table and row buffer for `record_inputs::Table` tests.
+public data RecordTableStore {
+    table: |record_inputs|::Table;
+    rows: [|record_inputs|::Input; 128];
+}
+
+// Bundled pools and scratch buffers for `scalar_body::read_operands` tests.
+public data OperandDecodeStore {
+    routes: |scalar_crash_routes|::RoutePool;
+    runtime_indices: |scalar_body|::RuntimeIndexPool;
+    runtime_rows: [|scalar_body|::RuntimeIndex; 64];
+    record_results: |scalar_body|::RecordResultPool;
+    record_result_rows: [|record_inputs|::RecordResult; 64];
+    records: |record_inputs|::Table;
+    record_rows: [|record_inputs|::Input; 128];
+    arguments: [u64; 64];
+    layout: |scalar_body|::FieldLayout;
+}
+
+public machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine require_false(
+    condition: bool8
+)
+    ensures !condition
+    crashes? Trap
+{
+    match condition {
+        false -> {},
+        true -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine write_chunk(
+    destination: @mutable [u8],
+    offset: u64,
+    chunk: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|codec_bytes|::write_bytes(destination, offset, chunk).ok);
+}
+
+public machine reset_block_store(
+    store: @mutable ScalarBlockStore
+) {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+}
+
+public machine append_record_input(
+    record_store: @mutable RecordTableStore,
+    span: @mutable |record_inputs|::Span,
+    input_row: |record_inputs|::Input
+) -> bool8 {
+    |record_inputs|::append(@mutable record_store.table, @mutable record_store.rows[..], span, input_row)
+}
+
+public machine require_append_record_input(
+    record_store: @mutable RecordTableStore,
+    span: @mutable |record_inputs|::Span,
+    input_row: |record_inputs|::Input
+)
+    crashes? Trap
+{
+    require_true(append_record_input(record_store, span, input_row));
+}
+
+public machine require_append_store_record(
+    store: @mutable ScalarBlockStore,
+    span: @mutable |record_inputs|::Span,
+    input_row: |record_inputs|::Input
+)
+    crashes? Trap
+{
+    require_true(|record_inputs|::append(@mutable store.blocks.records, @mutable store.records[..], span, input_row));
+}
+
+public machine require_record_inputs_match(
+    expected: bool8,
+    record_store: @RecordTableStore,
+    actual: |record_inputs|::Span,
+    formal: |record_inputs|::Span
+)
+    crashes? Trap
+{
+    require_true(|record_inputs|::matches(@record_store.table, @record_store.rows[..], actual, formal) == expected);
+}
+
+public machine runtime_index_at(
+    runtime_store: @RuntimeIndexStore,
+    slot: u16
+) -> |scalar_body|::RuntimeIndex {
+    |scalar_body|::get_runtime_index(@runtime_store.pool, @runtime_store.rows[..], slot)
+}
+
+public machine read_comparison(
+    encoded: @[u8],
+    locals: @|native_places|::Locals,
+    formal_count: u64
+) -> |scalar_requirements|::Comparison {
+    mutable cursor_position: |cursor|::Cursor;
+    |scalar_requirements|::read(encoded, locals, formal_count, @mutable cursor_position)
+}
+
+public machine read_comparison_without_locals(
+    encoded: @[u8]
+) -> |scalar_requirements|::Comparison {
+    mutable locals: |native_places|::Locals;
+    mutable cursor_position: |cursor|::Cursor;
+    |scalar_requirements|::read(encoded, @locals, 0, @mutable cursor_position)
+}
+
+public machine require_dispatch_arrival(
+    expected: bool8,
+    encoded: @[u8],
+    spans: @[|proof_and_crash|::InvariantSpan],
+    owner: u64,
+    store: @ScalarBlockStore,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64]
+)
+    crashes? Trap
+{
+    require_true(|scalar_body|::proves_dispatch_arrival(
+        encoded,
+        spans,
+        owner,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        body_result,
+        operations,
+        arguments
+    ) == expected);
+}
+
+public machine require_dispatch_arrival_with_runtime(
+    expected: bool8,
+    encoded: @[u8],
+    spans: @[|proof_and_crash|::InvariantSpan],
+    owner: u64,
+    store: @ScalarBlockStore,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64]
+)
+    crashes? Trap
+{
+    require_true(|scalar_body|::proves_dispatch_arrival_with_rt(
+        encoded,
+        spans,
+        owner,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.runtime_indices[..],
+        body_result,
+        operations,
+        arguments
+    ) == expected);
+}
+
+public machine require_dispatch_arrival_with_records(
+    expected: bool8,
+    encoded: @[u8],
+    spans: @[|proof_and_crash|::InvariantSpan],
+    owner: u64,
+    store: @ScalarBlockStore,
+    locals: @|native_places|::Locals,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64]
+)
+    crashes? Trap
+{
+    require_true(|scalar_body|::proves_dispatch_arrival_with_records(
+        encoded,
+        spans,
+        owner,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        locals,
+        body_result,
+        operations,
+        arguments
+    ) == expected);
+}
+
+public machine proves_dispatch_arrival_with_ranges(
+    parameters: @[|scalar_body|::ScalarValue],
+    encoded: @[u8],
+    spans: @[|proof_and_crash|::InvariantSpan],
+    owner: u64,
+    store: @mutable ScalarBlockStore,
+    locals: @|native_places|::Locals,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
+    parameter_facts: @[|scalar_requirements|::Comparison],
+    first_fact: u64,
+    fact_count: u64
+) -> bool8 {
+    |scalar_body|::proves_dispatch_arrival_with_ranges(
+        parameters,
+        @store.record_results[..],
+        encoded,
+        spans,
+        owner,
+        @mutable store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        locals,
+        body_result,
+        operations,
+        arguments,
+        parameter_facts,
+        first_fact,
+        fact_count
+    )
+}
+
+public machine proves_normal_bound(
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
+    |scalar_body|::proves_normal_bound(
+        encoded,
+        body_result,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        parameters,
+        operations,
+        arguments
+    )
+}
+
+public machine require_normal_bound(
+    expected: bool8,
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64]
+)
+    crashes? Trap
+{
+    require_true(proves_normal_bound(encoded, body_result, store, parameters, operations, arguments) == expected);
+}
+
+public machine proves_simple_normal_bound(
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation]
+) -> bool8 {
+    mutable table: |scalar_body|::ScalarBlocks;
+    table.count = block_rows.length;
+    mutable empty_parameters: [|scalar_body|::ScalarValue; 0];
+    mutable empty_records: [|record_inputs|::Input; 0];
+    mutable empty_runtime_indices: [|scalar_body|::RuntimeIndex; 0];
+    mutable empty_results: [|record_inputs|::RecordResult; 0];
+    mutable empty_arguments: [u64; 0];
+    |scalar_body|::proves_normal_bound(
+        encoded,
+        body_result,
+        @table,
+        block_rows,
+        @empty_parameters[..],
+        @empty_records[..],
+        @empty_runtime_indices[..],
+        @empty_results[..],
+        parameters,
+        operations,
+        @empty_arguments[..]
+    )
+}
+
+public machine check_simple_normal_clauses(
+    encoded: @[u8],
+    block_rows: @[|scalar_body|::ScalarBlock],
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    body_result: @mutable |scalar_body|::ScalarBodyResult,
+    also_prove_bound: bool8
+) -> bool8 {
+    mutable locals: |native_places|::Locals;
+    mutable cursor_position: |cursor|::Cursor;
+    mutable table: |scalar_body|::ScalarBlocks;
+    |scalar_body|::reset_blocks(@mutable table);
+    table.count = block_rows.length;
+    mutable empty_block_parameters: [|scalar_body|::ScalarValue; 0];
+    mutable empty_records: [|record_inputs|::Input; 0];
+    mutable empty_runtime_indices: [|scalar_body|::RuntimeIndex; 0];
+    mutable empty_results: [|record_inputs|::RecordResult; 0];
+    mutable empty_transfers: [|record_inputs|::BlockInputs; 0];
+    mutable empty_arguments: [u64; 0];
+    mutable empty_proof_words: [u64; 0];
+    let clauses_ok: bool8 = |scalar_contracts|::normal_clauses(
+        @locals,
+        @mutable table,
+        block_rows,
+        @empty_block_parameters[..],
+        @empty_records[..],
+        @empty_runtime_indices[..],
+        @empty_results[..],
+        @empty_transfers[..],
+        @empty_arguments[..],
+        parameters,
+        operations,
+        encoded,
+        @mutable cursor_position,
+        body_result,
+        @mutable empty_proof_words[..]
+    );
+    let consumed_all: bool8 = clauses_ok && cursor_position.offset == encoded.length;
+    transition consumed_all && also_prove_bound {
+        false -> consumed_all,
+        true ->
+            |scalar_body|::proves_normal_bound(
+                encoded,
+                body_result,
+                @table,
+                block_rows,
+                @empty_block_parameters[..],
+                @empty_records[..],
+                @empty_runtime_indices[..],
+                @empty_results[..],
+                parameters,
+                operations,
+                @empty_arguments[..]
+            )
+    }
+}
+
+public machine field_source(
+    store: @ScalarBlockStore,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    arguments: @[u64],
+    operations: @[|scalar_body|::ScalarOperation],
+    place: u64,
+    field_slot: u64,
+    block_id: u64
+) -> |scalar_requirements|::Term {
+    |field_sources|::source(
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        body_result,
+        arguments,
+        operations,
+        place,
+        field_slot,
+        block_id
+    )
+}
+
+public machine indexed_field_source(
+    store: @ScalarBlockStore,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    arguments: @[u64],
+    operations: @[|scalar_body|::ScalarOperation],
+    place: u64,
+    first_slot: u64,
+    slot_count: u64,
+    block_id: u64,
+    index_id: u64,
+    element_width: u16
+) -> |scalar_requirements|::Term {
+    |field_sources|::indexed(
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        body_result,
+        arguments,
+        operations,
+        place,
+        first_slot,
+        slot_count,
+        block_id,
+        index_id,
+        element_width
+    )
+}
+
+public machine result_interval(
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    arguments: @[u64],
+    parameters: @[|scalar_body|::ScalarValue],
+    prior_operations: @[|scalar_body|::ScalarOperation],
+    operation: |scalar_body|::ScalarOperation
+) -> |scalar_intervals|::ScalarInterval {
+    |scalar_body|::result_interval(
+        encoded,
+        body_result,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        arguments,
+        parameters,
+        prior_operations,
+        operation
+    )
+}
+
+public machine result_interval_at(
+    parameter_facts: @[|scalar_requirements|::Comparison],
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    arguments: @[u64],
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    operation_index: u64
+) -> |scalar_intervals|::ScalarInterval {
+    |scalar_body|::result_interval_at(
+        parameter_facts,
+        encoded,
+        body_result,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        arguments,
+        parameters,
+        operations,
+        operation_index
+    )
+}
+
+public machine call_at(
+    encoded: @[u8],
+    caller: @|scalar_body|::ScalarBodyResult,
+    callee: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    expected: @[|scalar_body|::ScalarValue],
+    arguments: @[u64],
+    operation_index: u64,
+    recursive: bool8
+) -> bool8 {
+    |scalar_body|::call_at(
+        encoded,
+        caller,
+        callee,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        parameters,
+        operations,
+        expected,
+        arguments,
+        operation_index,
+        recursive
+    )
+}
+
+public machine require_call_at(
+    expected: bool8,
+    encoded: @[u8],
+    caller: @|scalar_body|::ScalarBodyResult,
+    callee: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    expected_parameters: @[|scalar_body|::ScalarValue],
+    arguments: @[u64],
+    operation_index: u64,
+    recursive: bool8
+)
+    crashes? Trap
+{
+    require_true(call_at(encoded, caller, callee, store, parameters, operations, expected_parameters, arguments, operation_index, recursive) == expected);
+}
+
+public machine require_call_at_with_pools(
+    expected: bool8,
+    encoded: @[u8],
+    caller: @|scalar_body|::ScalarBodyResult,
+    callee: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    selection_rows: @[|closed_callbacks|::Selection],
+    route_rows: @[|scalar_crash_routes|::RoutePredicates],
+    parameters: @[|scalar_body|::ScalarValue],
+    operations: @[|scalar_body|::ScalarOperation],
+    expected_parameters: @[|scalar_body|::ScalarValue],
+    arguments: @[u64],
+    operation_index: u64,
+    recursive: bool8
+)
+    crashes? Trap
+{
+    require_true(|scalar_body|::call_at_with_pools(
+        encoded,
+        caller,
+        callee,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        selection_rows,
+        route_rows,
+        parameters,
+        operations,
+        expected_parameters,
+        arguments,
+        operation_index,
+        recursive
+    ) == expected);
+}
+
+public machine require_obligation(
+    expected: bool8,
+    encoded: @[u8],
+    body_result: @|scalar_body|::ScalarBodyResult,
+    store: @ScalarBlockStore,
+    domain_rows: @[|record_obligations|::Obligation],
+    arguments: @[u64],
+    parameters: @[|scalar_body|::ScalarValue],
+    prior_operations: @[|scalar_body|::ScalarOperation],
+    operation: |scalar_body|::ScalarOperation
+)
+    crashes? Trap
+{
+    require_true(|record_obligations|::proves(
+        encoded,
+        body_result,
+        @store.blocks,
+        @store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        domain_rows,
+        arguments,
+        parameters,
+        prior_operations,
+        operation
+    ) == expected);
+}
+
+public machine read_scalar_projection_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    layout: @|scalar_body|::FieldLayout,
+    is_entry: bool8,
+    runtime_store: @mutable RuntimeIndexStore
+) -> bool8 {
+    |scalar_body|::read_scalar_projection(
+        encoded,
+        cursor_position,
+        operation,
+        locals,
+        layout,
+        is_entry,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    )
+}
+
+public machine require_scalar_projection_from_start(
+    expected: bool8,
+    encoded: @[u8],
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    layout: @|scalar_body|::FieldLayout,
+    is_entry: bool8,
+    runtime_store: @mutable RuntimeIndexStore
+)
+    crashes? Trap
+{
+    mutable cursor_position: |cursor|::Cursor;
+    require_true(read_scalar_projection_at(encoded, @mutable cursor_position, operation, locals, layout, is_entry, runtime_store) == expected);
+}
+
+public machine read_collection_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    runtime_store: @mutable RuntimeIndexStore
+) -> bool8 {
+    |scalar_body|::read_collection(encoded, cursor_position, operation, locals, @mutable runtime_store.pool, @mutable runtime_store.rows[..])
+}
+
+public machine require_collection_from_start(
+    expected: bool8,
+    encoded: @[u8],
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    runtime_store: @mutable RuntimeIndexStore
+)
+    crashes? Trap
+{
+    mutable cursor_position: |cursor|::Cursor;
+    require_true(read_collection_at(encoded, @mutable cursor_position, operation, locals, runtime_store) == expected);
+}
+
+public machine write_element_view_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    runtime_store: @mutable RuntimeIndexStore
+) -> bool8 {
+    |scalar_body|::write_element_view(encoded, cursor_position, operation, locals, @mutable runtime_store.pool, @mutable runtime_store.rows[..])
+}
+
+public machine require_write_element_view_from_start(
+    expected: bool8,
+    encoded: @[u8],
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @|native_places|::Locals,
+    runtime_store: @mutable RuntimeIndexStore
+)
+    crashes? Trap
+{
+    mutable cursor_position: |cursor|::Cursor;
+    require_true(write_element_view_at(encoded, @mutable cursor_position, operation, locals, runtime_store) == expected);
+}
+
+public machine read_operands_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    decode_store: @mutable OperandDecodeStore,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    site: |scalar_body|::CallSite,
+    locals: @mutable |native_places|::Locals,
+    produced: @|structural_result|::DecodeOperationResult,
+    is_entry: bool8
+) -> bool8 {
+    |scalar_body|::read_operands(
+        encoded,
+        cursor_position,
+        @mutable decode_store.routes,
+        @mutable decode_store.runtime_indices,
+        @mutable decode_store.runtime_rows[..],
+        @mutable decode_store.record_results,
+        @mutable decode_store.record_result_rows[..],
+        operation,
+        site,
+        @mutable decode_store.records,
+        @mutable decode_store.record_rows[..],
+        @mutable decode_store.arguments[..],
+        locals,
+        produced,
+        @mutable decode_store.layout,
+        is_entry
+    )
+}
+
+public machine require_operands_from_start(
+    expected: bool8,
+    encoded: @[u8],
+    decode_store: @mutable OperandDecodeStore,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    site: |scalar_body|::CallSite,
+    locals: @mutable |native_places|::Locals,
+    produced: @|structural_result|::DecodeOperationResult,
+    is_entry: bool8
+)
+    crashes? Trap
+{
+    mutable cursor_position: |cursor|::Cursor;
+    require_true(read_operands_at(encoded, @mutable cursor_position, decode_store, operation, site, locals, produced, is_entry) == expected);
+}
+
+public machine read_record_arguments_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    record_store: @mutable RecordTableStore,
+    span: @mutable |record_inputs|::Span,
+    locals: @mutable |native_places|::Locals,
+    remaining_count: u64,
+    prior_uses: |record_inputs|::Uses
+) -> bool8 {
+    |call_operands|::read_record_arguments(
+        encoded,
+        cursor_position,
+        @mutable record_store.table,
+        @mutable record_store.rows[..],
+        span,
+        locals,
+        remaining_count,
+        prior_uses
+    )
+}
+
+public machine record_arguments_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    record_store: @mutable RecordTableStore,
+    locals: @mutable |native_places|::Locals,
+    is_entry: bool8
+) -> bool8 {
+    |call_operands|::record_arguments(encoded, cursor_position, operation, @mutable record_store.table, @mutable record_store.rows[..], locals, is_entry)
+}
+
+public machine establish_byte_view_at(
+    encoded: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @mutable |native_places|::Locals,
+    produced: @|structural_result|::DecodeOperationResult,
+    layout: @|scalar_body|::FieldLayout,
+    is_entry: bool8,
+    record_store: @mutable RecordTableStore,
+    runtime_store: @mutable RuntimeIndexStore
+) -> bool8 {
+    |scalar_body|::establish_byte_view(
+        encoded,
+        cursor_position,
+        operation,
+        locals,
+        produced,
+        layout,
+        is_entry,
+        @mutable record_store.table,
+        @mutable record_store.rows[..],
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    )
+}
+
+public machine establish_byte_view_from_start(
+    encoded: @[u8],
+    operation: @mutable |scalar_body|::ScalarOperation,
+    locals: @mutable |native_places|::Locals,
+    produced: @|structural_result|::DecodeOperationResult,
+    layout: @|scalar_body|::FieldLayout,
+    is_entry: bool8,
+    record_store: @mutable RecordTableStore,
+    runtime_store: @mutable RuntimeIndexStore
+) -> bool8 {
+    mutable cursor_position: |cursor|::Cursor;
+    establish_byte_view_at(encoded, @mutable cursor_position, operation, locals, produced, layout, is_entry, record_store, runtime_store)
+}
+
+public machine require_unchanged_in_place(
+    expected: bool8,
+    store: @ScalarBlockStore,
+    operations: @[|scalar_body|::ScalarOperation],
+    start_index: u64,
+    end_index: u64,
+    place: u64,
+    field_slot: u64
+)
+    requires start_index <= end_index
+    crashes? Trap
+{
+    require_true(|range_evidence|::unchanged_in_place(
+        @store.blocks,
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        operations,
+        start_index,
+        end_index,
+        place,
+        field_slot
+    ) == expected);
+}
+
+public machine require_same_observation(
+    expected: bool8,
+    store: @ScalarBlockStore,
+    body_result: @|scalar_body|::ScalarBodyResult,
+    operations: @[|scalar_body|::ScalarOperation],
+    left: u64,
+    right: u64
+)
+    crashes? Trap
+{
+    require_true(|range_evidence|::same_observation(
+        @store.blocks,
+        @store.rows[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        body_result,
+        operations,
+        left,
+        right
+    ) == expected);
+}
+
+public machine insert_verbatim_flag(
+    raw: @[u8],
+    body_start: u64,
+    verbatim_byte: u8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let split_offset: u64 = body_start +| 9u64;
+    let outcome: u64 = match split_offset <= raw.length && split_offset < output.length && raw.length < output.length {
+        false -> 0u64,
+        true -> {
+            let prefix_ok: bool8 = |codec_bytes|::write_bytes(output, 0u64, @raw[0u64..split_offset]).ok;
+            output[split_offset] = verbatim_byte;
+            let next_offset: u64 = split_offset +| 1u64;
+            let suffix_ok: bool8 = |codec_bytes|::write_bytes(output, next_offset, @raw[split_offset..raw.length]).ok;
+            let result_length: u64 = raw.length +| 1u64;
+            match prefix_ok && suffix_ok && result_length <= output.length {
+                true -> result_length,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine shift_after_verbatim_insert(
+    offset: u64,
+    split_offset: u64
+) -> u64 {
+    transition offset > split_offset {
+        true -> offset +| 1u64,
+        false -> offset
+    }
+}
+
+public machine read_body_raw(
+    encoded: @[u8],
+    start_offset: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    sites: @[|scalar_body|::CallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    store: @mutable ScalarBlockStore
+) -> |scalar_body|::ScalarBodyResult {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+    |scalar_body|::read(
+        encoded,
+        start_offset,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @mutable store.parameters[..],
+        @mutable store.literals[..],
+        @mutable store.records[..],
+        @mutable store.runtime_indices[..],
+        @mutable store.record_results[..]
+    )
+}
+
+public machine read_body(
+    encoded: @[u8],
+    start_offset: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    sites: @[|scalar_body|::CallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    store: @mutable ScalarBlockStore
+) -> |scalar_body|::ScalarBodyResult {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+    mutable upgraded: [u8; 2048];
+    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
+    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read(
+        @upgraded[0u64..upgraded_length],
+        start_offset,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @mutable store.parameters[..],
+        @mutable store.literals[..],
+        @mutable store.records[..],
+        @mutable store.runtime_indices[..],
+        @mutable store.record_results[..]
+    );
+    match outcome.ok {
+        true -> {
+            outcome.next_offset = outcome.next_offset -| 1u64;
+        },
+        false -> {}
+    };
+    outcome
+}
+
+public machine read_body_for_target(
+    encoded: @[u8],
+    start_offset: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    sites: @[|scalar_body|::CallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    store: @mutable ScalarBlockStore,
+    heads: @mutable [u64],
+    native_admission: bool8
+) -> |scalar_body|::ScalarBodyResult {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+    mutable upgraded: [u8; 2048];
+    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
+    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_for_target(
+        @upgraded[0u64..upgraded_length],
+        start_offset,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @mutable store.parameters[..],
+        @mutable store.literals[..],
+        @mutable store.records[..],
+        @mutable store.runtime_indices[..],
+        @mutable store.record_results[..],
+        heads,
+        native_admission
+    );
+    match outcome.ok {
+        true -> {
+            outcome.next_offset = outcome.next_offset -| 1u64;
+        },
+        false -> {}
+    };
+    outcome
+}
+
+public machine read_body_for_linking(
+    encoded: @[u8],
+    start_offset: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    sites: @[|scalar_body|::CallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    store: @mutable ScalarBlockStore,
+    heads: @mutable [u64]
+) -> |scalar_body|::ScalarBodyResult {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+    mutable upgraded: [u8; 2048];
+    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
+    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_for_linking(
+        @upgraded[0u64..upgraded_length],
+        start_offset,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @mutable store.parameters[..],
+        @mutable store.literals[..],
+        @mutable store.records[..],
+        @mutable store.runtime_indices[..],
+        @mutable store.record_results[..],
+        heads
+    );
+    match outcome.ok {
+        true -> {
+            outcome.next_offset = outcome.next_offset -| 1u64;
+        },
+        false -> {}
+    };
+    outcome
+}
+
+public machine read_body_with_records(
+    encoded: @[u8],
+    qualifications: @|prelude_catalog|::QualificationRows,
+    identities: @[|semantic_prefix|::IdentitySlot],
+    start_offset: u64,
+    machine_id: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    sites: @[|scalar_body|::CallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    store: @mutable ScalarBlockStore,
+    heads: @mutable [u64],
+    native_admission: bool8,
+    structural_rows: @[|structural_catalog|::StructuralRow],
+    contract_spans: |scalar_body|::ContractSpans
+) -> |scalar_body|::ScalarBodyResult {
+    |scalar_body|::reset_blocks(@mutable store.blocks);
+    mutable upgraded: [u8; 4096];
+    let upgraded_length: u64 = insert_verbatim_flag(encoded, start_offset, 0u8, @mutable upgraded[..]);
+    let split_offset: u64 = start_offset +| 9u64;
+    let shifted_spans: |scalar_body|::ContractSpans = |scalar_body|::ContractSpans {
+        requirements: contract_spans.requirements,
+        structural_parameters: shift_after_verbatim_insert(contract_spans.structural_parameters, split_offset),
+        services: shift_after_verbatim_insert(contract_spans.services, split_offset),
+        synchronous: shift_after_verbatim_insert(contract_spans.synchronous, split_offset)
+    };
+    mutable outcome: |scalar_body|::ScalarBodyResult = |scalar_body|::read_with_records(
+        @upgraded[0u64..upgraded_length],
+        qualifications,
+        identities,
+        start_offset,
+        machine_id,
+        declaration_start,
+        declaration_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @mutable store.parameters[..],
+        @mutable store.literals[..],
+        @mutable store.records[..],
+        @mutable store.runtime_indices[..],
+        @mutable store.record_results[..],
+        heads,
+        native_admission,
+        structural_rows,
+        shifted_spans
+    );
+    match outcome.ok {
+        true -> {
+            outcome.next_offset = outcome.next_offset -| 1u64;
+        },
+        false -> {}
+    };
+    outcome
+}
+
+public machine forwards_result_from_store(
+    store: @ScalarBlockStore,
+    arguments: @[u64],
+    first_operation: u64,
+    operation_count: u64,
+    block_row: |scalar_body|::ScalarBlock,
+    operations: @[|scalar_body|::ScalarOperation],
+    operation: |scalar_body|::ScalarOperation,
+    operation_index: u64
+) -> bool8 {
+    |call_linking|::forwards_result(
+        @store.rows[..],
+        @store.parameters[..],
+        arguments,
+        first_operation,
+        operation_count,
+        block_row,
+        @store.blocks.record_results,
+        @store.record_results[..],
+        operations,
+        operation,
+        operation_index
+    )
+}
+
+public machine scalar_value(
+    id: u64,
+    scalar_type: |scalar_body|::ScalarType
+) -> |scalar_body|::ScalarValue {
+    |scalar_body|::ScalarValue { id: id, scalar_type: scalar_type }
+}
+
+public machine constant_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8,
+    constant: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        constant: constant,
+        ..
+    }
+}
+
+public machine unary_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8,
+    operand: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        left: operand,
+        ..
+    }
+}
+
+public machine binary_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8,
+    left: u64,
+    right: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        left: left,
+        right: right,
+        ..
+    }
+}
+
+public machine checked_binary_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8,
+    left: u64,
+    right: u64,
+    obligation: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        left: left,
+        right: right,
+        obligation: obligation,
+        ..
+    }
+}
+
+public machine field_read_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8,
+    place: u64,
+    field_slot: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        left: place,
+        constant: field_slot,
+        ..
+    }
+}
+
+public machine field_store_operation(
+    id: u64,
+    kind: u8,
+    place: u64,
+    field_slot: u64,
+    value: u64
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        kind: kind,
+        left: place,
+        constant: field_slot,
+        right: value,
+        ..
+    }
+}
+
+public machine typed_operation(
+    id: u64,
+    result_id: u64,
+    scalar_type: |scalar_body|::ScalarType,
+    kind: u8
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        id: id,
+        result: |scalar_body|::ScalarValue { id: result_id, scalar_type: scalar_type },
+        kind: kind,
+        ..
+    }
+}
+
+public machine kind_operation(
+    id: u64,
+    kind: u8
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation { id: id, kind: kind, .. }
+}
+
+public machine unit_operation(
+    kind: u8
+) -> |scalar_body|::ScalarOperation {
+    |scalar_body|::ScalarOperation {
+        kind: kind,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        ..
+    }
+}
+
+public machine successor_edge(
+    edge: u64,
+    target: u64,
+    argument_start: u64,
+    argument_count: u64
+) -> |scalar_body|::ScalarSuccessor {
+    |scalar_body|::ScalarSuccessor {
+        edge: edge,
+        target: target,
+        argument_start: argument_start,
+        argument_count: argument_count
+    }
+}
+
+public machine simple_successor(
+    edge: u64,
+    target: u64
+) -> |scalar_body|::ScalarSuccessor {
+    |scalar_body|::ScalarSuccessor { edge: edge, target: target, .. }
+}
+
+public machine jump_block(
+    id: u64,
+    first_op: u64,
+    op_count: u64,
+    edge: u64,
+    target: u64,
+    argument_start: u64,
+    argument_count: u64
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: id,
+        first_op: first_op,
+        op_count: op_count,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor {
+                edge: edge,
+                target: target,
+                argument_start: argument_start,
+                argument_count: argument_count
+            }
+        },
+        ..
+    }
+}
+
+public machine conditional_block(
+    id: u64,
+    first_op: u64,
+    op_count: u64,
+    condition: u64,
+    true_edge: u64,
+    true_target: u64,
+    false_edge: u64,
+    false_target: u64
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: id,
+        first_op: first_op,
+        op_count: op_count,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: condition,
+            when_true: |scalar_body|::ScalarSuccessor { edge: true_edge, target: true_target, .. },
+            when_false: |scalar_body|::ScalarSuccessor { edge: false_edge, target: false_target, .. }
+        },
+        ..
+    }
+}
+
+public machine return_block(
+    id: u64,
+    first_op: u64,
+    op_count: u64,
+    edge: u64,
+    value: u64
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: id,
+        first_op: first_op,
+        op_count: op_count,
+        exit: |scalar_body|::ScalarExit::Return { edge: edge, value: value },
+        ..
+    }
+}
+
+public machine return_unit_block(
+    id: u64,
+    first_op: u64,
+    op_count: u64,
+    edge: u64
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: id,
+        first_op: first_op,
+        op_count: op_count,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: edge },
+        ..
+    }
+}
+
+public machine crash_block(
+    id: u64,
+    first_op: u64,
+    op_count: u64,
+    edge: u64,
+    cause: u8
+) -> |scalar_body|::ScalarBlock {
+    |scalar_body|::ScalarBlock {
+        id: id,
+        first_op: first_op,
+        op_count: op_count,
+        exit: |scalar_body|::ScalarExit::Crash { edge: edge, cause: cause },
+        ..
+    }
+}
+
+public machine decoded_result(
+    slot_id: u64,
+    structural_type: u64,
+    multiplicity: u8
+) -> |structural_result|::DecodeOperationResult {
+    |structural_result|::DecodeOperationResult {
+        code: |structural_result|::OK,
+        prefix: |structural_result|::OperationResultPrefix {
+            slot_id: slot_id,
+            structural_type: structural_type,
+            multiplicity: multiplicity
+        },
+        ..
+    }
+}
+
+public machine decoded_ok_result(
+) -> |structural_result|::DecodeOperationResult {
+    |structural_result|::DecodeOperationResult { code: |structural_result|::OK, .. }
+}
