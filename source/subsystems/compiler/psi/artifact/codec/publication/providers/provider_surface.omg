@@ -111,8 +111,22 @@ public machine publish_native(
     spans: @[TextSpan],
     roster: @mutable [NativeMethod]
 ) -> NativePublication {
+    mutable zero_package: [u8; 32];
+    publish_native_with_package(input, boundary, service, owner, zero_package, text, spans, roster)
+}
+
+public machine publish_native_with_package(
+    input: @mutable |canon|::CanonicalPublishInput,
+    boundary: u64,
+    service: u64,
+    owner: TextSpan,
+    package_key: [u8; 32],
+    text: @[u8],
+    spans: @[TextSpan],
+    roster: @mutable [NativeMethod]
+) -> NativePublication {
     let result: |commitment|::DeclaredTypeSignatureResult = |service|::closed_declaration(owner, roster, spans, text);
-    let published: bool8 = result.ok && write_native_schema(input, boundary, service, view(text, owner), text, spans, @roster[..]);
+    let published: bool8 = result.ok && write_native_schema(input, boundary, service, view(text, owner), package_key, text, spans, @roster[..]);
     transition published {
         true -> NativePublication::Published { commitment: result.digest },
         false -> NativePublication::Invalid
@@ -320,7 +334,8 @@ machine retain_sources(
                     requirement: requirement,
                     result: result,
                     may_suspend: row.may_suspend,
-                    may_block: row.may_block
+                    may_block: row.may_block,
+                    ..
                 };
                 input.boundary_machines[slot].unconditional_termination = input.boundary_machines[slot].unconditional_termination || row.terminates_guarantee;
                 true
@@ -735,6 +750,7 @@ machine write_native_schema(
     boundary: u64,
     service: u64,
     owner: @[u8],
+    package_key: [u8; 32],
     text: @[u8],
     spans: @[TextSpan],
     roster: @[NativeMethod]
@@ -758,11 +774,10 @@ machine write_native_schema(
                 _ -> {
                     let application: |bytes|::WriteResult = |bytes|::write_bytes(@mutable input.name_pool[..], start, owner);
                     collect_native(roster, @mutable methods[..], 0);
-                    let embedded: [u8; 32];
                     mutable indices: [u32; MAX_TEXT_BYTES];
                     let body: u64 = application.next_pos;
                     let used: u64 = match application.ok && body <= input.name_pool.length {
-                        true -> encode(@mutable input.name_pool[body..], owner, embedded, text, spans, @mutable indices[..], @methods[..roster.length]),
+                        true -> encode(@mutable input.name_pool[body..], owner, package_key, text, spans, @mutable indices[..], @methods[..roster.length]),
                         false -> 0
                     };
                     match used > 0 && body <= input.name_pool.length && used <= input.name_pool.length - body {

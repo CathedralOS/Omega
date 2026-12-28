@@ -409,7 +409,8 @@ machine emit_element_view(
                                             match result == 0 {
                                                 true -> invalid,
                                                 false -> {
-                                                    let forwarded_subslice: bool8 = state.forwarded_return != 0u32 && slot_one_based == state.forwarded_return;
+                                                    let forwarded_subslice: bool8 = (state.forwarded_return != 0u32 && slot_one_based == state.forwarded_return)
+                                                        || (state.transferred_view != 0u32 && slot_one_based == state.transferred_view);
                                                     let scoped_subslice: bool8 = !read && !forwarded_subslice && (establish_source || mutable_subslice
                                                         || source.resident_source != 0u32);
                                                     |arenas_mod|::set_value_places(
@@ -641,7 +642,7 @@ machine emit_element_view_borrow(
                                                 |block_state|::increment_u64_clamped(state.next_value_id)
                                             );
                                             next_state.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
-                                            |place_updates|::observe_projection(
+                                            let observed: |block_state|::MachineBlockState = |place_updates|::observe_projection(
                                                 output_slot,
                                                 origin_place,
                                                 source.access,
@@ -650,7 +651,39 @@ machine emit_element_view_borrow(
                                                 next_state,
                                                 workspace,
                                                 arenas
-                                            )
+                                            );
+                                            match observed.error_code == |publisher|::CANONICAL_PUB_OK {
+                                                true -> {
+                                                    let output_type: u32 = |lowered_ir|::insts_at(program, output_slot).type_id as u32;
+                                                    let output_storage: u64 = match {
+                                                        is_byte && suffix_path.count == 0u64 ->
+                                                            |canonical_publish|::scalar_storage_type(
+                                                                @mutable workspace.input,
+                                                                |scalar_body|::unsigned_type(8u16),
+                                                                false,
+                                                                0u64
+                                                            ),
+                                                        output_type > 0u32 && ((output_type - 1u32) as u64) < arenas.storage_types.ids.length && |storage|::id_at(@arenas.storage_types, (output_type - 1u32) as u64) != 0u64 ->
+                                                            |storage|::id_at(@arenas.storage_types, (output_type - 1u32) as u64),
+                                                        |storage|::scalar_field(typed, output_type) ->
+                                                            |canonical_publish|::scalar_storage_type(
+                                                                @mutable workspace.input,
+                                                                |storage|::scalar_type_for_type_id(typed, output_type),
+                                                                false,
+                                                                0u64
+                                                            ),
+                                                        _ -> 0u64
+                                                    };
+                                                    match output_storage != 0u64 {
+                                                        true -> {
+                                                            |arenas_mod|::set_value_place_storage(arenas, output_slot, output_storage);
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            observed
                                         }
                                     }
                                 }

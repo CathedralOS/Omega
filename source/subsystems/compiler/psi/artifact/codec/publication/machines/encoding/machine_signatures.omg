@@ -284,25 +284,160 @@ machine reference_producer(
     outcome
 }
 
-machine matches_borrowed_param(
+machine permits_origin_access(
+    source_access: u8,
+    requested_access: u8
+) -> bool8 {
+    transition requested_access {
+        |decl_tags|::ACCESS_SHARED_BORROW -> source_access == |decl_tags|::ACCESS_SHARED_BORROW || source_access == |decl_tags|::ACCESS_MUTABLE_BORROW,
+        |decl_tags|::ACCESS_MUTABLE_BORROW -> source_access == |decl_tags|::ACCESS_MUTABLE_BORROW,
+        |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> source_access == |decl_tags|::ACCESS_MUTABLE_BORROW || source_access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+        _ -> false
+    }
+}
+
+machine find_borrowed_param_origin(
     input: @|canon|::CanonicalPublishInput,
     published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
     published_struct_argument: |canon|::PublishedStructArg,
+    projected_or_direct: bool8,
+    through_view: bool8,
     parameter_slot: u64,
     remaining: u64
-) -> bool8
+) -> u64
     terminates by remaining
 {
-    let outcome: bool8 = match {
-        remaining == 0 || parameter_slot >= input.structural_param_count || parameter_slot >= input.structural_params.length -> false,
+    let outcome: u64 = match {
+        remaining == 0 || parameter_slot >= input.structural_param_count || parameter_slot >= input.structural_params.length -> 0u64,
         _ -> {
             let source: |canon|::PublishedStructuralParam = input.structural_params[parameter_slot];
             match source.place_id == published_struct_argument.place_id {
-                true ->
-                    published_structural_type_spec.target_type == source.structural_type && published_structural_type_spec.target_access == source.access
-                        && published_struct_argument.access == source.access && published_struct_argument.seg_count == 0 && (source.access == |decl_tags|::ACCESS_MUTABLE_BORROW
-                        || source.access == |decl_tags|::ACCESS_SHARED_BORROW || source.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW),
-                false -> matches_borrowed_param(input, published_structural_type_spec, published_struct_argument, parameter_slot + 1, remaining - 1)
+                true -> {
+                    let borrowed: bool8 = source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_SHARED_BORROW
+                        || source.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW;
+                    let valid: bool8 = match projected_or_direct {
+                        false ->
+                            borrowed && published_structural_type_spec.target_type == source.structural_type && published_structural_type_spec.target_access == source.access
+                                && published_struct_argument.access == source.access && published_struct_argument.seg_count == 0u32,
+                        true ->
+                            borrowed && permits_origin_access(source.access, published_structural_type_spec.target_access) && (through_view || permits_origin_access(
+                                source.access,
+                                published_struct_argument.access
+                            ))
+                    };
+                    match valid {
+                        true -> source.place_id,
+                        false -> 0u64
+                    }
+                },
+                false ->
+                    find_borrowed_param_origin(
+                        input,
+                        published_structural_type_spec,
+                        published_struct_argument,
+                        projected_or_direct,
+                        through_view,
+                        parameter_slot + 1,
+                        remaining - 1
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine is_view_derivation_op(
+    op_tag: u8
+) -> bool8 {
+    op_tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW || op_tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
+        || op_tag == |structural_operation_encode|::OP_ELEMENT_VIEW_SUBSLICE || op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_SUBSLICE
+        || op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE || op_tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_VALUE
+}
+
+machine find_view_producer_in_blocks(
+    input: @|canon|::CanonicalPublishInput,
+    target_place: u64,
+    block_slot: u64,
+    remaining_blocks: u64
+) -> |canon|::PublishedStructOp
+    terminates by remaining_blocks
+{
+    let outcome: |canon|::PublishedStructOp = match {
+        remaining_blocks == 0u64 || block_slot >= input.blocks.count || block_slot >= input.blocks.rows.length -> |canon|::PublishedStructOp { .. },
+        _ -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+            let found: |canon|::PublishedStructOp = scan_ops(input, target_place, row.first_op, row.op_count);
+            match found.op_tag != 0u8 {
+                true -> found,
+                false -> find_view_producer_in_blocks(input, target_place, block_slot + 1u64, remaining_blocks - 1u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_ops(
+        input: @|canon|::CanonicalPublishInput,
+        target_place: u64,
+        op_slot: u64,
+        remaining: u64
+    ) -> |canon|::PublishedStructOp
+        terminates by remaining
+    {
+        let outcome: |canon|::PublishedStructOp = match {
+            remaining == 0u64 || op_slot >= input.op_count || op_slot >= input.ops.length -> |canon|::PublishedStructOp { .. },
+            input.ops[op_slot].kind != |canon|::OP_STRUCTURAL_DISPATCH -> scan_ops(input, target_place, op_slot + 1u64, remaining - 1u64),
+            _ -> {
+                let slot: u64 = input.ops[op_slot].constant;
+                match slot >= input.struct_op_count || slot >= input.struct_ops.length {
+                    true -> |canon|::PublishedStructOp { .. },
+                    false -> {
+                        let producer: |canon|::PublishedStructOp = input.struct_ops[slot];
+                        let index: u64 = producer.result_idx as u64;
+                        let matches: bool8 = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count
+                            && index < input.struct_op_results.length && input.struct_op_results[index].place_id == target_place;
+                        match matches {
+                            true -> producer,
+                            false -> scan_ops(input, target_place, op_slot + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine resolve_borrowed_param_origin(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    storage: |canon|::PublishedStructuralTypeSpec,
+    argument: |canon|::PublishedStructArg,
+    direct_call: bool8,
+    through_view: bool8,
+    depth: u64
+) -> u64
+    terminates by depth
+{
+    let projected_or_direct: bool8 = direct_call || through_view || argument.seg_count > 0u32;
+    let direct_param: u64 = find_borrowed_param_origin(
+        input,
+        storage,
+        argument,
+        projected_or_direct,
+        through_view,
+        spec.first_structural_param as u64,
+        spec.structural_param_count as u64
+    );
+    let outcome: u64 = match {
+        direct_param != 0u64 -> direct_param,
+        depth == 0u64 || argument.place_id == 0u64 -> 0u64,
+        !through_view && !direct_call && argument.access != storage.target_access -> 0u64,
+        _ -> {
+            let producer: |canon|::PublishedStructOp = find_view_producer_in_blocks(input, argument.place_id, spec.first_block, spec.block_count);
+            let source_slot: u64 = producer.first_a as u64;
+            match is_view_derivation_op(producer.op_tag) && producer.count_a == 1u32 && source_slot < input.struct_arg_count && source_slot < input.struct_args.length {
+                false -> 0u64,
+                true -> resolve_borrowed_param_origin(input, spec, storage, input.struct_args[source_slot], direct_call, true, depth - 1u64)
             }
         }
     };
@@ -432,7 +567,7 @@ machine capture_origins(
                         match {
                             direct && (producer.id_a == 0 || producer.id_a > input.machine_count || count > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS) -> false,
                             !direct && (producer.op_tag != |storage_ops|::OP_ESTABLISH_REFERENCE || count != 1) -> false,
-                            !capture_arguments(input, spec, storage, graph, producer.first_a as u64, count) -> false,
+                            !capture_arguments(input, spec, storage, graph, producer.first_a as u64, count, direct) -> false,
                             _ -> {
                                 graph.edges[edge] = OriginEdge {
                                     target: match direct {
@@ -459,7 +594,8 @@ machine capture_origins(
         storage: |canon|::PublishedStructuralTypeSpec,
         graph: @mutable Origins,
         index: u64,
-        remaining: u64
+        remaining: u64,
+        direct: bool8
     ) -> bool8
         terminates by remaining
     {
@@ -469,18 +605,9 @@ machine capture_origins(
             next >= graph.arguments.length || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
             _ -> {
                 let argument: |canon|::PublishedStructArg = input.struct_args[index];
-                graph.arguments[next] = match matches_borrowed_param(
-                        input,
-                        storage,
-                        argument,
-                        spec.first_structural_param as u64,
-                        spec.structural_param_count as u64
-                    ) {
-                    true -> argument.place_id,
-                    false -> 0
-                };
+                graph.arguments[next] = resolve_borrowed_param_origin(input, spec, storage, argument, direct, false, input.struct_op_count +| 1u64);
                 graph.argument_count = next + 1;
-                capture_arguments(input, spec, storage, graph, index + 1, remaining - 1)
+                capture_arguments(input, spec, storage, graph, index + 1, remaining - 1, direct)
             }
         };
         outcome

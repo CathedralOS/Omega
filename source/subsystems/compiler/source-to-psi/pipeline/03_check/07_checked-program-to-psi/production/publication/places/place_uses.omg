@@ -243,6 +243,10 @@ machine mark_value_uses(
                 mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
                 true
             },
+            |lowered_ir|::OP_DECOMPOSE -> {
+                mark(needed, insts[cursor].arg_a);
+                true
+            },
             |lowered_ir|::OP_BORROW_AT -> {
                 mark(needed, insts[cursor].arg_a);
                 match insts[cursor].arg_b != 0u32 {

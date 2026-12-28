@@ -96,7 +96,7 @@ machine operand_effect(
 ) -> |ir|::FieldEffect {
     let operation: u8 = row.op;
     let effect: |ir|::FieldEffect = match {
-        operation == |ir|::OP_NONE || operation > |ir|::OP_UPGRADE_MUTABILITY -> |ir|::FieldEffect::Invalid,
+        operation == |ir|::OP_NONE || operation > |ir|::OP_DECOMPOSE -> |ir|::FieldEffect::Invalid,
         operation == |ir|::OP_CALL && row.imm_u64 <= 4294967295u64 -> |ir|::FieldEffect::Signature { spec: row.arg_a, arity: row.imm_u64 as u32 },
         operation == |ir|::OP_BOUNDARY_CALL || operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
         operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT -> |ir|::FieldEffect::None,
@@ -137,7 +137,7 @@ machine operand_effect(
                 }
             }
         },
-        operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_CONST_FLOAT || operation == |ir|::OP_FIELD_READ || operation == |ir|::OP_DEREF || operation == |ir|::OP_COLLECTION_LENGTH || operation == |ir|::OP_INDEX_READ ->
+        operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_CONST_FLOAT || operation == |ir|::OP_FIELD_READ || operation == |ir|::OP_DEREF || operation == |ir|::OP_COLLECTION_LENGTH || operation == |ir|::OP_INDEX_READ || operation == |ir|::OP_DECOMPOSE ->
             |ir|::FieldEffect::None,
         _ -> {
             let first: u32 = source(program, owner, row.arg_a, 4);

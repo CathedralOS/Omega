@@ -27,7 +27,7 @@ machine has_loan_consumer(
     };
     let outcome: bool8 = match {
         next == 0 || next >= program.insts.length -> false,
-        |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORE_LOCAL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_BOUNDARY_CALL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_DEREF ->
+        |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORE_LOCAL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_BOUNDARY_CALL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_DEREF || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_FIELD_WRITE || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_FIELD_READ ->
             true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, |lowered_ir|::insts_at(program, next).arg_a);

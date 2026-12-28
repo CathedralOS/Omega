@@ -57,6 +57,7 @@ public data PlaceUse [copy] {
     released: u64;
     affine_discardable: bool8;
     linear_retirable: bool8;
+    decomposed: bool8;
     structural_type: u64;
 }
 
@@ -231,6 +232,39 @@ public machine enter(
         inherited: blocks[index].inherited,
         ..
     }
+}
+
+public machine mark_decomposed(
+    flow: @mutable ParameterFlow,
+    place: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match place == 0u64 {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<PlaceUse>(@mutable flow.places, place) {
+                false -> false,
+                true -> {
+                    let places: @mutable [PlaceUse] = |dynamic_buffer|::as_mut_slice::<PlaceUse>(@mutable flow.places);
+                    match place <= places.length {
+                        false -> false,
+                        true -> {
+                            places[place - 1u64].decomposed = true;
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine is_decomposed(
+    places: @[PlaceUse],
+    place: u64
+) -> bool8 {
+    place > 0u64 && place <= places.length && places[place - 1u64].decomposed
 }
 
 // Each argument and each array element is visited once, even when a
@@ -555,6 +589,20 @@ public machine is_affine_discardable_type(
     outcome
 }
 
+machine is_composite_linear_sum(
+    input: @|codec|::CanonicalPublishInput,
+    type_id: u64
+) -> bool8 {
+    let outcome: bool8 = match type_id == 0u64 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+        true -> false,
+        false -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
+            spec.id == type_id && spec.shape_tag == |types|::TAG_SUM && spec.multiplicity == |tags|::MULTIPLICITY_LINEAR && !spec.owns_linear_claim
+        }
+    };
+    outcome
+}
+
 public machine is_linear_retirable_type(
     input: @|codec|::CanonicalPublishInput,
     nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
@@ -564,7 +612,11 @@ public machine is_linear_retirable_type(
         true -> false,
         false -> {
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
-            spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(input, nodes, type_id)
+            spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_LINEAR && (plain_linear_retirable(input, nodes, type_id, false) || sum_has_claimless_case(
+                input,
+                nodes,
+                type_id
+            ))
         }
     };
     outcome
@@ -864,9 +916,10 @@ machine append_projected_edge_cleanup(
                 false -> {
                     let before: u64 = input.cleanup_action_count;
                     let comp_ok: bool8 = complement_place(input, structural_type, moved);
+                    let retire_home: bool8 = linear_retirable || is_composite_linear_sum(input, structural_type);
                     let retired_ok: bool8 = match {
                         !comp_ok -> false,
-                        !linear_retirable -> true,
+                        !retire_home -> true,
                         input.cleanup_action_count < input.cleanup_actions.length && input.cleanup_action_count < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> {
                             let rslot: u64 = input.cleanup_action_count;
                             input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
@@ -2172,8 +2225,9 @@ public machine branch_discards(
                     true
                 }
             };
+            let retired_consumed: bool8 = settled_branch && retire_consumed_branch_inherited(input, roots, flow, block_index, crash_yes, crash_no);
             let param_count: u64 = roots.end_param -| roots.first_param;
-            settled_branch && inherit(input, roots.first_param, next, param_count, program, base, block_index, false, yes, flow, @pending, settle_yes)
+            retired_consumed && inherit(input, roots.first_param, next, param_count, program, base, block_index, false, yes, flow, @pending, settle_yes)
                 && inherit(input, roots.first_param, next, param_count, program, base, block_index, true, no, flow, @pending, settle_no)
         }
     };
@@ -2221,6 +2275,85 @@ public machine branch_discards(
             }
         };
         outcome
+    }
+
+    machine retire_consumed_branch_inherited(
+        input: @mutable |codec|::CanonicalPublishInput,
+        roots: @BlockRoots,
+        flow: @ParameterFlow,
+        block_index: u64,
+        crash_yes: bool8,
+        crash_no: bool8
+    ) -> bool8 {
+        let first: u64 = roots.inherited.start;
+        let count: u64 = roots.inherited.count;
+        let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flow.entries);
+        let outcome: bool8 = match {
+            count == 0u64 -> true,
+            first > entries.length || count > entries.length - first -> false,
+            _ ->
+                walk_retire(
+                    input,
+                    @entries[first..first + count],
+                    |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
+                    flow.first_extension,
+                    roots.first_arg,
+                    block_index,
+                    crash_yes,
+                    crash_no,
+                    0u64
+                )
+        };
+        outcome
+
+        machine walk_retire(
+            input: @mutable |codec|::CanonicalPublishInput,
+            inherited: @[u32],
+            places: @[PlaceUse],
+            first_extension: u64,
+            first_arg: u64,
+            block_index: u64,
+            crash_yes: bool8,
+            crash_no: bool8,
+            offset: u64
+        ) -> bool8
+            requires offset <= inherited.length
+            terminates by inherited.length - offset
+        {
+            let outcome: bool8 = match offset == inherited.length {
+                true -> true,
+                false -> {
+                    let place: u64 = inherited[offset] as u64;
+                    let key: u64 = place -| 1u64;
+                    let ok: bool8 = match place > 0u64 && key < places.length && places[key].released == 0u64 && transferred(places, place, first_arg) {
+                        false -> true,
+                        true -> {
+                            let mark: PlaceUse = places[key];
+                            match mark.owned > 0u64 && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length && input.struct_args[mark.owned - 1u64].seg_count != 0u32
+                                    && (mark.linear_retirable || is_composite_linear_sum(input, mark.structural_type)) {
+                                false -> true,
+                                true -> {
+                                    let yes_ok: bool8 = match crash_yes {
+                                        true -> true,
+                                        false -> append_edge_discard(input, first_extension, block_index, false, place, 4u8)
+                                    };
+                                    let no_ok: bool8 = match !yes_ok || crash_no {
+                                        true -> yes_ok,
+                                        false -> append_edge_discard(input, first_extension, block_index, true, place, 4u8)
+                                    };
+                                    no_ok
+                                }
+                            }
+                        }
+                    };
+                    match ok {
+                        false -> false,
+                        true -> walk_retire(input, inherited, places, first_extension, first_arg, block_index, crash_yes, crash_no, offset + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine remember(
@@ -2420,7 +2553,7 @@ machine attach_discards(
 machine settle_inherited(
     input: @mutable |codec|::CanonicalPublishInput,
     roots: @BlockRoots,
-    flow: @ParameterFlow,
+    flow: @mutable ParameterFlow,
     returned: u64,
     for_branch: bool8,
     allow_deferred_linear: bool8
@@ -2436,6 +2569,7 @@ machine settle_inherited(
                 input,
                 @entries[first..first + count],
                 |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
+                @mutable flow.types,
                 roots.first_arg,
                 returned,
                 for_branch,
@@ -2450,6 +2584,7 @@ machine settle_inherited_places(
     input: @mutable |codec|::CanonicalPublishInput,
     inherited: @[u32],
     places: @[PlaceUse],
+    types: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
     first_arg: u64,
     returned: u64,
     for_branch: bool8,
@@ -2471,7 +2606,8 @@ machine settle_inherited_places(
             match {
                 place == 0 -> false,
                 released_reference && place == returned -> false,
-                released_reference -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
+                released_reference ->
+                    settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 consumed && place == returned -> false,
                 consumed -> {
                     let settled_consumed: bool8 = match place > 0u64 && place_key < places.length {
@@ -2488,20 +2624,10 @@ machine settle_inherited_places(
                                         for_branch -> {
                                             let before_comp: u64 = input.cleanup_action_count;
                                             let comp_ok: bool8 = complement_place(input, mark.structural_type, moved);
-                                            match {
-                                                !comp_ok || input.cleanup_action_count != before_comp -> false,
-                                                !mark.linear_retirable -> true,
-                                                input.cleanup_action_count >= input.cleanup_actions.length -> false,
-                                                _ -> {
-                                                    let rslot: u64 = input.cleanup_action_count;
-                                                    input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
-                                                    input.cleanup_action_count = rslot + 1u64;
-                                                    true
-                                                }
-                                            }
+                                            comp_ok && input.cleanup_action_count == before_comp
                                         },
                                         !complement_place(input, mark.structural_type, moved) -> false,
-                                        !mark.linear_retirable -> true,
+                                        !mark.linear_retirable && !is_composite_linear_sum(input, mark.structural_type) -> true,
                                         input.cleanup_action_count >= input.cleanup_actions.length -> false,
                                         _ -> {
                                             let rslot: u64 = input.cleanup_action_count;
@@ -2516,15 +2642,21 @@ machine settle_inherited_places(
                     };
                     match settled_consumed {
                         false -> false,
-                        true -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
+                        true -> settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                     }
                 },
-                place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
+                place == returned -> settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 entry_position >= input.cleanup_actions.length -> false,
                 _ -> {
                     let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
                     let discard_tag: u8 = place_discard_tag(places, place);
-                    match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 {
+                    let decomposed_retirable: bool8 = has_typed_place && discard_tag == 0u8 && places[place_key].decomposed && plain_linear_retirable(
+                        input,
+                        types,
+                        places[place_key].structural_type,
+                        true
+                    );
+                    match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 && !decomposed_retirable {
                         true -> false,
                         false -> {
                             let action_tag: u8 = match discard_tag != 0u8 {
@@ -2537,7 +2669,7 @@ machine settle_inherited_places(
                             };
                             input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = entry_position + 1;
-                            settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
+                            settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                         }
                     }
                 }
@@ -2662,11 +2794,13 @@ machine discard_result(
                         _ -> {
                             let before_cleanup: u64 = input.cleanup_action_count;
                             let type_spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1u64];
-                            let exact_retirable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(
+                            let place_decomposed: bool8 = is_decomposed(place_snapshot, home.place_id);
+                            let exact_retirable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_LINEAR && (plain_linear_retirable(
                                 input,
                                 @mutable flow.types,
-                                entry_id
-                            );
+                                entry_id,
+                                place_decomposed
+                            ) || sum_has_claimless_case(input, @mutable flow.types, entry_id));
                             let exact_discardable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(input, entry_id);
                             let discarded: bool8 = discard_root(
                                 input,
@@ -2708,20 +2842,43 @@ machine discard_result(
 machine plain_linear_retirable(
     input: @|codec|::CanonicalPublishInput,
     nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
-    id: u64
+    id: u64,
+    allow_root_claim: bool8
 ) -> bool8 {
     let count: u64 = input.structural_type_count;
     let budget: u64 = (count *| 2) +| input.structural_case_count +| input.structural_field_count +| 1;
     let outcome: bool8 = match {
         count > input.structural_types.length || id == 0 || id > count -> false,
         !|dynamic_buffer|::ensure_len_zeroed_in_place::<RetireNode>(nodes, count) -> false,
-        _ -> walk(input, |dynamic_buffer|::as_mut_slice::<RetireNode>(nodes), id, 0, budget)
+        _ -> {
+            let slice: @mutable [RetireNode] = |dynamic_buffer|::as_mut_slice::<RetireNode>(nodes);
+            _ = clear_nodes(slice, count);
+            walk(input, slice, id, allow_root_claim, id, 0, budget)
+        }
     };
     outcome
+
+    machine clear_nodes(
+        nodes: @mutable [RetireNode],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let cleared: bool8 = match remaining == 0u64 || remaining > nodes.length {
+            true -> true,
+            false -> {
+                nodes[remaining - 1u64] = RetireNode { .. };
+                clear_nodes(nodes, remaining - 1u64)
+            }
+        };
+        cleared
+    }
 
     machine walk(
         input: @|codec|::CanonicalPublishInput,
         nodes: @mutable [RetireNode],
+        root_id: u64,
+        allow_root_claim: bool8,
         current: u64,
         parent: u64,
         budget: u64
@@ -2737,7 +2894,8 @@ machine plain_linear_retirable(
                 match {
                     node.done -> true,
                     published_structural_type_specification.id != current -> false,
-                    published_structural_type_specification.owns_linear_claim -> false,
+                    published_structural_type_specification.owns_linear_claim && (!allow_root_claim || current != root_id || published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED) ->
+                        false,
                     !node.active -> {
                         match published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_SUM {
                             true -> false,
@@ -2756,7 +2914,7 @@ machine plain_linear_retirable(
                                     },
                                     ..
                                 };
-                                walk(input, nodes, current, parent, budget - 1)
+                                walk(input, nodes, root_id, allow_root_claim, current, parent, budget - 1)
                             }
                         }
                     },
@@ -2768,15 +2926,15 @@ machine plain_linear_retirable(
                                 let field: |codec|::PublishedStructuralField = input.structural_fields[slot];
                                 nodes[current - 1].fields_left = node.fields_left - 1;
                                 match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
-                                    true -> walk(input, nodes, current, parent, budget - 1),
+                                    true -> walk(input, nodes, root_id, allow_root_claim, current, parent, budget - 1),
                                     false ->
                                         match field.field_type {
-                                            |fields|::FieldType::Scalar { .. } -> walk(input, nodes, current, parent, budget - 1),
+                                            |fields|::FieldType::Scalar { .. } -> walk(input, nodes, root_id, allow_root_claim, current, parent, budget - 1),
                                             |fields|::FieldType::Structural { type_id } ->
                                                 match {
                                                     type_id == 0 || type_id > nodes.length || nodes[type_id - 1].active -> false,
-                                                    nodes[type_id - 1].done -> walk(input, nodes, current, parent, budget - 1),
-                                                    _ -> walk(input, nodes, type_id, current, budget - 1)
+                                                    nodes[type_id - 1].done -> walk(input, nodes, root_id, allow_root_claim, current, parent, budget - 1),
+                                                    _ -> walk(input, nodes, root_id, allow_root_claim, type_id, current, budget - 1)
                                                 },
                                             _ -> false
                                         }
@@ -2793,15 +2951,115 @@ machine plain_linear_retirable(
                                 nodes[current - 1].cases_left = node.cases_left - 1;
                                 nodes[current - 1].first_field = variant.first_field;
                                 nodes[current - 1].fields_left = variant.field_count;
-                                walk(input, nodes, current, parent, budget - 1)
+                                walk(input, nodes, root_id, allow_root_claim, current, parent, budget - 1)
                             }
                         }
                     },
                     _ -> {
                         nodes[current - 1].active = false;
                         nodes[current - 1].done = true;
-                        walk(input, nodes, node.parent, 0, budget - 1)
+                        walk(input, nodes, root_id, allow_root_claim, node.parent, 0, budget - 1)
                     }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// A composite linear sum (`TAG_SUM`, `!owns_linear_claim`) owns no intrinsic
+// claim of its own: its claims live in its linear payload cases. When at least
+// one case carries no linear claim (e.g. `Failed`), retiring the empty sum home
+// on that case arm or after moving a linear payload out is sound (`RetireHome`).
+// A sum whose every case carries a linear claim still fails closed.
+machine sum_has_claimless_case(
+    input: @|codec|::CanonicalPublishInput,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
+    id: u64
+) -> bool8 {
+    let outcome: bool8 = match id == 0u64 || id > input.structural_type_count || id > input.structural_types.length || !is_composite_linear_sum(input, id) {
+        true -> false,
+        false -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1u64];
+            match spec.case_count == 0u64 || spec.first_case > input.structural_case_count || spec.first_case > input.structural_cases.length
+                    || spec.case_count > input.structural_case_count - spec.first_case || spec.case_count > input.structural_cases.length - spec.first_case {
+                true -> false,
+                false -> check_cases(input, nodes, spec.first_case, 0u64, spec.case_count)
+            }
+        }
+    };
+    outcome
+
+    machine check_cases(
+        input: @|codec|::CanonicalPublishInput,
+        nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
+        first_case: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires first_case <= input.structural_cases.length && count <= input.structural_cases.length - first_case && offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let variant: |codec|::PublishedStructuralCase = input.structural_cases[first_case + offset];
+                let fields_ok: bool8 = match {
+                    variant.field_count == 0u64 -> true,
+                    variant.first_field > input.structural_field_count || variant.first_field > input.structural_fields.length || variant.field_count > input.structural_field_count - variant.first_field || variant.field_count > input.structural_fields.length - variant.first_field ->
+                        false,
+                    _ -> check_fields(input, nodes, variant.first_field, 0u64, variant.field_count)
+                };
+                match fields_ok {
+                    true -> true,
+                    false -> check_cases(input, nodes, first_case, offset + 1u64, count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_fields(
+        input: @|codec|::CanonicalPublishInput,
+        nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
+        first_field: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires first_field <= input.structural_fields.length && count <= input.structural_fields.length - first_field && offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[first_field + offset];
+                let field_ok: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+                    true -> true,
+                    false ->
+                        match field.field_type {
+                            |fields|::FieldType::Scalar { .. } -> true,
+                            |fields|::FieldType::ByteSequence { .. } -> true,
+                            |fields|::FieldType::Atomic { .. } -> true,
+                            |fields|::FieldType::Structural { type_id } ->
+                                match type_id == 0u64 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+                                    true -> false,
+                                    false -> {
+                                        let child: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
+                                        match {
+                                            child.id != type_id || child.owns_linear_claim -> false,
+                                            child.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> true,
+                                            child.multiplicity == |tags|::MULTIPLICITY_AFFINE -> true,
+                                            child.multiplicity == |tags|::MULTIPLICITY_LINEAR -> plain_linear_retirable(input, nodes, type_id, false),
+                                            _ -> false
+                                        }
+                                    }
+                                },
+                            _ -> false
+                        }
+                };
+                match field_ok {
+                    false -> false,
+                    true -> check_fields(input, nodes, first_field, offset + 1u64, count)
                 }
             }
         };
@@ -2888,11 +3146,13 @@ machine parameters(
                         true -> input.structural_types[parameter.structural_type - 1u64],
                         false -> |codec|::PublishedStructuralTypeSpec { .. }
                     };
-                    let param_retirable: bool8 = parameter.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(
+                    let param_decomposed: bool8 = is_decomposed(|dynamic_buffer|::as_slice::<PlaceUse>(@flow.places), parameter.place_id);
+                    let param_retirable: bool8 = parameter.multiplicity == |tags|::MULTIPLICITY_LINEAR && (plain_linear_retirable(
                         input,
                         @mutable flow.types,
-                        parameter.structural_type
-                    );
+                        parameter.structural_type,
+                        param_decomposed
+                    ) || sum_has_claimless_case(input, @mutable flow.types, parameter.structural_type));
                     let param_discardable: bool8 = parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(
                         input,
                         parameter.structural_type

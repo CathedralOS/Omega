@@ -207,6 +207,12 @@ machine translate_block(
         true -> lowered_block.term_val_a,
         false -> 0
     };
+    start.transferred_view = match {
+        shape.storage != 0u64 && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN -> lowered_block.term_val_a,
+        lowered_block.terminator_kind == |lowered_ir|::TERM_JUMP && lowered_block.term_val_a != |lowered_ir|::VALUE_NONE && target_has_block_param(program, lowered_block.term_target_true) ->
+            lowered_block.term_val_a,
+        _ -> 0u32
+    };
     match inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base && inst_base <= arenas.value_places.length && inst_count <= arenas.value_places.length - inst_base {
         true ->
             |instructions|::emit_block_ops(
@@ -235,6 +241,7 @@ machine translate_block(
         output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, @mutable arenas.ownership) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        !mark_decomposed_places(program, inst_base, 0u64, inst_count, arenas) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             let first_operation: u64 = ops_state.segment_op;
             let first_block_parameter: u64 = ops_state.segment_param;
@@ -438,6 +445,22 @@ machine translate_block(
     outcome
 }
 
+machine target_has_block_param(
+    program: @|lowered_ir|::LoweredProgram,
+    target_block_id: u32
+) -> bool8 {
+    let slot: u64 = (target_block_id as u64) -| 1u64;
+    let outcome: bool8 = match target_block_id == |lowered_ir|::BLOCK_NONE || slot >= program.blocks.length {
+        true -> false,
+        false -> {
+            let row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, slot);
+            let start: u64 = row.inst_start as u64;
+            row.inst_count != 0u32 && start < program.insts.length && |lowered_ir|::insts_at(program, start).op == |lowered_ir|::OP_BLOCK_PARAM
+        }
+    };
+    outcome
+}
+
 machine emit_external_exit(
     output_block_slot: u64,
     local_block_id: u64,
@@ -623,6 +646,39 @@ machine finish_crash_exit(
             };
             workspace.input.blocks.count = output_block_slot + 1u64;
             |block_state|::block_state_after_exit(ops_state, next_edge_id, ops_state.crash_mask | crash_bit)
+        }
+    };
+    outcome
+}
+
+machine mark_decomposed_places(
+    program: @|lowered_ir|::LoweredProgram,
+    inst_base: u64,
+    offset: u64,
+    inst_count: u64,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> bool8
+    requires offset <= inst_count
+    terminates by inst_count - offset
+{
+    let outcome: bool8 = match offset >= inst_count {
+        true -> true,
+        false -> {
+            let slot: u64 = inst_base +| offset;
+            let ok: bool8 = match slot < program.insts.length && |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_DECOMPOSE {
+                false -> true,
+                true -> {
+                    let place_id: u64 = |arenas_mod|::value_places_at(arenas, slot).id;
+                    match place_id == 0u64 {
+                        true -> true,
+                        false -> |cleanup|::mark_decomposed(@mutable arenas.ownership, place_id)
+                    }
+                }
+            };
+            match ok {
+                false -> false,
+                true -> mark_decomposed_places(program, inst_base, offset + 1u64, inst_count, arenas)
+            }
         }
     };
     outcome

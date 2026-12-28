@@ -207,6 +207,13 @@ public data PublishedBoundarySource [copy] {
     result: |entry_wire|::ByteSpan;
     may_suspend: bool8;
     may_block: bool8;
+    operands: |policies|::Range;
+    has_specialization: bool8;
+    template_nominal: |entry_wire|::ByteSpan;
+    template_callable: |entry_wire|::ByteSpan;
+    template_semantic: |entry_wire|::ByteSpan;
+    closed_semantic: |entry_wire|::ByteSpan;
+    specialization_commitment: [u8; 32];
 }
 
 public data PublishedBoundaryMachineSpec [copy] {
@@ -4363,7 +4370,8 @@ public machine push_zeroed_storage(
             true -> {
                 let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
                 match {
-                    element.id != target || element.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED || element.owns_linear_claim -> false,
+                    element.id != target || (element.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED && element.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE) || element.owns_linear_claim ->
+                        false,
                     element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR -> true,
                     element.shape_tag == |stype|::TAG_RECORD_PACKED -> parent_extent > 0 && element.field_count > 0,
                     element.shape_tag == |stype|::TAG_FIXED_ARRAY && parent_extent > 0 && element.array_length > 0 && depth > 0 ->

@@ -5,8 +5,13 @@
 // coordinate, never the type-pool slot or declaration order.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_application_identity}/encoding.omg;
+use {psi_application_identity}/conformance_identity.omg as conformance_id;
+use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/codec_bytes.omg as bytes;
+use {lowered_program_names}/lowered_types.omg as types;
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/providers/calling_policy_requests.omg as policies;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
@@ -878,4 +883,394 @@ public machine append_application(
         }
     };
     selected_outcome
+}
+
+// Formats a canonical unspecialized method requirement identity for a native
+// trait that has at least one generic/const-generic method:
+// `named-callable(path(<esc(nominal(package-owner(32:<hex>),path(<raw_path>)))>),parameters(),result-dispatch())`.
+public machine format_canonical_requirement(
+    key: @[u8; 32],
+    output: @mutable [u8],
+    raw_start: u64,
+    raw_len: u64,
+    position: u64
+) -> u64 {
+    let selected_outcome: u64 = match raw_len == 0u64 || raw_start > output.length || raw_len > output.length - raw_start || position > output.length {
+        true -> 0u64,
+        false -> {
+            let limit: u64 = output.length -| position;
+            mutable method_nominal: Text = create_text(limit);
+            method_nominal.writer = |encoding|::start();
+            write_nominal(@mutable method_nominal, key, @output[raw_start..raw_start + raw_len], false);
+            mutable callable: Text = create_text(limit);
+            callable.writer = |encoding|::start();
+            write_callable(@mutable callable, text(@method_nominal), "");
+            let encoded: @[u8] = text(@callable);
+            let outcome: u64 = match !method_nominal.writer.ok || !callable.writer.ok || encoded.length == 0u64 || encoded.length > output.length - position {
+                true -> 0u64,
+                false -> {
+                    copy_bytes_local(@mutable output[position..position + encoded.length], encoded, 0u64);
+                    encoded.length
+                }
+            };
+            release_text(move callable);
+            release_text(move method_nominal);
+            outcome
+        }
+    };
+    selected_outcome
+
+    machine copy_bytes_local(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && destination.length == source.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_bytes_local(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Mirrors `native_services.rs:1651-1778`: closes a specialized native boundary
+// requirement (`method_arguments`, `ClosedRequirement` semantic & callable
+// identities, and `CheckedMachineSpecialization` commitment).
+public machine attach_native_specialization(
+    typed: @|types|::LoweredTypes,
+    member_arguments: u32,
+    package_key: @[u8; 32],
+    owner_identity: @[u8],
+    raw_path: @[u8],
+    slot: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    let valid_header: bool8 = slot < input.boundary_machines.length && input.name_len <= input.name_pool.length && owner_identity.length > 0u64
+        && raw_path.length > 0u64 && member_arguments != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, member_arguments) == |types|::TY_KIND_GENERIC_INSTANCE;
+    let outcome: bool8 = match valid_header {
+        false -> false,
+        true -> {
+            let first_arg: u64 = |types|::type_data_b(@typed.pool, member_arguments) as u64;
+            let arg_count: u64 = |types|::type_data_c(@typed.pool, member_arguments) as u64;
+            let operands_first: u64 = input.interfaces.calling.operand_count;
+            let template_callable_start: u64 = input.boundary_machines[slot].source.requirement.start;
+            let template_callable_len: u64 = input.boundary_machines[slot].source.requirement.len;
+            let spans_ok: bool8 = arg_count > 0u64 && arg_count <= 4294967295u64 && first_arg <= (typed.pool.args_count as u64) && arg_count <= (typed.pool.args_count as u64) - first_arg
+                && operands_first <= input.interfaces.calling.operands.length && arg_count <= input.interfaces.calling.operands.length - operands_first
+                && template_callable_len > 0u64 && template_callable_start <= input.name_len && template_callable_len <= input.name_len - template_callable_start;
+            match spans_ok {
+                false -> false,
+                true ->
+                    encode_specialization(
+                        typed,
+                        first_arg,
+                        arg_count,
+                        operands_first,
+                        template_callable_start,
+                        template_callable_len,
+                        package_key,
+                        owner_identity,
+                        raw_path,
+                        slot,
+                        input
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine encode_specialization(
+        typed: @|types|::LoweredTypes,
+        first_arg: u64,
+        arg_count: u64,
+        operands_first: u64,
+        template_callable_start: u64,
+        template_callable_len: u64,
+        package_key: @[u8; 32],
+        owner_identity: @[u8],
+        raw_path: @[u8],
+        slot: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8
+        requires slot < input.boundary_machines.length && input.name_len <= input.name_pool.length
+        requires template_callable_start <= input.name_len && template_callable_len <= input.name_len - template_callable_start
+        requires arg_count <= 4294967295u64
+            && operands_first <= input.interfaces.calling.operands.length
+            && arg_count <= input.interfaces.calling.operands.length - operands_first
+    {
+        let text_limit: u64 = input.name_pool.length -| input.name_len;
+        mutable dde: |digest|::DomainDigestEncoder;
+        let init_ok: bool8 = |conformance_id|::machine_app_commitment_init(
+            @mutable dde,
+            @input.name_pool[template_callable_start..template_callable_start + template_callable_len]
+        );
+        mutable semantic_args: Text = create_text(text_limit);
+        semantic_args.writer = |encoding|::start();
+        mutable callable_args: Text = create_text(text_limit);
+        callable_args.writer = |encoding|::start();
+        let collected_ok: bool8 = collect_const_operands(
+            typed,
+            first_arg,
+            arg_count,
+            operands_first,
+            0u64,
+            @mutable dde,
+            @mutable semantic_args,
+            @mutable callable_args,
+            input
+        );
+        let commitment: [u8; 32] = |digest|::dde_finish(@dde);
+        mutable method_nominal: Text = create_text(text_limit);
+        method_nominal.writer = |encoding|::start();
+        write_nominal(@mutable method_nominal, package_key, raw_path, false);
+        mutable template_semantic: Text = create_text(text_limit);
+        template_semantic.writer = |encoding|::start();
+        append(@mutable template_semantic, "package:");
+        append_hex(@mutable template_semantic, package_key);
+        append(@mutable template_semantic, "::declaration(");
+        atom(@mutable template_semantic, "path", raw_path);
+        append(@mutable template_semantic, ",");
+        append_pool_slice(@mutable template_semantic, input, template_callable_start, template_callable_len, false);
+        append(@mutable template_semantic, ")");
+        mutable closed_semantic: Text = create_text(text_limit);
+        closed_semantic.writer = |encoding|::start();
+        append(@mutable closed_semantic, "closed-requirement(");
+        atom(@mutable closed_semantic, "template", text(@template_semantic));
+        append(@mutable closed_semantic, ",");
+        atom(@mutable closed_semantic, "trait-application", owner_identity);
+        append(@mutable closed_semantic, ",local-arguments(");
+        append(@mutable closed_semantic, text(@semantic_args));
+        append(@mutable closed_semantic, "))");
+        mutable closed_params: Text = create_text(text_limit);
+        closed_params.writer = |encoding|::start();
+        append(@mutable closed_params, "closed-requirement(");
+        append_pool_slice(@mutable closed_params, input, template_callable_start, template_callable_len, true);
+        append(@mutable closed_params, ",");
+        atom(@mutable closed_params, "trait-application", owner_identity);
+        append(@mutable closed_params, ",local-arguments(");
+        append(@mutable closed_params, text(@callable_args));
+        append(@mutable closed_params, "),");
+        atom(@mutable closed_params, "parameters", "");
+        append(@mutable closed_params, ")");
+        mutable closed_callable: Text = create_text(text_limit);
+        closed_callable.writer = |encoding|::start();
+        write_callable(@mutable closed_callable, text(@method_nominal), text(@closed_params));
+        let all_ok: bool8 = all_true9(
+            init_ok,
+            collected_ok,
+            semantic_args.writer.ok,
+            callable_args.writer.ok,
+            method_nominal.writer.ok,
+            template_semantic.writer.ok,
+            closed_semantic.writer.ok,
+            closed_params.writer.ok,
+            closed_callable.writer.ok
+        );
+        let saved: bool8 = commit_specialization(
+            all_ok,
+            slot,
+            operands_first,
+            arg_count,
+            template_callable_start,
+            template_callable_len,
+            raw_path,
+            text(@method_nominal),
+            text(@template_semantic),
+            text(@closed_semantic),
+            text(@closed_callable),
+            commitment,
+            input
+        );
+        release_text(move closed_callable);
+        release_text(move closed_params);
+        release_text(move closed_semantic);
+        release_text(move template_semantic);
+        release_text(move method_nominal);
+        release_text(move callable_args);
+        release_text(move semantic_args);
+        saved
+    }
+
+    machine all_true9(
+        a: bool8,
+        b: bool8,
+        c: bool8,
+        d: bool8,
+        e: bool8,
+        f: bool8,
+        g: bool8,
+        h: bool8,
+        k: bool8
+    ) -> bool8 {
+        a && b && c && d && e && f && g && h && k
+    }
+
+    machine append_pool_slice(
+        value: @mutable Text,
+        input: @|codec|::CanonicalPublishInput,
+        start: u64,
+        len: u64,
+        as_template_atom: bool8
+    ) {
+        match start <= input.name_len && len <= input.name_len - start && start + len <= input.name_pool.length {
+            true ->
+                match as_template_atom {
+                    true -> atom(value, "template", @input.name_pool[start..start + len]),
+                    false -> append(value, @input.name_pool[start..start + len])
+                },
+            false -> {
+                value.writer.ok = false;
+            }
+        };
+    }
+
+    machine commit_specialization(
+        all_ok: bool8,
+        slot: u64,
+        operands_first: u64,
+        arg_count: u64,
+        template_callable_start: u64,
+        template_callable_len: u64,
+        raw_path: @[u8],
+        nom_text: @[u8],
+        tsem_text: @[u8],
+        csem_text: @[u8],
+        ccall_text: @[u8],
+        commitment: [u8; 32],
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8
+        requires slot < input.boundary_machines.length
+    {
+        let outcome: bool8 = match all_ok {
+            false -> false,
+            true -> {
+                let raw_start: u64 = |codec|::push_name_bytes(input, raw_path);
+                let nom_start: u64 = |codec|::push_name_bytes(input, nom_text);
+                let tsem_start: u64 = |codec|::push_name_bytes(input, tsem_text);
+                let csem_start: u64 = |codec|::push_name_bytes(input, csem_text);
+                let ccall_start: u64 = |codec|::push_name_bytes(input, ccall_text);
+                match !input.exhausted && raw_start < |codec|::CANONICAL_MAX_NAMES && nom_start < |codec|::CANONICAL_MAX_NAMES && tsem_start < |codec|::CANONICAL_MAX_NAMES
+                        && csem_start < |codec|::CANONICAL_MAX_NAMES && ccall_start < |codec|::CANONICAL_MAX_NAMES {
+                    false -> false,
+                    true -> {
+                        input.interfaces.calling.operand_count = operands_first +| arg_count;
+                        input.boundary_machines[slot].name_start = ccall_start;
+                        input.boundary_machines[slot].name_len = ccall_text.length;
+                        input.boundary_machines[slot].source.path = |codec|::boundary_span(raw_start, raw_path.length);
+                        input.boundary_machines[slot].source.operands = |policies|::Range { first: operands_first, count: arg_count };
+                        input.boundary_machines[slot].source.has_specialization = true;
+                        input.boundary_machines[slot].source.template_nominal = |codec|::boundary_span(nom_start, nom_text.length);
+                        input.boundary_machines[slot].source.template_callable = |codec|::boundary_span(template_callable_start, template_callable_len);
+                        input.boundary_machines[slot].source.template_semantic = |codec|::boundary_span(tsem_start, tsem_text.length);
+                        input.boundary_machines[slot].source.closed_semantic = |codec|::boundary_span(csem_start, csem_text.length);
+                        input.boundary_machines[slot].source.specialization_commitment = commitment;
+                        true
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_hex(
+        value: @mutable Text,
+        key: @[u8; 32]
+    ) {
+        mutable hex_buf: [u8; 64];
+        mutable w: |encoding|::Writer = |encoding|::start();
+        |encoding|::hex(@mutable hex_buf[..], @mutable w, @key[..]);
+        match w.ok && w.length <= hex_buf.length {
+            true -> append(value, @hex_buf[..w.length]),
+            false -> {
+                value.writer.ok = false;
+            }
+        };
+    }
+
+    machine collect_const_operands(
+        typed: @|types|::LoweredTypes,
+        first_arg: u64,
+        arg_count: u64,
+        operands_first: u64,
+        index: u64,
+        dde: @mutable |digest|::DomainDigestEncoder,
+        semantic_args: @mutable Text,
+        callable_args: @mutable Text,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8
+        requires index <= arg_count && arg_count <= 4294967295u64
+        terminates by arg_count - index
+    {
+        let outcome: bool8 = match index == arg_count {
+            true -> true,
+            false -> {
+                let arg_ty: u32 = |types|::pool_arg_at(@typed.pool, first_arg +| index);
+                let carrier: u32 = |types|::type_data_a(@typed.pool, arg_ty);
+                let unsigned_ok: bool8 = carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U16 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64
+                    || carrier == |types|::TYPE_UNTYPED_INT;
+                let dest_slot: u64 = operands_first +| index;
+                match |types|::type_kind(@typed.pool, arg_ty) == |types|::TY_KIND_CONST_INTEGER && unsigned_ok && dest_slot < input.interfaces.calling.operands.length {
+                    false -> false,
+                    true -> {
+                        let lo: u64 = |types|::type_data_b(@typed.pool, arg_ty) as u64;
+                        let hi: u64 = |types|::type_data_c(@typed.pool, arg_ty) as u64;
+                        let value: u64 = lo | (hi << 32u64);
+                        mutable expr_buf: [u8; 64];
+                        mutable ew: |encoding|::Writer = |encoding|::start();
+                        |encoding|::append(@mutable expr_buf[..], @mutable ew, "index-expression(integer(");
+                        |encoding|::decimal(@mutable expr_buf[..], @mutable ew, value);
+                        |encoding|::append(@mutable expr_buf[..], @mutable ew, "))");
+                        match ew.ok && ew.length > 0u64 && ew.length <= expr_buf.length {
+                            false -> false,
+                            true -> {
+                                let expr_bytes: @[u8] = @expr_buf[..ew.length];
+                                let id_start: u64 = |codec|::push_name_bytes(input, expr_bytes);
+                                match !input.exhausted && id_start < |codec|::CANONICAL_MAX_NAMES {
+                                    false -> false,
+                                    true -> {
+                                        input.interfaces.calling.operands[dest_slot] = |abi_identity|::CallingStaticOperandView {
+                                            ordinal: index as u32,
+                                            kind: |abi_identity|::CALL_OPERAND_CONST,
+                                            id_start: id_start,
+                                            id_len: expr_bytes.length
+                                        };
+                                        |conformance_id|::machine_app_hash_str(dde, "value");
+                                        |conformance_id|::machine_app_hash_str(dde, expr_bytes);
+                                        match index > 0u64 {
+                                            true -> {
+                                                append(semantic_args, ",");
+                                                append(callable_args, ",");
+                                            },
+                                            false -> {}
+                                        };
+                                        append(semantic_args, "parameter(kind(const),");
+                                        append(semantic_args, expr_bytes);
+                                        append(semantic_args, ")");
+                                        append(callable_args, expr_bytes);
+                                        collect_const_operands(
+                                            typed,
+                                            first_arg,
+                                            arg_count,
+                                            operands_first,
+                                            index + 1u64,
+                                            dde,
+                                            semantic_args,
+                                            callable_args,
+                                            input
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }

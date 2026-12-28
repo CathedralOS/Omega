@@ -1494,6 +1494,50 @@ public machine linear_crash_and_released_view_twins()
             check(|cleanup|::index_transfers(@view_input, @mutable view_flow));
             check(!|cleanup|::return_discards(@mutable view_input, @bad_return_roots, @mutable view_flow, 1u64, 1u64, 0u64, true));
 
+            // Linear record destructuring (`OP_DECOMPOSE`) positive and fail-closed negative twins:
+            // A plain linear record marked decomposed via `cleanup::mark_decomposed` retires cleanly without
+            // emitting a discard; the exact same live linear record WITHOUT `mark_decomposed` fails closed.
+            mutable lin_input: |codec|::CanonicalPublishInput;
+            lin_input.structural_type_count = 1u64;
+            lin_input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |types|::TAG_RECORD_PACKED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                owns_linear_claim: true,
+                ..
+            };
+            lin_input.structural_place_count = 1u64;
+            lin_input.structural_param_count = 1u64;
+            lin_input.structural_params[0] = |codec|::PublishedStructuralParam {
+                place_id: 1u64,
+                structural_type: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                ..
+            };
+            lin_input.blocks.count = 1u64;
+            lin_input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1u64, .. };
+            mutable lin_flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable lin_flow, 1u64, 0u64));
+            let lin_roots_neg: |cleanup|::BlockRoots = match 0u64 < lin_flow.blocks.length {
+                true -> |cleanup|::enter(@mutable lin_flow, 0u64, 0u64, 1u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@lin_input, @mutable lin_flow));
+            // Negative twin: un-decomposed resource-claimed linear record fails closed on return.
+            check(!|cleanup|::return_discards(@mutable lin_input, @lin_roots_neg, @mutable lin_flow, 0u64, 0u64, 0u64, false));
+            // Positive twin: marking the destructured linear record decomposed retires it with linear retirement cleanup.
+            check(|cleanup|::reset(@mutable lin_flow, 1u64, 0u64));
+            let lin_roots_pos: |cleanup|::BlockRoots = match 0u64 < lin_flow.blocks.length {
+                true -> |cleanup|::enter(@mutable lin_flow, 0u64, 0u64, 1u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@lin_input, @mutable lin_flow));
+            check(|cleanup|::mark_decomposed(@mutable lin_flow, 1u64));
+            check(|cleanup|::return_discards(@mutable lin_input, @lin_roots_pos, @mutable lin_flow, 0u64, 0u64, 0u64, false));
+            check(lin_input.cleanup_action_count == 1u64 && lin_input.cleanup_actions[0].tag == 4u8 && lin_input.cleanup_actions[0].place_id == 1u64);
+            |cleanup|::release(move lin_flow);
+
             |cleanup|::release(move view_flow);
             |cleanup|::release(move flow);
             |ir|::lowered_program_release(move program);

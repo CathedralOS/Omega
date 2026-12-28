@@ -127,6 +127,9 @@ public const OP_CPU_PAUSE: u8 = 61u8;
 public const OP_BORROW_AT: u8 = 62u8;
 // Exclusive mutability upgrade (`upgrade_mutability`): `arg_a` is the source `@T`, `type_id` is `@mutable T`.
 public const OP_UPGRADE_MUTABILITY: u8 = 63u8;
+// Exhaustive linear record destructuring (`let { ... } = move x;`):
+// `arg_a` is the owned linear record value being decomposed; `type_id` is its carrier type; unit result.
+public const OP_DECOMPOSE: u8 = 64u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;
@@ -10302,7 +10305,7 @@ public machine summarize_returns(
                         true
                     },
                     instruction.op == OP_CALL -> collect_arguments(program, instruction, slot, 0),
-                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_UPGRADE_MUTABILITY
+                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_DECOMPOSE
                 };
                 match recorded {
                     true -> collect(program, slot + 1, end),

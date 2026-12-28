@@ -497,7 +497,7 @@ machine inspect(
                             }
                         },
                         row.op == |ir|::OP_AUTHORED_ASSEMBLY -> Step::Advance { fact: |ir|::BorrowEffect::Assembly, cursor: next },
-                        row.op >= |ir|::OP_CONST_UINT && row.op <= |ir|::OP_UPGRADE_MUTABILITY -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
+                        row.op >= |ir|::OP_CONST_UINT && row.op <= |ir|::OP_DECOMPOSE -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
                         _ -> Step::Invalid
                     }
                 }

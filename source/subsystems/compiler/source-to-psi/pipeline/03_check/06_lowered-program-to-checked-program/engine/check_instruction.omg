@@ -47,6 +47,127 @@ use bounds/element_bounds.omg;
 use invocations/call_guarantees.omg;
 use bounds/embed_equations.omg;
 
+// Prove the active sum variant of a non-parameter, non-defaulted local when
+// its sole store in the machine is a matching `OP_CASE_INIT` and no instruction
+// in the machine takes a whole-local writable borrow or mutation escape of it.
+machine unique_case_init_local(
+    program: @|lowered_program|::LoweredProgram,
+    machine_idx: u32,
+    instruction: |lowered_program|::LoweredInst
+) -> u32 {
+    let subject_id: u64 = instruction.arg_a as u64;
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    let outcome: u32 = match {
+        instruction.imm_u64 == 0u64 || instruction.imm_u64 > |lowered_types|::MAX_SYMBOLS -> 0u32,
+        subject_id == 0u64 || subject_id >(program.inst_count as u64) || subject_id > program.insts.length -> 0u32,
+        machine_idx == 0u32 || machine_slot >= (program.machine_count as u64) || machine_slot >= program.machines.length -> 0u32,
+        _ -> {
+            let load: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject_id - 1u64);
+            let local_id: u32 = load.arg_a;
+            let local_slot: u64 = (local_id as u64) -| 1u64;
+            match load.op == |lowered_program|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < (program.local_count as u64) && local_slot < program.locals.length {
+                false -> 0u32,
+                true -> {
+                    let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                    let init_val: u32 = match !local_row.is_param && !local_row.defaulted && local_row.type_id == load.type_id {
+                        true -> |value_origins|::unique_store(program, local_id),
+                        false -> 0u32
+                    };
+                    let init_slot: u64 = (init_val as u64) -| 1u64;
+                    match init_val > 0u32 && init_slot < (program.inst_count as u64) && init_slot < program.insts.length {
+                        false -> 0u32,
+                        true -> {
+                            let init_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, init_slot);
+                            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+                            let block_start: u64 = machine_row.block_start as u64;
+                            let block_end: u64 = block_start +| (machine_row.block_count as u64);
+                            match init_inst.op == |lowered_program|::OP_CASE_INIT && init_inst.imm_u64 == instruction.imm_u64 && init_inst.type_id == load.type_id
+                                    && block_start <= block_end && block_end <= (program.block_count as u64) && block_end <= program.blocks.length
+                                    && !has_whole_local_writable_escape(program, local_id, block_start, block_end) {
+                                true -> instruction.imm_u64 as u32,
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine is_load_of_local(
+        program: @|lowered_program|::LoweredProgram,
+        value_id: u32,
+        local_id: u32
+    ) -> bool8 {
+        let slot: u64 = (value_id as u64) -| 1u64;
+        value_id > 0u32 && slot < (program.inst_count as u64) && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_LOAD_LOCAL
+            && |lowered_program|::insts_at(program, slot).arg_a == local_id
+    }
+
+    machine block_has_escape(
+        program: @|lowered_program|::LoweredProgram,
+        local_id: u32,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= program.insts.length
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor == limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let writable_borrow: bool8 = row.op == |lowered_program|::OP_BORROW && row.arg_b != |lowered_types|::REF_ACCESS_SHARED && is_load_of_local(
+                    program,
+                    row.arg_a,
+                    local_id
+                );
+                let whole_escape: bool8 = writable_borrow || (row.op == |lowered_program|::OP_COLLECTION_WINDOW && is_load_of_local(
+                    program,
+                    row.arg_a,
+                    local_id
+                )) || (row.op == |lowered_program|::OP_ATOMIC_OP && row.imm_u64 > 0u64 && (row.arg_b as u64) < (program.arg_count as u64) && (row.arg_b as u64) < program.args.length
+                    && is_load_of_local(program, |lowered_program|::args_at(program, row.arg_b as u64), local_id));
+                match whole_escape {
+                    true -> true,
+                    false -> block_has_escape(program, local_id, cursor + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_whole_local_writable_escape(
+        program: @|lowered_program|::LoweredProgram,
+        local_id: u32,
+        block_cursor: u64,
+        block_end: u64
+    ) -> bool8
+        requires block_cursor <= block_end && block_end <= program.
+        blocks.length
+        terminates by block_end - block_cursor
+    {
+        let outcome: bool8 = match block_cursor == block_end {
+            true -> false,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_cursor);
+                let inst_start: u64 = blk.inst_start as u64;
+                let inst_end: u64 = inst_start +| (blk.inst_count as u64);
+                match inst_start <= inst_end && inst_end <= program.insts.length {
+                    false -> true,
+                    true ->
+                        match block_has_escape(program, local_id, inst_start, inst_end) {
+                            true -> true,
+                            false -> has_whole_local_writable_escape(program, local_id, block_cursor + 1u64, block_end)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Refute or prove the entire new resident, never the returned old value.
 machine atomic_update_preserves_domain(
     program: @|lowered_program|::LoweredProgram,
@@ -7164,7 +7285,7 @@ machine check_instruction(
             };
             match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
                 true -> {
-                    let active_case: u32 = |branch_bounds|::payload_case(
+                    let branch_case: u32 = |branch_bounds|::payload_case(
                         program,
                         facts,
                         |check_workspace|::branches_slice(workspace),
@@ -7173,6 +7294,10 @@ machine check_instruction(
                         instruction,
                         |projection_bounds|::unchanged_subject(program, @workspace.history, instruction.arg_a)
                     );
+                    let active_case: u32 = match branch_case != 0u32 || instruction.imm_u64 == 0u64 {
+                        true -> branch_case,
+                        false -> unique_case_init_local(program, machine_idx, instruction)
+                    };
                     |cverdict|::set_payload_case(verdict, inst_slot, active_case);
                     let receiver_slot: u64 = (instruction.arg_a - 1u32) as u64;
                     |borrow_checks|::record_projection(program, facts, instruction, inst_slot, receiver_slot, workspace);
@@ -7871,6 +7996,14 @@ machine check_instruction(
             check_borrow_at(program, facts, instruction, inst_slot, instruction_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
         operation_code == |lowered_program|::OP_UPGRADE_MUTABILITY ->
             check_upgrade_mutability(program, facts, instruction, inst_slot, instruction_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
+        operation_code == |lowered_program|::OP_DECOMPOSE -> {
+            |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+            match instruction.arg_a == 0u32 || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 {
+                true ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a),
+                false -> {}
+            };
+        },
         operation_code == |lowered_program|::OP_CPU_SUPPORTS -> {
             let valid_query: bool8 = |lowered_types|::is_boolean_type(@facts.pool, instruction.type_id as u32) && instruction.imm_u64 == 0u64
                 && instruction.arg_a <= 255u32 && instruction.arg_b <= 255u32 && |cpu_features|::cpu_feature_from_tags(

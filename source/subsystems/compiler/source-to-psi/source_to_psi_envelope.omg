@@ -2678,12 +2678,8 @@ machine borrowed_result(
                                 machine_id - 1
                             ) != 0,
                         result_kind != |typed_syntax_side_table|::TY_KIND_REFERENCE -> false,
-                        |application|::scalar_referent(@workspace.typed, element) ->
-                            (access == |typed_syntax_side_table|::REF_ACCESS_SHARED || access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE)
-                                && |lowered_program|::machine_result_lifetime_binder_at(@workspace.lowered, machine_id - 1) && |lowered_program|::machine_result_lifetime_params_at(
-                                @workspace.lowered,
-                                machine_id - 1
-                            ) != 0,
+                        (|application|::scalar_referent(@workspace.typed, element) || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_SLICE || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_ARRAY) && |lowered_program|::machine_result_lifetime_binder_at(@workspace.lowered, machine_id - 1) && |lowered_program|::machine_result_lifetime_params_at(@workspace.lowered, machine_id - 1) != 0 ->
+                            access == |typed_syntax_side_table|::REF_ACCESS_SHARED || access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
                         lifetimes != 1 -> false,
                         access != |typed_syntax_side_table|::REF_ACCESS_SHARED || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) != |typed_syntax_side_table|::TY_KIND_SLICE ->
                             false,
@@ -2827,11 +2823,15 @@ machine local_receiver(
                             ) == |typed_syntax_side_table|::REF_ACCESS_MUTABLE || |typed_syntax_side_table|::type_data_b(
                                 @workspace.typed.pool,
                                 |typed_syntax_side_table|::expr_types_get(@workspace.typed, receiver - 1u64)
-                            ) == (|semantics|::REF_WRITE_ONLY as u32)) && names_kind(
+                            ) == (|semantics|::REF_WRITE_ONLY as u32)) && (names_kind(
                                 |resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved),
                                 symbol,
                                 |resolved_syntax_side_table|::KIND_PARAMETER
-                            )
+                            ) || names_kind(
+                                |resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved),
+                                symbol,
+                                |resolved_syntax_side_table|::KIND_LOCAL
+                            ))
                     }
                 }
             }
@@ -2980,7 +2980,10 @@ machine supported_local_store(
                 |values|::ExpressionNode::Name { .. } ->
                     names_kind(|resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved), symbol, |resolved_syntax_side_table|::KIND_LOCAL)
                         && (|application|::local_scalar(@workspace.typed, type_id) || |application|::nominal_value(@workspace.typed, type_id)
-                        || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)),
+                        || |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || |typed_syntax_side_table|::type_kind(
+                        @workspace.typed.pool,
+                        type_id
+                    ) == |typed_syntax_side_table|::TY_KIND_REFERENCE),
                 |values|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;

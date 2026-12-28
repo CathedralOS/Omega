@@ -2,6 +2,9 @@
 use production/values/index_evidence.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use production/values/field_projection.omg as projection;
@@ -39,7 +42,7 @@ public machine establish(
                 (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || source.id == 0u64 ->
                     0,
                 source.seg_count == 0u32 && |projection|::whole(source) == 0u64 -> 0,
-                !matches_parameter(input, source.id, source.access, first_parameter, param) -> 0,
+                !derives_from_parameter(input, source.id, source.access, first_parameter, param, false, input.struct_op_count) -> 0,
                 source.seg_count == 0u32 ->
                     |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. }),
                 _ -> {
@@ -70,16 +73,81 @@ public machine establish(
         place_id: u64,
         access: u8,
         first: u64,
-        remaining: u64
+        remaining: u64,
+        through_view: bool8
     ) -> bool8
         requires remaining <= input.structural_params.length
         terminates by remaining
     {
         transition {
             remaining <= first -> false,
-            input.structural_params[remaining - 1].place_id == place_id && input.structural_params[remaining - 1].access == access -> true,
-            _ -> matches_parameter(input, place_id, access, first, remaining - 1)
+            input.structural_params[remaining - 1].place_id == place_id && (input.structural_params[remaining - 1].access == access || (through_view && access == |tags|::ACCESS_SHARED_BORROW && input.structural_params[remaining - 1].access == |tags|::ACCESS_MUTABLE_BORROW)) ->
+                true,
+            _ -> matches_parameter(input, place_id, access, first, remaining - 1, through_view)
         }
+    }
+
+    machine is_view_derivation_op(
+        op_tag: u8
+    ) -> bool8 {
+        op_tag == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op_tag == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || op_tag == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+            || op_tag == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE || op_tag == |structural|::OP_MOVE_STRUCTURAL_VALUE
+    }
+
+    machine find_derivation_parent(
+        input: @|codec|::CanonicalPublishInput,
+        target_place: u64,
+        op_index: u64
+    ) -> u64
+        terminates by op_index
+    {
+        let outcome: u64 = match {
+            op_index == 0u64 -> 0u64,
+            op_index > input.struct_op_count || op_index > input.struct_ops.length -> 0u64,
+            _ -> {
+                let producer: |codec|::PublishedStructOp = input.struct_ops[op_index - 1u64];
+                let result_slot: u64 = producer.result_idx as u64;
+                let source_slot: u64 = producer.first_a as u64;
+                let matches: bool8 = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && result_slot < input.struct_op_result_count && result_slot < input.struct_op_results.length
+                    && input.struct_op_results[result_slot].place_id == target_place;
+                match matches {
+                    true ->
+                        match is_view_derivation_op(producer.op_tag) && producer.count_a == 1u32 && source_slot < input.struct_arg_count && source_slot < input.struct_args.length {
+                            true -> input.struct_args[source_slot].place_id,
+                            false -> 0u64
+                        },
+                    false -> find_derivation_parent(input, target_place, op_index - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine derives_from_parameter(
+        input: @|codec|::CanonicalPublishInput,
+        place_id: u64,
+        access: u8,
+        first: u64,
+        remaining: u64,
+        through_view: bool8,
+        depth: u64
+    ) -> bool8
+        requires remaining <= input.structural_params.length
+        terminates by depth
+    {
+        let outcome: bool8 = match {
+            place_id == 0u64 -> false,
+            matches_parameter(input, place_id, access, first, remaining, through_view) -> true,
+            depth == 0u64 -> false,
+            _ -> {
+                let parent_place: u64 = find_derivation_parent(input, place_id, input.struct_op_count);
+                match parent_place == 0u64 || parent_place == place_id {
+                    true -> false,
+                    false -> derives_from_parameter(input, parent_place, access, first, remaining, true, depth - 1u64)
+                }
+            }
+        };
+        outcome
     }
 }
 

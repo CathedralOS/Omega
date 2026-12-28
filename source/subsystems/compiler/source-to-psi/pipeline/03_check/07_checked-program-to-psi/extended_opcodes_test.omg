@@ -2989,6 +2989,100 @@ public machine test_mutable_views_and_returned_borrows()
         @mutable workspace.input
     ) == 0u64);
 
+    // View-derived returned borrow positive and fail-closed negative twins:
+    // A projected borrow derived through OP_ESTABLISH_MUTABLE_ELEMENT_VIEW from parameter 77 passes;
+    // a view derived from non-parameter local 88 fails closed.
+    let view_arg_param: u64 = workspace.input.struct_arg_count;
+    let view_res_param: u64 = workspace.input.struct_op_result_count;
+    let view_op_param: u64 = workspace.input.struct_op_count;
+    match view_arg_param <= 1024u64 && view_res_param <= 1024u64 && view_op_param <= 1024u64 && view_arg_param + 2u64 <= workspace.input.struct_args.length
+            && view_res_param + 2u64 <= workspace.input.struct_op_results.length && view_op_param + 2u64 <= workspace.input.struct_ops.length {
+        true -> {
+            workspace.input.struct_args[view_arg_param] = |codec|::PublishedStructArg {
+                place_id: 77u64,
+                access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                ..
+            };
+            workspace.input.struct_args[view_arg_param + 1u64] = |codec|::PublishedStructArg {
+                place_id: 88u64,
+                access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                ..
+            };
+            workspace.input.struct_arg_count = view_arg_param + 2u64;
+            workspace.input.struct_op_results[view_res_param] = |codec|::PublishedStructOpResult {
+                place_id: 75u64,
+                structural_type: join_slice_param.storage,
+                ..
+            };
+            workspace.input.struct_op_results[view_res_param + 1u64] = |codec|::PublishedStructOpResult {
+                place_id: 76u64,
+                structural_type: join_slice_param.storage,
+                ..
+            };
+            workspace.input.struct_op_result_count = view_res_param + 2u64;
+            workspace.input.struct_ops[view_op_param] = |codec|::PublishedStructOp {
+                op_tag: |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+                result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: view_res_param as u32,
+                first_a: view_arg_param as u32,
+                count_a: 1u32,
+                ..
+            };
+            workspace.input.struct_ops[view_op_param + 1u64] = |codec|::PublishedStructOp {
+                op_tag: |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+                result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: (view_res_param + 1u64) as u32,
+                first_a: (view_arg_param + 1u64) as u32,
+                count_a: 1u32,
+                ..
+            };
+            workspace.input.struct_op_count = view_op_param + 2u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let derived_from_param: |projection|::Place = |projection|::Place {
+        id: 75u64,
+        storage: u64_storage,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: proj_seg_idx as u32,
+        seg_count: 1u32,
+        ..
+    };
+    let derived_from_local: |projection|::Place = |projection|::Place {
+        id: 76u64,
+        storage: u64_storage,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: proj_seg_idx as u32,
+        seg_count: 1u32,
+        ..
+    };
+    check(|returned_borrow|::establish(
+        @program,
+        14u32,
+        derived_from_param,
+        ref_shape.storage,
+        u64_storage,
+        |decl_tags|::ACCESS_MUTABLE_BORROW,
+        72u64,
+        0u64,
+        1u64,
+        @mutable workspace.input
+    ) != 0u64);
+    check(|returned_borrow|::establish(
+        @program,
+        14u32,
+        derived_from_local,
+        ref_shape.storage,
+        u64_storage,
+        |decl_tags|::ACCESS_MUTABLE_BORROW,
+        73u64,
+        0u64,
+        1u64,
+        @mutable workspace.input
+    ) == 0u64);
+
     // Crash-tail safety: non-crashing instructions pass; unresolved OP_CALL fails closed.
     check(|crash_routes|::block_tail_crash_free(@program, 6u64, 5u64));
     check(!|crash_routes|::block_tail_crash_free(@program, 5u64, 1u64));

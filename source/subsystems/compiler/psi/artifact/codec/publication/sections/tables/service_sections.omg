@@ -6,6 +6,8 @@ use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as sreach;
 use publication/canonical_publish.omg as canon;
+use publication/providers/calling_policy_requests.omg as policies;
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use publication/sections/tables/publication_lists.omg;
 
 machine write_services(
@@ -624,20 +626,27 @@ machine write_boundary_machines(
         let outcome: u8 = match source == 0u64 {
             true -> {
                 let empty_requires_bytes: [u8; 0] = [];
-                |acall|::encode_boundary_machine_with_scalar_requires(
+                encode_boundary_streamed(
+                    input,
+                    scratch,
                     writer,
-                    @mutable scratch.encode_arena[..],
+                    bm_index,
                     hdr,
-                    @scratch.boundary_sources[bm_index],
-                    @scratch.boundary_parameter_types[fpo..fpo + poc],
-                    @input.boundary_param_order[fpo..fpo + poc],
-                    @input.boundary_scalar_params[fsc..fsc + scc],
-                    @wire_structs[0u64..stc],
-                    @wire_reqs[0u64..rqc],
+                    fpo,
+                    poc,
+                    fsc,
+                    scc,
+                    stc,
+                    rqc,
                     @empty_requires_bytes[..],
-                    @input.boundary_service_ids[ffr..ffr + frc],
-                    @input.boundary_service_ids[fcl..fcl + clc],
-                    @input.boundary_service_ids[fsy..fsy + syc]
+                    ffr,
+                    frc,
+                    fcl,
+                    clc,
+                    fsy,
+                    syc,
+                    @wire_structs[0u64..stc],
+                    @wire_reqs[0u64..rqc]
                 )
             },
             false -> {
@@ -650,21 +659,161 @@ machine write_boundary_machines(
                 match contract_requires_write_result.ok && contract_requires_write_result.next_pos <= scalar_req_buf.length {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     true ->
-                        |acall|::encode_boundary_machine_with_scalar_requires(
+                        encode_boundary_streamed(
+                            input,
+                            scratch,
+                            writer,
+                            bm_index,
+                            hdr,
+                            fpo,
+                            poc,
+                            fsc,
+                            scc,
+                            stc,
+                            rqc,
+                            @scalar_req_buf[..contract_requires_write_result.next_pos],
+                            ffr,
+                            frc,
+                            fcl,
+                            clc,
+                            fsy,
+                            syc,
+                            @wire_structs[0u64..stc],
+                            @wire_reqs[0u64..rqc]
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine encode_boundary_streamed(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        writer: @mutable |decl_wire|::WireWriter,
+        bm_index: u64,
+        hdr: @|acall|::BoundaryMachineMinimalWire,
+        fpo: u64,
+        poc: u64,
+        fsc: u64,
+        scc: u64,
+        stc: u64,
+        rqc: u64,
+        scalar_requires_bytes: @[u8],
+        ffr: u64,
+        frc: u64,
+        fcl: u64,
+        clc: u64,
+        fsy: u64,
+        syc: u64,
+        wire_structs: @[|acall|::BoundaryStructuralParamWire],
+        wire_reqs: @[|acall|::BoundaryDomainReqWire]
+    ) -> u8
+        requires bm_index < input.boundary_machine_count, input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+        requires fpo <= input.boundary_param_order_count, poc <= input.boundary_param_order_count - fpo, input.boundary_param_order_count <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
+        requires fsc <= input.boundary_scalar_param_count, scc <= input.boundary_scalar_param_count - fsc, input.boundary_scalar_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
+        requires ffr <= input.boundary_service_id_count, frc <= input.boundary_service_id_count - ffr, fcl <= input.boundary_service_id_count, clc <= input.boundary_service_id_count - fcl
+        requires fsy <= input.boundary_service_id_count, syc <= input.boundary_service_id_count - fsy, input.boundary_service_id_count <= |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS
+    {
+        let op_range: |policies|::Range = input.boundary_machines[bm_index].source.operands;
+        let outcome: u8 = match op_range.count == 0u64 {
+            true ->
+                |acall|::encode_boundary_machine_with_scalar_requires(
+                    writer,
+                    @mutable scratch.encode_arena[..],
+                    hdr,
+                    @scratch.boundary_sources[bm_index],
+                    @scratch.boundary_parameter_types[fpo..fpo + poc],
+                    @input.boundary_param_order[fpo..fpo + poc],
+                    @input.boundary_scalar_params[fsc..fsc + scc],
+                    wire_structs,
+                    wire_reqs,
+                    scalar_requires_bytes,
+                    @input.boundary_service_ids[ffr..ffr + frc],
+                    @input.boundary_service_ids[fcl..fcl + clc],
+                    @input.boundary_service_ids[fsy..fsy + syc]
+                ),
+            false -> {
+                let start_offset: u64 = writer.offset;
+                let range_ok: bool8 = input.interfaces.calling.operand_count <= input.interfaces.calling.operands.length && input.interfaces.calling.operand_count <= scratch.calling_keys.operands.length
+                    && op_range.first <= input.interfaces.calling.operand_count && op_range.count <= input.interfaces.calling.operand_count - op_range.first;
+                let status: u8 = match range_ok {
+                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    true -> {
+                        let prefix_status: u8 = |acall|::encode_boundary_header_before_method_args(
                             writer,
                             @mutable scratch.encode_arena[..],
                             hdr,
                             @scratch.boundary_sources[bm_index],
                             @scratch.boundary_parameter_types[fpo..fpo + poc],
-                            @input.boundary_param_order[fpo..fpo + poc],
-                            @input.boundary_scalar_params[fsc..fsc + scc],
-                            @wire_structs[0u64..stc],
-                            @wire_reqs[0u64..rqc],
-                            @scalar_req_buf[..contract_requires_write_result.next_pos],
-                            @input.boundary_service_ids[ffr..ffr + frc],
-                            @input.boundary_service_ids[fcl..fcl + clc],
-                            @input.boundary_service_ids[fsy..fsy + syc]
-                        )
+                            poc,
+                            op_range.count
+                        );
+                        let args_status: u8 = match prefix_status == |decl_err|::CODEC_OK {
+                            true ->
+                                write_method_args(
+                                    writer,
+                                    @mutable scratch.encode_arena[..],
+                                    @input.interfaces.calling.operands[op_range.first..op_range.first + op_range.count],
+                                    @scratch.calling_keys.operands[op_range.first..op_range.first + op_range.count],
+                                    0u64
+                                ),
+                            false -> prefix_status
+                        };
+                        match args_status == |decl_err|::CODEC_OK {
+                            true ->
+                                |acall|::encode_boundary_after_method_args(
+                                    writer,
+                                    @mutable scratch.encode_arena[..],
+                                    hdr,
+                                    @scratch.boundary_sources[bm_index],
+                                    @input.boundary_param_order[fpo..fpo + poc],
+                                    @input.boundary_scalar_params[fsc..fsc + scc],
+                                    wire_structs,
+                                    wire_reqs,
+                                    scalar_requires_bytes,
+                                    @input.boundary_service_ids[ffr..ffr + frc],
+                                    @input.boundary_service_ids[fcl..fcl + clc],
+                                    @input.boundary_service_ids[fsy..fsy + syc]
+                                ),
+                            false -> args_status
+                        }
+                    }
+                };
+                match status == |decl_err|::CODEC_OK {
+                    true -> |decl_err|::CODEC_OK,
+                    false -> {
+                        writer.offset = start_offset;
+                        status
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_method_args(
+        writer: @mutable |decl_wire|::WireWriter,
+        buffer: @mutable [u8],
+        operands: @[|abi_identity|::CallingStaticOperandView],
+        keys: @[u32],
+        index: u64
+    ) -> u8
+        requires index <= operands.length && operands.length == keys.length
+        terminates by operands.length - index
+    {
+        let outcome: u8 = match index == operands.length {
+            true -> |decl_err|::CODEC_OK,
+            false -> {
+                let kind: u8 = operands[index].kind;
+                let tag_status: u8 = match {
+                    kind == |abi_identity|::CALL_OPERAND_TYPE -> |acall|::encode_boundary_method_argument(writer, buffer, 0u8, keys[index]),
+                    kind == |abi_identity|::CALL_OPERAND_CONST -> |acall|::encode_boundary_method_argument(writer, buffer, 1u8, keys[index]),
+                    _ -> |decl_err|::CODEC_ERR_INVALID_TAG
+                };
+                match tag_status == |decl_err|::CODEC_OK {
+                    true -> write_method_args(writer, buffer, operands, keys, index + 1u64),
+                    false -> tag_status
                 }
             }
         };
