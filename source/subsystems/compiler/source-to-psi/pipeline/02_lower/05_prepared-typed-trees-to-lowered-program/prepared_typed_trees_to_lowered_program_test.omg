@@ -20,6 +20,7 @@ use {stage05_callables_and_abis}/callables.omg;
 use {stage05_clauses_stratum_and_content}/content_contracts.omg as content;
 use {stage05_machine_contracts}/contracts.omg;
 use {stage05_machine_shape_and_components}/components.omg;
+use {stage05_place_overlap_and_waves}/demand_places.omg;
 use {stage05_place_overlap_and_waves}/specialization_waves.omg as waves;
 use {stage05_rankings_and_theorems}/rankings.omg;
 use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
@@ -56,6 +57,9 @@ public machine test_extent_and_rank_widths()
     require_ok(!|extents|::extent_carrier_valid(false, true, true, 128u64));
     require_ok(|rankings|::is_supported_rank_integer(0u64, 64u64));
     require_ok(!|rankings|::is_supported_rank_integer(0u64, 0u64));
+    require_ok(|rankings|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, true).is_extent);
+    require_ok(!|rankings|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, false).valid);
+    require_ok(|demand_places|::DEMAND_OK == 0u32 && |waves|::SLOT_EVICTOR_PURGE_THRESHOLD == 2048u64);
 }
 
 public machine test_opaque_storage_and_publication()

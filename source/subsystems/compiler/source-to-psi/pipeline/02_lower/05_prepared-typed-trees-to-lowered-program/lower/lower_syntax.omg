@@ -157,6 +157,11 @@ data LowerWorkOverflow {
     case Spilled(buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem>);
 }
 
+data WorkFinalGuardsStorage {
+    case Empty;
+    case Backing(buf: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>);
+}
+
 data LowerWorkStack [linear] {
     final_guards: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>;
     initializer: u32;
@@ -167,21 +172,105 @@ data LowerWorkStack [linear] {
     len: u64;
 }
 
-machine lower_work_stack_create(
-    final_guards: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>
-) -> LowerWorkStack {
-    LowerWorkStack {
-        final_guards: move final_guards,
-        initializer: 0u32,
-        declared_result: 0u32,
-        machine_result: 0u32,
-        inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
-        overflow: LowerWorkOverflow::Inline,
-        len: 0u64
-    }
+data LowerWorkStackTakeOutcome {
+    case Ok(stack: LowerWorkStack);
+    case Failed;
 }
 
-machine lower_work_stack_release(
+machine release_work_overflow(
+    overflow: LowerWorkOverflow
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move overflow {
+        LowerWorkOverflow::Inline -> {},
+        LowerWorkOverflow::Spilled { buf } -> {
+            |dynamic_buffer|::release::<LowerWorkItem>(move buf);
+        }
+    };
+}
+
+machine release_work_final_guards(
+    storage: WorkFinalGuardsStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move storage {
+        WorkFinalGuardsStorage::Empty -> {},
+        WorkFinalGuardsStorage::Backing { buf } -> {
+            |dynamic_buffer|::release::<|order|::Obligation>(move buf);
+        }
+    };
+}
+
+machine swap_work_overflow(
+    slot: @mutable LowerWorkOverflow,
+    replacement: LowerWorkOverflow
+) -> LowerWorkOverflow
+    reaches none
+{
+    let old_value: LowerWorkOverflow = move $slot;
+    $slot = move replacement;
+    move old_value
+}
+
+machine swap_work_final_guards(
+    slot: @mutable WorkFinalGuardsStorage,
+    replacement: WorkFinalGuardsStorage
+) -> WorkFinalGuardsStorage
+    reaches none
+{
+    let old_value: WorkFinalGuardsStorage = move $slot;
+    $slot = move replacement;
+    move old_value
+}
+
+machine take_work_stack(
+    values: @mutable ExprValueMap
+) -> LowerWorkStackTakeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let overflow: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, LowerWorkOverflow::Inline);
+    let stored_guards: WorkFinalGuardsStorage = swap_work_final_guards(@mutable values.work_final_guards, WorkFinalGuardsStorage::Empty);
+    let outcome: LowerWorkStackTakeOutcome = match move stored_guards {
+        WorkFinalGuardsStorage::Backing { buf } ->
+            LowerWorkStackTakeOutcome::Ok {
+                stack: LowerWorkStack {
+                    final_guards: move buf,
+                    initializer: 0u32,
+                    declared_result: 0u32,
+                    machine_result: 0u32,
+                    inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
+                    overflow: move overflow,
+                    len: 0u64
+                }
+            },
+        WorkFinalGuardsStorage::Empty ->
+            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, move overflow);
+                    release_work_overflow(move discarded);
+                    LowerWorkStackTakeOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                    LowerWorkStackTakeOutcome::Ok {
+                        stack: LowerWorkStack {
+                            final_guards: move buffer,
+                            initializer: 0u32,
+                            declared_result: 0u32,
+                            machine_result: 0u32,
+                            inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
+                            overflow: move overflow,
+                            len: 0u64
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine return_work_stack(
+    values: @mutable ExprValueMap,
     stack: LowerWorkStack
 )
     reaches |virtual_memory|::OsPageMemory
@@ -195,32 +284,13 @@ machine lower_work_stack_release(
         overflow,
         len as _
     } = move stack;
-    |dynamic_buffer|::release::<|order|::Obligation>(move final_guards);
-    release_overflow(move overflow);
-
-    machine release_overflow(
-        overflow: LowerWorkOverflow
-    )
-        reaches |virtual_memory|::OsPageMemory
-    {
-        match move overflow {
-            LowerWorkOverflow::Inline -> {},
-            LowerWorkOverflow::Spilled { buf } -> {
-                |dynamic_buffer|::release::<LowerWorkItem>(move buf);
-            }
-        };
-    }
-}
-
-machine swap_work_overflow(
-    slot: @mutable LowerWorkOverflow,
-    replacement: LowerWorkOverflow
-) -> LowerWorkOverflow
-    reaches none
-{
-    let old_value: LowerWorkOverflow = move $slot;
-    $slot = move replacement;
-    move old_value
+    let discarded_overflow: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, move overflow);
+    release_work_overflow(move discarded_overflow);
+    let discarded_guards: WorkFinalGuardsStorage = swap_work_final_guards(
+        @mutable values.work_final_guards,
+        WorkFinalGuardsStorage::Backing { buf: move final_guards }
+    );
+    release_work_final_guards(move discarded_guards);
 }
 
 machine work_stack_get(
@@ -402,6 +472,10 @@ public data ExprValueMap [linear] {
     spec_index_last_sym: u32;
     spec_head_by_sym: |dynamic_buffer|::DynamicBuffer<u32>;
     spec_next_by_slot: |dynamic_buffer|::DynamicBuffer<u32>;
+    // Reusable work-stack overflow and final-guard buffers carried across machines
+    // in a batch so spilled bodies do not mmap/munmap per instance.
+    work_overflow: LowerWorkOverflow;
+    work_final_guards: WorkFinalGuardsStorage;
     // This belongs to the root machine and outlives its instances.
     nested: MachineLowerStack;
 }
@@ -528,6 +602,8 @@ public machine expr_value_map_create(
                                                 spec_index_last_sym: 0u32,
                                                 spec_head_by_sym: move spec_head_by_sym,
                                                 spec_next_by_slot: move spec_next_by_slot,
+                                                work_overflow: LowerWorkOverflow::Inline,
+                                                work_final_guards: WorkFinalGuardsStorage::Empty,
                                                 nested: MachineLowerStack { items: move nested_items, len: 0u64 }
                                             }
                                         }
@@ -566,9 +642,13 @@ public machine expr_value_map_release(
         spec_index_last_sym as _,
         spec_head_by_sym,
         spec_next_by_slot,
+        work_overflow,
+        work_final_guards,
         nested
     } = move values;
     let { items as nested_buf, len as _ } = move nested;
+    release_work_final_guards(move work_final_guards);
+    release_work_overflow(move work_overflow);
     |dynamic_buffer|::release::<u32>(move spec_next_by_slot);
     |dynamic_buffer|::release::<u32>(move spec_head_by_sym);
     |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move operand_probe);
@@ -9374,11 +9454,11 @@ public machine lower_planned_instance(
                     match body.location.owner in |lowered_program|::BodyOwner::Prelude {
                         true -> |prelude_lower|::ensure_prelude_stub(resolved, typed, prepared, owner.spec_id, program),
                         false ->
-                            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed ->
+                            match take_work_stack(values) {
+                                LowerWorkStackTakeOutcome::Failed ->
                                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner.sym_id),
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                    mutable stack: LowerWorkStack = lower_work_stack_create(move buffer);
+                                LowerWorkStackTakeOutcome::Ok { stack as taken } -> {
+                                    mutable stack: LowerWorkStack = move taken;
                                     lower_instance(
                                         @tables.spellings,
                                         decoded,
@@ -9395,7 +9475,7 @@ public machine lower_planned_instance(
                                         @mutable stack,
                                         program
                                     );
-                                    lower_work_stack_release(move stack);
+                                    return_work_stack(values, move stack);
                                 }
                             }
                     };
@@ -9485,49 +9565,51 @@ public machine lower_machine_with_core(
                 true -> program.service_edges.length,
                 false -> program.inst_count as u64
             };
-            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed ->
-                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
-                |dynamic_buffer|::CreateOutcome::Ok { buffer } if is_proof_only_inductive_machine(resolved, typed, machine_sym) ->
-                    |dynamic_buffer|::release::<|order|::Obligation>(move buffer),
-                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                    mutable work_stack: LowerWorkStack = lower_work_stack_create(move buffer);
-                    lower_single_machine(
-                        core,
-                        source,
-                        decoded,
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        parameters,
-                        clauses,
-                        declaration,
-                        machine_sym,
-                        val_map,
-                        @mutable work_stack,
-                        program
-                    );
-                    // A refused root can leave siblings waiting. They end with it.
-                    val_map.nested.len = 0;
-                    enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
-                    drain_nested(
-                        core,
-                        source,
-                        decoded,
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        parameters,
-                        clauses,
-                        val_map,
-                        @mutable work_stack,
-                        program,
-                        tables.nested_machines.items.length
-                    );
-                    lower_work_stack_release(move work_stack);
-                }
+            match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
+                true -> {},
+                false ->
+                    match take_work_stack(val_map) {
+                        LowerWorkStackTakeOutcome::Failed ->
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
+                        LowerWorkStackTakeOutcome::Ok { stack as taken } -> {
+                            mutable work_stack: LowerWorkStack = move taken;
+                            lower_single_machine(
+                                core,
+                                source,
+                                decoded,
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                clauses,
+                                declaration,
+                                machine_sym,
+                                val_map,
+                                @mutable work_stack,
+                                program
+                            );
+                            // A refused root can leave siblings waiting. They end with it.
+                            val_map.nested.len = 0;
+                            enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
+                            drain_nested(
+                                core,
+                                source,
+                                decoded,
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                clauses,
+                                val_map,
+                                @mutable work_stack,
+                                program,
+                                tables.nested_machines.items.length
+                            );
+                            return_work_stack(val_map, move work_stack);
+                        }
+                    }
             };
             |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_root, first_site, program);
         }

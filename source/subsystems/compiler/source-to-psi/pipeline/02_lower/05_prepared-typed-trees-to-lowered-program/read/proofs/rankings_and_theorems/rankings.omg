@@ -253,3 +253,91 @@ public machine substitute_measure_slot(
     frames[0u64].child0 = 0u64;
     subst_loop(source, subject_id, out, 0u64, frames, 1u64, val_stack, 0u64, room, steps)
 }
+
+// Mirrors `#29756` (`ranking.rs` lines 478, 552, 601, 697): classify which exact
+// storage path a structural ranking expression demands (`demand_rank_path`) so
+// ranking lowering demands only the accessed scalar/extent leaf instead of eagerly
+// expanding the entire root record tree via `name_contents`.
+public data RankingDemandTarget [copy] {
+    valid: bool8;
+    demands_storage_path: bool8;
+    is_extent: bool8;
+    appends_field_step: bool8;
+    appends_index_step: bool8;
+    expands_whole_root: bool8;
+}
+
+public machine classify_ranking_demand_target(
+    expr_kind: u64,
+    is_structural_input: bool8
+) -> RankingDemandTarget {
+    let invalid: RankingDemandTarget = RankingDemandTarget {
+        valid: false,
+        demands_storage_path: false,
+        is_extent: false,
+        appends_field_step: false,
+        appends_index_step: false,
+        expands_whole_root: false
+    };
+    let outcome: RankingDemandTarget = match {
+        expr_kind == EXPR_SLOT ->
+            RankingDemandTarget {
+                valid: true,
+                demands_storage_path: is_structural_input,
+                is_extent: false,
+                appends_field_step: false,
+                appends_index_step: false,
+                expands_whole_root: false
+            },
+        expr_kind == EXPR_FIELD ->
+            match is_structural_input {
+                false -> invalid,
+                true ->
+                    RankingDemandTarget {
+                        valid: true,
+                        demands_storage_path: true,
+                        is_extent: false,
+                        appends_field_step: true,
+                        appends_index_step: false,
+                        expands_whole_root: false
+                    }
+            },
+        expr_kind == EXPR_INDEX ->
+            match is_structural_input {
+                false -> invalid,
+                true ->
+                    RankingDemandTarget {
+                        valid: true,
+                        demands_storage_path: true,
+                        is_extent: false,
+                        appends_field_step: false,
+                        appends_index_step: true,
+                        expands_whole_root: false
+                    }
+            },
+        expr_kind == EXPR_COLLECTION_MEASURE ->
+            match is_structural_input {
+                false -> invalid,
+                true ->
+                    RankingDemandTarget {
+                        valid: true,
+                        demands_storage_path: true,
+                        is_extent: true,
+                        appends_field_step: false,
+                        appends_index_step: false,
+                        expands_whole_root: false
+                    }
+            },
+        expr_kind == EXPR_INT || expr_kind == EXPR_STRICT || expr_kind == EXPR_REQUALIFY || expr_kind == EXPR_CAST || expr_kind == EXPR_CALL ->
+            RankingDemandTarget {
+                valid: true,
+                demands_storage_path: false,
+                is_extent: false,
+                appends_field_step: false,
+                appends_index_step: false,
+                expands_whole_root: false
+            },
+        _ -> invalid
+    };
+    outcome
+}
