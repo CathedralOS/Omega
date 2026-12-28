@@ -38,11 +38,19 @@ machine same_count(
     left: u32,
     right: u32
 ) -> bool8 {
-    let a: u32 = |bounds|::measured_collection(program, left);
-    let b: u32 = |bounds|::measured_collection(program, right);
+    // A window endpoint may already be the saved initializer, while a
+    // dominating comparison names a load of that immutable local. Compare
+    // scalar snapshots first. Separate reads still need the path history.
+    let first: u32 = |bounds|::unique_immutable_init(program, left);
+    let second: u32 = |bounds|::unique_immutable_init(program, right);
+    let first_collection: u32 = |bounds|::measured_collection(program, first);
+    let second_collection: u32 = |bounds|::measured_collection(program, second);
     let outcome: bool8 = match {
-        a != 0 || b != 0 -> a != 0 && b != 0 && same_collection_length(program, history, a, b),
-        _ -> |projection|::same_path(program, history, left, right, 0, program.insts.length)
+        !count(program, first) || !count(program, second) -> false,
+        first == second -> true,
+        first_collection != 0 || second_collection != 0 ->
+            first_collection != 0 && second_collection != 0 && same_collection_length(program, history, first_collection, second_collection),
+        _ -> |projection|::same_path(program, history, first, second, 0, program.insts.length)
     };
     outcome
 }

@@ -2,6 +2,7 @@
 // A read needs a strict bound on its own receiver. A sum needs only
 // the carrier ceiling, even if u is no longer available by name.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/parameter_order.omg;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use proofs/bounds/structural/record_limits.omg as limits;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -247,7 +248,7 @@ machine call_bool_guard_difference_bound(
         true -> limit,
         false -> branches.length
     };
-    transition want_strict || guard_limit == 0u64 || capped == 0u64 {
+    transition want_strict || guard_limit == 0u64 || guard_limit > program.result_bool_guards.length || capped == 0u64 {
         true -> DifferenceBound { .. },
         false ->
             scan_branches(
@@ -279,7 +280,8 @@ machine call_bool_guard_difference_bound(
         let pstart: u64 = callee.param_start as u64;
         let offset: u64 = (parameter_id -| pstart) -| 1u64;
         let position: u64 = (call_inst.arg_b as u64) +| offset;
-        transition parameter_id > pstart && offset < (callee.param_count as u64) && position < (program.arg_count as u64) && position < program.args.length {
+        transition parameter_id > pstart && offset < (callee.param_count as u64) && offset < call_inst.imm_u64 && position < (program.arg_count as u64)
+                && position < program.args.length {
             true -> |lowered_program|::args_at(program, position),
             false -> 0u32
         }
@@ -390,6 +392,29 @@ machine call_bool_guard_difference_bound(
         outcome
     }
 
+    // A true result with a strict scalar postcondition gives one unit of
+    // room in the same carrier. Reuse only the SSA argument itself or a
+    // load of the same immutable scalar. A later mutable load may differ.
+    machine successor_pair(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        argument: u32,
+        value: u32,
+        step: u32
+    ) -> bool8 {
+        let step_id: u64 = step as u64;
+        let local: u32 = |bounds|::stable_local(program, argument);
+        let outcome: bool8 = match step_id == 0u64 || step_id > |checks|::MAX_CHECKED_VALUES || argument == 0u32 || (value != argument && (local == 0u32
+                || local != |bounds|::stable_local(program, value))) {
+            true -> false,
+            false -> {
+                let distance: |checks|::Interval = |checks|::value_range_at(verdict, step_id - 1u64);
+                distance.known && distance.minimum == 1i128 && distance.maximum == 1i128
+            }
+        };
+        outcome
+    }
+
     machine scan_guards(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -456,7 +481,25 @@ machine call_bool_guard_difference_bound(
                                 }
                             },
                             |lowered_program|::ScalarGuard::DifferenceBound { .. } -> DifferenceBound { .. },
-                            |lowered_program|::ScalarGuard::Ordered { .. } -> DifferenceBound { .. },
+                            |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                                let argument: u32 = call_arg(program, callee, call_inst, lower.local);
+                                let limit_argument: u32 = call_arg(program, callee, call_inst, upper.local);
+                                match {
+                                    !row.strict || upper_prefix != 0u32 || lower.field != 0u32 || lower.is_length || upper.field != 0u32 || upper.is_length ->
+                                        DifferenceBound { .. },
+                                    !successor_pair(program, verdict, argument, a_val, b_val) && !successor_pair(program, verdict, argument, b_val, a_val) ->
+                                        DifferenceBound { .. },
+                                    row.has_const_bound && upper.local == 0u32 && want_upper_local == 0u32 && !want_upper_length ->
+                                        DifferenceBound {
+                                            proved: true,
+                                            upper_range: |checks|::unsigned_interval(row.const_bound, row.const_bound),
+                                            ..
+                                        },
+                                    !row.has_const_bound && limit_argument != 0u32 ->
+                                        build_upper_bound(program, facts, verdict, limit_argument, false, want_upper_local, want_upper_length),
+                                    _ -> DifferenceBound { .. }
+                                }
+                            },
                             |lowered_program|::ScalarGuard::Alternative { .. } -> DifferenceBound { .. },
                             |lowered_program|::ScalarGuard::Affine { .. } -> DifferenceBound { .. },
                             |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> DifferenceBound { .. },
@@ -560,21 +603,13 @@ machine call_bool_guard_difference_bound(
                 let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
                 let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
                 let branch: |bounds|::Branch = branches[slot];
+                let call_id: u32 = match positive_dominates && !negative_dominates {
+                    true -> |bounds|::branch_call(program, branch),
+                    false -> 0u32
+                };
                 let difference_bound: DifferenceBound = match {
-                    positive_dominates && !negative_dominates && branch.op == |lowered_program|::OP_CALL ->
-                        try_call(
-                            program,
-                            facts,
-                            verdict,
-                            history,
-                            carrier_ty,
-                            branch.left_value,
-                            a_val,
-                            b_val,
-                            want_upper_local,
-                            want_upper_length,
-                            guard_limit
-                        ),
+                    call_id != 0u32 ->
+                        try_call(program, facts, verdict, history, carrier_ty, call_id, a_val, b_val, want_upper_local, want_upper_length, guard_limit),
                     positive_dominates && !negative_dominates && branch.op == |lowered_program|::OP_LOG_AND -> {
                         let first: DifferenceBound = try_call(
                             program,
@@ -3395,16 +3430,43 @@ machine entry_guard_strict_difference_bound(
     }
 }
 
-machine strict_below_guard_val(
+// Intersect the order on this path with the entry comparisons for these
+// exact scalar parameters. A nonzero affine offset belongs to the path
+// proof alone. In particular, index != count cannot imply index < count
+// without an independent upper bound.
+machine offset_order(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
-    operation: |bounds|::Operand,
-    v_local: u32
-) -> bool8 {
-    let v_op: |bounds|::Operand = |bounds|::Operand { local: v_local, delta: 0i128, .. };
-    let ordering: |bounds|::Order = |bounds|::relative(branches, positive, negative, operation, v_op);
-    operation.local != 0u32 && ordering.less && !ordering.equal && !ordering.greater
+    offset: |bounds|::Operand,
+    count: u32
+) -> |bounds|::Order {
+    let path: |bounds|::Order = |bounds|::relative_in_program(
+        program,
+        facts,
+        verdict,
+        branches,
+        positive,
+        negative,
+        offset,
+        |bounds|::Operand { local: count, .. }
+    );
+    let outcome: |bounds|::Order = match offset.local != 0u32 && offset.delta == 0i128 && (path.greater || path.equal) {
+        true -> {
+            let entry: |bounds|::Order = |parameter_order|::entry_order(program, caller, offset.local, false, count, false);
+            |bounds|::Order {
+                less: path.less && entry.less,
+                equal: path.equal && entry.equal,
+                greater: path.greater && entry.greater
+            }
+        },
+        false -> path
+    };
+    outcome
 }
 
 machine addend_matches_guard_subject(
@@ -3540,45 +3602,6 @@ machine strict_below_guard_field(
     }
 }
 
-machine param_strict_below(
-    program: @|lowered_program|::LoweredProgram,
-    owner: u64,
-    low_local: u32,
-    high_local: u32
-) -> bool8 {
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
-    low_local != 0u32 && high_local != 0u32 && scan(program, owner, low_local, high_local, 0u64, limit)
-
-    machine scan(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u64,
-        low_local: u32,
-        high_local: u32,
-        slot: u64,
-        limit: u64
-    ) -> bool8
-        requires slot <= limit && limit <= program.comparisons.length
-        terminates by limit - slot
-    {
-        let outcome: bool8 = match slot == limit {
-            true -> false,
-            false -> {
-                let count: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot);
-                let match_found: bool8 = count.owner == owner && count.carrier == |types|::TYPE_U64 && !count.left_length && !count.right_length
-                    && count.left == low_local && count.right == high_local && (count.relation in |lowered_program|::ParameterRelation::Less);
-                match match_found {
-                    true -> true,
-                    false -> scan(program, owner, low_local, high_local, slot + 1u64, limit)
-                }
-            }
-        };
-        outcome
-    }
-}
-
 machine strict_below_guard_subject(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -3593,9 +3616,10 @@ machine strict_below_guard_subject(
 ) -> bool8 {
     let outcome: bool8 = match {
         subj.is_length || subj.local == 0u32 -> false,
-        subj.field == 0u32 ->
-            strict_below_guard_val(branches, positive, negative, operation.value, subj.local) || (caller > 0u32 && operation.value.local != 0u32
-                && operation.value.delta == 0i128 && param_strict_below(program, (caller - 1u32) as u64, operation.value.local, subj.local)),
+        subj.field == 0u32 -> {
+            let ordering: |bounds|::Order = offset_order(program, facts, verdict, caller, branches, positive, negative, operation.value, subj.local);
+            operation.value.local != 0u32 && ordering.less && !ordering.equal && !ordering.greater
+        },
         _ -> strict_below_guard_field(program, facts, verdict, history, branches, positive, negative, operation, subj, 0u64)
     };
     outcome
@@ -3620,12 +3644,42 @@ machine check_eg_strict_row(
         true -> DifferenceBound { .. },
         false ->
             match group.predicate {
+                // count <= record.field - base and offset <= count put
+                // base + offset inside the carrier even if the field has
+                // since changed. Only stable scalar addends survive, and
+                // no identity for the projected endpoint escapes.
+                |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field != 0u32 -> {
+                    let scalar_pair: bool8 = value.local != 0u32 && value.field == 0u32 && !value.is_length && lower.local != 0u32 && lower.field == 0u32
+                        && !lower.is_length;
+                    let offset: |bounds|::Operand = match {
+                        !scalar_pair || upper.local == 0u32 || want_upper_local != 0u32 || want_upper_length -> |bounds|::Operand { .. },
+                        addend_matches_guard_subject(program, a_op, lower) -> b_op.value,
+                        addend_matches_guard_subject(program, b_op, lower) -> a_op.value,
+                        _ -> |bounds|::Operand { .. }
+                    };
+                    match offset.local == 0u32 {
+                        true -> DifferenceBound { .. },
+                        false -> {
+                            let ordering: |bounds|::Order = offset_order(program, facts, verdict, caller, branches, positive, negative, offset, value.local);
+                            match !ordering.greater && (ordering.less || ordering.equal) {
+                                true ->
+                                    DifferenceBound {
+                                        proved: true,
+                                        strict: !ordering.equal,
+                                        upper_range: |limits|::entry_field_range(program, facts, caller, upper),
+                                        ..
+                                    },
+                                false -> DifferenceBound { .. }
+                            }
+                        }
+                    }
+                },
                 |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                     let upper_matches: bool8 = upper.local == want_upper_local && (!want_upper_length || upper.is_length);
                     let upper_le_want: bool8 = want_upper_local == 0u32 || upper_matches || (!upper.is_length && want_upper_length && caller > 0u32
                         && param_upper_le_collection_length(program, (caller - 1u32) as u64, upper.local, want_upper_local));
-                    let ok_shape: bool8 = !value.is_length && value.local != 0u32 && !lower.is_length && lower.local != 0u32 && upper.field == 0u32
-                        && upper.local != 0u32 && upper_le_want;
+                    let ok_shape: bool8 = !value.is_length && value.local != 0u32 && !lower.is_length && lower.local != 0u32 && upper.local != 0u32
+                        && upper_le_want;
                     let strict_ab: bool8 = ok_shape && addend_matches_guard_subject(program, a_op, lower) && strict_below_guard_subject(
                         program,
                         facts,

@@ -527,3 +527,87 @@ public machine test_linear_relation_fixed_array_twins()
 
     |lpir|::lowered_program_release(move program);
 }
+
+// Two saved counts participate in the same disjunction. The window uses
+// a fresh load, while the checker also sees the field that initialized it.
+machine saved_window(
+    program: @mutable |lpir|::LoweredProgram,
+    same_count: bool8,
+    same_bytes: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let count_type: u32 = |lowered_types|::TYPE_U64;
+    let flag: u32 = |lowered_types|::TYPE_BOOL;
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+    let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 3 });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 10, type_id: count_type,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 11, type_id: count_type,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 12, type_id: count_type,.. });
+    program.field_count = 3;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0, record);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9, count_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10, count_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 11, count_type);
+
+    let page: u32 = |lpir|::append_local(program, 2, record, true, false);
+    let bytes: u32 = |lpir|::append_local(program, 3, view, true, false);
+    let other: u32 = |lpir|::append_local(program, 4, view, true, false);
+    let saved: u32 = |lpir|::append_local(program, 5, count_type, false, false);
+    let limit: u32 = |lpir|::append_local(program, 6, count_type, false, false);
+    let entry: u32 = |lpir|::append_block(program);
+    let reject: u32 = |lpir|::append_block(program);
+    let accept: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry);
+    let fields: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, record, page, 0, 0);
+    let source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, bytes, 0, 0);
+    let alternate: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, other, 0, 0);
+    let count: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_FIELD_READ, count_type, fields, 0, 0);
+    let used: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_FIELD_READ, count_type, fields, 1, 0);
+    _ = |lpir|::append_inst(program, entry, |lpir|::OP_STORE_LOCAL, count_type, saved, count, 0);
+    _ = |lpir|::append_inst(program, entry, |lpir|::OP_STORE_LOCAL, count_type, limit, used, 0);
+    let checked_count: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, saved, 0, 0);
+    let checked_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, limit, 0, 0);
+    let beyond_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, checked_count, checked_limit, 0);
+    let second_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, limit, 0, 0);
+    let length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, count_type, source, 0, 0);
+    let beyond_source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, second_limit, length, 0);
+    let invalid: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOG_OR, flag, beyond_limit, beyond_source, 0);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, invalid, 0, reject, accept);
+    |lpir|::begin_block_insts(program, reject);
+    let empty: u32 = |lpir|::append_inst(program, reject, |lpir|::OP_CONST_UINT, count_type, 0, 0, 0);
+    |lpir|::set_block_terminator(program, reject, |lpir|::TERM_RETURN, empty, 0, 0, 0);
+    |lpir|::begin_block_insts(program, accept);
+    let stop: u32 = match same_count {
+        true -> |lpir|::append_inst(program, accept, |lpir|::OP_LOAD_LOCAL, count_type, saved, 0, 0),
+        false -> |lpir|::append_inst(program, accept, |lpir|::OP_FIELD_READ, count_type, fields, 2, 0)
+    };
+    let receiver: u32 = match same_bytes {
+        true -> source,
+        false -> alternate
+    };
+    let prefix: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_WINDOW, view, receiver, 0, stop as u64);
+    let size: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_LENGTH, count_type, prefix, 0, 0);
+    |lpir|::set_block_terminator(program, accept, |lpir|::TERM_RETURN, size, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(998, count_type, |fixture|::frame(0, 3, 5), |fixture|::block_range(0, entry, 3)));
+}
+
+public machine saved_window_twins()
+    satisfies SiblingCastAndLinearWindowTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    saved_window(@mutable program, true, true);
+    expect_admitted(@program);
+    saved_window(@mutable program, false, true);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    saved_window(@mutable program, true, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    |lpir|::lowered_program_release(move program);
+}
