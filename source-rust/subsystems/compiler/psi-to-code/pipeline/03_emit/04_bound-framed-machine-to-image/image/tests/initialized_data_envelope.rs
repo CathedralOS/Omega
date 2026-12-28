@@ -14,17 +14,16 @@
 
 mod common;
 
-use common::{TEXT_ADDRESS, layout};
+use common::{TEXT_ADDRESS, build_test_image, data_cell, layout, object_with_text, text_entry};
 
 use image::{
-    EmittedImageOutput, ExecutableImageOutput, FinalImageInput, apply_relocations,
-    build_final_image, emitted_direct_executable_output, place_data_regions,
-    place_executable_regions, validate_final_text_relocation_envelope,
+    EmittedImageOutput, ExecutableImageOutput, apply_relocations, emitted_direct_executable_output,
+    place_data_regions, place_executable_regions, validate_final_text_relocation_envelope,
     validate_placed_data_region_inventory, validate_placed_executable_region_inventory,
 };
 use native_object::{
     ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
-    RelocationRecord, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    RelocationRecord, SectionKind, SectionPlan,
 };
 use target::NativeTarget;
 
@@ -66,32 +65,15 @@ fn data_relocation(
 /// unclassified gap, and the non-empty `.data` image produces exactly one
 /// compiler-data row.
 fn object_plan(target: NativeTarget) -> (ObjectPlan, ObjectSymbolHandle) {
-    let mut object = ObjectPlan::with_capacity(target, 2, 2);
-    object.layout.sections.insert(SectionPlan {
-        kind: SectionKind::Text,
-        size: TEXT_BYTES.len(),
-        alignment: 16,
-    });
+    let mut object = object_with_text(target, TEXT_BYTES.len());
     object.layout.sections.insert(SectionPlan {
         kind: SectionKind::Data,
         size: 24,
         alignment: 8,
     });
-    let entry = object.layout.symbols.insert(SymbolPlan {
-        name: "entry".into(),
-        section: SymbolSection::Section(SectionKind::Text),
-        offset: 0,
-        size: TEXT_BYTES.len(),
-        kind: SymbolKind::Function,
-    });
+    let entry = text_entry(&mut object);
     object.layout.entry_symbol = entry;
-    object.layout.symbols.insert(SymbolPlan {
-        name: "cell".into(),
-        section: SymbolSection::Section(SectionKind::Data),
-        offset: 0,
-        size: 8,
-        kind: SymbolKind::Object,
-    });
+    data_cell(&mut object);
     (object, entry)
 }
 
@@ -111,14 +93,7 @@ fn emitted_output(
     // data[8..16] = address of `entry` + 7 once patched.
     relocations.push_record(data_relocation(8, 8, entry, 7, RelocationKind::Absolute64));
     let encoded = encoded_data();
-    let mut image = build_final_image(FinalImageInput {
-        target,
-        import_program: &machine_code::import_code::EncodedImportProgram::empty(target),
-        object: &object,
-        relocations: &relocations,
-        text_bytes: &TEXT_BYTES,
-        data_bytes: &encoded,
-    });
+    let mut image = build_test_image(target, &object, &relocations, &TEXT_BYTES, &encoded);
     apply_relocations(&mut image, &layout(), "test image")
         .expect("the declared data relocation applies");
     assert_eq!(

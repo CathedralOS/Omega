@@ -4,9 +4,9 @@
 
 use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
-use machine_code::ImageAddressFields;
 
 use crate::function_fragments::code_descriptors::{address_source, target_entries};
+use crate::layout_error;
 use crate::object::private_object_composition::ObjectNamespace;
 
 pub(super) fn validate_targets(
@@ -50,65 +50,39 @@ pub(super) fn validate_targets(
                     })
             })
             .ok_or_else(|| {
-                Diagnostic::error("final selected machine address has no retained storage")
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
+                layout_error("final selected machine address has no retained storage")
             })?;
         let expected_target = section_address(
             output.final_image_layout.data_address,
             namespace.data_offset(descriptor.data_offset)?,
         )?;
-        let field_offset = |offset| {
-            usize::try_from(offset)
-                .ok()
-                .and_then(|offset| offset.checked_add(namespace.text_offset))
-                .ok_or_else(|| {
-                    Diagnostic::error("implementation address field offset overflows")
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        )
-                })
-        };
-        let actual_target = match address.fields {
-            ImageAddressFields::X86_64Relative32 { patch_offset } => {
-                super::decode_x86_relative_target(output, field_offset(patch_offset)?)?
-            }
-            ImageAddressFields::Aarch64PageAddress {
-                page_patch_offset,
-                page_offset_patch_offset,
-            } => super::decode_aarch64_page_target(
-                output,
-                field_offset(page_patch_offset)?,
-                field_offset(page_offset_patch_offset)?,
-            )?,
-        };
+        let actual_target = super::decode_image_address_target(
+            output,
+            address.fields,
+            namespace.text_offset,
+            "implementation address field offset overflows",
+        )?;
         if actual_target != expected_target {
-            return Err(Diagnostic::error(
+            return Err(layout_error(
                 "final selected machine address does not resolve to its exact storage",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            ));
         }
     }
     for descriptor in &pool.descriptors {
         let entries =
             target_entries(pool.catalogs.callables(), descriptor.source).map_err(|reason| {
-                Diagnostic::error(format!(
+                layout_error(format!(
                     "final selected machine storage is invalid: {reason:?}"
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         for (slot, machine) in entries.enumerate() {
             // Each code-descriptor table slot is an 8-byte little-endian
             // virtual address targeting the machine's placed `.text` entry, or
             // `0` for an unoccupied/trap slot.
             let expected_target = if let Some(machine) = machine {
-                let function = artifact.function_on_machine(machine).ok_or_else(|| {
-                    Diagnostic::error("final selected machine cell has no function")
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        )
-                })?;
+                let function = artifact
+                    .function_on_machine(machine)
+                    .ok_or_else(|| layout_error("final selected machine cell has no function"))?;
                 section_address(
                     output.final_image_layout.text_address,
                     namespace.text_offset(function.text_offset)?,
@@ -120,32 +94,17 @@ pub(super) fn validate_targets(
                 .checked_mul(8)
                 .and_then(|offset| descriptor.data_offset.checked_add(offset))
                 .and_then(|offset| offset.checked_add(namespace.data_offset))
-                .ok_or_else(|| {
-                    Diagnostic::error("final selected machine cell offset overflows")
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        )
-                })?;
-            let row_end = row_offset.checked_add(8).ok_or_else(|| {
-                Diagnostic::error("final selected machine cell end overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?;
-            let actual_target = output
-                .final_data_bytes
-                .get(row_offset..row_end)
-                .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
-                .map(u64::from_le_bytes)
-                .ok_or_else(|| {
-                    Diagnostic::error("final selected machine cell is truncated").with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })?;
+                .ok_or_else(|| layout_error("final selected machine cell offset overflows"))?;
+            let actual_target = super::read_data_u64_le(
+                output,
+                row_offset,
+                "final selected machine cell end overflows",
+                "final selected machine cell is truncated",
+            )?;
             if actual_target != expected_target {
-                return Err(Diagnostic::error(
+                return Err(layout_error(
                     "final selected machine cell does not resolve to its exact function or trap",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+                ));
             }
         }
     }
@@ -156,8 +115,5 @@ fn section_address(section_address: u64, offset: usize) -> Result<u64, Diagnosti
     u64::try_from(offset)
         .ok()
         .and_then(|offset| section_address.checked_add(offset))
-        .ok_or_else(|| {
-            Diagnostic::error("final selected machine target address overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })
+        .ok_or_else(|| layout_error("final selected machine target address overflows"))
 }

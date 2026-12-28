@@ -110,9 +110,13 @@ use imports::{
 };
 use sections::{plan_pe_sections, rdata_rva_after_text};
 
-fn pe_layout_overflow(what: &str) -> Diagnostic {
-    Diagnostic::error(format!("PE `{what}` layout overflows"))
+pub(crate) fn pe_error(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(message)
         .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+}
+
+fn pe_layout_overflow(what: &str) -> Diagnostic {
+    pe_error(format!("PE `{what}` layout overflows"))
 }
 
 fn checked_align_4(offset: usize, what: &str) -> Result<usize, Diagnostic> {
@@ -256,32 +260,27 @@ pub(crate) fn emit_pe(
                 PeIsa::X86_64 => 1usize,
             };
             if isa == PeIsa::Aarch64 && !entry_symbol.offset.is_multiple_of(4) {
-                return Err(Diagnostic::error(format!(
+                return Err(pe_error(format!(
                     "PE ARM64 entry symbol `{}` offset {} is not 4-byte aligned",
                     entry_symbol.name, entry_symbol.offset
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                )));
             }
             if entry_symbol
                 .offset
                 .checked_add(min_width)
                 .is_none_or(|end| end > image.memory.text.len())
             {
-                return Err(Diagnostic::error(format!(
+                return Err(pe_error(format!(
                     "PE entry symbol `{}` offset {} lies outside .text length {}",
                     entry_symbol.name,
                     entry_symbol.offset,
                     image.memory.text.len()
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                )));
             }
             u32::try_from(entry_symbol.offset)
                 .ok()
                 .and_then(|value| TEXT_RVA.checked_add(value))
-                .ok_or_else(|| {
-                    Diagnostic::error("PE entry RVA overflows")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-                })?
+                .ok_or_else(|| pe_error("PE entry RVA overflows"))?
         }
         PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0,
     };
@@ -426,10 +425,7 @@ pub(crate) fn emit_pe(
         let rva = sections
             .data_rva
             .checked_add(export_symbol_offset)
-            .ok_or_else(|| {
-                Diagnostic::error("PE data export RVA overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?;
+            .ok_or_else(|| pe_error("PE data export RVA overflows"))?;
         let file_offset = checked_offset_add(
             sections.rdata_raw,
             export_patch_offset,
@@ -488,6 +484,77 @@ pub(crate) fn emit_pe(
         data_regions,
         import_data_regions,
     })
+}
+
+#[cfg(test)]
+pub(crate) mod test_helpers {
+    use crate::emit_pe_executable;
+    use arena::Handle;
+    use diagnostics::{Diagnostic, NativeRefusalKind, RefusalKind};
+    use image::{
+        ExecutableImageOutput, FinalImage, FinalImageMemory, FinalImageSection, FinalImageSymbol,
+    };
+    use target::{Architecture, NativeTarget};
+
+    pub(crate) fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+        u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+    }
+
+    pub(crate) fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+
+    pub(crate) fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+        u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    }
+
+    pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    pub(crate) fn emit_default_pe(image: FinalImage) -> Result<ExecutableImageOutput, Diagnostic> {
+        emit_pe_executable(image, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES)
+    }
+
+    pub(crate) fn assert_native_refusal(diagnostic: &Diagnostic, expected: NativeRefusalKind) {
+        assert_eq!(diagnostic.refusal_kind, Some(RefusalKind::Native(expected)));
+    }
+
+    pub(crate) fn returning_image_for(target: NativeTarget) -> FinalImage {
+        let text = match target.architecture {
+            // mov eax, 42; ret
+            Architecture::X86_64 => vec![0xb8, 42, 0, 0, 0, 0xc3],
+            // mov w0, #42; ret
+            Architecture::Aarch64 => vec![0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => {
+                unreachable!("PE tests only cover x86-64 and AArch64")
+            }
+        };
+        let mut image = FinalImage::with_capacity(
+            target,
+            FinalImageMemory {
+                text,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            1,
+            0,
+            0,
+        );
+        image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "entry".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: image.memory.text.len(),
+            kind: native_object::SymbolKind::Function,
+        });
+        image
+    }
 }
 
 #[cfg(test)]

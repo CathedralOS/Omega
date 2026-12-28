@@ -2,65 +2,26 @@
 
 mod common;
 
-use common::layout;
+use common::{build_test_image, instruction_relocation, layout, object_symbol, object_with_text};
 
-use image::{
-    FinalImageInput, apply_relocations, build_final_image, validate_final_text_relocation_envelope,
-};
+use image::{apply_relocations, validate_final_text_relocation_envelope};
 use native_object::{
-    ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
-    RelocationRecord, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    ObjectSymbolHandle, RelocationKind, RelocationPlan, RelocationRecord, SectionKind, SectionPlan,
+    SymbolKind, SymbolSection,
 };
 use target::NativeTarget;
 
 /// A record with no resolvable symbol and no addend, for the cases whose
 /// subject is field or origin shape rather than the symbol row itself.
 fn invalid_relocation(offset: usize, byte_width: usize, kind: RelocationKind) -> RelocationRecord {
-    text_relocation(offset, byte_width, ObjectSymbolHandle::invalid(), 0, kind)
-}
-
-fn text_relocation(
-    offset: usize,
-    byte_width: usize,
-    symbol: ObjectSymbolHandle,
-    addend: i64,
-    kind: RelocationKind,
-) -> RelocationRecord {
-    RelocationRecord {
-        origin: RelocationOrigin::Instruction {
-            function_symbol_handle: ObjectSymbolHandle::invalid(),
-            selected_instruction_index: 0,
-        },
-        section: SectionKind::Text,
+    instruction_relocation(
+        SectionKind::Text,
         offset,
         byte_width,
-        symbol_handle: symbol,
-        addend,
+        ObjectSymbolHandle::invalid(),
+        0,
         kind,
-    }
-}
-
-macro_rules! text {
-    ($a:expr => $b:expr => $c:expr => $d:expr => $e:expr) => {
-        text_relocation($a, $b, $c, $d, $e)
-    };
-}
-
-fn object_symbol(
-    object: &mut ObjectPlan,
-    name: &str,
-    section: SectionKind,
-    offset: usize,
-    size: usize,
-    kind: SymbolKind,
-) -> ObjectSymbolHandle {
-    object.layout.symbols.insert(SymbolPlan {
-        name: name.into(),
-        section: SymbolSection::Section(section),
-        offset,
-        size,
-        kind,
-    })
+    )
 }
 
 #[test]
@@ -78,17 +39,12 @@ fn declared_fields_may_change() {
 #[test]
 fn applied_x86_64_relocations_replay_through_the_text_envelope() {
     let target = NativeTarget::linux_x64();
-    let mut object = ObjectPlan::with_capacity(target, 1, 2);
-    object.layout.sections.insert(SectionPlan {
-        kind: SectionKind::Text,
-        size: 20,
-        alignment: 16,
-    });
+    let mut object = object_with_text(target, 20);
     // call <callee>; ret; pad | callee: ret; pad | absolute64 slot
     let caller = object_symbol(
         &mut object,
         "caller",
-        SectionKind::Text,
+        SymbolSection::Section(SectionKind::Text),
         0,
         8,
         SymbolKind::Function,
@@ -96,7 +52,7 @@ fn applied_x86_64_relocations_replay_through_the_text_envelope() {
     let callee = object_symbol(
         &mut object,
         "callee",
-        SectionKind::Text,
+        SymbolSection::Section(SectionKind::Text),
         8,
         4,
         SymbolKind::Function,
@@ -111,17 +67,24 @@ fn applied_x86_64_relocations_replay_through_the_text_envelope() {
     ]
     .into();
     let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(text!(1 => 4 => callee => 0 => RelocationKind::X86_64Relative32));
-    relocations.push_record(text!(12 => 8 => callee => 7 => RelocationKind::Absolute64));
+    relocations.push_record(instruction_relocation(
+        SectionKind::Text,
+        1,
+        4,
+        callee,
+        0,
+        RelocationKind::X86_64Relative32,
+    ));
+    relocations.push_record(instruction_relocation(
+        SectionKind::Text,
+        12,
+        8,
+        callee,
+        7,
+        RelocationKind::Absolute64,
+    ));
 
-    let mut image = build_final_image(FinalImageInput {
-        target,
-        import_program: &machine_code::import_code::EncodedImportProgram::empty(target),
-        object: &object,
-        relocations: &relocations,
-        text_bytes: &encoded,
-        data_bytes: &[],
-    });
+    let mut image = build_test_image(target, &object, &relocations, &encoded, &[]);
     apply_relocations(&mut image, &layout(), "test image")
         .expect("declared x86-64 relocations apply");
 
@@ -161,15 +124,15 @@ fn applied_x86_64_relocations_replay_through_the_text_envelope() {
 
     // A foreign relocation kind cannot launder through the x86-64 patcher.
     let mut foreign = RelocationPlan::with_target(target);
-    foreign.push_record(text!(0 => 4 => callee => 0 => RelocationKind::Aarch64Branch26));
-    let mut foreign_image = build_final_image(FinalImageInput {
-        target,
-        import_program: &machine_code::import_code::EncodedImportProgram::empty(target),
-        object: &object,
-        relocations: &foreign,
-        text_bytes: &encoded,
-        data_bytes: &[],
-    });
+    foreign.push_record(instruction_relocation(
+        SectionKind::Text,
+        0,
+        4,
+        callee,
+        0,
+        RelocationKind::Aarch64Branch26,
+    ));
+    let mut foreign_image = build_test_image(target, &object, &foreign, &encoded, &[]);
     assert!(
         apply_relocations(&mut foreign_image, &layout(), "test image").is_err(),
         "the x86-64 patcher refuses an AArch64 relocation kind",
@@ -179,12 +142,7 @@ fn applied_x86_64_relocations_replay_through_the_text_envelope() {
 #[test]
 fn applied_aarch64_relocations_replay_through_the_text_envelope() {
     let target = NativeTarget::linux_arm64();
-    let mut object = ObjectPlan::with_capacity(target, 2, 2);
-    object.layout.sections.insert(SectionPlan {
-        kind: SectionKind::Text,
-        size: 16,
-        alignment: 4,
-    });
+    let mut object = object_with_text(target, 16);
     object.layout.sections.insert(SectionPlan {
         kind: SectionKind::Data,
         size: 0x40,
@@ -193,7 +151,7 @@ fn applied_aarch64_relocations_replay_through_the_text_envelope() {
     let entry = object_symbol(
         &mut object,
         "entry",
-        SectionKind::Text,
+        SymbolSection::Section(SectionKind::Text),
         0,
         16,
         SymbolKind::Function,
@@ -201,7 +159,7 @@ fn applied_aarch64_relocations_replay_through_the_text_envelope() {
     let callee = object_symbol(
         &mut object,
         "callee",
-        SectionKind::Text,
+        SymbolSection::Section(SectionKind::Text),
         12,
         4,
         SymbolKind::Function,
@@ -209,7 +167,7 @@ fn applied_aarch64_relocations_replay_through_the_text_envelope() {
     let data_cell = object_symbol(
         &mut object,
         "cell",
-        SectionKind::Data,
+        SymbolSection::Section(SectionKind::Data),
         0x20,
         8,
         SymbolKind::Object,
@@ -224,18 +182,32 @@ fn applied_aarch64_relocations_replay_through_the_text_envelope() {
     ]
     .into();
     let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(text!(0 => 4 => data_cell => 0 => RelocationKind::Aarch64Page21));
-    relocations.push_record(text!(4 => 4 => data_cell => 0 => RelocationKind::Aarch64PageOffset12));
-    relocations.push_record(text!(8 => 4 => callee => 0 => RelocationKind::Aarch64Branch26));
+    relocations.push_record(instruction_relocation(
+        SectionKind::Text,
+        0,
+        4,
+        data_cell,
+        0,
+        RelocationKind::Aarch64Page21,
+    ));
+    relocations.push_record(instruction_relocation(
+        SectionKind::Text,
+        4,
+        4,
+        data_cell,
+        0,
+        RelocationKind::Aarch64PageOffset12,
+    ));
+    relocations.push_record(instruction_relocation(
+        SectionKind::Text,
+        8,
+        4,
+        callee,
+        0,
+        RelocationKind::Aarch64Branch26,
+    ));
 
-    let mut image = build_final_image(FinalImageInput {
-        target,
-        import_program: &machine_code::import_code::EncodedImportProgram::empty(target),
-        object: &object,
-        relocations: &relocations,
-        text_bytes: &encoded,
-        data_bytes: &[0; 0x40],
-    });
+    let mut image = build_test_image(target, &object, &relocations, &encoded, &[0; 0x40]);
     apply_relocations(&mut image, &layout(), "test image")
         .expect("declared AArch64 relocations apply");
 

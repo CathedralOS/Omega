@@ -47,34 +47,31 @@ impl MachoRebaseInfo {
         for site in &self.sites {
             let symbol_address = final_image_symbol_address(image, site.symbol, layout)
                 .ok_or_else(|| {
-                    Diagnostic::error(
+                    crate::macho_emission_error(
                         "Mach-O rebase site lost its exact internal symbol before publication",
                     )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
                 })?;
             let expected = symbol_address
                 .checked_add_signed(site.addend)
                 .ok_or_else(|| {
-                    Diagnostic::error("Mach-O rebase preferred pointer overflows after addend")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+                    crate::macho_emission_error(
+                        "Mach-O rebase preferred pointer overflows after addend",
+                    )
                 })?;
             let end = site.offset.checked_add(POINTER_WIDTH).ok_or_else(|| {
-                Diagnostic::error("Mach-O rebase pointer site overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+                crate::macho_emission_error("Mach-O rebase pointer site overflows")
             })?;
             let bytes = data_bytes.get(site.offset..end).ok_or_else(|| {
-                Diagnostic::error("Mach-O rebase pointer site exceeds initialized data")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+                crate::macho_emission_error("Mach-O rebase pointer site exceeds initialized data")
             })?;
             let actual = u64::from_le_bytes(bytes.try_into().map_err(|_| {
-                Diagnostic::error("Mach-O rebase pointer site has the wrong byte width")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+                crate::macho_emission_error("Mach-O rebase pointer site has the wrong byte width")
             })?);
             if actual != expected {
-                return Err(Diagnostic::error(format!(
+                return Err(crate::macho_emission_error(format!(
                     "Mach-O rebase pointer at data byte {} does not match its preferred internal symbol address",
                     site.offset
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                )));
             }
             pointers.push(crate::MachoRebasePointer {
                 data_offset: site.offset,
@@ -90,10 +87,9 @@ pub(crate) fn macho_rebase_info_for_segment(
     data_segment: u8,
 ) -> Result<MachoRebaseInfo, Diagnostic> {
     if data_segment > 0xf {
-        return Err(Diagnostic::error(
+        return Err(crate::macho_emission_error(
             "Mach-O rebase segment index exceeds its four-bit immediate",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        ));
     }
 
     if image.relocation_table.relocations.is_empty() {
@@ -110,37 +106,34 @@ pub(crate) fn macho_rebase_info_for_segment(
             continue;
         }
         if relocation.section != FinalImageSection::Data {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::macho_emission_error(format!(
                 "Mach-O internal pointer relocation targets unsupported section {:?}; expected initialized data",
                 relocation.section
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            )));
         }
         if relocation.byte_width != POINTER_WIDTH {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::macho_emission_error(format!(
                 "Mach-O internal pointer relocation at data byte {} has width {}, expected {POINTER_WIDTH}",
                 relocation.offset, relocation.byte_width
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            )));
         }
         if !relocation.offset.is_multiple_of(POINTER_WIDTH) {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::macho_emission_error(format!(
                 "Mach-O internal pointer relocation at data byte {} is not pointer-aligned",
                 relocation.offset
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            )));
         }
         let end = relocation
             .offset
             .checked_add(POINTER_WIDTH)
             .ok_or_else(|| {
-                Diagnostic::error("Mach-O internal pointer relocation overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+                crate::macho_emission_error("Mach-O internal pointer relocation overflows")
             })?;
         if end > image.memory.data.len() {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::macho_emission_error(format!(
                 "Mach-O internal pointer relocation at data byte {} exceeds initialized data",
                 relocation.offset
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            )));
         }
         if !image
             .symbol_table
@@ -153,10 +146,10 @@ pub(crate) fn macho_rebase_info_for_segment(
                 .section
                 == FinalImageSection::None
         {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::macho_emission_error(format!(
                 "Mach-O internal pointer relocation at data byte {} does not target an internal image symbol",
                 relocation.offset
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            )));
         }
         if sites.is_empty() {
             sites.reserve(image.relocation_table.relocations.len());
@@ -183,10 +176,9 @@ pub(crate) fn macho_rebase_info_for_segment(
             match pair[0].offset.cmp(&pair[1].offset) {
                 std::cmp::Ordering::Less => {}
                 std::cmp::Ordering::Equal => {
-                    return Err(Diagnostic::error(
+                    return Err(crate::macho_emission_error(
                         "Mach-O internal pointer relocations contain a duplicate data site",
-                    )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                    ));
                 }
                 std::cmp::Ordering::Greater => {
                     unsorted = true;
@@ -200,10 +192,9 @@ pub(crate) fn macho_rebase_info_for_segment(
                 .windows(2)
                 .any(|pair| pair[0].offset == pair[1].offset)
             {
-                return Err(Diagnostic::error(
+                return Err(crate::macho_emission_error(
                     "Mach-O internal pointer relocations contain a duplicate data site",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                ));
             }
         }
     }

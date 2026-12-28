@@ -78,13 +78,11 @@ pub(crate) fn build_unwind_tables(
             continue;
         }
         if !image.symbol_table.symbols.is_valid(unwind.symbol) {
-            return Err(Diagnostic::error("PE unwind row names no image symbol")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            return Err(crate::pe_error("PE unwind row names no image symbol"));
         }
         let symbol = image.symbol_table.symbols.get(unwind.symbol);
         if symbol.section != image::FinalImageSection::Text {
-            return Err(Diagnostic::error("PE unwind row names a non-text symbol")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            return Err(crate::pe_error("PE unwind row names a non-text symbol"));
         }
         if symbol.size == 0
             || symbol
@@ -92,8 +90,7 @@ pub(crate) fn build_unwind_tables(
                 .checked_add(symbol.size)
                 .is_none_or(|end| end > image.memory.text.len())
         {
-            return Err(Diagnostic::error("PE unwind row symbol span exceeds .text")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            return Err(crate::pe_error("PE unwind row symbol span exceeds .text"));
         }
         let begin = rva(TEXT_RVA, symbol.offset)?;
         let end = rva(begin, symbol.size)?;
@@ -111,8 +108,7 @@ pub(crate) fn build_unwind_tables(
                 break;
             }
             if pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin {
-                return Err(Diagnostic::error("PE unwind rows overlap")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                return Err(crate::pe_error("PE unwind rows overlap"));
             }
         }
         if unsorted {
@@ -121,8 +117,7 @@ pub(crate) fn build_unwind_tables(
                 .windows(2)
                 .any(|pair| pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin)
             {
-                return Err(Diagnostic::error("PE unwind rows overlap")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                return Err(crate::pe_error("PE unwind rows overlap"));
             }
         }
     }
@@ -180,15 +175,11 @@ fn rva(base: u32, offset: usize) -> Result<u32, Diagnostic> {
     u32::try_from(offset)
         .ok()
         .and_then(|offset| base.checked_add(offset))
-        .ok_or_else(|| {
-            Diagnostic::error("PE unwind address exceeds a 32-bit RVA")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-        })
+        .ok_or_else(|| crate::pe_error("PE unwind address exceeds a 32-bit RVA"))
 }
 
 fn unrepresentable(what: &str) -> Diagnostic {
-    Diagnostic::error(format!("PE unwind codes cannot describe {what}"))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    crate::pe_error(format!("PE unwind codes cannot describe {what}"))
 }
 
 mod x64;

@@ -45,19 +45,17 @@ const DOS_HEADER: [u8; DOS_HEADER_SIZE] = {
 
 fn checked_header_u16(value: usize, field: &str) -> Result<u16, Diagnostic> {
     u16::try_from(value).map_err(|_| {
-        Diagnostic::error(format!(
+        crate::pe_error(format!(
             "PE header field `{field}` ({value}) exceeds 16 bits"
         ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
     })
 }
 
 fn checked_header_u32(value: usize, field: &str) -> Result<u32, Diagnostic> {
     u32::try_from(value).map_err(|_| {
-        Diagnostic::error(format!(
+        crate::pe_error(format!(
             "PE header field `{field}` ({value}) exceeds 32 bits"
         ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
     })
 }
 

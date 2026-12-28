@@ -12,6 +12,214 @@ fn macos_reader(words: &[u32], address: u64) -> Reader<'_> {
     }
 }
 
+fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+struct WindowsReceiverFixture<'a> {
+    target: target::NativeTarget,
+    body_bytes: &'a [u8],
+    shim_name: &'a str,
+    bss_size: usize,
+    stack_top_offset: usize,
+    ram_offsets: &'a [usize],
+    header_offsets: &'a [usize],
+}
+
+fn emit_windows_receiver_pe(
+    fixture: &WindowsReceiverFixture<'_>,
+    storage: &[entry_planning::test_support::hosted_entry::ReceiverStorage],
+) -> (image::EmittedImageOutput, usize, usize) {
+    use arena::Handle;
+    use entry_planning::test_support::hosted_entry::plan_hosted_entry;
+    use entry_planning::test_support::plan_import_program;
+    use image::{
+        FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
+        FinalImageSection, FinalImageSymbol,
+    };
+    use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
+    use native_object::{RelocationKind, SymbolKind};
+    use placement::encoding::test_support::{encode_hosted_entry, encode_import_program};
+
+    let planned_entry = plan_hosted_entry(fixture.target, HostedEntryMode::Receiver, storage)
+        .expect("plan windows receiver");
+    let planned_imports = plan_import_program(
+        fixture.target,
+        planned_entry.imports().iter().cloned().map(Into::into),
+    )
+    .expect("plan windows imports");
+    let encoded_entry = encode_hosted_entry(planned_entry).expect("encode windows receiver");
+    let encoded_imports = encode_import_program(planned_imports);
+
+    let shim_offset = fixture.body_bytes.len();
+    let shim_len = encoded_entry.bytes.len();
+    let mut text = Vec::with_capacity(shim_offset + shim_len);
+    text.extend_from_slice(fixture.body_bytes);
+    text.extend_from_slice(&encoded_entry.bytes);
+
+    let mut final_image = FinalImage::with_capacity(
+        fixture.target,
+        FinalImageMemory {
+            text,
+            data: Vec::new(),
+            bss_size: fixture.bss_size,
+            bss_alignment: 16,
+        },
+        Handle::invalid(),
+        16,
+        encoded_entry.imports.len(),
+        encoded_entry.fixups.len(),
+    );
+    final_image.import_program = encoded_imports;
+    let add_symbol = |image: &mut FinalImage,
+                      name: String,
+                      section: FinalImageSection,
+                      offset: usize,
+                      size: usize,
+                      kind: SymbolKind| {
+        image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: name.into(),
+            section,
+            offset,
+            size,
+            kind,
+        })
+    };
+    let body_symbol = add_symbol(
+        &mut final_image,
+        "body".into(),
+        FinalImageSection::Text,
+        0,
+        shim_offset,
+        SymbolKind::Function,
+    );
+    let shim_symbol = add_symbol(
+        &mut final_image,
+        fixture.shim_name.into(),
+        FinalImageSection::Text,
+        shim_offset,
+        shim_len,
+        SymbolKind::Function,
+    );
+    final_image.symbol_table.entry_symbol = shim_symbol;
+    let scratch_symbol = add_symbol(
+        &mut final_image,
+        "omega_hosted_saved_continuation".into(),
+        FinalImageSection::Bss,
+        0,
+        16,
+        SymbolKind::Object,
+    );
+    let stack_top_symbol = add_symbol(
+        &mut final_image,
+        "omega_hosted_stack_top".into(),
+        FinalImageSection::Bss,
+        fixture.stack_top_offset,
+        0,
+        SymbolKind::Object,
+    );
+    let mut ram_symbols = Vec::with_capacity(storage.len());
+    let mut header_symbols = Vec::with_capacity(storage.len());
+    for (index, row) in storage.iter().enumerate() {
+        ram_symbols.push(add_symbol(
+            &mut final_image,
+            format!("ram_{index}"),
+            FinalImageSection::Bss,
+            fixture.ram_offsets[index],
+            row.contents.len(),
+            SymbolKind::Object,
+        ));
+        header_symbols.push(add_symbol(
+            &mut final_image,
+            format!("hdr_{index}"),
+            FinalImageSection::Bss,
+            fixture.header_offsets[index],
+            row.observation_header.len(),
+            SymbolKind::Object,
+        ));
+    }
+    let mut import_symbols = Vec::with_capacity(encoded_entry.imports.len());
+    for locator in &encoded_entry.imports {
+        let handle = add_symbol(
+            &mut final_image,
+            native_object::normalized_foreign_import_symbol_name(locator),
+            FinalImageSection::None,
+            0,
+            0,
+            SymbolKind::Import,
+        );
+        final_image.symbol_table.imports.insert(FinalImageImport {
+            symbol_handle: handle,
+            import: FinalImageImportPlan::Normalized(locator.clone().into()),
+        });
+        import_symbols.push(handle);
+    }
+    for fixup in &encoded_entry.fixups {
+        let symbol_handle = match fixup.destination {
+            EntrySymbol::Body => body_symbol,
+            EntrySymbol::Scratch => scratch_symbol,
+            EntrySymbol::StackTop => stack_top_symbol,
+            EntrySymbol::PrivateRam(index) => ram_symbols[index],
+            EntrySymbol::ObservationHeader(index) => header_symbols[index],
+            EntrySymbol::Import(index) => import_symbols[index],
+        };
+        let kind = match (fixture.target.architecture, fixup.kind) {
+            (target::Architecture::Aarch64, EntryFixupKind::Aarch64Branch26) => {
+                RelocationKind::Aarch64Branch26
+            }
+            (target::Architecture::Aarch64, EntryFixupKind::Aarch64Page21) => {
+                RelocationKind::Aarch64Page21
+            }
+            (target::Architecture::Aarch64, EntryFixupKind::Aarch64PageOffset12) => {
+                RelocationKind::Aarch64PageOffset12
+            }
+            (target::Architecture::Aarch64, EntryFixupKind::X86Relative32) => {
+                unreachable!("Windows ARM64 hosted entry cannot emit x86_64 fixups")
+            }
+            (target::Architecture::X86_64, EntryFixupKind::X86Relative32) => {
+                RelocationKind::X86_64Relative32
+            }
+            (
+                target::Architecture::X86_64,
+                EntryFixupKind::Aarch64Branch26
+                | EntryFixupKind::Aarch64Page21
+                | EntryFixupKind::Aarch64PageOffset12,
+            ) => unreachable!("Windows x86_64 hosted entry emits relative32 fixups"),
+            (
+                target::Architecture::Wasm32
+                | target::Architecture::Wasm64
+                | target::Architecture::Alpha
+                | target::Architecture::Riscv64,
+                _,
+            ) => unreachable!("Windows PE receiver tests only target AArch64 or x86_64"),
+        };
+        final_image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Text,
+                offset: shim_offset + fixup.offset,
+                byte_width: 4,
+                symbol_handle,
+                addend: fixup.addend,
+                kind,
+            });
+    }
+    let emitted = image::emitted_direct_executable_output(
+        image_pe::emit_pe_executable(final_image, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES)
+            .expect("emit Windows PE executable"),
+    );
+    (emitted, shim_offset, shim_len)
+}
+
 #[test]
 fn original_byte_initialization_refuses_other_residence_or_missing_store() {
     let words = [
@@ -21,59 +229,53 @@ fn original_byte_initialization_refuses_other_residence_or_missing_store() {
         0x3900_012a,
         0x9100_0529,
     ];
-    let mut reader = macos_reader(&words, 0x1000);
-    assert!(reader.initialize(0x1200, &[11]).is_ok());
-    let mut other = macos_reader(&words, 0x1000);
-    assert!(other.initialize(0x1204, &[11]).is_err());
+    assert!(
+        macos_reader(&words, 0x1000)
+            .initialize(0x1200, &[11])
+            .is_ok()
+    );
+    assert!(
+        macos_reader(&words, 0x1000)
+            .initialize(0x1204, &[11])
+            .is_err()
+    );
     for (position, replacement) in [(2, 0x5280_018a), (3, 0xd503_201f), (4, 0x9100_0929)] {
         let mut corrupted = words;
         corrupted[position] = replacement;
-        let mut reader = macos_reader(&corrupted, 0x1000);
-        assert!(reader.initialize(0x1200, &[11]).is_err());
+        assert!(
+            macos_reader(&corrupted, 0x1000)
+                .initialize(0x1200, &[11])
+                .is_err()
+        );
     }
 }
 
 #[test]
 fn original_argument_register_and_full_width_observation_count_are_exact() {
     let addresses = [0x9000_0000, 0x9108_0000];
-    let mut reader = macos_reader(&addresses, 0x1000);
-    assert!(reader.address(0, 0x1200).is_ok());
-    let mut substituted = macos_reader(&addresses, 0x1000);
-    assert!(substituted.address(1, 0x1200).is_err());
+    assert!(macos_reader(&addresses, 0x1000).address(0, 0x1200).is_ok());
+    assert!(macos_reader(&addresses, 0x1000).address(1, 0x1200).is_err());
     let count = [0xd280_0002, 0xf2a0_0022];
-    let mut reader = macos_reader(&count, 0);
-    assert!(reader.count(2, 65536).is_ok());
-    let mut truncated = macos_reader(&count, 0);
-    assert!(truncated.count(2, 0).is_err());
+    assert!(macos_reader(&count, 0).count(2, 65536).is_ok());
+    assert!(macos_reader(&count, 0).count(2, 0).is_err());
 }
 
 #[test]
 fn observation_error_path_cannot_skip_the_fail_closed_exit() {
     for word in [0x5400_0082, 0x5400_00a3, 0x1400_0005] {
-        let words = [word];
-        let mut reader = macos_reader(&words, 0);
-        assert!(reader.conditional_branch(2, 5).is_err());
+        assert!(macos_reader(&[word], 0).conditional_branch(2, 5).is_err());
     }
-    let words = [0x5400_00a2];
-    let mut reader = macos_reader(&words, 0);
-    assert!(reader.conditional_branch(2, 5).is_ok());
+    assert!(
+        macos_reader(&[0x5400_00a2], 0)
+            .conditional_branch(2, 5)
+            .is_ok()
+    );
 }
 
 #[test]
 fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutations() {
-    use arena::Handle;
-    use entry_planning::test_support::hosted_entry::{ReceiverStorage, plan_hosted_entry};
-    use entry_planning::test_support::plan_import_program;
-    use image::{
-        FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
-        FinalImageSection, FinalImageSymbol,
-    };
-    use machine_code::hosted_entry::{
-        EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
-    };
-    use native_object::{RelocationKind, SymbolKind};
-    use placement::encoding::test_support::encode_hosted_entry;
-    use placement::encoding::test_support::encode_import_program;
+    use entry_planning::test_support::hosted_entry::ReceiverStorage;
+    use machine_code::hosted_entry::WINDOWS_RECEIVER_IMPORTS;
 
     let target = target::NativeTarget::windows_arm64();
     let rows = [
@@ -90,29 +292,17 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
             runtime_position: 0,
         },
     ];
-    let storage = rows
+    let storage: Vec<_> = rows
         .iter()
         .map(|row| ReceiverStorage {
             contents: row.contents.to_vec(),
             observation_header: row.observation_header.clone(),
             runtime_position: row.runtime_position,
         })
-        .collect::<Vec<_>>();
-    let planned_entry = plan_hosted_entry(target, HostedEntryMode::Receiver, &storage)
-        .expect("plan windows_arm64 receiver");
-    let planned_imports = plan_import_program(
-        target,
-        planned_entry.imports().iter().cloned().map(Into::into),
-    )
-    .expect("plan windows_arm64 imports");
-    let encoded_entry = encode_hosted_entry(planned_entry).expect("encode windows_arm64 receiver");
-    let encoded_imports = encode_import_program(planned_imports);
+        .collect();
 
     // Lay out .bss partitions: 16-byte Scratch, 64-byte owned stack, two aligned rows.
-    let saved_offset = 0u64;
-    let stack_offset = 16u64;
-    let stack_bytes = 64u64;
-    let allocation_offset = stack_offset + stack_bytes;
+    let allocation_offset = 80u64;
     let mut cursor = allocation_offset;
     let mut ram_offsets = Vec::new();
     let mut header_offsets = Vec::new();
@@ -120,161 +310,49 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
         let start = (cursor + row.alignment - 1) & !(row.alignment - 1);
         let header = start + row.contents.len() as u64;
         cursor = header + row.observation_header.len() as u64;
-        ram_offsets.push(start);
-        header_offsets.push(header);
+        ram_offsets.push(start as usize);
+        header_offsets.push(header as usize);
     }
     let partitions = super::super::HostedEntryPartitions {
-        saved_continuation_offset: saved_offset,
-        stack_offset,
-        stack_byte_count: stack_bytes,
+        saved_continuation_offset: 0,
+        stack_offset: 16,
+        stack_byte_count: 64,
         allocation_offset,
         end_offset: cursor,
     };
 
-    // Place body (`ret`) at offset 0 and the receiver shim at offset 4.
     let body_bytes = 0xd65f_03c0u32.to_le_bytes();
-    let shim_offset = body_bytes.len();
-    let mut text = Vec::with_capacity(shim_offset + encoded_entry.bytes.len());
-    text.extend_from_slice(&body_bytes);
-    text.extend_from_slice(&encoded_entry.bytes);
-
-    let mut final_image = FinalImage::with_capacity(
-        target,
-        FinalImageMemory {
-            text,
-            data: Vec::new(),
+    let (emitted, shim_offset, shim_len) = emit_windows_receiver_pe(
+        &WindowsReceiverFixture {
+            target,
+            body_bytes: &body_bytes,
+            shim_name: "omega_windows_arm64_installed_entry_ram",
             bss_size: partitions.end_offset as usize,
-            bss_alignment: 16,
+            stack_top_offset: allocation_offset as usize,
+            ram_offsets: &ram_offsets,
+            header_offsets: &header_offsets,
         },
-        Handle::invalid(),
-        16,
-        encoded_entry.imports.len(),
-        encoded_entry.fixups.len(),
-    );
-    final_image.import_program = encoded_imports;
-    let body_sym = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "body".into(),
-        section: FinalImageSection::Text,
-        offset: 0,
-        size: body_bytes.len(),
-        kind: SymbolKind::Function,
-    });
-    let shim_sym = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "omega_windows_arm64_installed_entry_ram".into(),
-        section: FinalImageSection::Text,
-        offset: shim_offset,
-        size: encoded_entry.bytes.len(),
-        kind: SymbolKind::Function,
-    });
-    final_image.symbol_table.entry_symbol = shim_sym;
-
-    let scratch_sym = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "omega_hosted_saved_continuation".into(),
-        section: FinalImageSection::Bss,
-        offset: saved_offset as usize,
-        size: 16,
-        kind: SymbolKind::Object,
-    });
-    let stack_top_sym = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "omega_hosted_stack_top".into(),
-        section: FinalImageSection::Bss,
-        offset: allocation_offset as usize,
-        size: 0,
-        kind: SymbolKind::Object,
-    });
-    let mut ram_syms = Vec::new();
-    let mut header_syms = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        ram_syms.push(final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("ram_{index}").into(),
-            section: FinalImageSection::Bss,
-            offset: ram_offsets[index] as usize,
-            size: row.contents.len(),
-            kind: SymbolKind::Object,
-        }));
-        header_syms.push(final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("hdr_{index}").into(),
-            section: FinalImageSection::Bss,
-            offset: header_offsets[index] as usize,
-            size: row.observation_header.len(),
-            kind: SymbolKind::Object,
-        }));
-    }
-    let mut import_syms = Vec::new();
-    for locator in &encoded_entry.imports {
-        let handle = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: native_object::normalized_foreign_import_symbol_name(locator).into(),
-            section: FinalImageSection::None,
-            offset: 0,
-            size: 0,
-            kind: SymbolKind::Import,
-        });
-        final_image.symbol_table.imports.insert(FinalImageImport {
-            symbol_handle: handle,
-            import: FinalImageImportPlan::Normalized(locator.clone().into()),
-        });
-        import_syms.push(handle);
-    }
-    for fixup in &encoded_entry.fixups {
-        let symbol_handle = match fixup.destination {
-            EntrySymbol::Body => body_sym,
-            EntrySymbol::Scratch => scratch_sym,
-            EntrySymbol::StackTop => stack_top_sym,
-            EntrySymbol::PrivateRam(i) => ram_syms[i],
-            EntrySymbol::ObservationHeader(i) => header_syms[i],
-            EntrySymbol::Import(i) => import_syms[i],
-        };
-        let kind = match fixup.kind {
-            EntryFixupKind::Aarch64Branch26 => RelocationKind::Aarch64Branch26,
-            EntryFixupKind::Aarch64Page21 => RelocationKind::Aarch64Page21,
-            EntryFixupKind::Aarch64PageOffset12 => RelocationKind::Aarch64PageOffset12,
-            EntryFixupKind::X86Relative32 => {
-                panic!("unexpected x86 relocation on windows_arm64")
-            }
-        };
-        final_image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: shim_offset + fixup.offset,
-                byte_width: 4,
-                symbol_handle,
-                addend: fixup.addend,
-                kind,
-            });
-    }
-
-    let emitted = image::emitted_direct_executable_output(
-        image_pe::emit_pe_executable(final_image, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES)
-            .expect("emit Windows ARM64 PE executable"),
+        &storage,
     );
     let pe = &emitted.bytes;
 
     // 1. Independently verify PE32+ headers, machine word 0xAA64, DYNAMIC_BASE, and entry point.
     assert_eq!(&pe[0..2], b"MZ");
-    let pe_off = u32::from_le_bytes(pe[0x3c..0x40].try_into().unwrap()) as usize;
-    assert_eq!(&pe[pe_off..pe_off + 4], b"PE\0\0");
-    let machine = u16::from_le_bytes(pe[pe_off + 4..pe_off + 6].try_into().unwrap());
+    let pe_offset = read_u32(pe, 0x3c) as usize;
+    assert_eq!(&pe[pe_offset..pe_offset + 4], b"PE\0\0");
     assert_eq!(
-        machine, 0xaa64,
+        read_u16(pe, pe_offset + 4),
+        0xaa64,
         "COFF machine must be IMAGE_FILE_MACHINE_ARM64"
     );
-    let optional = pe_off + 24;
+    let optional = pe_offset + 24;
+    assert_eq!(read_u16(pe, optional), 0x20b, "PE32+ optional magic");
     assert_eq!(
-        u16::from_le_bytes(pe[optional..optional + 2].try_into().unwrap()),
-        0x20b,
-        "PE32+ optional magic"
-    );
-    let dll_characteristics =
-        u16::from_le_bytes(pe[optional + 70..optional + 72].try_into().unwrap());
-    assert_eq!(
-        dll_characteristics & 0x0140,
+        read_u16(pe, optional + 70) & 0x0140,
         0x0140,
         "ARM64 PE must set NX_COMPAT and DYNAMIC_BASE"
     );
-    let shim_bytes =
-        &emitted.final_text_bytes[shim_offset..shim_offset + encoded_entry.bytes.len()];
+    let shim_bytes = &emitted.final_text_bytes[shim_offset..shim_offset + shim_len];
     assert!(crate::entries::hosted_unit_entry::pe_entry_points_to(
         pe,
         target,
@@ -290,11 +368,8 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
 
     // 2. Independently parse PE Import Directory (dir 1) and IAT (dir 12) in .rdata.
     let dir = |index: usize| {
-        let off = optional + 112 + index * 8;
-        (
-            u32::from_le_bytes(pe[off..off + 4].try_into().unwrap()),
-            u32::from_le_bytes(pe[off + 4..off + 8].try_into().unwrap()),
-        )
+        let offset = optional + 112 + index * 8;
+        (read_u32(pe, offset), read_u32(pe, offset + 4))
     };
     let (import_dir_rva, import_dir_size) = dir(1);
     let (iat_rva, iat_size) = dir(12);
@@ -308,10 +383,9 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
 
     let rdata = &emitted.final_import_data_bytes;
     let rva_to_rdata = |rva: u32| (rva - import_dir_rva) as usize;
-    let ilt_rva = u32::from_le_bytes(rdata[0..4].try_into().unwrap());
-    let dll_name_rva = u32::from_le_bytes(rdata[12..16].try_into().unwrap());
-    let desc_iat_rva = u32::from_le_bytes(rdata[16..20].try_into().unwrap());
-    assert_eq!(desc_iat_rva, iat_rva);
+    let ilt_rva = read_u32(rdata, 0);
+    let dll_name_rva = read_u32(rdata, 12);
+    assert_eq!(read_u32(rdata, 16), iat_rva);
     assert_eq!(
         &rdata[20..40],
         &[0u8; 20],
@@ -324,16 +398,8 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
     );
     let mut iat_slot_vas = Vec::new();
     for (slot, expected_export) in WINDOWS_RECEIVER_IMPORTS.iter().enumerate() {
-        let ilt_entry = u64::from_le_bytes(
-            rdata[rva_to_rdata(ilt_rva) + slot * 8..rva_to_rdata(ilt_rva) + (slot + 1) * 8]
-                .try_into()
-                .unwrap(),
-        );
-        let iat_entry = u64::from_le_bytes(
-            rdata[rva_to_rdata(iat_rva) + slot * 8..rva_to_rdata(iat_rva) + (slot + 1) * 8]
-                .try_into()
-                .unwrap(),
-        );
+        let ilt_entry = read_u64(rdata, rva_to_rdata(ilt_rva) + slot * 8);
+        let iat_entry = read_u64(rdata, rva_to_rdata(iat_rva) + slot * 8);
         assert_eq!(ilt_entry, iat_entry);
         let hint_name = rva_to_rdata(ilt_entry as u32);
         let name_bytes = expected_export.as_bytes();
@@ -358,132 +424,89 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
         assert_eq!(region.byte_count, 12);
         let thunk_bytes =
             &emitted.final_text_bytes[region.section_offset..region.section_offset + 12];
-        let w0 = u32::from_le_bytes(thunk_bytes[0..4].try_into().unwrap());
-        let w1 = u32::from_le_bytes(thunk_bytes[4..8].try_into().unwrap());
-        let w2 = u32::from_le_bytes(thunk_bytes[8..12].try_into().unwrap());
-        assert_eq!(w0 & !0x60ff_ffe0, 0x9000_0010, "adrp x16");
-        assert_eq!(w1 & !0x003f_fc00, 0xf940_0210, "ldr x16, [x16, #imm]");
-        assert_eq!(w2, 0xd61f_0200, "br x16");
-        let immediate = ((w0 >> 5) & 0x7ffff) << 2 | ((w0 >> 29) & 3);
+        let adrp_word = read_u32(thunk_bytes, 0);
+        let ldr_word = read_u32(thunk_bytes, 4);
+        let br_word = read_u32(thunk_bytes, 8);
+        assert_eq!(adrp_word & !0x60ff_ffe0, 0x9000_0010, "adrp x16");
+        assert_eq!(ldr_word & !0x003f_fc00, 0xf940_0210, "ldr x16, [x16, #imm]");
+        assert_eq!(br_word, 0xd61f_0200, "br x16");
+        let immediate = ((adrp_word >> 5) & 0x7ffff) << 2 | ((adrp_word >> 29) & 3);
         let signed_pages = (i64::from(immediate) << 43) >> 43;
         let thunk_va = emitted.final_image_layout.text_address + region.section_offset as u64;
         let page_va = (thunk_va & !0xfff)
             .checked_add_signed(signed_pages * 4096)
             .unwrap();
-        let scaled_off = u64::from((w1 >> 10) & 0xfff) * 8;
-        assert_eq!(page_va + scaled_off, *expected_slot_va);
+        let scaled_offset = u64::from((ldr_word >> 10) & 0xfff) * 8;
+        assert_eq!(page_va + scaled_offset, *expected_slot_va);
     }
 
     // 4. Validate every instruction in the emitted receiver shim.
     let shim_address = emitted.final_image_layout.text_address + shim_offset as u64;
     let selected_entry = emitted.final_image_layout.text_address;
-    super::validate_windows_arm64_rows(
-        shim_bytes,
-        shim_address,
-        selected_entry,
-        &emitted,
-        partitions,
-        &rows,
-    )
-    .expect("emitted Windows ARM64 receiver shim must validate cleanly");
+    let validate = |bytes: &[u8], entry: u64, image_output: &image::EmittedImageOutput| {
+        super::validate_windows_arm64_rows(
+            bytes,
+            shim_address,
+            entry,
+            image_output,
+            partitions,
+            &rows,
+        )
+    };
+    validate(shim_bytes, selected_entry, &emitted)
+        .expect("emitted Windows ARM64 receiver shim must validate cleanly");
 
     // 5. Negative controls: every single bit flip in the shim must reject.
     for bit in 0..shim_bytes.len() * 8 {
         let mut corrupted = shim_bytes.to_vec();
         corrupted[bit / 8] ^= 1 << (bit % 8);
         assert!(
-            super::validate_windows_arm64_rows(
-                &corrupted,
-                shim_address,
-                selected_entry,
-                &emitted,
-                partitions,
-                &rows,
-            )
-            .is_err(),
+            validate(&corrupted, selected_entry, &emitted).is_err(),
             "bit {bit} mutation must reject"
         );
     }
 
-    // Negative controls: wrong entry, wrong BSS, truncated bytes, missing/duplicate import.
+    // Negative controls: wrong entry, wrong BSS, truncated bytes, missing import.
+    assert!(validate(shim_bytes, selected_entry + 4, &emitted).is_err());
     assert!(
-        super::validate_windows_arm64_rows(
-            shim_bytes,
-            shim_address,
-            selected_entry + 4,
-            &emitted,
-            partitions,
-            &rows,
-        )
-        .is_err()
-    );
-    assert!(
-        super::validate_windows_arm64_rows(
+        validate(
             &shim_bytes[..shim_bytes.len() - 4],
-            shim_address,
             selected_entry,
-            &emitted,
-            partitions,
-            &rows,
+            &emitted
         )
         .is_err()
     );
     for remove_index in 0..WINDOWS_RECEIVER_IMPORTS.len() {
         let mut missing_import = emitted.clone();
-        let thunk_positions: Vec<usize> = missing_import
+        let thunk_position = missing_import
             .executable_regions
             .regions
             .iter()
             .enumerate()
-            .filter_map(|(idx, r)| {
-                (r.origin == image::FinalExecutableRegionOrigin::ImportThunk).then_some(idx)
+            .filter_map(|(index, region)| {
+                (region.origin == image::FinalExecutableRegionOrigin::ImportThunk).then_some(index)
             })
-            .collect();
+            .nth(remove_index)
+            .unwrap();
         missing_import
             .executable_regions
             .regions
-            .remove(thunk_positions[remove_index]);
+            .remove(thunk_position);
         assert!(
-            super::validate_windows_arm64_rows(
-                shim_bytes,
-                shim_address,
-                selected_entry,
-                &missing_import,
-                partitions,
-                &rows,
-            )
-            .is_err(),
+            validate(shim_bytes, selected_entry, &missing_import).is_err(),
             "missing import {remove_index} must reject"
         );
     }
     let mut shifted_bss = emitted.clone();
     shifted_bss.final_image_layout.bss_address += 16;
-    assert!(
-        super::validate_windows_arm64_rows(
-            shim_bytes,
-            shim_address,
-            selected_entry,
-            &shifted_bss,
-            partitions,
-            &rows,
-        )
-        .is_err()
-    );
+    assert!(validate(shim_bytes, selected_entry, &shifted_bss).is_err());
 }
 
 #[test]
 fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
-    use arena::Handle;
     use entry_planning::test_support::hosted_entry::{ReceiverStorage, plan_hosted_entry};
-    use entry_planning::test_support::plan_import_program;
-    use image::{
-        FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageMemory, FinalImageRelocation,
-        FinalImageSection, FinalImageSymbol,
-    };
-    use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
-    use native_object::{RelocationKind, SymbolKind};
+    use machine_code::hosted_entry::HostedEntryMode;
     use placement::encoding::test_support::encode_hosted_entry;
-    use placement::encoding::test_support::encode_import_program;
 
     let storage = [ReceiverStorage {
         contents: vec![0x29, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00],
@@ -492,117 +515,19 @@ fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
     }];
     // Windows x86-64 PE emission + shared import lookup verification.
     let x64 = target::NativeTarget::windows_x64();
-    let planned = plan_hosted_entry(x64, HostedEntryMode::Receiver, &storage)
-        .expect("plan windows_x64 receiver");
-    let imports = plan_import_program(x64, planned.imports().iter().cloned().map(Into::into))
-        .expect("plan windows_x64 imports");
-    let encoded = encode_hosted_entry(planned).expect("encode windows_x64");
-    let encoded_imports = encode_import_program(imports);
-    let shim_offset = 1usize;
-    let mut text = vec![0xc3u8];
-    text.extend_from_slice(&encoded.bytes);
-    let mut image = FinalImage::with_capacity(
-        x64,
-        FinalImageMemory {
-            text,
-            data: Vec::new(),
+    let (emitted, shim_offset, shim_len) = emit_windows_receiver_pe(
+        &WindowsReceiverFixture {
+            target: x64,
+            body_bytes: &[0xc3u8],
+            shim_name: "omega_windows_x86_64_installed_entry_ram",
             bss_size: 256,
-            bss_alignment: 16,
+            stack_top_offset: 112,
+            ram_offsets: &[112],
+            header_offsets: &[112 + storage[0].contents.len()],
         },
-        Handle::invalid(),
-        12,
-        encoded.imports.len(),
-        encoded.fixups.len(),
+        &storage,
     );
-    image.import_program = encoded_imports;
-    let body = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "body".into(),
-        section: FinalImageSection::Text,
-        offset: 0,
-        size: 1,
-        kind: SymbolKind::Function,
-    });
-    let shim = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "omega_windows_x86_64_installed_entry_ram".into(),
-        section: FinalImageSection::Text,
-        offset: shim_offset,
-        size: encoded.bytes.len(),
-        kind: SymbolKind::Function,
-    });
-    image.symbol_table.entry_symbol = shim;
-    let scratch = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "scratch".into(),
-        section: FinalImageSection::Bss,
-        offset: 0,
-        size: 16,
-        kind: SymbolKind::Object,
-    });
-    let stack_top = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "stack_top".into(),
-        section: FinalImageSection::Bss,
-        offset: 112,
-        size: 0,
-        kind: SymbolKind::Object,
-    });
-    let ram = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "ram0".into(),
-        section: FinalImageSection::Bss,
-        offset: 112,
-        size: storage[0].contents.len(),
-        kind: SymbolKind::Object,
-    });
-    let hdr = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "hdr0".into(),
-        section: FinalImageSection::Bss,
-        offset: 112 + storage[0].contents.len(),
-        size: storage[0].observation_header.len(),
-        kind: SymbolKind::Object,
-    });
-    let mut import_syms = Vec::new();
-    for locator in &encoded.imports {
-        let handle = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: native_object::normalized_foreign_import_symbol_name(locator).into(),
-            section: FinalImageSection::None,
-            offset: 0,
-            size: 0,
-            kind: SymbolKind::Import,
-        });
-        image.symbol_table.imports.insert(FinalImageImport {
-            symbol_handle: handle,
-            import: FinalImageImportPlan::Normalized(locator.clone().into()),
-        });
-        import_syms.push(handle);
-    }
-    for fixup in &encoded.fixups {
-        assert_eq!(fixup.kind, EntryFixupKind::X86Relative32);
-        let symbol_handle = match fixup.destination {
-            EntrySymbol::Body => body,
-            EntrySymbol::Scratch => scratch,
-            EntrySymbol::StackTop => stack_top,
-            EntrySymbol::PrivateRam(0) => ram,
-            EntrySymbol::ObservationHeader(0) => hdr,
-            EntrySymbol::Import(i) => import_syms[i],
-            other @ EntrySymbol::PrivateRam(_) | other @ EntrySymbol::ObservationHeader(_) => {
-                panic!("unexpected symbol {other:?}")
-            }
-        };
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                offset: shim_offset + fixup.offset,
-                byte_width: 4,
-                symbol_handle,
-                addend: fixup.addend,
-                kind: RelocationKind::X86_64Relative32,
-            });
-    }
-    let emitted = image::emitted_direct_executable_output(
-        image_pe::emit_pe_executable(image, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES)
-            .expect("emit Windows x86-64 PE"),
-    );
-    let x64_shim = &emitted.final_text_bytes[shim_offset..shim_offset + encoded.bytes.len()];
+    let x64_shim = &emitted.final_text_bytes[shim_offset..shim_offset + shim_len];
     assert!(crate::entries::hosted_unit_entry::pe_entry_points_to(
         &emitted.bytes,
         x64,

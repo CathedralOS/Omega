@@ -24,13 +24,12 @@ fn verify_unchanged_span(
     format_error: impl FnOnce(usize) -> String,
 ) -> Result<(), Diagnostic> {
     if encoded[start..end] != final_bytes[start..end] {
-        let rel = encoded[start..end]
+        let relative_offset = encoded[start..end]
             .iter()
             .zip(&final_bytes[start..end])
             .position(|(left, right)| left != right)
             .expect("unequal slices differ at some byte");
-        return Err(Diagnostic::error(format_error(start + rel))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        return Err(crate::layout_error(format_error(start + relative_offset)));
     }
     Ok(())
 }
@@ -41,12 +40,11 @@ pub fn validate_final_initialized_data_relocation_envelope(
     relocations: &RelocationPlan,
 ) -> Result<(), Diagnostic> {
     if final_data_bytes.len() != encoded_data_bytes.len() {
-        return Err(Diagnostic::error(format!(
+        return Err(crate::layout_error(format!(
             "relocated initialized data has {} byte(s), expected exactly {}",
             final_data_bytes.len(),
             encoded_data_bytes.len()
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        )));
     }
 
     let mut in_order = true;
@@ -57,49 +55,47 @@ pub fn validate_final_initialized_data_relocation_envelope(
             continue;
         }
         if relocation.kind != RelocationKind::Absolute64 || relocation.byte_width != 8 {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "initialized-data relocation at byte {} must be an Absolute64 width-8 slot",
                 relocation.offset
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         if relocation.offset % 8 != 0 {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "initialized-data Absolute64 relocation at byte {} is not eight-byte aligned",
                 relocation.offset
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         let end = relocation
             .offset
             .checked_add(8)
             .filter(|end| *end <= encoded_data_bytes.len())
             .ok_or_else(|| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "initialized-data relocation at byte {} exceeds encoded data",
                     relocation.offset
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         debug_assert_eq!(end, relocation.offset + 8);
-        if previous_offset.is_some_and(|prev| relocation.offset < prev) {
+        if previous_offset.is_some_and(|previous| relocation.offset < previous) {
             in_order = false;
         }
         previous_offset = Some(relocation.offset);
         data_relocation_count += 1;
     }
 
+    fn unexpected_data_byte(position: usize) -> String {
+        format!(
+            "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
+        )
+    }
     if data_relocation_count == 0 {
         return verify_unchanged_span(
             encoded_data_bytes,
             final_data_bytes,
             0,
             encoded_data_bytes.len(),
-            |position| {
-                format!(
-                    "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
-                )
-            },
+            unexpected_data_byte,
         );
     }
 
@@ -111,21 +107,16 @@ pub fn validate_final_initialized_data_relocation_envelope(
         let mut cursor = 0usize;
         for offset in offsets {
             if offset < cursor {
-                return Err(Diagnostic::error(format!(
+                return Err(crate::layout_error(format!(
                     "initialized-data relocation at byte {offset} overlaps another relocation slot"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+                )));
             }
             verify_unchanged_span(
                 encoded_data_bytes,
                 final_data_bytes,
                 cursor,
                 offset,
-                |position| {
-                    format!(
-                        "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
-                    )
-                },
+                unexpected_data_byte,
             )?;
             cursor = offset + 8;
         }
@@ -134,11 +125,7 @@ pub fn validate_final_initialized_data_relocation_envelope(
             final_data_bytes,
             cursor,
             encoded_data_bytes.len(),
-            |position| {
-                format!(
-                    "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
-                )
-            },
+            unexpected_data_byte,
         )
     }
 
@@ -169,12 +156,11 @@ pub fn validate_final_text_relocation_envelope(
     relocations: &RelocationPlan,
 ) -> Result<(), Diagnostic> {
     if final_text_bytes.len() < encoded_text_bytes.len() {
-        return Err(Diagnostic::error(format!(
+        return Err(crate::layout_error(format!(
             "relocated .text truncated compiler code from {} to {} byte(s)",
             encoded_text_bytes.len(),
             final_text_bytes.len()
-        ))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        )));
     }
     // Check only the compiler-encoded prefix; container writers may append
     // import thunks after compiler code.
@@ -188,29 +174,33 @@ pub fn validate_final_text_relocation_envelope(
         }
         let geometry = relocation_field_geometry(relocation.kind);
         if relocation.byte_width != geometry.byte_width {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "text relocation at byte {} has width {}, expected {} for {:?}",
                 relocation.offset, relocation.byte_width, geometry.byte_width, relocation.kind
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         let end = relocation
             .offset
             .checked_add(geometry.byte_width)
             .filter(|end| *end <= encoded_text_bytes.len())
             .ok_or_else(|| {
-                Diagnostic::error(format!(
+                crate::layout_error(format!(
                     "text relocation at byte {} exceeds encoded .text",
                     relocation.offset
                 ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         debug_assert_eq!(end, relocation.offset + geometry.byte_width);
-        if previous_offset.is_some_and(|prev| relocation.offset < prev) {
+        if previous_offset.is_some_and(|previous| relocation.offset < previous) {
             in_order = false;
         }
         previous_offset = Some(relocation.offset);
         text_relocation_count += 1;
+    }
+
+    fn unexpected_text_byte(position: usize) -> String {
+        format!(
+            "final compiler .text byte {position} changed outside its declared relocation field"
+        )
     }
 
     if text_relocation_count == 0 {
@@ -219,11 +209,7 @@ pub fn validate_final_text_relocation_envelope(
             final_compiler_text,
             0,
             encoded_text_bytes.len(),
-            |position| {
-                format!(
-                    "final compiler .text byte {position} changed outside its declared relocation field"
-                )
-            },
+            unexpected_text_byte,
         );
     }
 
@@ -235,33 +221,23 @@ pub fn validate_final_text_relocation_envelope(
         let mut cursor = 0usize;
         for (offset, end, mask) in spans {
             if offset < cursor {
-                return Err(Diagnostic::error(format!(
+                return Err(crate::layout_error(format!(
                     "text relocation at byte {offset} overlaps another relocation field"
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+                )));
             }
             verify_unchanged_span(
                 encoded_text_bytes,
                 final_compiler_text,
                 cursor,
                 offset,
-                |position| {
-                    format!(
-                        "final compiler .text byte {position} changed outside its declared relocation field"
-                    )
-                },
+                unexpected_text_byte,
             )?;
             let mask_bytes = mask.to_le_bytes();
             for (mask_index, byte_offset) in (offset..end).enumerate() {
                 let changed_bits =
                     encoded_text_bytes[byte_offset] ^ final_compiler_text[byte_offset];
                 if changed_bits & !mask_bytes[mask_index] != 0 {
-                    return Err(Diagnostic::error(format!(
-                        "final compiler .text byte {byte_offset} changed outside its declared relocation field"
-                    ))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ));
+                    return Err(crate::layout_error(unexpected_text_byte(byte_offset)));
                 }
             }
             cursor = end;
@@ -271,11 +247,7 @@ pub fn validate_final_text_relocation_envelope(
             final_compiler_text,
             cursor,
             encoded_text_bytes.len(),
-            |position| {
-                format!(
-                    "final compiler .text byte {position} changed outside its declared relocation field"
-                )
-            },
+            unexpected_text_byte,
         )
     }
 

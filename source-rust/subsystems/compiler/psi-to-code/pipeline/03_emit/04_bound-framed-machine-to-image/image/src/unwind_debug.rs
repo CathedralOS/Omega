@@ -24,116 +24,137 @@ pub struct UnwindEntry {
     pub flags: u8,
 }
 
-/// Target-neutral `dirty`-gated SoA unwind table (growable, zero hard caps).
-#[derive(Debug, Clone)]
-pub struct UnwindTable {
-    code_starts: Vec<u32>,
-    code_lengths: Vec<u32>,
-    prologue_lengths: Vec<u16>,
-    frame_bytes: Vec<u32>,
-    saved_register_masks: Vec<u32>,
-    flags: Vec<u8>,
-    sort_order: Vec<usize>, // Reusable permutation scratch for in-place cycle sort; empty outside `ensure_sorted_by_code_start`.
-    dirty: bool,            // True iff at least one entry was pushed since the last `reset_dirty`.
-    sorted: bool, // True iff `code_starts` is non-decreasing; enables O(log N) binary search.
+macro_rules! soa_code_table {
+    (
+        $(#[$table_meta:meta])*
+        pub struct $table:ident for $entry:ident {
+            key: ($key_col:ident -> $key_field:ident : $key_ty:ty),
+            columns: [ $( $col:ident -> $field:ident : $ty:ty ),+ $(,)? ],
+            extra_fields: [ $( $extra:ident : $extra_ty:ty = $extra_init:expr ),* $(,)? ],
+        }
+    ) => {
+        $(#[$table_meta])*
+        #[derive(Debug, Clone)]
+        pub struct $table {
+            $key_col: Vec<$key_ty>,
+            $( $col: Vec<$ty>, )+
+            $( $extra: $extra_ty, )*
+            dirty: bool,
+            sorted: bool,
+        }
+
+        impl Default for $table {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl $table {
+            #[inline]
+            pub const fn new() -> Self {
+                Self {
+                    $key_col: Vec::new(),
+                    $( $col: Vec::new(), )+
+                    $( $extra: $extra_init, )*
+                    dirty: false,
+                    sorted: true,
+                }
+            }
+
+            pub fn with_capacity(capacity: usize) -> Self {
+                Self {
+                    $key_col: Vec::with_capacity(capacity),
+                    $( $col: Vec::with_capacity(capacity), )+
+                    $( $extra: $extra_init, )*
+                    dirty: false,
+                    sorted: true,
+                }
+            }
+
+            #[inline]
+            pub fn len(&self) -> usize {
+                self.$key_col.len()
+            }
+
+            #[inline]
+            pub fn is_empty(&self) -> bool {
+                self.$key_col.is_empty()
+            }
+
+            #[inline]
+            pub const fn is_dirty(&self) -> bool {
+                self.dirty
+            }
+
+            #[inline]
+            pub const fn is_sorted(&self) -> bool {
+                self.sorted
+            }
+
+            #[inline]
+            pub fn push(&mut self, entry: $entry) {
+                if let Some(&previous_key) = self.$key_col.last()
+                    && entry.$key_field < previous_key
+                {
+                    self.sorted = false;
+                }
+                self.$key_col.push(entry.$key_field);
+                $( self.$col.push(entry.$field); )+
+                self.dirty = true;
+            }
+
+            #[inline]
+            pub fn get(&self, entry_index: usize) -> Option<$entry> {
+                Some($entry {
+                    $key_field: *self.$key_col.get(entry_index)?,
+                    $( $field: self.$col[entry_index], )+
+                })
+            }
+
+            #[inline]
+            pub fn iter(&self) -> impl Iterator<Item = $entry> + '_ {
+                (0..self.len()).map(|entry_index| $entry {
+                    $key_field: self.$key_col[entry_index],
+                    $( $field: self.$col[entry_index], )+
+                })
+            }
+
+            /// O(1) `dirty`-gated reset: returns `0` immediately when untouched, or clears
+            /// all columns while preserving heap capacities and returns the cleared count.
+            #[inline]
+            pub fn reset_dirty(&mut self) -> usize {
+                if !self.dirty {
+                    return 0;
+                }
+                let cleared = self.$key_col.len();
+                self.$key_col.clear();
+                $( self.$col.clear(); )+
+                self.dirty = false;
+                self.sorted = true;
+                cleared
+            }
+        }
+    };
 }
 
-impl Default for UnwindTable {
-    fn default() -> Self {
-        Self::new()
+soa_code_table! {
+    /// Target-neutral `dirty`-gated SoA unwind table (growable, zero hard caps).
+    pub struct UnwindTable for UnwindEntry {
+        key: (code_starts -> code_start: u32),
+        columns: [
+            code_lengths -> code_length: u32,
+            prologue_lengths -> prologue_length: u16,
+            frame_bytes -> frame_bytes: u32,
+            saved_register_masks -> saved_register_mask: u32,
+            flags -> flags: u8,
+        ],
+        extra_fields: [
+            sort_order: Vec<usize> = Vec::new(),
+        ],
     }
 }
 
 impl UnwindTable {
-    #[inline]
-    pub const fn new() -> Self {
-        Self {
-            code_starts: Vec::new(),
-            code_lengths: Vec::new(),
-            prologue_lengths: Vec::new(),
-            frame_bytes: Vec::new(),
-            saved_register_masks: Vec::new(),
-            flags: Vec::new(),
-            sort_order: Vec::new(),
-            dirty: false,
-            sorted: true,
-        }
-    }
-
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            code_starts: Vec::with_capacity(capacity),
-            code_lengths: Vec::with_capacity(capacity),
-            prologue_lengths: Vec::with_capacity(capacity),
-            frame_bytes: Vec::with_capacity(capacity),
-            saved_register_masks: Vec::with_capacity(capacity),
-            flags: Vec::with_capacity(capacity),
-            sort_order: Vec::new(),
-            dirty: false,
-            sorted: true,
-        }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.code_starts.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.code_starts.is_empty()
-    }
-
-    #[inline]
-    pub const fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    #[inline]
-    pub const fn is_sorted(&self) -> bool {
-        self.sorted
-    }
-
-    #[inline]
-    pub fn push(&mut self, entry: UnwindEntry) {
-        if let Some(&previous_start) = self.code_starts.last()
-            && entry.code_start < previous_start
-        {
-            self.sorted = false;
-        }
-        self.code_starts.push(entry.code_start);
-        self.code_lengths.push(entry.code_length);
-        self.prologue_lengths.push(entry.prologue_length);
-        self.frame_bytes.push(entry.frame_bytes);
-        self.saved_register_masks.push(entry.saved_register_mask);
-        self.flags.push(entry.flags);
-        self.dirty = true;
-    }
-
-    #[inline]
-    pub fn get(&self, index: usize) -> Option<UnwindEntry> {
-        Some(UnwindEntry {
-            code_start: *self.code_starts.get(index)?,
-            code_length: self.code_lengths[index],
-            prologue_length: self.prologue_lengths[index],
-            frame_bytes: self.frame_bytes[index],
-            saved_register_mask: self.saved_register_masks[index],
-            flags: self.flags[index],
-        })
-    }
-
-    #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = UnwindEntry> + '_ {
-        (0..self.len()).map(|index| UnwindEntry {
-            code_start: self.code_starts[index],
-            code_length: self.code_lengths[index],
-            prologue_length: self.prologue_lengths[index],
-            frame_bytes: self.frame_bytes[index],
-            saved_register_mask: self.saved_register_masks[index],
-            flags: self.flags[index],
-        })
-    }
-
     /// Replace the previous function's rows. A frameless function has no
     /// table to emit. The borrowed result expires before the next reset.
     pub fn record_function(&mut self, entries: &[UnwindEntry]) -> Option<&Self> {
@@ -159,32 +180,27 @@ impl UnwindTable {
         }
         self.sort_order.extend(0..code_start_count);
         self.sort_order
-            .sort_unstable_by_key(|&index| self.code_starts[index]);
+            .sort_unstable_by_key(|&entry_index| self.code_starts[entry_index]);
         // Permute all six columns in place via cycle decomposition, marking
         // visited positions with `usize::MAX` in `sort_order` so every column's
         // heap buffer and capacity survive across `reset_dirty`.
         for start in 0..code_start_count {
-            let first_src = self.sort_order[start];
-            if first_src == start || first_src == usize::MAX {
+            let first_source = self.sort_order[start];
+            if first_source == start || first_source == usize::MAX {
                 continue;
             }
-            let saved_start = self.code_starts[start];
-            let saved_length = self.code_lengths[start];
-            let saved_prologue = self.prologue_lengths[start];
-            let saved_frame = self.frame_bytes[start];
-            let saved_mask = self.saved_register_masks[start];
-            let saved_flags = self.flags[start];
+            let saved_entry = self.get(start).expect("cycle start index is in bounds");
             let mut destination = start;
             loop {
                 let source = self.sort_order[destination];
                 self.sort_order[destination] = usize::MAX;
                 if source == start {
-                    self.code_starts[destination] = saved_start;
-                    self.code_lengths[destination] = saved_length;
-                    self.prologue_lengths[destination] = saved_prologue;
-                    self.frame_bytes[destination] = saved_frame;
-                    self.saved_register_masks[destination] = saved_mask;
-                    self.flags[destination] = saved_flags;
+                    self.code_starts[destination] = saved_entry.code_start;
+                    self.code_lengths[destination] = saved_entry.code_length;
+                    self.prologue_lengths[destination] = saved_entry.prologue_length;
+                    self.frame_bytes[destination] = saved_entry.frame_bytes;
+                    self.saved_register_masks[destination] = saved_entry.saved_register_mask;
+                    self.flags[destination] = saved_entry.flags;
                     break;
                 }
                 self.code_starts[destination] = self.code_starts[source];
@@ -209,39 +225,18 @@ impl UnwindTable {
             let position = self
                 .code_starts
                 .partition_point(|&start| start <= code_offset);
-            let index = position.checked_sub(1)?;
-            let start = self.code_starts[index];
-            let length = self.code_lengths[index];
-            if code_offset - start < length {
-                self.get(index)
-            } else {
-                None
-            }
+            let entry_index = position.checked_sub(1)?;
+            let start = self.code_starts[entry_index];
+            let length = self.code_lengths[entry_index];
+            (code_offset - start < length)
+                .then(|| self.get(entry_index))
+                .flatten()
         } else {
             self.iter().find(|entry| {
                 code_offset >= entry.code_start
                     && code_offset - entry.code_start < entry.code_length
             })
         }
-    }
-
-    /// O(1) `dirty`-gated reset: returns `0` immediately when untouched, or clears
-    /// all columns while preserving heap capacities and returns the cleared count.
-    #[inline]
-    pub fn reset_dirty(&mut self) -> usize {
-        if !self.dirty {
-            return 0;
-        }
-        let cleared = self.code_starts.len();
-        self.code_starts.clear();
-        self.code_lengths.clear();
-        self.prologue_lengths.clear();
-        self.frame_bytes.clear();
-        self.saved_register_masks.clear();
-        self.flags.clear();
-        self.dirty = false;
-        self.sorted = true;
-        cleared
     }
 }
 
@@ -255,85 +250,21 @@ pub struct LineMapEntry {
     pub flags: u8,
 }
 
-/// Target-neutral `dirty`-gated SoA line-map table (growable, zero hard caps).
-#[derive(Debug, Clone)]
-pub struct LineMapTable {
-    code_offsets: Vec<u32>,
-    source_ids: Vec<u32>,
-    lines: Vec<u32>,
-    columns: Vec<u16>,
-    flags: Vec<u8>,
-    dirty: bool,  // True iff at least one entry was pushed since the last `reset_dirty`.
-    sorted: bool, // True iff `code_offsets` is non-decreasing; enables O(log N) binary search.
-}
-
-impl Default for LineMapTable {
-    fn default() -> Self {
-        Self::new()
+soa_code_table! {
+    /// Target-neutral `dirty`-gated SoA line-map table (growable, zero hard caps).
+    pub struct LineMapTable for LineMapEntry {
+        key: (code_offsets -> code_offset: u32),
+        columns: [
+            source_ids -> source_id: u32,
+            lines -> line: u32,
+            columns -> column: u16,
+            flags -> flags: u8,
+        ],
+        extra_fields: [],
     }
 }
 
 impl LineMapTable {
-    #[inline]
-    pub const fn new() -> Self {
-        Self {
-            code_offsets: Vec::new(),
-            source_ids: Vec::new(),
-            lines: Vec::new(),
-            columns: Vec::new(),
-            flags: Vec::new(),
-            dirty: false,
-            sorted: true,
-        }
-    }
-
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            code_offsets: Vec::with_capacity(capacity),
-            source_ids: Vec::with_capacity(capacity),
-            lines: Vec::with_capacity(capacity),
-            columns: Vec::with_capacity(capacity),
-            flags: Vec::with_capacity(capacity),
-            dirty: false,
-            sorted: true,
-        }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.code_offsets.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.code_offsets.is_empty()
-    }
-
-    #[inline]
-    pub const fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    #[inline]
-    pub const fn is_sorted(&self) -> bool {
-        self.sorted
-    }
-
-    #[inline]
-    pub fn push(&mut self, entry: LineMapEntry) {
-        if let Some(&previous_offset) = self.code_offsets.last()
-            && entry.code_offset < previous_offset
-        {
-            self.sorted = false;
-        }
-        self.code_offsets.push(entry.code_offset);
-        self.source_ids.push(entry.source_id);
-        self.lines.push(entry.line);
-        self.columns.push(entry.column);
-        self.flags.push(entry.flags);
-        self.dirty = true;
-    }
-
     /// Push `entry` only if its `(source_id, line, column, flags)` differs from
     /// the last recorded entry (collapsing consecutive instructions on the same
     /// source location).
@@ -398,28 +329,6 @@ impl LineMapTable {
         }
     }
 
-    #[inline]
-    pub fn get(&self, index: usize) -> Option<LineMapEntry> {
-        Some(LineMapEntry {
-            code_offset: *self.code_offsets.get(index)?,
-            source_id: self.source_ids[index],
-            line: self.lines[index],
-            column: self.columns[index],
-            flags: self.flags[index],
-        })
-    }
-
-    #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = LineMapEntry> + '_ {
-        (0..self.len()).map(|index| LineMapEntry {
-            code_offset: self.code_offsets[index],
-            source_id: self.source_ids[index],
-            line: self.lines[index],
-            column: self.columns[index],
-            flags: self.flags[index],
-        })
-    }
-
     /// Look up the latest entry with `entry.code_offset <= code_offset` in O(log N)
     /// when sorted.
     pub fn lookup_code_offset(&self, code_offset: u32) -> Option<LineMapEntry> {
@@ -430,31 +339,13 @@ impl LineMapTable {
             let position = self
                 .code_offsets
                 .partition_point(|&offset| offset <= code_offset);
-            let index = position.checked_sub(1)?;
-            self.get(index)
+            let entry_index = position.checked_sub(1)?;
+            self.get(entry_index)
         } else {
             self.iter()
                 .filter(|entry| entry.code_offset <= code_offset)
                 .max_by_key(|entry| entry.code_offset)
         }
-    }
-
-    /// O(1) `dirty`-gated reset: returns `0` immediately when untouched, or clears
-    /// all columns while preserving heap capacities and returns the cleared count.
-    #[inline]
-    pub fn reset_dirty(&mut self) -> usize {
-        if !self.dirty {
-            return 0;
-        }
-        let cleared = self.code_offsets.len();
-        self.code_offsets.clear();
-        self.source_ids.clear();
-        self.lines.clear();
-        self.columns.clear();
-        self.flags.clear();
-        self.dirty = false;
-        self.sorted = true;
-        cleared
     }
 }
 

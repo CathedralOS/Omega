@@ -14,7 +14,7 @@ use crate::native_artifact::boundary_application_coverage_identity;
 use crate::native_artifact::provider_execution::admitted_provider_plan;
 use crate::physical::derivation::foreign_calls::derive_normalized_foreign_child;
 use crate::physical::derivation::hashing::{
-    hash_callback_relocation, hash_machine_function_identity, hash_object_symbol,
+    DigestEncoderExt, hash_callback_relocation, hash_machine_function_identity, hash_object_symbol,
     hash_relocation_origin, physical_evidence_gap_identity,
 };
 use crate::physical::derivation::hosted_builtins::{
@@ -73,6 +73,94 @@ fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceD
         subject,
         physical_evidence_gap_identity(&subject),
     ))
+}
+
+fn sort_and_validate_unique_entries<K: Ord + Copy, V>(
+    entries: &mut [(K, V)],
+    strictly_increasing: bool,
+    valid_keys: impl Iterator<Item = K>,
+    duplicate_error: &'static str,
+    stale_error: &'static str,
+) -> Result<(), &'static str> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if !strictly_increasing {
+        if !entries.is_sorted_by_key(|(key, _)| *key) {
+            entries.sort_unstable_by_key(|(key, _)| *key);
+        }
+        if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(duplicate_error);
+        }
+    }
+    let mut expected_keys: Vec<K> = valid_keys.collect();
+    if !expected_keys.is_sorted() {
+        expected_keys.sort_unstable();
+    }
+    if entries
+        .iter()
+        .any(|(key, _)| expected_keys.binary_search(key).is_err())
+    {
+        return Err(stale_error);
+    }
+    Ok(())
+}
+
+enum LookupMode {
+    Linear,
+    DirectSorted,
+    Indexed(Vec<usize>),
+}
+
+struct UniqueKeyIndex<'a, T, K> {
+    rows: &'a [T],
+    key: fn(&T) -> K,
+    mode: LookupMode,
+}
+
+impl<'a, T, K: Ord + Copy> UniqueKeyIndex<'a, T, K> {
+    fn new(rows: &'a [T], indexed: bool, key: fn(&T) -> K) -> Self {
+        let mode = if !indexed {
+            LookupMode::Linear
+        } else if rows.is_sorted_by_key(key) {
+            LookupMode::DirectSorted
+        } else {
+            let mut order: Vec<usize> = (0..rows.len()).collect();
+            order.sort_unstable_by_key(|&index| key(&rows[index]));
+            LookupMode::Indexed(order)
+        };
+        Self { rows, key, mode }
+    }
+
+    fn find_unique(&self, target: K) -> Option<&'a T> {
+        match &self.mode {
+            LookupMode::DirectSorted => {
+                let position = self.rows.partition_point(|row| (self.key)(row) < target);
+                self.rows.get(position).filter(|row| {
+                    (self.key)(row) == target
+                        && self
+                            .rows
+                            .get(position + 1)
+                            .is_none_or(|next| (self.key)(next) != target)
+                })
+            }
+            LookupMode::Indexed(order) => {
+                let position =
+                    order.partition_point(|&index| (self.key)(&self.rows[index]) < target);
+                order.get(position).and_then(|&index| {
+                    let row = &self.rows[index];
+                    ((self.key)(row) == target
+                        && order
+                            .get(position + 1)
+                            .is_none_or(|&next_index| (self.key)(&self.rows[next_index]) != target))
+                    .then_some(row)
+                })
+            }
+            LookupMode::Linear => {
+                sole_match(self.rows.iter().filter(|row| (self.key)(row) == target))
+            }
+        }
+    }
 }
 
 pub(crate) fn derive_physical_evidence(
@@ -167,37 +255,20 @@ fn derive_object_physical_evidence(
         }
         settlements.push((key, installed));
     }
-    if !settlements.is_empty() {
-        if !settlements_strictly_increasing {
-            if !settlements.is_sorted_by_key(|(key, _)| *key) {
-                settlements.sort_unstable_by_key(|(key, _)| *key);
-            }
-            if settlements.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err("native physical evidence found duplicate boundary settlements");
-            }
-        }
-        let mut occurrence_keys: Vec<_> = projection
-            .boundary_occurrences()
-            .iter()
-            .map(|occurrence| {
-                (
-                    occurrence.machine(),
-                    occurrence.invocation_site(),
-                    occurrence.boundary(),
-                    occurrence.operation_ordinal(),
-                )
-            })
-            .collect();
-        if !occurrence_keys.is_sorted() {
-            occurrence_keys.sort_unstable();
-        }
-        if settlements
-            .iter()
-            .any(|(key, _)| occurrence_keys.binary_search(key).is_err())
-        {
-            return Err("native physical evidence found a stale boundary settlement");
-        }
-    }
+    sort_and_validate_unique_entries(
+        &mut settlements,
+        settlements_strictly_increasing,
+        projection.boundary_occurrences().iter().map(|occurrence| {
+            (
+                occurrence.machine(),
+                occurrence.invocation_site(),
+                occurrence.boundary(),
+                occurrence.operation_ordinal(),
+            )
+        }),
+        "native physical evidence found duplicate boundary settlements",
+        "native physical evidence found a stale boundary settlement",
+    )?;
 
     let fragment_publication = match scope {
         NativePhysicalEvidenceScope::ValidatedOptimizedProjection(optimized) => {
@@ -237,30 +308,16 @@ fn derive_object_physical_evidence(
         }
         foreign_calls.push((key, foreign));
     }
-    if !foreign_calls.is_empty() {
-        if !foreign_calls_strictly_increasing {
-            if !foreign_calls.is_sorted_by_key(|(key, _)| *key) {
-                foreign_calls.sort_unstable_by_key(|(key, _)| *key);
-            }
-            if foreign_calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err("native physical evidence found duplicate normalized foreign calls");
-            }
-        }
-        let mut foreign_occurrence_keys: Vec<_> = projection
+    sort_and_validate_unique_entries(
+        &mut foreign_calls,
+        foreign_calls_strictly_increasing,
+        projection
             .boundary_occurrences()
             .iter()
-            .map(|occurrence| (occurrence.machine(), occurrence.invocation_site()))
-            .collect();
-        if !foreign_occurrence_keys.is_sorted() {
-            foreign_occurrence_keys.sort_unstable();
-        }
-        if foreign_calls
-            .iter()
-            .any(|(key, _)| foreign_occurrence_keys.binary_search(key).is_err())
-        {
-            return Err("native physical evidence found a stale normalized foreign call");
-        }
-    }
+            .map(|occurrence| (occurrence.machine(), occurrence.invocation_site())),
+        "native physical evidence found duplicate normalized foreign calls",
+        "native physical evidence found a stale normalized foreign call",
+    )?;
 
     let placement = PhysicalChildPlacement {
         projection: projection.identity(),
@@ -433,24 +490,13 @@ fn derive_object_physical_evidence(
     let coverage_references = boundary_application_coverage.references();
     let coverage_realizations = boundary_application_coverage.realizations().rows();
     let index_operators = operator_occurrences.len() > 1;
-    let refs_sorted = index_operators
-        && coverage_references.is_sorted_by_key(|reference| reference.terminal_operation());
-    let refs_order: Vec<usize> = if index_operators && !refs_sorted {
-        let mut order: Vec<usize> = (0..coverage_references.len()).collect();
-        order.sort_unstable_by_key(|&idx| coverage_references[idx].terminal_operation());
-        order
-    } else {
-        Vec::new()
-    };
-    let reals_sorted = index_operators
-        && coverage_realizations.is_sorted_by_key(|realization| realization.terminal_operation());
-    let reals_order: Vec<usize> = if index_operators && !reals_sorted {
-        let mut order: Vec<usize> = (0..coverage_realizations.len()).collect();
-        order.sort_unstable_by_key(|&idx| coverage_realizations[idx].terminal_operation());
-        order
-    } else {
-        Vec::new()
-    };
+    let reference_index = UniqueKeyIndex::new(coverage_references, index_operators, |reference| {
+        reference.terminal_operation()
+    });
+    let realization_index =
+        UniqueKeyIndex::new(coverage_realizations, index_operators, |realization| {
+            realization.terminal_operation()
+        });
     let (operators_sorted, operators_order) = if index_operators {
         object
             .emission_facts()
@@ -473,64 +519,12 @@ fn derive_object_physical_evidence(
     };
     for occurrence in operator_occurrences {
         let operation = occurrence.operation();
-        let reference = if refs_sorted {
-            let position = coverage_references
-                .partition_point(|candidate| candidate.terminal_operation() < operation);
-            coverage_references.get(position).filter(|candidate| {
-                candidate.terminal_operation() == operation
-                    && coverage_references
-                        .get(position + 1)
-                        .is_none_or(|next| next.terminal_operation() != operation)
-            })
-        } else if !refs_order.is_empty() {
-            let position = refs_order.partition_point(|&index| {
-                coverage_references[index].terminal_operation() < operation
-            });
-            refs_order.get(position).and_then(|&index| {
-                let candidate = &coverage_references[index];
-                (candidate.terminal_operation() == operation
-                    && refs_order.get(position + 1).is_none_or(|&next_idx| {
-                        coverage_references[next_idx].terminal_operation() != operation
-                    }))
-                .then_some(candidate)
-            })
-        } else {
-            sole_match(
-                coverage_references
-                    .iter()
-                    .filter(|candidate| candidate.terminal_operation() == operation),
-            )
-        }
-        .ok_or("D29 physical occurrence does not rejoin one coverage reference")?;
-        let realization = if reals_sorted {
-            let position = coverage_realizations
-                .partition_point(|candidate| candidate.terminal_operation() < operation);
-            coverage_realizations.get(position).filter(|candidate| {
-                candidate.terminal_operation() == operation
-                    && coverage_realizations
-                        .get(position + 1)
-                        .is_none_or(|next| next.terminal_operation() != operation)
-            })
-        } else if !reals_order.is_empty() {
-            let position = reals_order.partition_point(|&index| {
-                coverage_realizations[index].terminal_operation() < operation
-            });
-            reals_order.get(position).and_then(|&index| {
-                let candidate = &coverage_realizations[index];
-                (candidate.terminal_operation() == operation
-                    && reals_order.get(position + 1).is_none_or(|&next_idx| {
-                        coverage_realizations[next_idx].terminal_operation() != operation
-                    }))
-                .then_some(candidate)
-            })
-        } else {
-            sole_match(
-                coverage_realizations
-                    .iter()
-                    .filter(|candidate| candidate.terminal_operation() == operation),
-            )
-        }
-        .ok_or("D29 physical occurrence does not rejoin one realization companion")?;
+        let reference = reference_index
+            .find_unique(operation)
+            .ok_or("D29 physical occurrence does not rejoin one coverage reference")?;
+        let realization = realization_index
+            .find_unique(operation)
+            .ok_or("D29 physical occurrence does not rejoin one realization companion")?;
         let Some(span) = derive_operator_physical_span(
             occurrence,
             realization.realization(),
@@ -838,31 +832,27 @@ pub(crate) fn physical_child_identity(
     digest.raw(&machine_bytes_digest);
     digest.raw(&object_bytes_digest);
     digest.raw(&final_image_bytes_digest);
-    digest.byte(match *relocation {
-        PhysicalRelocationDisposition::DirectInstructionBytes => 1,
-        PhysicalRelocationDisposition::ResolvedInternalCall => 2,
-        PhysicalRelocationDisposition::UnresolvedNormalizedForeignCall(_) => 3,
-        PhysicalRelocationDisposition::UnresolvedNormalizedForeignCallImportField(_) => 4,
-    });
-    if let PhysicalRelocationDisposition::UnresolvedNormalizedForeignCall(relocation) = relocation {
-        digest.raw(relocation.locator_identity());
-        digest.raw(relocation.boundary_plan_identity());
-        hash_object_symbol(&mut digest, relocation.object_symbol());
-        hash_relocation_origin(&mut digest, relocation.origin());
-        digest.len(relocation.offset());
-        digest.len(relocation.byte_width());
-        digest.raw(&relocation.addend().to_le_bytes());
-        digest.byte(relocation_kind_tag(relocation.kind()));
-        digest.len(relocation.callbacks().len());
-        for callback in relocation.callbacks() {
-            match callback {
+    match relocation {
+        PhysicalRelocationDisposition::DirectInstructionBytes => digest.byte(1),
+        PhysicalRelocationDisposition::ResolvedInternalCall => digest.byte(2),
+        PhysicalRelocationDisposition::UnresolvedNormalizedForeignCall(relocation) => {
+            digest.byte(3);
+            digest.raw(relocation.locator_identity());
+            digest.raw(relocation.boundary_plan_identity());
+            hash_object_symbol(&mut digest, relocation.object_symbol());
+            hash_relocation_origin(&mut digest, relocation.origin());
+            digest.len(relocation.offset());
+            digest.len(relocation.byte_width());
+            digest.le(relocation.addend());
+            digest.byte(relocation_kind_tag(relocation.kind()));
+            digest.slice(relocation.callbacks(), |digest, callback| match callback {
                 NormalizedForeignCallbackRelocations::X86_64Relative32 {
                     callback_function,
                     relocation,
                 } => {
                     digest.byte(1);
-                    hash_machine_function_identity(&mut digest, *callback_function);
-                    hash_callback_relocation(&mut digest, *relocation);
+                    hash_machine_function_identity(digest, *callback_function);
+                    hash_callback_relocation(digest, *relocation);
                 }
                 NormalizedForeignCallbackRelocations::Aarch64PageAddress {
                     callback_function,
@@ -870,32 +860,31 @@ pub(crate) fn physical_child_identity(
                     page_offset,
                 } => {
                     digest.byte(2);
-                    hash_machine_function_identity(&mut digest, *callback_function);
-                    hash_callback_relocation(&mut digest, *page);
-                    hash_callback_relocation(&mut digest, *page_offset);
+                    hash_machine_function_identity(digest, *callback_function);
+                    hash_callback_relocation(digest, *page);
+                    hash_callback_relocation(digest, *page_offset);
                 }
-            }
+            });
+            digest.raw(relocation.final_image_symbol_identity());
         }
-        digest.raw(relocation.final_image_symbol_identity());
-    }
-    if let PhysicalRelocationDisposition::UnresolvedNormalizedForeignCallImportField(field) =
-        relocation
-    {
-        digest.raw(field.locator_identity());
-        digest.raw(field.boundary_plan_identity());
-        digest.raw(&field.caller().get().to_le_bytes());
-        crate::physical::derivation::hashing::hash_invocation_site(
-            &mut digest,
-            field.invocation_site(),
-        );
-        digest.raw(&field.boundary().get().to_le_bytes());
-        digest.raw(&field.ordinal().to_le_bytes());
-        digest.raw(&field.object_symbol().get().to_le_bytes());
-        digest.len(field.offset());
-        digest.len(field.byte_width());
-        digest.raw(&field.addend().to_le_bytes());
-        digest.byte(relocation_kind_tag(field.kind()));
-        digest.raw(field.final_image_symbol_identity());
+        PhysicalRelocationDisposition::UnresolvedNormalizedForeignCallImportField(field) => {
+            digest.byte(4);
+            digest.raw(field.locator_identity());
+            digest.raw(field.boundary_plan_identity());
+            digest.le(field.caller().get());
+            crate::physical::derivation::hashing::hash_invocation_site(
+                &mut digest,
+                field.invocation_site(),
+            );
+            digest.le(field.boundary().get());
+            digest.le(field.ordinal());
+            digest.le(field.object_symbol().get());
+            digest.len(field.offset());
+            digest.len(field.byte_width());
+            digest.le(field.addend());
+            digest.byte(relocation_kind_tag(field.kind()));
+            digest.raw(field.final_image_symbol_identity());
+        }
     }
     digest.finish()
 }
@@ -906,10 +895,7 @@ fn physical_evidence_identity(
 ) -> [u8; 32] {
     let mut digest = DomainDigestEncoder::new(b"omega.native-physical-evidence.blake3.v2\0");
     digest.raw(&projection.bytes());
-    digest.len(children.len());
-    for child in children {
-        digest.raw(child.identity());
-    }
+    digest.slice(children, |digest, child| digest.raw(child.identity()));
     digest.finish()
 }
 

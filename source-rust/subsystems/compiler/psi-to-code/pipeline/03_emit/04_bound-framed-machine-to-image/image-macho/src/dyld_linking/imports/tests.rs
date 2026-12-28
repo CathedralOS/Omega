@@ -6,6 +6,7 @@ use super::{
 };
 use crate::dyld_linking::load_commands::write_macho_load_dylib_command;
 use crate::isa::MachoIsa;
+use crate::test_support::{add_dylib_import, add_relocation, add_symbol};
 use arena::Handle;
 use calling_conventions::{MachineRegister, MachineState, MachineStateSet};
 use image::{
@@ -24,29 +25,18 @@ const TEST_LAYOUT: FinalImageLayout = FinalImageLayout {
 };
 
 fn insert_write_import(image: &mut FinalImage) -> Handle<FinalImageSymbol> {
-    let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "_write".into(),
-        kind: SymbolKind::Import,
-        ..FinalImageSymbol::default()
-    });
     let profile = if image.target == NativeTarget::macos_x64() {
         TargetProfile::MacosX64
     } else {
         TargetProfile::MacosArm64
     };
-    let locator = normalize_foreign_locator(
-        ForeignLocatorCandidate::MachODylibSymbol {
-            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-            symbol: b"_write".to_vec(),
-        },
+    let symbol = add_dylib_import(
+        image,
         profile,
-    )
-    .expect("valid libSystem locator");
-    image.symbol_table.imports.insert(FinalImageImport {
-        symbol_handle: symbol,
-        import: FinalImageImportPlan::Normalized(locator.into()),
-    });
-    image::test_support::install_imports(image);
+        "_write",
+        b"/usr/lib/libSystem.B.dylib",
+        b"_write",
+    );
     image
         .relocation_table
         .relocations
@@ -64,38 +54,25 @@ fn image_with_referenced_import() -> FinalImage {
 }
 
 fn image_with_normalized_import(
-    install_name: Vec<u8>,
-    bind_symbol: Vec<u8>,
+    install_name: &[u8],
+    bind_symbol: &[u8],
     diagnostic_symbol: &str,
 ) -> FinalImage {
-    let mut image = image_with_referenced_import();
-    let symbol_handle = image
-        .symbol_table
-        .imports
-        .iter()
-        .next()
-        .expect("one import symbol")
-        .1
-        .symbol_handle;
-    image.symbol_table.symbols.get_mut(symbol_handle).name = diagnostic_symbol.into();
-    let locator = normalize_foreign_locator(
-        ForeignLocatorCandidate::MachODylibSymbol {
-            install_name,
-            symbol: bind_symbol,
-        },
+    let mut image = crate::test_support::image(NativeTarget::macos_arm64(), Default::default());
+    let symbol = add_dylib_import(
+        &mut image,
         TargetProfile::MacosArm64,
-    )
-    .expect("valid structural Mach-O locator");
-    let import_handle = image
-        .symbol_table
-        .imports
-        .iter()
-        .next()
-        .expect("one referenced import")
-        .0;
-    image.symbol_table.imports.get_mut(import_handle).import =
-        FinalImageImportPlan::Normalized((locator).into());
-    image::test_support::install_imports(&mut image);
+        diagnostic_symbol,
+        install_name,
+        bind_symbol,
+    );
+    image
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            symbol_handle: symbol,
+            ..FinalImageRelocation::default()
+        });
     image
 }
 
@@ -207,13 +184,10 @@ fn x86_64_mutated_import_thunk_rejects_final_validation() {
 
 #[test]
 fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
-    let install_name = b"/tmp/lib\xffomega.dylib".to_vec();
-    let bind_symbol = b"_raw_\xfe_entry".to_vec();
-    let mut image = image_with_normalized_import(
-        install_name.clone(),
-        bind_symbol.clone(),
-        "unrelated diagnostic label",
-    );
+    let install_name = b"/tmp/lib\xffomega.dylib";
+    let bind_symbol = b"_raw_\xfe_entry";
+    let mut image =
+        image_with_normalized_import(install_name, bind_symbol, "unrelated diagnostic label");
 
     let imports = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
         .expect("normalized Mach-O import");
@@ -241,34 +215,22 @@ fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
     write_macho_bind_info_for_segment(&mut bind_info, &imports.thunks, 2)
         .expect("executable DATA segment fits");
     let mut expected_prefix = vec![0x12, 0x40];
-    expected_prefix.extend(&bind_symbol);
+    expected_prefix.extend(bind_symbol);
     expected_prefix.push(0);
     assert!(bind_info.starts_with(&expected_prefix));
 }
 
 #[test]
 fn normalized_macho_imports_deduplicate_raw_install_names_and_share_ordinal() {
-    let install_name = b"/tmp/libomega-custom.dylib".to_vec();
-    let mut image =
-        image_with_normalized_import(install_name.clone(), b"_first".to_vec(), "first diagnostic");
-    let second_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "second diagnostic".into(),
-        kind: SymbolKind::Import,
-        ..FinalImageSymbol::default()
-    });
-    let second_locator = normalize_foreign_locator(
-        ForeignLocatorCandidate::MachODylibSymbol {
-            install_name: install_name.clone(),
-            symbol: b"_second".to_vec(),
-        },
+    let install_name = b"/tmp/libomega-custom.dylib";
+    let mut image = image_with_normalized_import(install_name, b"_first", "first diagnostic");
+    let second_symbol = add_dylib_import(
+        &mut image,
         TargetProfile::MacosArm64,
-    )
-    .expect("second normalized locator");
-    image.symbol_table.imports.insert(FinalImageImport {
-        symbol_handle: second_symbol,
-        import: FinalImageImportPlan::Normalized((second_locator).into()),
-    });
-    image::test_support::install_imports(&mut image);
+        "second diagnostic",
+        install_name,
+        b"_second",
+    );
     image
         .relocation_table
         .relocations
@@ -305,7 +267,7 @@ fn wrong_normalized_locator_case_rejects_without_image_mutation() {
     .expect("valid PE locator");
     let import_handle = image.symbol_table.imports.iter().next().unwrap().0;
     image.symbol_table.imports.get_mut(import_handle).import =
-        FinalImageImportPlan::Normalized((locator).into());
+        FinalImageImportPlan::Normalized(locator.into());
     let before = image.clone();
 
     let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
@@ -331,8 +293,7 @@ fn duplicate_import_row_rejects_without_image_mutation() {
 
 #[test]
 fn repeated_normalized_identity_rejects_without_image_mutation() {
-    let mut image =
-        image_with_normalized_import(b"/tmp/libomega.dylib".to_vec(), b"_same".to_vec(), "first");
+    let mut image = image_with_normalized_import(b"/tmp/libomega.dylib", b"_same", "first");
     let locator = image
         .symbol_table
         .imports
@@ -343,11 +304,14 @@ fn repeated_normalized_identity_rejects_without_image_mutation() {
             _ => None,
         })
         .unwrap();
-    let second_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "second".into(),
-        kind: SymbolKind::Import,
-        ..FinalImageSymbol::default()
-    });
+    let second_symbol = add_symbol(
+        &mut image,
+        "second",
+        FinalImageSection::None,
+        0,
+        0,
+        SymbolKind::Import,
+    );
     image.symbol_table.imports.insert(FinalImageImport {
         symbol_handle: second_symbol,
         import: FinalImageImportPlan::Normalized(locator),
@@ -364,45 +328,33 @@ fn repeated_normalized_identity_rejects_without_image_mutation() {
 
 #[test]
 fn more_than_fifteen_dylibs_emit_canonical_uleb_bind_ordinals_on_arm64_and_x86_64() {
-    for (target, profile, relocation_kind, isa) in [
+    for (target, profile, relocation_kind, isa, call_bytes, ret_bytes, reloc_base, reloc_stride) in [
         (
             NativeTarget::macos_arm64(),
             TargetProfile::MacosArm64,
             native_object::RelocationKind::Aarch64Branch26,
             MachoIsa::Aarch64,
+            &0x9400_0000u32.to_le_bytes()[..],
+            &0xd65f_03c0u32.to_le_bytes()[..],
+            0usize,
+            4usize,
         ),
         (
             NativeTarget::macos_x64(),
             TargetProfile::MacosX64,
             native_object::RelocationKind::X86_64Relative32,
             MachoIsa::X86_64,
+            &[0xe8u8, 0, 0, 0, 0][..],
+            &[0xc3u8][..],
+            1usize,
+            5usize,
         ),
     ] {
         let mut text = Vec::new();
         for _ in 0..16 {
-            match relocation_kind {
-                native_object::RelocationKind::Aarch64Branch26 => {
-                    text.extend_from_slice(&0x9400_0000u32.to_le_bytes());
-                }
-                native_object::RelocationKind::X86_64Relative32 => {
-                    text.extend_from_slice(&[0xe8, 0, 0, 0, 0]);
-                }
-                native_object::RelocationKind::Aarch64Page21
-                | native_object::RelocationKind::Aarch64PageOffset12
-                | native_object::RelocationKind::Absolute64 => unreachable!(),
-            }
+            text.extend_from_slice(call_bytes);
         }
-        match relocation_kind {
-            native_object::RelocationKind::Aarch64Branch26 => {
-                text.extend_from_slice(&0xd65f_03c0u32.to_le_bytes());
-            }
-            native_object::RelocationKind::X86_64Relative32 => {
-                text.push(0xc3);
-            }
-            native_object::RelocationKind::Aarch64Page21
-            | native_object::RelocationKind::Aarch64PageOffset12
-            | native_object::RelocationKind::Absolute64 => unreachable!(),
-        }
+        text.extend_from_slice(ret_bytes);
         let text_size = text.len();
         let mut image = crate::test_support::image(
             target,
@@ -411,50 +363,30 @@ fn more_than_fifteen_dylibs_emit_canonical_uleb_bind_ordinals_on_arm64_and_x86_6
                 ..Default::default()
             },
         );
-        image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "entry".into(),
-            section: FinalImageSection::Text,
-            size: text_size,
-            kind: SymbolKind::Function,
-            ..FinalImageSymbol::default()
-        });
+        image.symbol_table.entry_symbol = add_symbol(
+            &mut image,
+            "entry",
+            FinalImageSection::Text,
+            0,
+            text_size,
+            SymbolKind::Function,
+        );
         for index in 0..16u32 {
-            let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: format!("diagnostic-{index}").into(),
-                kind: SymbolKind::Import,
-                ..FinalImageSymbol::default()
-            });
-            let locator = normalize_foreign_locator(
-                ForeignLocatorCandidate::MachODylibSymbol {
-                    install_name: format!("/tmp/libomega-{index}.dylib").into_bytes(),
-                    symbol: format!("_entry_{index}").into_bytes(),
-                },
+            let symbol = add_dylib_import(
+                &mut image,
                 profile,
-            )
-            .expect("valid distinct locator");
-            image.symbol_table.imports.insert(FinalImageImport {
-                symbol_handle: symbol,
-                import: FinalImageImportPlan::Normalized(locator.into()),
-            });
-            image::test_support::install_imports(&mut image);
-            let reloc_offset = match relocation_kind {
-                native_object::RelocationKind::Aarch64Branch26 => (index as usize) * 4,
-                native_object::RelocationKind::X86_64Relative32 => (index as usize) * 5 + 1,
-                native_object::RelocationKind::Aarch64Page21
-                | native_object::RelocationKind::Aarch64PageOffset12
-                | native_object::RelocationKind::Absolute64 => unreachable!(),
-            };
-            image
-                .relocation_table
-                .relocations
-                .insert(FinalImageRelocation {
-                    section: FinalImageSection::Text,
-                    offset: reloc_offset,
-                    byte_width: 4,
-                    symbol_handle: symbol,
-                    kind: relocation_kind,
-                    addend: 0,
-                });
+                &format!("diagnostic-{index}"),
+                format!("/tmp/libomega-{index}.dylib").as_bytes(),
+                format!("_entry_{index}").as_bytes(),
+            );
+            add_relocation(
+                &mut image,
+                FinalImageSection::Text,
+                (index as usize) * reloc_stride + reloc_base,
+                4,
+                symbol,
+                relocation_kind,
+            );
         }
 
         let mut thunk_probe = image.clone();
@@ -505,7 +437,7 @@ fn more_than_fifteen_dylibs_emit_canonical_uleb_bind_ordinals_on_arm64_and_x86_6
 
 #[test]
 fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
-    let valid_thunk = super::MachoImportThunk {
+    let base_thunk = super::MachoImportThunk {
         symbol: "_write".into(),
         bind_symbol: b"_write".to_vec(),
         text_offset: 0,
@@ -513,51 +445,34 @@ fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
         library: b"/usr/lib/libSystem.B.dylib".to_vec(),
         dylib_ordinal: 1,
     };
-    let mut imm_bytes = Vec::new();
-    write_macho_bind_info_for_segment(&mut imm_bytes, std::slice::from_ref(&valid_thunk), 2)
-        .expect("ordinal 1 encodes via IMM");
-    assert_eq!(
-        imm_bytes.len(),
-        super::bind_info_size(std::slice::from_ref(&valid_thunk))
-    );
-    assert_eq!(imm_bytes[0], 0x11);
+    for (dylib_ordinal, expected_prefix) in [
+        (1u32, &[0x11u8][..]),
+        (16, &[0x20, 0x10][..]),
+        (300, &[0x20, 0xac, 0x02][..]),
+    ] {
+        let mut thunk = base_thunk.clone();
+        thunk.dylib_ordinal = dylib_ordinal;
+        let mut encoded = Vec::new();
+        write_macho_bind_info_for_segment(&mut encoded, std::slice::from_ref(&thunk), 2)
+            .expect("valid ordinal encodes");
+        assert_eq!(
+            encoded.len(),
+            super::bind_info_size(std::slice::from_ref(&thunk))
+        );
+        assert!(encoded.starts_with(expected_prefix));
+    }
 
-    let mut ordinal_16 = valid_thunk.clone();
-    ordinal_16.dylib_ordinal = 16;
-    let mut uleb16_bytes = Vec::new();
-    write_macho_bind_info_for_segment(&mut uleb16_bytes, std::slice::from_ref(&ordinal_16), 2)
-        .expect("ordinal 16 encodes via ULEB");
-    assert_eq!(
-        uleb16_bytes.len(),
-        super::bind_info_size(std::slice::from_ref(&ordinal_16))
-    );
-    assert_eq!(&uleb16_bytes[..2], &[0x20, 0x10]);
-
-    let mut ordinal_300 = valid_thunk.clone();
-    ordinal_300.dylib_ordinal = 300;
-    let mut uleb300_bytes = Vec::new();
-    write_macho_bind_info_for_segment(&mut uleb300_bytes, std::slice::from_ref(&ordinal_300), 2)
-        .expect("ordinal 300 encodes via multi-byte ULEB");
-    assert_eq!(
-        uleb300_bytes.len(),
-        super::bind_info_size(std::slice::from_ref(&ordinal_300))
-    );
-    assert_eq!(&uleb300_bytes[..3], &[0x20, 0xac, 0x02]);
-
-    let mut zero_ordinal = valid_thunk.clone();
-    zero_ordinal.dylib_ordinal = 0;
-    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[zero_ordinal], 2).unwrap_err();
-    assert!(error.message.contains("dylib ordinal 0"));
-
-    let mut empty_sym = valid_thunk.clone();
-    empty_sym.bind_symbol.clear();
-    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[empty_sym], 2).unwrap_err();
-    assert!(error.message.contains("bind symbol"));
-
-    let mut nul_sym = valid_thunk;
-    nul_sym.bind_symbol = b"_wr\0ite".to_vec();
-    let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[nul_sym], 2).unwrap_err();
-    assert!(error.message.contains("bind symbol"));
+    for (dylib_ordinal, bind_symbol, expected_needle) in [
+        (0u32, &b"_write"[..], "dylib ordinal 0"),
+        (1, &b""[..], "bind symbol"),
+        (1, &b"_wr\0ite"[..], "bind symbol"),
+    ] {
+        let mut thunk = base_thunk.clone();
+        thunk.dylib_ordinal = dylib_ordinal;
+        thunk.bind_symbol = bind_symbol.to_vec();
+        let error = write_macho_bind_info_for_segment(&mut Vec::new(), &[thunk], 2).unwrap_err();
+        assert!(error.message.contains(expected_needle));
+    }
 }
 
 #[test]
@@ -565,67 +480,50 @@ fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
     // x86-64 JMP qword ptr [rip + 0]: ff 25 00 00 00 00
     let text = [0xffu8, 0x25, 0x00, 0x00, 0x00, 0x00];
     let data = [0u8; 8];
-    let mut exec_overflow = image::place_executable_extent(
-        &text,
-        vec![image::FinalExecutableRegion {
-            origin: FinalExecutableRegionOrigin::ImportThunk,
-            section_offset: 0,
-            byte_count: 6,
-            symbol: "_write".into(),
-            entry_effects: None,
-            footprint: None,
-        }],
-        0x1000,
-    )
-    .expect("place executable extent");
+    let place_thunk = |text_address| {
+        image::place_executable_extent(
+            &text,
+            vec![image::FinalExecutableRegion {
+                origin: FinalExecutableRegionOrigin::ImportThunk,
+                section_offset: 0,
+                byte_count: 6,
+                symbol: "_write".into(),
+                entry_effects: None,
+                footprint: None,
+            }],
+            text_address,
+        )
+        .expect("place executable extent")
+    };
+    let place_slot = |data_address| {
+        image::place_data_extent(
+            &data,
+            vec![image::FinalDataRegion {
+                origin: image::FinalDataRegionOrigin::ImportBindingSlot,
+                section_offset: 0,
+                byte_count: 8,
+                symbol: "_write".into(),
+            }],
+            data_address,
+            "initialized-data",
+        )
+        .expect("place data extent")
+    };
+
+    let mut exec_overflow = place_thunk(0x1000);
     exec_overflow.regions[0].address = u64::MAX - 2;
-    let data_regions = image::place_data_extent(
-        &data,
-        vec![image::FinalDataRegion {
-            origin: image::FinalDataRegionOrigin::ImportBindingSlot,
-            section_offset: 0,
-            byte_count: 8,
-            symbol: "_write".into(),
-        }],
-        0x2000,
-        "initialized-data",
-    )
-    .expect("place data extent");
     let error = super::validate_macho_import_binding_pairing(
         &text,
         &exec_overflow,
-        &data_regions,
+        &place_slot(0x2000),
         NativeTarget::macos_x64(),
     )
     .unwrap_err();
     assert!(error.message.contains("overflows"));
 
-    let mut exec_empty = image::place_executable_extent(
-        &text,
-        vec![image::FinalExecutableRegion {
-            origin: FinalExecutableRegionOrigin::ImportThunk,
-            section_offset: 0,
-            byte_count: 6,
-            symbol: "_write".into(),
-            entry_effects: None,
-            footprint: None,
-        }],
-        0x1000,
-    )
-    .expect("place executable extent");
+    let mut exec_empty = place_thunk(0x1000);
     exec_empty.regions[0].symbol = "".into();
-    let mut data_empty = image::place_data_extent(
-        &data,
-        vec![image::FinalDataRegion {
-            origin: image::FinalDataRegionOrigin::ImportBindingSlot,
-            section_offset: 0,
-            byte_count: 8,
-            symbol: "_write".into(),
-        }],
-        0x1006,
-        "initialized-data",
-    )
-    .expect("place data extent");
+    let mut data_empty = place_slot(0x1006);
     data_empty.regions[0].symbol = "".into();
     let error = super::validate_macho_import_binding_pairing(
         &text,

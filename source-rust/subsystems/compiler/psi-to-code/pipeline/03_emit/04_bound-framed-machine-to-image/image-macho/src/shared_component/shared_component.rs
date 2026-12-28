@@ -75,8 +75,22 @@ image::rejection_carrier!(
 mod exports;
 
 fn invalid(reason: &str) -> Diagnostic {
-    Diagnostic::error(format!("Mach-O shared component: {reason}"))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+    crate::macho_emission_error(format!("Mach-O shared component: {reason}"))
+}
+
+fn require_macho_isa(image: &FinalImage) -> Result<MachoIsa, Diagnostic> {
+    let isa = MachoIsa::from_format(image.target.object_format, image.target.architecture)
+        .ok_or_else(|| invalid("image requires an exact macOS ARM64 or x86-64 target"))?;
+    if image.target != isa.native_target() {
+        return Err(invalid("image target differs from its Mach-O ABI"));
+    }
+    Ok(isa)
+}
+
+fn has_duplicate_key<Key: Ord>(keys: impl Iterator<Item = Key>) -> bool {
+    let mut sorted: Vec<Key> = keys.collect();
+    sorted.sort_unstable();
+    sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 #[derive(Debug)]
@@ -191,29 +205,14 @@ fn validate_component_exports(
             ordinal: None,
         });
     }
-    if !names_strictly_increasing {
-        let mut names: Vec<&[u8]> = exports
-            .iter()
-            .map(|export| export.name.as_slice())
-            .collect();
-        names.sort_unstable();
-        if names.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(invalid(
-                "absent, duplicate or invalid selected export custody",
-            ));
-        }
-    }
-    if !commitments_strictly_increasing {
-        let mut commitments: Vec<&[u8; 32]> = exports
-            .iter()
-            .map(|export| &export.slot_commitment)
-            .collect();
-        commitments.sort_unstable();
-        if commitments.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(invalid(
-                "absent, duplicate or invalid selected export custody",
-            ));
-        }
+    if (!names_strictly_increasing
+        && has_duplicate_key(exports.iter().map(|export| export.name.as_slice())))
+        || (!commitments_strictly_increasing
+            && has_duplicate_key(exports.iter().map(|export| &export.slot_commitment)))
+    {
+        return Err(invalid(
+            "absent, duplicate or invalid selected export custody",
+        ));
     }
     Ok(shared)
 }
@@ -281,11 +280,7 @@ pub fn emit_macho_shared_component_for_platform(
             return Err(invalid("no selected callable exports"));
         }
         let shared_exports = validate_component_exports(&image, &exports)?;
-        let isa = MachoIsa::from_format(image.target.object_format, image.target.architecture)
-            .ok_or_else(|| invalid("image requires an exact macOS ARM64 or x86-64 target"))?;
-        if image.target != isa.native_target() {
-            return Err(invalid("image target differs from its Mach-O ABI"));
-        }
+        let isa = require_macho_isa(&image)?;
         let mut identity = DomainDigestEncoder::new(b"omega.macho-component-install-name.v1");
         identity.bytes(isa.target_profile(platform).target_name().as_bytes());
         if exports.is_sorted_by(|first, second| first.name <= second.name) {
@@ -366,11 +361,7 @@ pub fn emit_macho_foreign_shared_library_for_platform(
             return Err(invalid("install name must be non-empty and NUL-free"));
         }
         validate_shared_library_exports(&image, &exports, false).map_err(invalid)?;
-        let isa = MachoIsa::from_format(image.target.object_format, image.target.architecture)
-            .ok_or_else(|| invalid("image requires an exact macOS ARM64 or x86-64 target"))?;
-        if image.target != isa.native_target() {
-            return Err(invalid("image target differs from its Mach-O ABI"));
-        }
+        let isa = require_macho_isa(&image)?;
         let code_signature_id = String::from_utf8_lossy(&install_name);
         let identity = MachoDylib::from_install_name(install_name.clone());
         image

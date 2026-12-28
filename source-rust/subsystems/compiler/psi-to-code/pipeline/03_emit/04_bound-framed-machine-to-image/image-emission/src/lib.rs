@@ -98,6 +98,16 @@ mod order {
     }
 }
 
+pub(crate) fn layout_error(message: impl Into<String>) -> diagnostics::Diagnostic {
+    diagnostics::Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+}
+
+pub(crate) fn emission_error(message: impl Into<String>) -> diagnostics::Diagnostic {
+    diagnostics::Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+}
+
 pub use function_fragments::FunctionFragmentObjectArtifactError;
 pub use object::private_object_composition::{
     compose_private_function_objects, compose_private_function_objects_with_retention,

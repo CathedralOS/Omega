@@ -104,8 +104,16 @@ impl SlotThunkIsa {
 }
 
 fn thunk_error(format: &str, symbol: &str, detail: &str) -> Diagnostic {
-    Diagnostic::error(format!("{format} import thunk `{symbol}` {detail}"))
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    crate::layout_error(format!("{format} import thunk `{symbol}` {detail}"))
+}
+
+fn require_slot_thunk_isa(
+    architecture: Architecture,
+    format: &str,
+    symbol: &str,
+) -> Result<SlotThunkIsa, Diagnostic> {
+    SlotThunkIsa::try_of(architecture)
+        .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))
 }
 
 impl FinalImage {
@@ -148,8 +156,7 @@ impl FinalImage {
         symbol: &str,
         text_offset: usize,
     ) -> Result<std::ops::Range<usize>, Diagnostic> {
-        let isa = SlotThunkIsa::try_of(self.target.architecture)
-            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
+        let isa = require_slot_thunk_isa(self.target.architecture, format, symbol)?;
         if !text_offset.is_multiple_of(isa.alignment()) {
             return Err(thunk_error(
                 format,
@@ -174,9 +181,7 @@ impl FinalImage {
         symbol_handle: FinalImageSymbolHandle,
     ) -> Result<usize, Diagnostic> {
         let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_ref();
-        let isa = SlotThunkIsa::try_of(self.target.architecture).ok_or_else(|| {
-            thunk_error(format, symbol_name, "does not support native slot thunks")
-        })?;
+        let isa = require_slot_thunk_isa(self.target.architecture, format, symbol_name)?;
         let text_offset = self.memory.text.len();
         if !text_offset.is_multiple_of(isa.alignment()) {
             return Err(thunk_error(
@@ -188,10 +193,9 @@ impl FinalImage {
         let byte_count = isa.byte_count();
         let body = self.encoded_import_body(symbol_handle)?;
         if body.bytes.len() != byte_count || body.operands.as_slice() != isa.operands() {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "{format} import body has a different encoded operand contract"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         let footprint = body.resources.effects.footprint().clone();
         // Copy the encoded stub onto the stack to release the immutable borrow
@@ -229,8 +233,7 @@ impl FinalImage {
         thunk_address: u64,
         slot_address: u64,
     ) -> Result<(), Diagnostic> {
-        let isa = SlotThunkIsa::try_of(self.target.architecture)
-            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
+        let isa = require_slot_thunk_isa(self.target.architecture, format, symbol)?;
         let range = self.slot_thunk_range(format, symbol, text_offset)?;
         isa.patch(&mut self.memory.text[range], thunk_address, slot_address)
             .map_err(|reason| thunk_error(format, symbol, reason))
@@ -256,8 +259,7 @@ impl FinalImage {
         text_bytes: &[u8],
         text_offset: usize,
     ) -> Result<(), Diagnostic> {
-        let isa = SlotThunkIsa::try_of(self.target.architecture)
-            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
+        let isa = require_slot_thunk_isa(self.target.architecture, format, symbol)?;
         let byte_count = isa.byte_count();
         let end = text_offset
             .checked_add(byte_count)

@@ -86,6 +86,31 @@ impl ExtentKind {
         D::from_digest(digest_bytes_parallel(self.extent_domain, bytes))
     }
 
+    fn gap_address(&self, base_address: u64, section_offset: usize) -> Result<u64, Diagnostic> {
+        base_address
+            .checked_add(section_offset as u64)
+            .ok_or_else(|| {
+                crate::layout_error(format!("final {} gap address overflows", self.name))
+            })
+    }
+
+    fn build_gap<D: ImageDigest>(
+        gap_domain: &[u8],
+        bytes: &[u8],
+        section_offset: usize,
+        address: u64,
+        byte_count: usize,
+    ) -> PlacedGap<D> {
+        let gap_bytes = &bytes[section_offset..section_offset + byte_count];
+        PlacedGap {
+            section_offset,
+            address,
+            byte_count,
+            byte_digest: D::from_digest(digest_bytes(gap_domain, gap_bytes)),
+            byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
+        }
+    }
+
     fn gap<D: ImageDigest>(
         &self,
         base_address: u64,
@@ -93,22 +118,50 @@ impl ExtentKind {
         section_offset: usize,
         byte_count: usize,
     ) -> Result<PlacedGap<D>, Diagnostic> {
-        let address = base_address
-            .checked_add(section_offset as u64)
-            .ok_or_else(|| {
-                Diagnostic::error(format!("final {} gap address overflows", self.name))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
-        let gap_bytes = &bytes[section_offset..section_offset + byte_count];
-        Ok(PlacedGap {
+        let address = self.gap_address(base_address, section_offset)?;
+        Ok(Self::build_gap(
+            self.gap_domain,
+            bytes,
             section_offset,
             address,
             byte_count,
-            byte_digest: D::from_digest(digest_bytes(self.gap_domain, gap_bytes)),
-            byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
-        })
+        ))
+    }
+
+    fn validate_region_span<R: Region>(
+        &self,
+        extent_name: &str,
+        bytes_len: usize,
+        base_address: u64,
+        cursor: usize,
+        row: &R,
+    ) -> Result<(usize, usize, u64), Diagnostic> {
+        let region_error = |claim: &str| {
+            crate::layout_error(format!(
+                "final {extent_name} region `{}` {claim}",
+                row.symbol()
+            ))
+        };
+        if row.byte_count() == 0 {
+            return Err(region_error("has zero width"));
+        }
+        let start = row.section_offset();
+        let end = start
+            .checked_add(row.byte_count())
+            .ok_or_else(|| region_error("range overflows"))?;
+        if end > bytes_len {
+            return Err(region_error(&format!(
+                "[{start}..{end}) {}{}{}",
+                self.exceeds_prefix, bytes_len, self.exceeds_suffix,
+            )));
+        }
+        if start < cursor {
+            return Err(region_error(&format!("overlaps {}", self.preceding)));
+        }
+        let address = base_address.checked_add(start as u64).ok_or_else(|| {
+            crate::layout_error(format!("final {extent_name} region address overflows"))
+        })?;
+        Ok((start, end, address))
     }
 
     fn gap_matches<D: ImageDigest>(
@@ -119,14 +172,7 @@ impl ExtentKind {
         byte_count: usize,
         actual: Option<&PlacedGap<D>>,
     ) -> Result<bool, Diagnostic> {
-        let address = base_address
-            .checked_add(section_offset as u64)
-            .ok_or_else(|| {
-                Diagnostic::error(format!("final {} gap address overflows", self.name))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
+        let address = self.gap_address(base_address, section_offset)?;
         let Some(actual) = actual else {
             return Ok(false);
         };
@@ -159,40 +205,11 @@ impl ExtentKind {
         let mut gaps = Vec::new();
         let mut cursor = 0usize;
         for row in regions {
-            let region = |claim: &str| {
-                Diagnostic::error(format!(
-                    "final {extent_name} region `{}` {claim}",
-                    row.symbol()
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-            };
-            if row.byte_count() == 0 {
-                return Err(region("has zero width"));
-            }
-            let start = row.section_offset();
-            let end = start
-                .checked_add(row.byte_count())
-                .ok_or_else(|| region("range overflows"))?;
-            if end > bytes.len() {
-                return Err(region(&format!(
-                    "[{start}..{end}) {}{}{}",
-                    self.exceeds_prefix,
-                    bytes.len(),
-                    self.exceeds_suffix,
-                )));
-            }
-            if start < cursor {
-                return Err(region(&format!("overlaps {}", self.preceding)));
-            }
+            let (start, end, address) =
+                self.validate_region_span(extent_name, bytes.len(), base_address, cursor, &row)?;
             if start > cursor {
                 gaps.push(self.gap(base_address, bytes, cursor, start - cursor)?);
             }
-            let address = base_address.checked_add(start as u64).ok_or_else(|| {
-                Diagnostic::error(format!("final {extent_name} region address overflows"))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
             cursor = end;
             let region_bytes = &bytes[start..end];
             let digest = D::from_digest(digest_bytes(self.region_domain, region_bytes));
@@ -225,65 +242,26 @@ impl ExtentKind {
     {
         use worker_budget::prelude::*;
 
-        let iter = regions.into_iter();
-        if iter.len() < 64 || worker_budget::current_workers() <= 1 {
-            return self.place(extent_name, bytes, base_address, iter, place);
+        let region_iter = regions.into_iter();
+        if region_iter.len() < 64 || worker_budget::current_workers() <= 1 {
+            return self.place(extent_name, bytes, base_address, region_iter, place);
         }
 
-        let mut planned_regions = Vec::with_capacity(iter.len());
+        let mut planned_regions = Vec::with_capacity(region_iter.len());
         let mut planned_gaps: Vec<(usize, u64, usize)> = Vec::new();
         let mut cursor = 0usize;
-        for row in iter {
-            let region = |claim: &str| {
-                Diagnostic::error(format!(
-                    "final {extent_name} region `{}` {claim}",
-                    row.symbol()
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-            };
-            if row.byte_count() == 0 {
-                return Err(region("has zero width"));
-            }
-            let start = row.section_offset();
-            let end = start
-                .checked_add(row.byte_count())
-                .ok_or_else(|| region("range overflows"))?;
-            if end > bytes.len() {
-                return Err(region(&format!(
-                    "[{start}..{end}) {}{}{}",
-                    self.exceeds_prefix,
-                    bytes.len(),
-                    self.exceeds_suffix,
-                )));
-            }
-            if start < cursor {
-                return Err(region(&format!("overlaps {}", self.preceding)));
-            }
+        for row in region_iter {
+            let (start, end, address) =
+                self.validate_region_span(extent_name, bytes.len(), base_address, cursor, &row)?;
             if start > cursor {
-                let gap_address = base_address.checked_add(cursor as u64).ok_or_else(|| {
-                    Diagnostic::error(format!("final {} gap address overflows", self.name))
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        )
-                })?;
+                let gap_address = self.gap_address(base_address, cursor)?;
                 planned_gaps.push((cursor, gap_address, start - cursor));
             }
-            let address = base_address.checked_add(start as u64).ok_or_else(|| {
-                Diagnostic::error(format!("final {extent_name} region address overflows"))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
             cursor = end;
             planned_regions.push((row, address, start, end));
         }
         if cursor < bytes.len() {
-            let gap_address = base_address.checked_add(cursor as u64).ok_or_else(|| {
-                Diagnostic::error(format!("final {} gap address overflows", self.name))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-            })?;
+            let gap_address = self.gap_address(base_address, cursor)?;
             planned_gaps.push((cursor, gap_address, bytes.len() - cursor));
         }
 
@@ -302,28 +280,14 @@ impl ExtentKind {
             planned_gaps
                 .into_par_iter()
                 .map(|(section_offset, address, byte_count)| {
-                    let gap_bytes = &bytes[section_offset..section_offset + byte_count];
-                    PlacedGap {
-                        section_offset,
-                        address,
-                        byte_count,
-                        byte_digest: G::from_digest(digest_bytes(gap_domain, gap_bytes)),
-                        byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
-                    }
+                    Self::build_gap(gap_domain, bytes, section_offset, address, byte_count)
                 })
                 .collect()
         } else {
             planned_gaps
                 .into_iter()
                 .map(|(section_offset, address, byte_count)| {
-                    let gap_bytes = &bytes[section_offset..section_offset + byte_count];
-                    PlacedGap {
-                        section_offset,
-                        address,
-                        byte_count,
-                        byte_digest: G::from_digest(digest_bytes(gap_domain, gap_bytes)),
-                        byte_report_fingerprint: byte_report_fingerprint(gap_bytes),
-                    }
+                    Self::build_gap(gap_domain, bytes, section_offset, address, byte_count)
                 })
                 .collect()
         };
@@ -347,52 +311,43 @@ impl ExtentKind {
     ) -> Result<(), Diagnostic> {
         let (name, noun, whole) = (self.name, self.noun, self.whole);
         if byte_count != bytes.len() {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "final {name} inventory records {byte_count} {noun} byte(s), but final {noun} contains {}",
                 bytes.len()
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         if extent_digest != self.extent_digest(bytes) {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "final {name} inventory {whole}digest does not match final {noun}"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         if extent_fingerprint != byte_report_fingerprint(bytes) {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "final {name} inventory {whole}fingerprint does not match final {noun}"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
 
-        let gap_mismatch = || {
-            Diagnostic::error(format!(
-                "final {name} inventory gap partition does not match final {noun} regions"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        };
         // Defer returning a gap-partition mismatch until every region row has
         // been checked so a corrupt region surfaces its own diagnostic first.
         let mut gap_index = 0usize;
         let mut gaps_ok = true;
         let mut cursor = 0usize;
         for row in regions {
-            let region = |claim: &str| {
-                Diagnostic::error(format!("placed {name} region `{}` {claim}", row.symbol()))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
+            let region_error = |claim: &str| {
+                crate::layout_error(format!("placed {name} region `{}` {claim}", row.symbol()))
             };
             if row.byte_count() == 0 {
-                return Err(region("has zero width"));
+                return Err(region_error("has zero width"));
             }
             let start = row.section_offset();
             let end = start
                 .checked_add(row.byte_count())
                 .filter(|end| *end <= bytes.len())
-                .ok_or_else(|| region(&format!("exceeds final {noun}")))?;
+                .ok_or_else(|| region_error(&format!("exceeds final {noun}")))?;
             if start < cursor {
-                return Err(region("is out of order or overlaps a preceding region"));
+                return Err(region_error(
+                    "is out of order or overlaps a preceding region",
+                ));
             }
             if start > cursor {
                 let matched = self.gap_matches(
@@ -402,28 +357,25 @@ impl ExtentKind {
                     start - cursor,
                     gaps_ok.then(|| gaps.get(gap_index)).flatten(),
                 )?;
-                if gaps_ok && !matched {
-                    gaps_ok = false;
-                }
+                gaps_ok &= matched;
                 gap_index += 1;
             }
             let expected_address = base_address.checked_add(start as u64).ok_or_else(|| {
-                Diagnostic::error(format!("placed {name} region address overflows"))
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
+                crate::layout_error(format!("placed {name} region address overflows"))
             })?;
             if row.address() != expected_address {
-                return Err(region(&format!(
+                return Err(region_error(&format!(
                     "address does not match its final {noun} offset"
                 )));
             }
             let region_bytes = &bytes[start..end];
             if *row.byte_digest().as_bytes() != digest_bytes(self.region_domain, region_bytes) {
-                return Err(region(&format!("byte digest does not match final {noun}")));
+                return Err(region_error(&format!(
+                    "byte digest does not match final {noun}"
+                )));
             }
             if row.byte_report_fingerprint() != byte_report_fingerprint(region_bytes) {
-                return Err(region(&format!(
+                return Err(region_error(&format!(
                     "byte fingerprint does not match final {noun}"
                 )));
             }
@@ -437,13 +389,13 @@ impl ExtentKind {
                 bytes.len() - cursor,
                 gaps_ok.then(|| gaps.get(gap_index)).flatten(),
             )?;
-            if gaps_ok && !matched {
-                gaps_ok = false;
-            }
+            gaps_ok &= matched;
             gap_index += 1;
         }
         if !gaps_ok || gap_index != gaps.len() {
-            return Err(gap_mismatch());
+            return Err(crate::layout_error(format!(
+                "final {name} inventory gap partition does not match final {noun} regions"
+            )));
         }
 
         let fingerprint = inventory_report_fingerprint(
@@ -454,18 +406,16 @@ impl ExtentKind {
             gaps,
         );
         if inventory_fingerprint != fingerprint {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "final {name} inventory fingerprint does not match its retained rows"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         let digest: I =
             self.inventory_digest(base_address, byte_count, extent_digest, regions, gaps);
         if inventory_digest != digest {
-            return Err(Diagnostic::error(format!(
+            return Err(crate::layout_error(format!(
                 "final {name} inventory digest does not match its retained rows"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            )));
         }
         Ok(())
     }
@@ -484,25 +434,24 @@ impl ExtentKind {
         gaps: &[PlacedGap<G>],
     ) -> I {
         let mut digest = DomainDigestEncoder::new(self.inventory_domain);
-        digest.raw(&base_address.to_le_bytes());
-        digest.raw(&(byte_count as u64).to_le_bytes());
+        digest.u64(base_address);
+        digest.len(byte_count);
         digest.raw(extent_digest.as_bytes());
-        digest.raw(&(regions.len() as u64).to_le_bytes());
+        digest.len(regions.len());
         for region in regions {
             digest.byte(region.origin_tag());
-            digest.u64(region.section_offset() as u64);
-            digest.raw(&region.address().to_le_bytes());
-            digest.u64(region.byte_count() as u64);
+            digest.len(region.section_offset());
+            digest.u64(region.address());
+            digest.len(region.byte_count());
             digest.raw(region.byte_digest().as_bytes());
-            digest.u64(region.symbol().len() as u64);
-            digest.raw(region.symbol().as_bytes());
+            digest.string(region.symbol());
             region.digest_more(&mut digest);
         }
-        digest.raw(&(gaps.len() as u64).to_le_bytes());
+        digest.len(gaps.len());
         for gap in gaps {
-            digest.u64(gap.section_offset as u64);
-            digest.raw(&gap.address.to_le_bytes());
-            digest.u64(gap.byte_count as u64);
+            digest.len(gap.section_offset);
+            digest.u64(gap.address);
+            digest.len(gap.byte_count);
             digest.raw(gap.byte_digest.as_bytes());
         }
         I::from_digest(digest.finish())

@@ -9,16 +9,18 @@
 
 mod common;
 
-use common::{BSS_ADDRESS, DATA_ADDRESS, TEXT_ADDRESS, layout};
+use common::{
+    BSS_ADDRESS, DATA_ADDRESS, TEXT_ADDRESS, build_test_image as image_with, data_cell,
+    instruction_relocation as record, layout, object_symbol, object_with_text, text_entry,
+};
 
 use image::{
-    FinalImage, FinalImageInput, FinalImageLayout, FinalImageRelocation, FinalImageSection,
-    FinalImageSymbol, apply_relocations, build_final_image,
+    FinalImageLayout, FinalImageRelocation, FinalImageSection, FinalImageSymbol, apply_relocations,
     validate_final_text_relocation_envelope,
 };
 use native_object::{
-    ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
-    RelocationRecord, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
+    ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationPlan, SectionKind, SectionPlan,
+    SymbolKind, SymbolSection,
 };
 use target::NativeTarget;
 
@@ -32,96 +34,38 @@ macro_rules! unexpected {
     };
 }
 
-fn record(
+fn single_relocation_plan(
+    target: NativeTarget,
     section: SectionKind,
     offset: usize,
     byte_width: usize,
     symbol: ObjectSymbolHandle,
     addend: i64,
     kind: RelocationKind,
-) -> RelocationRecord {
-    RelocationRecord {
-        origin: RelocationOrigin::Instruction {
-            function_symbol_handle: ObjectSymbolHandle::invalid(),
-            selected_instruction_index: 0,
-        },
-        section,
-        offset,
-        byte_width,
-        symbol_handle: symbol,
-        addend,
-        kind,
-    }
+) -> RelocationPlan {
+    let mut relocations = RelocationPlan::with_target(target);
+    relocations.push_record(record(section, offset, byte_width, symbol, addend, kind));
+    relocations
 }
 
-/// The eight-byte `entry` function every case places at the start of `.text`.
-fn text_entry(object: &mut ObjectPlan) -> ObjectSymbolHandle {
-    object_symbol(
-        object,
-        "entry",
-        SymbolSection::Section(SectionKind::Text),
-        0,
-        8,
-        SymbolKind::Function,
-    )
-}
-
-/// The eight-byte `cell` object every case places at the start of `.data`.
-fn data_cell(object: &mut ObjectPlan) -> ObjectSymbolHandle {
-    object_symbol(
-        object,
-        "cell",
-        SymbolSection::Section(SectionKind::Data),
-        0,
-        8,
-        SymbolKind::Object,
-    )
-}
-
-fn object_symbol(
-    object: &mut ObjectPlan,
-    name: &str,
-    section: SymbolSection,
-    offset: usize,
-    size: usize,
-    kind: SymbolKind,
-) -> ObjectSymbolHandle {
-    object.layout.symbols.insert(SymbolPlan {
-        name: name.into(),
-        section,
-        offset,
-        size,
-        kind,
-    })
-}
-
-fn object_with_text(target: NativeTarget, text_size: usize) -> ObjectPlan {
-    let mut object = ObjectPlan::with_capacity(target, 4, 1);
-    object.layout.sections.insert(SectionPlan {
-        kind: SectionKind::Text,
-        size: text_size,
-        alignment: 16,
-    });
-    object
-}
-
-fn image_with(
+fn assert_text_rejection(
     target: NativeTarget,
     object: &ObjectPlan,
     relocations: &RelocationPlan,
-    text: &[u8],
+    encoded: &[u8],
     data: &[u8],
-) -> FinalImage {
-    let mut image = build_final_image(FinalImageInput {
-        target,
-        import_program: &machine_code::import_code::EncodedImportProgram::empty(target),
-        object,
-        relocations,
-        text_bytes: text,
-        data_bytes: data,
-    });
-    image::test_support::install_imports(&mut image);
-    image
+    image_layout: &FinalImageLayout,
+    expected_needle: &str,
+    expect_reason: &str,
+) {
+    let mut image = image_with(target, object, relocations, encoded, data);
+    let diagnostic =
+        apply_relocations(&mut image, image_layout, "test image").expect_err(expect_reason);
+    unexpected!(diagnostic, expected_needle);
+    assert_eq!(
+        image.memory.text, encoded,
+        "the rejected plan must not patch the encoded text",
+    );
 }
 
 #[test]
@@ -143,47 +87,50 @@ fn x86_64_rel32_rejects_symbols_without_a_materialized_address() {
     );
     object.layout.entry_symbol = entry;
 
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let relocations = single_relocation_plan(
+        target,
         SectionKind::Text,
         1,
         4,
         external,
         0,
         RelocationKind::X86_64Relative32,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a sectionless symbol has no address to relocate to");
-    unexpected!(
-        diagnostic,
-        "test image relocation references unknown symbol `external_callee`"
     );
-    assert_eq!(
-        image.memory.text, encoded,
-        "the rejected plan must not patch the encoded text",
+    assert_text_rejection(
+        target,
+        &object,
+        &relocations,
+        &encoded,
+        &[],
+        &layout(),
+        "test image relocation references unknown symbol `external_callee`",
+        "a sectionless symbol has no address to relocate to",
     );
-    validate_final_text_relocation_envelope(&encoded, &image.memory.text, &relocations)
+    validate_final_text_relocation_envelope(&encoded, &encoded, &relocations)
         .expect("the untouched text still replays against the rejected plan");
 
     // A record that never named a symbol reaches the same arm with an empty
     // spelling - the build downgrades the dangling handle rather than
     // storing a coordinate that could resolve to the wrong row.
-    let mut dangling = RelocationPlan::with_target(target);
-    dangling.push_record(record(
+    let dangling = single_relocation_plan(
+        target,
         SectionKind::Text,
         1,
         4,
         ObjectSymbolHandle::invalid(),
         0,
         RelocationKind::X86_64Relative32,
-    ));
-    let mut dangling_image = image_with(target, &object, &dangling, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut dangling_image, &layout(), "test image")
-        .expect_err("a dangling symbol handle has no address");
-    unexpected!(diagnostic, "relocation references unknown symbol ``");
-    assert_eq!(dangling_image.memory.text, encoded);
+    );
+    assert_text_rejection(
+        target,
+        &object,
+        &dangling,
+        &encoded,
+        &[],
+        &layout(),
+        "relocation references unknown symbol ``",
+        "a dangling symbol handle has no address",
+    );
 }
 
 #[test]
@@ -200,89 +147,81 @@ fn x86_64_rel32_patches_at_the_signed_displacement_edge_and_rejects_past_it() {
     let cell = data_cell(&mut object);
     object.layout.entry_symbol = entry;
 
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let relocations = single_relocation_plan(
+        target,
         SectionKind::Text,
         1,
         4,
         cell,
         0,
         RelocationKind::X86_64Relative32,
-    ));
+    );
     let data = [0u8; 8];
-
-    // The rel32 delta is measured from the end of the four-byte field:
-    // relocation_address = text_address + 1 + 4. A data symbol exactly
-    // i32::MAX above that end still fits the field.
-    let mut in_range = image_with(target, &object, &relocations, &encoded, &data);
-    apply_relocations(
-        &mut in_range,
-        &FinalImageLayout {
-            text_address: TEXT_ADDRESS,
-            data_address: TEXT_ADDRESS + 5 + i32::MAX as u64,
-            bss_address: BSS_ADDRESS,
-        },
-        "test image",
-    )
-    .expect("a delta of i32::MAX still fits the displacement");
-    assert_eq!(
-        i32::from_le_bytes(in_range.memory.text[1..5].try_into().unwrap()),
-        i32::MAX,
-    );
-
-    // One byte further and the same plan must refuse rather than wrap.
-    let mut out_of_range = image_with(target, &object, &relocations, &encoded, &data);
-    let diagnostic = apply_relocations(
-        &mut out_of_range,
-        &FinalImageLayout {
-            text_address: TEXT_ADDRESS,
-            data_address: TEXT_ADDRESS + 5 + i32::MAX as u64 + 1,
-            bss_address: BSS_ADDRESS,
-        },
-        "test image",
-    )
-    .expect_err("a delta of i32::MAX + 1 cannot be encoded");
-    unexpected!(diagnostic, "x86_64 relative relocation is out of range");
-    assert_eq!(
-        out_of_range.memory.text, encoded,
-        "the rejected plan must not patch the encoded text",
-    );
-    validate_final_text_relocation_envelope(&encoded, &out_of_range.memory.text, &relocations)
-        .expect("the untouched text still replays against the rejected plan");
-
-    // The negative edge is symmetric: i32::MIN applies, one byte below
-    // refuses.
-    let mut negative_edge = image_with(target, &object, &relocations, &encoded, &data);
     let high_text = 0x1_0000_0000u64;
     let negative_relocation_end = high_text + 5;
-    apply_relocations(
-        &mut negative_edge,
-        &FinalImageLayout {
-            text_address: high_text,
-            data_address: negative_relocation_end - (i32::MAX as u64) - 1,
-            bss_address: BSS_ADDRESS,
-        },
-        "test image",
-    )
-    .expect("a delta of i32::MIN still fits the displacement");
-    assert_eq!(
-        i32::from_le_bytes(negative_edge.memory.text[1..5].try_into().unwrap()),
-        i32::MIN,
-    );
 
-    let mut negative_out_of_range = image_with(target, &object, &relocations, &encoded, &data);
-    let diagnostic = apply_relocations(
-        &mut negative_out_of_range,
-        &FinalImageLayout {
-            text_address: high_text,
-            data_address: negative_relocation_end - (i32::MAX as u64) - 2,
-            bss_address: BSS_ADDRESS,
-        },
-        "test image",
-    )
-    .expect_err("a delta of i32::MIN - 1 cannot be encoded");
-    unexpected!(diagnostic, "x86_64 relative relocation is out of range");
-    assert_eq!(negative_out_of_range.memory.text, encoded);
+    // Positive edge (i32::MAX) and symmetric negative edge (i32::MIN) apply;
+    // one byte past either edge refuses without patching `.text`.
+    for (text_address, data_address, expected_delta, label) in [
+        (
+            TEXT_ADDRESS,
+            TEXT_ADDRESS + 5 + i32::MAX as u64,
+            i32::MAX,
+            "a delta of i32::MAX still fits the displacement",
+        ),
+        (
+            high_text,
+            negative_relocation_end - (i32::MAX as u64) - 1,
+            i32::MIN,
+            "a delta of i32::MIN still fits the displacement",
+        ),
+    ] {
+        let mut image = image_with(target, &object, &relocations, &encoded, &data);
+        apply_relocations(
+            &mut image,
+            &FinalImageLayout {
+                text_address,
+                data_address,
+                bss_address: BSS_ADDRESS,
+            },
+            "test image",
+        )
+        .expect(label);
+        assert_eq!(
+            i32::from_le_bytes(image.memory.text[1..5].try_into().unwrap()),
+            expected_delta,
+        );
+    }
+
+    for (text_address, data_address, expect_reason) in [
+        (
+            TEXT_ADDRESS,
+            TEXT_ADDRESS + 5 + i32::MAX as u64 + 1,
+            "a delta of i32::MAX + 1 cannot be encoded",
+        ),
+        (
+            high_text,
+            negative_relocation_end - (i32::MAX as u64) - 2,
+            "a delta of i32::MIN - 1 cannot be encoded",
+        ),
+    ] {
+        assert_text_rejection(
+            target,
+            &object,
+            &relocations,
+            &encoded,
+            &data,
+            &FinalImageLayout {
+                text_address,
+                data_address,
+                bss_address: BSS_ADDRESS,
+            },
+            "x86_64 relative relocation is out of range",
+            expect_reason,
+        );
+    }
+    validate_final_text_relocation_envelope(&encoded, &encoded, &relocations)
+        .expect("the untouched text still replays against the rejected plan");
 }
 
 #[test]
@@ -296,17 +235,16 @@ fn x86_64_rejects_addend_targets_that_overflow_the_address_space() {
     // positive addend wraps the target; the addend is signed, so dragging
     // a low address below zero wraps the other way.
     for (text_address, addend) in [(u64::MAX - 0x100, 0x200i64), (0x1000, -0x2000)] {
-        let mut relocations = RelocationPlan::with_target(target);
-        relocations.push_record(record(
+        let relocations = single_relocation_plan(
+            target,
             SectionKind::Data,
             0,
             8,
             entry,
             addend,
             RelocationKind::Absolute64,
-        ));
+        );
         let mut image = image_with(target, &object, &relocations, &[0; 8], &[0; 8]);
-
         let diagnostic = apply_relocations(
             &mut image,
             &FinalImageLayout {
@@ -351,14 +289,18 @@ fn x86_64_rejects_patches_to_sections_without_backing_bytes() {
             "x86_64 relative relocation targets non-materialized section Bss",
         ),
     ] {
-        let mut relocations = RelocationPlan::with_target(target);
-        relocations.push_record(record(SectionKind::Bss, 0, width, entry, 0, kind));
-        let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-
-        let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-            .expect_err("a relocation into .bss has no bytes to patch");
-        unexpected!(diagnostic, expected);
-        assert_eq!(image.memory.text, encoded);
+        let relocations =
+            single_relocation_plan(target, SectionKind::Bss, 0, width, entry, 0, kind);
+        assert_text_rejection(
+            target,
+            &object,
+            &relocations,
+            &encoded,
+            &[],
+            &layout(),
+            expected,
+            "a relocation into .bss has no bytes to patch",
+        );
     }
 
     // A record naming no section at all is not expressible in a
@@ -396,23 +338,25 @@ fn x86_64_rejects_patches_to_sections_without_backing_bytes() {
 
     // And the byte cursor stays bounds-checked: a field that runs past the
     // section it claims to patch is a diagnostic, not a panic.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let relocations = single_relocation_plan(
+        target,
         SectionKind::Text,
         6,
         4,
         entry,
         0,
         RelocationKind::X86_64Relative32,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a field past the text end cannot be patched");
-    unexpected!(
-        diagnostic,
-        "x86_64 relocation spans bytes 6..10 in a section of 8 bytes"
     );
-    assert_eq!(image.memory.text, encoded);
+    assert_text_rejection(
+        target,
+        &object,
+        &relocations,
+        &encoded,
+        &[],
+        &layout(),
+        "x86_64 relocation spans bytes 6..10 in a section of 8 bytes",
+        "a field past the text end cannot be patched",
+    );
 }
 
 #[test]
@@ -448,42 +392,46 @@ fn aarch64_distinguishes_imports_from_sectionless_symbols() {
     );
     object.layout.entry_symbol = entry;
 
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let import_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         8,
         4,
         import,
         0,
         RelocationKind::Aarch64Branch26,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("an import symbol cannot be bound by the static patcher");
-    unexpected!(
-        diagnostic,
-        "test image cannot import `host_call` yet; use syscalls or add dynamic binding"
     );
-    assert_eq!(image.memory.text, encoded);
+    assert_text_rejection(
+        target,
+        &object,
+        &import_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "test image cannot import `host_call` yet; use syscalls or add dynamic binding",
+        "an import symbol cannot be bound by the static patcher",
+    );
 
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let loose_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         8,
         4,
         loose,
         0,
         RelocationKind::Aarch64Branch26,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a sectionless symbol has no address");
-    unexpected!(
-        diagnostic,
-        "relocation references unknown symbol `loose_cell`"
     );
-    assert_eq!(image.memory.text, encoded);
-    validate_final_text_relocation_envelope(&encoded, &image.memory.text, &relocations)
+    assert_text_rejection(
+        target,
+        &object,
+        &loose_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "relocation references unknown symbol `loose_cell`",
+        "a sectionless symbol has no address",
+    );
+    validate_final_text_relocation_envelope(&encoded, &encoded, &loose_plan)
         .expect("the untouched text still replays against the rejected plan");
 }
 
@@ -509,64 +457,71 @@ fn aarch64_rejects_foreign_kinds_overflowing_addends_and_non_text_fields() {
     object.layout.entry_symbol = entry;
 
     // An x86-64 record routed to the AArch64 patcher names the mismatch.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let foreign_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         0,
         4,
         entry,
         0,
         RelocationKind::X86_64Relative32,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("the AArch64 patcher refuses an x86-64 relocation kind");
-    unexpected!(diagnostic, "AArch64 image received x86_64 relocation");
-    assert_eq!(image.memory.text, encoded);
+    );
+    assert_text_rejection(
+        target,
+        &object,
+        &foreign_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "AArch64 image received x86_64 relocation",
+        "the AArch64 patcher refuses an x86-64 relocation kind",
+    );
 
     // An addend that wraps the resolved address is refused before the kind
     // is even read.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let overflow_plan = single_relocation_plan(
+        target,
         SectionKind::Data,
         0,
         8,
         entry,
         -0x2000,
         RelocationKind::Absolute64,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[0; 8]);
-    let diagnostic = apply_relocations(
-        &mut image,
+    );
+    assert_text_rejection(
+        target,
+        &object,
+        &overflow_plan,
+        &encoded,
+        &[0; 8],
         &FinalImageLayout {
             text_address: 0x1000,
             data_address: DATA_ADDRESS,
             bss_address: BSS_ADDRESS,
         },
-        "test image",
-    )
-    .expect_err("an addend that wraps the target address cannot produce one");
-    unexpected!(
-        diagnostic,
-        "AArch64 relocation target overflows after addend -8192"
+        "AArch64 relocation target overflows after addend -8192",
+        "an addend that wraps the target address cannot produce one",
     );
 
     // `.bss` has no bytes for an absolute slot either.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let bss_plan = single_relocation_plan(
+        target,
         SectionKind::Bss,
         0,
         8,
         entry,
         0,
         RelocationKind::Absolute64,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a relocation into .bss has no bytes to patch");
-    unexpected!(
-        diagnostic,
-        "AArch64 absolute relocation targets non-materialized section Bss"
+    );
+    assert_text_rejection(
+        target,
+        &object,
+        &bss_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "AArch64 absolute relocation targets non-materialized section Bss",
+        "a relocation into .bss has no bytes to patch",
     );
 
     // Every instruction-field kind must land in `.text`: the field bits are
@@ -576,8 +531,7 @@ fn aarch64_rejects_foreign_kinds_overflowing_addends_and_non_text_fields() {
         RelocationKind::Aarch64PageOffset12,
         RelocationKind::Aarch64Branch26,
     ] {
-        let mut relocations = RelocationPlan::with_target(target);
-        relocations.push_record(record(SectionKind::Data, 0, 4, cell, 0, kind));
+        let relocations = single_relocation_plan(target, SectionKind::Data, 0, 4, cell, 0, kind);
         let mut image = image_with(target, &object, &relocations, &encoded, &[0; 8]);
         let diagnostic = apply_relocations(&mut image, &layout(), "test image")
             .expect_err("an instruction field kind refuses a non-text home");
@@ -619,21 +573,18 @@ fn aarch64_field_relocations_pin_their_range_and_alignment_boundaries() {
     let cell = data_cell(&mut object);
     object.layout.entry_symbol = entry;
 
-    // ADRP admits a signed 21-bit page count: |delta| < 2^20 pages. The
-    // largest in-range target applies and the first out-of-range page
-    // refuses.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    // ADRP admits a signed 21-bit page count: |delta| < 2^20 pages.
+    let page_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         0,
         4,
         cell,
         0,
         RelocationKind::Aarch64Page21,
-    ));
-
+    );
     let in_range_pages: u64 = (1 << 20) - 1;
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
+    let mut image = image_with(target, &object, &page_plan, &encoded, &[]);
     apply_relocations(
         &mut image,
         &FinalImageLayout {
@@ -648,40 +599,35 @@ fn aarch64_field_relocations_pin_their_range_and_alignment_boundaries() {
     let decoded_page_delta = ((patched >> 29) & 0b11) | (((patched >> 5) & 0x7ffff) << 2);
     assert_eq!(decoded_page_delta, in_range_pages as u32);
 
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(
-        &mut image,
+    assert_text_rejection(
+        target,
+        &object,
+        &page_plan,
+        &encoded,
+        &[],
         &FinalImageLayout {
             text_address: TEXT_ADDRESS,
             data_address: TEXT_ADDRESS + (1u64 << 20) * 4096,
             bss_address: BSS_ADDRESS,
         },
-        "test image",
-    )
-    .expect_err("a page delta of 2^20 cannot be encoded in ADRP");
-    unexpected!(
-        diagnostic,
-        "AArch64 ADRP relocation is out of range: 1048576 page(s)"
+        "AArch64 ADRP relocation is out of range: 1048576 page(s)",
+        "a page delta of 2^20 cannot be encoded in ADRP",
     );
-    assert_eq!(image.memory.text, encoded);
-    validate_final_text_relocation_envelope(&encoded, &image.memory.text, &relocations)
+    validate_final_text_relocation_envelope(&encoded, &encoded, &page_plan)
         .expect("the untouched text still replays against the rejected plan");
 
-    // B/BL admit a signed 28-bit byte distance, instruction-aligned: the
-    // stored immediate counts instructions, so |delta| < 2^25 applies and
-    // exactly 2^25 refuses.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    // B/BL admit a signed 28-bit byte distance, instruction-aligned.
+    let branch_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         8,
         4,
         cell,
         0,
         RelocationKind::Aarch64Branch26,
-    ));
-
+    );
     let in_range_instructions: u64 = (1 << 25) - 1;
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
+    let mut image = image_with(target, &object, &branch_plan, &encoded, &[]);
     apply_relocations(
         &mut image,
         &FinalImageLayout {
@@ -696,59 +642,61 @@ fn aarch64_field_relocations_pin_their_range_and_alignment_boundaries() {
     let patched = u32::from_le_bytes(image.memory.text[8..12].try_into().unwrap());
     assert_eq!(patched & 0x03ff_ffff, in_range_instructions as u32);
 
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(
-        &mut image,
+    assert_text_rejection(
+        target,
+        &object,
+        &branch_plan,
+        &encoded,
+        &[],
         &FinalImageLayout {
             text_address: TEXT_ADDRESS,
             data_address: TEXT_ADDRESS + 8 + (1u64 << 25) * 4,
             bss_address: BSS_ADDRESS,
         },
-        "test image",
-    )
-    .expect_err("an instruction delta of 2^25 cannot be encoded in B");
-    unexpected!(
-        diagnostic,
-        "AArch64 branch relocation is out of range: 33554432 instruction(s)"
+        "AArch64 branch relocation is out of range: 33554432 instruction(s)",
+        "an instruction delta of 2^25 cannot be encoded in B",
     );
-    assert_eq!(image.memory.text, encoded);
 
     // Alignment is checked before range: a target two bytes away is not an
     // instruction boundary at any distance.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let unaligned_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         8,
         4,
         entry,
         2,
         RelocationKind::Aarch64Branch26,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a non-aligned branch target cannot be encoded");
-    unexpected!(
-        diagnostic,
-        "AArch64 branch relocation target is not instruction-aligned"
     );
-    assert_eq!(image.memory.text, encoded);
+    assert_text_rejection(
+        target,
+        &object,
+        &unaligned_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "AArch64 branch relocation target is not instruction-aligned",
+        "a non-aligned branch target cannot be encoded",
+    );
 
     // And the field cursor stays bounds-checked against the encoded bytes.
-    let mut relocations = RelocationPlan::with_target(target);
-    relocations.push_record(record(
+    let out_of_bounds_plan = single_relocation_plan(
+        target,
         SectionKind::Text,
         14,
         4,
         cell,
         0,
         RelocationKind::Aarch64PageOffset12,
-    ));
-    let mut image = image_with(target, &object, &relocations, &encoded, &[]);
-    let diagnostic = apply_relocations(&mut image, &layout(), "test image")
-        .expect_err("a field past the text end cannot be patched");
-    unexpected!(
-        diagnostic,
-        "AArch64 relocation spans bytes 14..18 in a section of 16 bytes"
     );
-    assert_eq!(image.memory.text, encoded);
+    assert_text_rejection(
+        target,
+        &object,
+        &out_of_bounds_plan,
+        &encoded,
+        &[],
+        &layout(),
+        "AArch64 relocation spans bytes 14..18 in a section of 16 bytes",
+        "a field past the text end cannot be patched",
+    );
 }

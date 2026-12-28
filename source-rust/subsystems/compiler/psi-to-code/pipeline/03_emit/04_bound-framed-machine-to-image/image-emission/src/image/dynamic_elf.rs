@@ -9,8 +9,8 @@ use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
 use target::{Architecture, NormalizedElfInterpreterPlan, ObjectFormat};
 
-use crate::ObjectArtifact;
 use crate::image::final_image_validation::validate_terminal_image;
+use crate::{ObjectArtifact, layout_error};
 
 #[derive(Debug)]
 pub struct RequestedDynamicElfImage {
@@ -58,16 +58,14 @@ pub fn validate_requested_dynamic_elf_image(
     if artifact.target().object_format != ObjectFormat::Elf
         || artifact.object().layout.normalized_imports.is_empty()
     {
-        return Err(Diagnostic::error(
+        return Err(layout_error(
             "dynamic ELF image custody requires exact normalized ELF imports",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        ));
     }
     if image.artifact != *artifact {
-        return Err(Diagnostic::error(
+        return Err(layout_error(
             "dynamic ELF image custody does not retain the exact source object artifact",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        ));
     }
     validate_dynamic_elf_image_emission(artifact, &image.emission)
 }
@@ -157,38 +155,34 @@ impl std::fmt::Display for DynamicElfOrchestrationError {
 
 impl std::error::Error for DynamicElfOrchestrationError {}
 
+fn production_bridge_error(diagnostic: Diagnostic) -> Box<DynamicElfOrchestrationError> {
+    Box::new(DynamicElfOrchestrationError::ProductionBridge(
+        DynamicElfImageEmissionError { diagnostic },
+    ))
+}
+
+fn hosted_entry_error(diagnostic: Diagnostic) -> Box<DynamicElfOrchestrationError> {
+    Box::new(DynamicElfOrchestrationError::HostedEntryPreparation(
+        diagnostic,
+    ))
+}
+
 pub(crate) fn emit_dynamic_elf_image(
     artifact: &ObjectArtifact,
     interpreter: NormalizedElfInterpreterPlan,
 ) -> Result<DynamicElfImageEmission, Box<DynamicElfOrchestrationError>> {
-    super::require_ordinary_image_root(artifact).map_err(|diagnostic| {
-        Box::new(DynamicElfOrchestrationError::ProductionBridge(
-            DynamicElfImageEmissionError { diagnostic },
-        ))
-    })?;
+    super::require_ordinary_image_root(artifact).map_err(production_bridge_error)?;
     let prepared_entry =
-        crate::entries::hosted_unit_entry::prepare(artifact).map_err(|diagnostic| {
-            Box::new(DynamicElfOrchestrationError::HostedEntryPreparation(
-                diagnostic,
-            ))
-        })?;
+        crate::entries::hosted_unit_entry::prepare(artifact).map_err(hosted_entry_error)?;
     let prepared =
         crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
-    let image = super::build_entry_image(artifact, &prepared).map_err(|diagnostic| {
-        Box::new(DynamicElfOrchestrationError::HostedEntryPreparation(
-            diagnostic,
-        ))
-    })?;
+    let image = super::build_entry_image(artifact, &prepared).map_err(hosted_entry_error)?;
     let admitted = emit_elf_dynamic_executable(image, interpreter).map_err(|error| {
         Box::new(DynamicElfOrchestrationError::Elf(std::sync::Arc::from(
             error,
         )))
     })?;
-    validate_target(artifact, admitted.image()).map_err(|diagnostic| {
-        Box::new(DynamicElfOrchestrationError::ProductionBridge(
-            DynamicElfImageEmissionError { diagnostic },
-        ))
-    })?;
+    validate_target(artifact, admitted.image()).map_err(production_bridge_error)?;
     Ok(DynamicElfImageEmission {
         admitted: admitted.into_emitted(),
     })
@@ -203,10 +197,9 @@ fn validate_target(artifact: &ObjectArtifact, image: &image::FinalImage) -> Resu
             Architecture::Aarch64 | Architecture::X86_64
         )
     {
-        return Err(Diagnostic::error(
+        return Err(layout_error(
             "admitted dynamic ELF target does not match the exact Linux object artifact",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        ));
     }
     Ok(())
 }
@@ -240,10 +233,9 @@ pub(crate) fn validate_dynamic_elf_image_emission(
         || replayed_image.data_regions != admitted_image.data_regions
         || replayed_image.function_unwinds != admitted_image.function_unwinds
     {
-        return Err(Diagnostic::error(
+        return Err(layout_error(
             "admitted dynamic ELF final image does not replay from the exact object artifact",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        ));
     }
     Ok(())
 }

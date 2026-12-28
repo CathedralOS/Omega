@@ -2,10 +2,10 @@
 // layout descriptors in `.data`, their `.text` address references, and exposes
 // linked-address inspection (`inspect_native_code_layouts`).
 
+use crate::layout_error;
 use crate::object::private_object_composition::ObjectNamespace;
 use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
-use machine_code::ImageAddressFields;
 use selected_instructions::SelectedImageAddressReference;
 
 pub(super) fn validate_targets(
@@ -16,93 +16,65 @@ pub(super) fn validate_targets(
         return Ok(());
     };
     let data_address = |offset: usize| -> Result<u64, Diagnostic> {
+        let placed_offset = u64::try_from(namespace.data_offset(offset)?)
+            .map_err(|_| layout_error("native metadata data offset overflows"))?;
         output
             .final_image_layout
             .data_address
-            .checked_add(u64::try_from(namespace.data_offset(offset)?).map_err(|_| {
-                Diagnostic::error("native metadata data offset overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?)
-            .ok_or_else(|| {
-                Diagnostic::error("native metadata data address overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })
+            .checked_add(placed_offset)
+            .ok_or_else(|| layout_error("native metadata data address overflows"))
     };
-    let text_placement = u64::try_from(namespace.text_offset).map_err(|_| {
-        Diagnostic::error("native metadata text offset overflows")
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-    })?;
+    let text_placement = u64::try_from(namespace.text_offset)
+        .map_err(|_| layout_error("native metadata text offset overflows"))?;
     let base_text_address = output
         .final_image_layout
         .text_address
         .checked_add(text_placement)
-        .ok_or_else(|| {
-            Diagnostic::error("native metadata text address overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
+        .ok_or_else(|| layout_error("native metadata text address overflows"))?;
     let text_address = |offset: u64| -> Result<u64, Diagnostic> {
-        base_text_address.checked_add(offset).ok_or_else(|| {
-            Diagnostic::error("native metadata text address overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })
+        base_text_address
+            .checked_add(offset)
+            .ok_or_else(|| layout_error("native metadata text address overflows"))
     };
     let word = |offset: usize| -> Result<u64, Diagnostic> {
-        let offset = namespace.data_offset(offset)?;
-        let end = offset.checked_add(8).ok_or_else(|| {
-            Diagnostic::error("native metadata word end overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
-        output
-            .final_data_bytes
-            .get(offset..end)
-            .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
-            .map(u64::from_le_bytes)
-            .ok_or_else(|| {
-                Diagnostic::error("native metadata word is truncated").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })
+        let data_offset = namespace.data_offset(offset)?;
+        super::read_data_u64_le(
+            output,
+            data_offset,
+            "native metadata word end overflows",
+            "native metadata word is truncated",
+        )
     };
     let checked_offset = |base: usize, delta: usize| -> Result<usize, Diagnostic> {
-        base.checked_add(delta).ok_or_else(|| {
-            Diagnostic::error("native metadata data offset overflows")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })
+        base.checked_add(delta)
+            .ok_or_else(|| layout_error("native metadata data offset overflows"))
     };
     // Each serialized descriptor in `.data` is a 24-byte header
     // `[entry_addr: u64, regions_ptr: u64, region_count: u64]` immediately
     // followed by `region_count` 16-byte `[base_addr: u64, length: u64]` rows.
     for descriptor in &pool.layouts {
         let regions_offset = checked_offset(descriptor.data_offset, 24)?;
+        let region_count = u64::try_from(descriptor.layout.regions.len())
+            .map_err(|_| layout_error("native metadata region count overflows"))?;
         if word(descriptor.data_offset)? != text_address(descriptor.layout.entry_section_offset)?
             || word(checked_offset(descriptor.data_offset, 8)?)? != data_address(regions_offset)?
-            || word(checked_offset(descriptor.data_offset, 16)?)?
-                != u64::try_from(descriptor.layout.regions.len()).map_err(|_| {
-                    Diagnostic::error("native metadata region count overflows").with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })?
+            || word(checked_offset(descriptor.data_offset, 16)?)? != region_count
         {
-            return Err(Diagnostic::error(
+            return Err(layout_error(
                 "final native descriptor differs from its exact selected entry or finite region sequence",
-            ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            ));
         }
         for (ordinal, region) in descriptor.layout.regions.iter().enumerate() {
-            let row_delta = ordinal.checked_mul(16).ok_or_else(|| {
-                Diagnostic::error("native metadata region offset overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?;
+            let row_delta = ordinal
+                .checked_mul(16)
+                .ok_or_else(|| layout_error("native metadata region offset overflows"))?;
             let offset = checked_offset(regions_offset, row_delta)?;
             if word(offset)? != text_address(region.section_offset)?
                 || word(checked_offset(offset, 8)?)? != region.length
             {
-                return Err(Diagnostic::error(
+                return Err(layout_error(
                     "final native region differs from finalized instruction attribution",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+                ));
             }
         }
     }
@@ -113,12 +85,9 @@ pub(super) fn validate_targets(
             .all(|pair| pair[0].layout.machine < pair[1].layout.machine);
     for address in &pool.addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
-            return Err(
-                Diagnostic::error("native metadata address has another image object kind")
-                    .with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    ),
-            );
+            return Err(layout_error(
+                "native metadata address has another image object kind",
+            ));
         };
         // Probe the dense 1-based slot `(machine - 1)` first; fall back to
         // binary search (if sorted) or linear scan for sparse/reordered pools.
@@ -138,36 +107,17 @@ pub(super) fn validate_targets(
                         .find(|row| row.layout.machine == machine)
                 }
             })
-            .ok_or_else(|| {
-                Diagnostic::error("final native descriptor is absent").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?;
-        let field = |offset: u64| -> Result<usize, Diagnostic> {
-            namespace.text_offset(usize::try_from(offset).map_err(|_| {
-                Diagnostic::error("native metadata relocation field overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?)
-        };
-        let target = match address.fields {
-            ImageAddressFields::X86_64Relative32 { patch_offset } => {
-                super::decode_x86_relative_target(output, field(patch_offset)?)?
-            }
-            ImageAddressFields::Aarch64PageAddress {
-                page_patch_offset,
-                page_offset_patch_offset,
-            } => super::decode_aarch64_page_target(
-                output,
-                field(page_patch_offset)?,
-                field(page_offset_patch_offset)?,
-            )?,
-        };
+            .ok_or_else(|| layout_error("final native descriptor is absent"))?;
+        let target = super::decode_image_address_target(
+            output,
+            address.fields,
+            namespace.text_offset,
+            "native metadata relocation field overflows",
+        )?;
         if target != data_address(descriptor.data_offset)? {
-            return Err(Diagnostic::error(
+            return Err(layout_error(
                 "final native query address does not resolve to its exact descriptor",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            ));
         }
     }
     Ok(())
@@ -194,10 +144,9 @@ pub fn inspect_native_code_layouts(
     image: &crate::ExecutableImage,
 ) -> Result<Vec<LinkedNativeCodeLayout>, Diagnostic> {
     if artifact.psi() != image.psi() || artifact.target() != image.target() {
-        return Err(Diagnostic::error(
+        return Err(layout_error(
             "native layout inspection requires the image's exact object and target",
-        )
-        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        ));
     }
     let output = image.output();
     let mut descriptions = Vec::new();
@@ -217,17 +166,11 @@ pub fn inspect_native_code_layouts(
                     .text_address
                     .checked_add(placement)
             })
-            .ok_or_else(|| {
-                Diagnostic::error("native layout inspection address overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?;
+            .ok_or_else(|| layout_error("native layout inspection address overflows"))?;
         let address = |offset: u64| {
-            base_text_address.checked_add(offset).ok_or_else(|| {
-                Diagnostic::error("native layout inspection address overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })
+            base_text_address
+                .checked_add(offset)
+                .ok_or_else(|| layout_error("native layout inspection address overflows"))
         };
         descriptions.reserve(pool.layouts.len());
         // Each serialized descriptor in `.data` is a 24-byte header

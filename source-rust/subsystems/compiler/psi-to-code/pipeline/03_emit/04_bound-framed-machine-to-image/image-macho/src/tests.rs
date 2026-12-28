@@ -1,49 +1,13 @@
 // End-to-end tests for Mach-O executable emission, BSS/data layout, eager
 // imports, ad-hoc code signing, and loader-mapping validation on ARM64 and x86-64.
 
-use image::{
-    FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
+use crate::test_support::{
+    add_dylib_import, add_relocation, add_symbol, find_command_offset, segment, segment_offset,
+    wide, word,
 };
+use image::{FinalImage, FinalImageMemory, FinalImageSection};
 use native_object::{RelocationKind, SymbolKind};
-use target::{ForeignLocatorCandidate, TargetProfile, normalize_foreign_locator};
-
-fn dylib_import(
-    profile: TargetProfile,
-    install_name: &[u8],
-    symbol: &str,
-) -> image::FinalImageImportPlan {
-    let locator = normalize_foreign_locator(
-        ForeignLocatorCandidate::MachODylibSymbol {
-            install_name: install_name.to_vec(),
-            symbol: symbol.as_bytes().to_vec(),
-        },
-        profile,
-    )
-    .expect("valid Mach-O dylib locator");
-    image::FinalImageImportPlan::Normalized(locator.into())
-}
-
-fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
-fn wide(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
-}
-
-fn segment<'image>(bytes: &'image [u8], name: &[u8; 16]) -> &'image [u8] {
-    let mut cursor = 32;
-    let mut matching = None;
-    for _ in 0..word(bytes, 16) {
-        let end = cursor + word(bytes, cursor + 4) as usize;
-        if word(bytes, cursor) == 0x19 && bytes.get(cursor + 8..cursor + 24) == Some(name) {
-            assert!(matching.replace(&bytes[cursor..end]).is_none());
-        }
-        cursor = end;
-    }
-    assert_eq!(cursor, 32 + word(bytes, 20) as usize);
-    matching.expect("one exact segment")
-}
+use target::TargetProfile;
 
 fn storage_image(data_size: usize, bss_size: usize, bss_alignment: usize) -> FinalImage {
     storage_image_for(
@@ -72,32 +36,69 @@ fn storage_image_for(
             bss_alignment,
         },
     );
-    image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "entry".into(),
-        section: FinalImageSection::Text,
-        size: text_size,
-        kind: SymbolKind::Function,
-        ..Default::default()
-    });
+    image.symbol_table.entry_symbol = add_symbol(
+        &mut image,
+        "entry",
+        FinalImageSection::Text,
+        0,
+        text_size,
+        SymbolKind::Function,
+    );
     if data_size >= 8 && bss_size > 0 {
-        let storage = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "storage".into(),
-            section: FinalImageSection::Bss,
-            size: bss_size,
-            ..Default::default()
-        });
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Data,
-                byte_width: 8,
-                symbol_handle: storage,
-                kind: RelocationKind::Absolute64,
-                ..Default::default()
-            });
+        let storage = add_symbol(
+            &mut image,
+            "storage",
+            FinalImageSection::Bss,
+            0,
+            bss_size,
+            SymbolKind::Object,
+        );
+        add_relocation(
+            &mut image,
+            FinalImageSection::Data,
+            0,
+            8,
+            storage,
+            RelocationKind::Absolute64,
+        );
     }
     image
+}
+
+fn validate_mapping_for(
+    output: &image::ExecutableImageOutput,
+    target: target::NativeTarget,
+    stack_size: u64,
+) -> Result<(), diagnostics::Diagnostic> {
+    super::validate_macho_loader_mapping(
+        &output.bytes,
+        output.final_image_layout,
+        &output.final_text_bytes,
+        &output.final_data_bytes,
+        output.bss_bytes,
+        target,
+        stack_size,
+    )
+}
+
+fn validate_mapping(output: &image::ExecutableImageOutput) -> Result<(), diagnostics::Diagnostic> {
+    validate_mapping_for(output, target::NativeTarget::macos_arm64(), 0)
+}
+
+fn validate_x86_64_mapping(
+    output: &image::ExecutableImageOutput,
+) -> Result<(), diagnostics::Diagnostic> {
+    validate_mapping_for(output, target::NativeTarget::macos_x64(), 0)
+}
+
+fn x86_64_storage_image(data_size: usize, bss_size: usize, bss_alignment: usize) -> FinalImage {
+    storage_image_for(
+        target::NativeTarget::macos_x64(),
+        vec![0xc3], // ret
+        data_size,
+        bss_size,
+        bss_alignment,
+    )
 }
 
 #[test]
@@ -154,18 +155,6 @@ fn emitted_bss_matches_relocated_storage_and_writable_segment() {
     }
 }
 
-fn validate_mapping(output: &image::ExecutableImageOutput) -> Result<(), diagnostics::Diagnostic> {
-    super::validate_macho_loader_mapping(
-        &output.bytes,
-        output.final_image_layout,
-        &output.final_text_bytes,
-        &output.final_data_bytes,
-        output.bss_bytes,
-        target::NativeTarget::macos_arm64(),
-        0,
-    )
-}
-
 #[test]
 fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
     let target = target::NativeTarget::macos_arm64();
@@ -178,40 +167,7 @@ fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
         validate_mapping(&output).is_err(),
         "a nondefault reserve must match the plan"
     );
-    super::validate_macho_loader_mapping(
-        &output.bytes,
-        output.final_image_layout,
-        &output.final_text_bytes,
-        &output.final_data_bytes,
-        output.bss_bytes,
-        target,
-        8_454_144,
-    )
-    .unwrap();
-}
-
-fn x86_64_storage_image(data_size: usize, bss_size: usize, bss_alignment: usize) -> FinalImage {
-    storage_image_for(
-        target::NativeTarget::macos_x64(),
-        vec![0xc3], // ret
-        data_size,
-        bss_size,
-        bss_alignment,
-    )
-}
-
-fn validate_x86_64_mapping(
-    output: &image::ExecutableImageOutput,
-) -> Result<(), diagnostics::Diagnostic> {
-    super::validate_macho_loader_mapping(
-        &output.bytes,
-        output.final_image_layout,
-        &output.final_text_bytes,
-        &output.final_data_bytes,
-        output.bss_bytes,
-        target::NativeTarget::macos_x64(),
-        0,
-    )
+    validate_mapping_for(&output, target, 8_454_144).unwrap();
 }
 
 #[test]
@@ -259,30 +215,21 @@ fn x86_64_loader_mapping_accepts_eager_import_storage() {
         24,
         16,
     );
-    let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "_write".into(),
-        kind: SymbolKind::Import,
-        ..Default::default()
-    });
-    image.symbol_table.imports.insert(image::FinalImageImport {
-        symbol_handle: imported,
-        import: dylib_import(
-            TargetProfile::MacosX64,
-            b"/usr/lib/libSystem.B.dylib",
-            "_write",
-        ),
-    });
-    image::test_support::install_imports(&mut image);
-    image
-        .relocation_table
-        .relocations
-        .insert(FinalImageRelocation {
-            section: FinalImageSection::Text,
-            byte_width: 4,
-            symbol_handle: imported,
-            kind: RelocationKind::X86_64Relative32,
-            ..Default::default()
-        });
+    let imported = add_dylib_import(
+        &mut image,
+        TargetProfile::MacosX64,
+        "_write",
+        b"/usr/lib/libSystem.B.dylib",
+        b"_write",
+    );
+    add_relocation(
+        &mut image,
+        FinalImageSection::Text,
+        0,
+        4,
+        imported,
+        RelocationKind::X86_64Relative32,
+    );
     let output = super::emit_macho_executable(image).expect("emit x86-64 eager import");
     validate_x86_64_mapping(&output).expect("x86-64 eager import loader mapping");
     let thunk = output
@@ -307,10 +254,6 @@ fn x86_64_loader_mapping_accepts_eager_import_storage() {
 fn macho_emission_refuses_a_target_off_the_two_supported_diagonals() {
     let elf = storage_image_for(target::NativeTarget::linux_x64(), vec![0xc3], 0, 0, 1);
     assert!(super::emit_macho_executable(elf).is_err());
-}
-
-fn segment_offset(bytes: &[u8], name: &[u8; 16]) -> usize {
-    segment(bytes, name).as_ptr() as usize - bytes.as_ptr() as usize
 }
 
 #[test]
@@ -338,26 +281,21 @@ fn loader_mapping_accepts_eager_import_storage() {
     ] {
         let mut image = storage_image(13, 24, 16);
         crate::codec_bytes::patch_encoded(&mut image.memory.text, 0, 0x9400_0000u32.to_le_bytes());
-        let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: name.into(),
-            kind: SymbolKind::Import,
-            ..Default::default()
-        });
-        image.symbol_table.imports.insert(image::FinalImageImport {
-            symbol_handle: imported,
-            import: dylib_import(TargetProfile::MacosArm64, install_name, name),
-        });
-        image::test_support::install_imports(&mut image);
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                section: FinalImageSection::Text,
-                byte_width: 4,
-                symbol_handle: imported,
-                kind: RelocationKind::Aarch64Branch26,
-                ..Default::default()
-            });
+        let imported = add_dylib_import(
+            &mut image,
+            TargetProfile::MacosArm64,
+            name,
+            install_name,
+            name.as_bytes(),
+        );
+        add_relocation(
+            &mut image,
+            FinalImageSection::Text,
+            0,
+            4,
+            imported,
+            RelocationKind::Aarch64Branch26,
+        );
         let output = super::emit_macho_executable(image).expect("emit eager import");
         validate_mapping(&output).expect("eager import loader mapping");
     }
@@ -484,50 +422,26 @@ fn loader_mapping_rejects_malformed_command_envelopes() {
 fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
     let mut image = storage_image(13, 24, 16);
     crate::codec_bytes::patch_encoded(&mut image.memory.text, 0, 0x9400_0000u32.to_le_bytes());
-    let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "_write".into(),
-        kind: SymbolKind::Import,
-        ..Default::default()
-    });
-    image.symbol_table.imports.insert(image::FinalImageImport {
-        symbol_handle: imported,
-        import: dylib_import(
-            TargetProfile::MacosArm64,
-            b"/usr/lib/libSystem.B.dylib",
-            "_write",
-        ),
-    });
-    image::test_support::install_imports(&mut image);
-    image
-        .relocation_table
-        .relocations
-        .insert(FinalImageRelocation {
-            section: FinalImageSection::Text,
-            byte_width: 4,
-            symbol_handle: imported,
-            kind: RelocationKind::Aarch64Branch26,
-            ..Default::default()
-        });
+    let imported = add_dylib_import(
+        &mut image,
+        TargetProfile::MacosArm64,
+        "_write",
+        b"/usr/lib/libSystem.B.dylib",
+        b"_write",
+    );
+    add_relocation(
+        &mut image,
+        FinalImageSection::Text,
+        0,
+        4,
+        imported,
+        RelocationKind::Aarch64Branch26,
+    );
     let original = super::emit_macho_executable(image).expect("emit import image");
     validate_mapping(&original).expect("baseline import image passes");
 
-    let read_u32 =
-        |bytes: &[u8], off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-    let mut cursor = 32usize;
-    let mut dyld_at = None;
-    let mut sig_at = None;
-    for _ in 0..read_u32(&original.bytes, 16) {
-        let command = read_u32(&original.bytes, cursor);
-        let size = read_u32(&original.bytes, cursor + 4) as usize;
-        if command == 0x8000_0022 {
-            dyld_at = Some(cursor);
-        } else if command == 0x1d {
-            sig_at = Some(cursor);
-        }
-        cursor += size;
-    }
-    let dyld = dyld_at.expect("LC_DYLD_INFO_ONLY command");
-    let signature = sig_at.expect("LC_CODE_SIGNATURE command");
+    let dyld = find_command_offset(&original.bytes, 0x8000_0022).expect("LC_DYLD_INFO_ONLY");
+    let signature = find_command_offset(&original.bytes, 0x1d).expect("LC_CODE_SIGNATURE");
     let past_eof = (original.bytes.len() as u32) + 8;
 
     for (label, offset, value) in [
@@ -575,59 +489,52 @@ fn emit_macho_rejects_nul_code_signature_identifier_and_invalid_bss_alignment() 
 
 #[test]
 fn emit_macho_rejects_malformed_symtab_symbols_and_oob_entry_offset() {
-    // 1. Embedded NUL in a symtab symbol name must be refused.
-    let mut nul_symbol = storage_image(0, 0, 8);
-    nul_symbol.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "bad\0sym".into(),
-        section: FinalImageSection::Text,
-        offset: 0,
-        size: 4,
-        kind: SymbolKind::Function,
-    });
-    let err = super::emit_macho_executable(nul_symbol)
-        .expect_err("embedded NUL in Mach-O symbol name must be refused");
-    assert!(err.message.contains("NUL"), "{err:?}");
+    for (data_size, name, section, offset, size, kind, expected_needle) in [
+        (
+            0usize,
+            "bad\0sym",
+            FinalImageSection::Text,
+            0usize,
+            4usize,
+            SymbolKind::Function,
+            "NUL",
+        ),
+        (
+            0,
+            "dangling_data",
+            FinalImageSection::Data,
+            0,
+            0,
+            SymbolKind::Object,
+            "__data",
+        ),
+        (
+            8,
+            "dangling_bss",
+            FinalImageSection::Bss,
+            0,
+            0,
+            SymbolKind::Object,
+            "__bss",
+        ),
+        (
+            8,
+            "past_data",
+            FinalImageSection::Data,
+            16,
+            0,
+            SymbolKind::Object,
+            "exceeds .data length",
+        ),
+    ] {
+        let mut image = storage_image(data_size, 0, 8);
+        add_symbol(&mut image, name, section, offset, size, kind);
+        let err = super::emit_macho_executable(image)
+            .expect_err("malformed symtab symbol must be refused");
+        assert!(err.message.contains(expected_needle), "{err:?}");
+    }
 
-    // 2. Symbol targeting .data when no __data section is emitted must be refused.
-    let mut missing_data = storage_image(0, 0, 8);
-    missing_data.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "dangling_data".into(),
-        section: FinalImageSection::Data,
-        offset: 0,
-        size: 0,
-        kind: SymbolKind::Object,
-    });
-    let err = super::emit_macho_executable(missing_data)
-        .expect_err("symbol targeting absent __data section must be refused");
-    assert!(err.message.contains("__data"), "{err:?}");
-
-    // 3. Symbol targeting .bss when no __bss section is emitted must be refused.
-    let mut missing_bss = storage_image(8, 0, 8);
-    missing_bss.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "dangling_bss".into(),
-        section: FinalImageSection::Bss,
-        offset: 0,
-        size: 0,
-        kind: SymbolKind::Object,
-    });
-    let err = super::emit_macho_executable(missing_bss)
-        .expect_err("symbol targeting absent __bss section must be refused");
-    assert!(err.message.contains("__bss"), "{err:?}");
-
-    // 4. Symbol offset beyond section length must be refused.
-    let mut oob_symbol = storage_image(8, 0, 8);
-    oob_symbol.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "past_data".into(),
-        section: FinalImageSection::Data,
-        offset: 16,
-        size: 0,
-        kind: SymbolKind::Object,
-    });
-    let err = super::emit_macho_executable(oob_symbol)
-        .expect_err("symbol offset past .data length must be refused");
-    assert!(err.message.contains("exceeds .data length"), "{err:?}");
-
-    // 5. Entry symbol offset past .text length must be refused.
+    // Entry symbol offset past .text length must be refused.
     let mut oob_entry = storage_image(0, 0, 8);
     oob_entry
         .symbol_table
@@ -688,23 +595,9 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
     six_byte_text.memory.text = vec![0x1f; 6];
     let emitted = emit_macho_executable(six_byte_text).expect("entry at 0 in 6-byte text emits");
     let mut tampered = emitted.bytes.to_vec();
-    // Locate LC_MAIN (0x8000_0028) and advance entryoff by 4 so only 2 bytes remain in __text.
-    let cmd_count = u32::from_le_bytes(tampered[16..20].try_into().unwrap()) as usize;
-    let mut cursor = 32usize;
-    let mut patched_main = false;
-    for _ in 0..cmd_count {
-        let command = u32::from_le_bytes(tampered[cursor..cursor + 4].try_into().unwrap());
-        let size =
-            u32::from_le_bytes(tampered[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
-        if command == 0x8000_0028 {
-            let entry = u64::from_le_bytes(tampered[cursor + 8..cursor + 16].try_into().unwrap());
-            tampered[cursor + 8..cursor + 16].copy_from_slice(&(entry + 4).to_le_bytes());
-            patched_main = true;
-            break;
-        }
-        cursor += size;
-    }
-    assert!(patched_main);
+    let main_offset = find_command_offset(&tampered, 0x8000_0028).expect("LC_MAIN command");
+    let entry = wide(&tampered, main_offset + 8);
+    tampered[main_offset + 8..main_offset + 16].copy_from_slice(&(entry + 4).to_le_bytes());
     assert!(
         validate_macho_loader_mapping(
             &tampered,
@@ -720,40 +613,21 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
 
     // 4. Import binding pairing rejects a thunk region whose byte_count differs from thunk_size.
     let mut import_image = storage_image(0, 0, 8);
-    let import_symbol = import_image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "_exit".into(),
-        section: FinalImageSection::None,
-        offset: 0,
-        size: 0,
-        kind: SymbolKind::Import,
-    });
-    let locator = target::normalize_foreign_locator(
-        target::ForeignLocatorCandidate::MachODylibSymbol {
-            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-            symbol: b"_exit".to_vec(),
-        },
-        target::TargetProfile::MacosArm64,
-    )
-    .expect("valid libSystem locator");
-    import_image
-        .symbol_table
-        .imports
-        .insert(image::FinalImageImport {
-            symbol_handle: import_symbol,
-            import: image::FinalImageImportPlan::Normalized(locator.into()),
-        });
-    import_image
-        .relocation_table
-        .relocations
-        .insert(FinalImageRelocation {
-            section: FinalImageSection::Text,
-            offset: 0,
-            byte_width: 4,
-            symbol_handle: import_symbol,
-            addend: 0,
-            kind: RelocationKind::Aarch64Branch26,
-        });
-    image::test_support::install_imports(&mut import_image);
+    let import_symbol = add_dylib_import(
+        &mut import_image,
+        TargetProfile::MacosArm64,
+        "_exit",
+        b"/usr/lib/libSystem.B.dylib",
+        b"_exit",
+    );
+    add_relocation(
+        &mut import_image,
+        FinalImageSection::Text,
+        0,
+        4,
+        import_symbol,
+        RelocationKind::Aarch64Branch26,
+    );
     let import_output = emit_macho_executable(import_image).expect("emit import image");
     assert!(
         validate_macho_import_binding_pairing(
@@ -796,68 +670,35 @@ fn emit_macho_program_for_ios_and_simulator_writes_exact_build_version_platform(
             platform,
         )
         .expect("Mach-O emission for platform should succeed");
-        let bytes = output.bytes.as_slice();
-        let cmd_count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
-        let mut cursor = 32usize;
-        let mut found_platform = None;
-        for _ in 0..cmd_count {
-            let command = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
-            let size =
-                u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
-            if command == 0x32 {
-                found_platform = Some(u32::from_le_bytes(
-                    bytes[cursor + 8..cursor + 12].try_into().unwrap(),
-                ));
-                break;
-            }
-            cursor += size;
-        }
-        assert_eq!(found_platform, Some(expected_platform_id));
+        let build_version =
+            find_command_offset(output.bytes.as_slice(), 0x32).expect("LC_BUILD_VERSION");
+        assert_eq!(
+            word(output.bytes.as_slice(), build_version + 8),
+            expected_platform_id
+        );
     }
 }
 
 #[test]
 fn emit_macho_uuid_is_deterministic_and_unique_per_platform() {
-    fn extract_uuid(bytes: &[u8]) -> [u8; 16] {
-        let cmd_count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
-        let mut cursor = 32usize;
-        for _ in 0..cmd_count {
-            let cmd = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap());
-            let size =
-                u32::from_le_bytes(bytes[cursor + 4..cursor + 8].try_into().unwrap()) as usize;
-            if cmd == 0x1b {
-                return bytes[cursor + 8..cursor + 24].try_into().unwrap();
-            }
-            cursor += size;
-        }
-        panic!("LC_UUID command not found");
-    }
+    let extract_uuid = |bytes: &[u8]| -> [u8; 16] {
+        let uuid_offset = find_command_offset(bytes, 0x1b).expect("LC_UUID command");
+        bytes[uuid_offset + 8..uuid_offset + 24].try_into().unwrap()
+    };
 
-    let ios_first = super::emit_macho_program_for_platform(
-        storage_image(16, 32, 8),
-        Some("org.omega.ios-uuid"),
-        0,
-        target::MachoPlatform::Ios,
-    )
-    .expect("first iOS emission should succeed");
-    let ios_second = super::emit_macho_program_for_platform(
-        storage_image(16, 32, 8),
-        Some("org.omega.ios-uuid"),
-        0,
-        target::MachoPlatform::Ios,
-    )
-    .expect("second iOS emission should succeed");
-    let sim_output = super::emit_macho_program_for_platform(
-        storage_image(16, 32, 8),
-        Some("org.omega.ios-uuid"),
-        0,
-        target::MachoPlatform::IosSimulator,
-    )
-    .expect("iOS simulator emission should succeed");
-
-    let ios_uuid_first = extract_uuid(ios_first.bytes.as_slice());
-    let ios_uuid_second = extract_uuid(ios_second.bytes.as_slice());
-    let sim_uuid = extract_uuid(sim_output.bytes.as_slice());
+    let emit_uuid = |platform| {
+        let output = super::emit_macho_program_for_platform(
+            storage_image(16, 32, 8),
+            Some("org.omega.ios-uuid"),
+            0,
+            platform,
+        )
+        .expect("platform emission should succeed");
+        extract_uuid(output.bytes.as_slice())
+    };
+    let ios_uuid_first = emit_uuid(target::MachoPlatform::Ios);
+    let ios_uuid_second = emit_uuid(target::MachoPlatform::Ios);
+    let sim_uuid = emit_uuid(target::MachoPlatform::IosSimulator);
 
     assert_eq!(
         ios_uuid_first, ios_uuid_second,
@@ -867,8 +708,8 @@ fn emit_macho_uuid_is_deterministic_and_unique_per_platform() {
         ios_uuid_first, sim_uuid,
         "distinct platforms must emit distinct UUIDs"
     );
-    assert_eq!(ios_uuid_first[6] & 0xf0, 0x50, "RFC 4122 version 5");
-    assert_eq!(ios_uuid_first[8] & 0xc0, 0x80, "RFC 4122 variant 1");
-    assert_eq!(sim_uuid[6] & 0xf0, 0x50, "RFC 4122 version 5");
-    assert_eq!(sim_uuid[8] & 0xc0, 0x80, "RFC 4122 variant 1");
+    for uuid in [ios_uuid_first, sim_uuid] {
+        assert_eq!(uuid[6] & 0xf0, 0x50, "RFC 4122 version 5");
+        assert_eq!(uuid[8] & 0xc0, 0x80, "RFC 4122 variant 1");
+    }
 }
