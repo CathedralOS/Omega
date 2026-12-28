@@ -1,0 +1,22 @@
+data Empty [copy] {}
+
+machine require_alignment<Item>(
+) -> bool8
+    requires align_of::<Item>() != 0u64
+{
+    true
+}
+
+machine forward<Item>(
+) -> bool8 {
+    let alignment: u64 = align_of::<Item>();
+    transition {
+        alignment == 0u64 -> false,
+        _ -> require_alignment::<Item>()
+    }
+}
+
+machine main() {
+    _ = forward::<u64>();
+    _ = forward::<Empty>();
+}

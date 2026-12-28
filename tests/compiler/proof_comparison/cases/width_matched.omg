@@ -1,0 +1,23 @@
+data Run [copy] {
+    count: u64;
+}
+
+machine install(
+    slot: @mutable Run,
+    left: u8,
+    right: u8
+) -> bool8 {
+    transition (left as u64) +% (right as u64) <= slot.count {
+        false -> false,
+        true -> set_extent(slot, (left as u64) +% (right as u64))
+    }
+}
+
+machine set_extent(
+    slot: @mutable Run,
+    length: u64
+) -> bool8
+    requires length <= slot.count
+{
+    true
+}

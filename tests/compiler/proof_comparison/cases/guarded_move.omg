@@ -1,0 +1,32 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy] {
+    run: Run;
+    spare: Run;
+    length: u64;
+}
+
+machine install(
+    slot: @mutable Buffer,
+    fresh: Run,
+    spare: Run
+) -> bool8 {
+    let length: u64 = slot.length;
+    mutable next: Buffer = Buffer { run: move fresh, spare: move spare, length: 0u64 };
+    transition length <= next.run.count {
+        false -> false,
+        true -> transfer(slot, move next, length)
+    }
+}
+
+machine transfer(
+    slot: @mutable Buffer,
+    next: Buffer,
+    length: u64
+) -> bool8
+    requires length == slot.length, length <= next.run.count
+{
+    true
+}

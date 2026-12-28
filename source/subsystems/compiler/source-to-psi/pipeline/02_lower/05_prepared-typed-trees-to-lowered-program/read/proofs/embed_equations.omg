@@ -26,7 +26,7 @@ data ParsedPoly [copy] {
     terms: [|lowered_program|::EmbedMonomial; 6];
 }
 
-data LayoutQueryInfo [copy] {
+public data LayoutQueryInfo [copy] {
     found: bool8;
     alignment: bool8;
     type_id: u32;
@@ -336,7 +336,7 @@ machine poly_multiply(
     }
 }
 
-machine detect_layout_query(
+public machine detect_layout_query(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,

@@ -1,3 +1,4 @@
+use bounds/field_bounds.omg;
 use bounds/embed_equations.omg;
 use engine/check_workspace.omg as flow;
 use invocations/entry_guards.omg as guards;
@@ -459,6 +460,7 @@ machine establishes_path(
                             let right: u32 = argument(program, facts, owner, inst, (length.field as u64) -| 1);
                             base.field != 0 && length.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::no_wrap_by_entry_or_range(
                                 program,
+                                facts,
                                 verdict,
                                 machine_idx,
                                 left,
@@ -1596,15 +1598,35 @@ machine ordered_pair(
                 true,
                 0u64
             ) || branch_val_le_field_of_place(program, branches_slice, doms, store.arg_b, store.arg_a, first, 0u64, false, true, 0u64));
+            // The entry domain supplies old_lower <= upper. Decreasing
+            // old_lower keeps this order only while both fields still have
+            // their entry values. A paired replacement needs its own proof.
+            let decreases_lower: bool8 = partner == 0u64 && store.imm_u64 == first && first != second && first < 4294967295u64 && |guards|::parameter_le_preserved_field(
+                program,
+                facts,
+                site.machine_idx,
+                site.block,
+                site.instruction,
+                store.arg_a,
+                store.arg_b,
+                (first + 1u64) as u32,
+                0u32
+            ) && |field_bounds|::ref_param_path_unmodified(
+                program,
+                facts,
+                site.machine_idx,
+                site.block,
+                site.instruction,
+                |branches|::loaded_local(program, store.arg_a),
+                root_raw,
+                child_raw as u32
+            );
             // The right hand field must survive the complete pair. Check the
             // final write separately because the history stops just before it.
-            match zero_d1 || zero_d2 || branch_d1_single || branch_d2_single || (store.imm_u64 == first && first != second && (partner == 0u64
-                    || (partner <= program.insts.length && |lowered_program|::insts_at(program, partner - 1u64).imm_u64 != second && same_place(
-                    program,
-                    store.arg_a,
-                    |lowered_program|::insts_at(program, partner - 1u64).arg_a,
-                    |lowered_program|::MAX_LOWERED_INSTS
-                ))) && |guards|::parameter_le_preserved_field(
+            match zero_d1 || zero_d2 || branch_d1_single || branch_d2_single || decreases_lower || (store.imm_u64 == first && first != second
+                    && (partner == 0u64 || (partner <= program.insts.length && |lowered_program|::insts_at(program, partner - 1u64).imm_u64 != second
+                    && same_place(program, store.arg_a, |lowered_program|::insts_at(program, partner - 1u64).arg_a, |lowered_program|::MAX_LOWERED_INSTS)))
+                    && |guards|::parameter_le_preserved_field(
                     program,
                     facts,
                     site.machine_idx,

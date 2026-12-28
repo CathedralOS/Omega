@@ -1,0 +1,22 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+data Storage {
+    base: address;
+    other: address;
+}
+
+machine consume(
+    base: address,
+    length: u64
+)
+    requires (base as u64) <= MAX_U64 - length
+{
+}
+
+machine forward(
+    run: Storage,
+    end_bytes: u64
+)
+    requires (run.base as u64) <= MAX_U64 - end_bytes
+{
+    consume(run.base, end_bytes);
+}

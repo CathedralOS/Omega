@@ -6769,8 +6769,13 @@ machine proves_ensures_field_bounds(
                 true -> false,
                 false -> {
                     let second_ensures_field_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                    // An unconditional guarantee holds on either value of the
+                    // guard. A different condition cannot replace it.
+                    let implies_guarded: bool8 = second_ensures_field_bound.guard_field == bound.guard_field || (second_ensures_field_bound.guard_field == 0u32
+                        && !bound.is_length && bound.guard_variant == 0u32 && bound.byte_domain_mask == 0u8 && !bound.value_param_same_path && bound.value_sub_param == 0u32
+                        && second_ensures_field_bound.value_sub_param == 0u32 && bound.value_param != 0u32 && bound.endpoint == second_ensures_field_bound.endpoint);
                     let header_ok: bool8 = !second_ensures_field_bound.is_length && second_ensures_field_bound.byte_domain_mask == 0u8 && second_ensures_field_bound.owner == callee_slot
-                        && second_ensures_field_bound.param_local == 0u32 && second_ensures_field_bound.guard_variant == 0u32 && second_ensures_field_bound.guard_field == bound.guard_field
+                        && second_ensures_field_bound.param_local == 0u32 && second_ensures_field_bound.guard_variant == 0u32 && implies_guarded
                         && second_ensures_field_bound.has_index == bound.has_index && (!bound.has_index || second_ensures_field_bound.index_const == bound.index_const)
                         && second_ensures_field_bound.prefix_depth == bound.prefix_depth && second_ensures_field_bound.prefix_depth <= 8u64 && second_ensures_field_bound.suffix_depth == 0u64
                         && bound.suffix_depth == 0u64 && second_ensures_field_bound.result_peer == bound.result_peer && second_ensures_field_bound.lower == bound.lower
@@ -11154,9 +11159,23 @@ machine proves_variant_guarded(
                     && !row.has_index && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && len_shape_ok && sub_shape_ok
                     && !row.value_param_same_path && same_prefix_offsets(@row.prefix_offsets, @goal.prefix_offsets, goal.prefix_depth, 0u64);
                 let exact_rel: bool8 = row.lower == goal.lower && row.upper == goal.upper && (!goal.strict || row.strict);
-                let matched: bool8 = match base_shape {
-                    false -> false,
-                    true ->
+                let matched: bool8 = match {
+                    !base_shape -> false,
+                    // A constant equality carries both bounds. A parameter
+                    // equality carries neither. As for a constructor leaf,
+                    // the return edge must prove the parameter has that value.
+                    row.value_param == 0u32 && goal.value_param != 0u32 && row.value_sub_param == 0u32 ->
+                        row.lower && row.upper && !row.strict && !goal.lower && !goal.upper && !goal.strict && goal.endpoint == 0u64 && !goal.is_length
+                            && !goal.value_param_is_length && !goal.value_param_same_path && goal.result_peer == 0u32 && goal.guard_field == 0u32
+                            && goal.prefix_depth != 0u64 && goal.byte_domain_mask == 0u8 && row.byte_domain_mask == 0u8 && branch_proves_param_const_eq(
+                            program,
+                            workspace,
+                            verdict,
+                            block_local,
+                            goal.value_param,
+                            row.endpoint as i128
+                        ),
+                    _ ->
                         match goal.value_param == 0u32 {
                             true ->
                                 match row.value_param == 0u32 {

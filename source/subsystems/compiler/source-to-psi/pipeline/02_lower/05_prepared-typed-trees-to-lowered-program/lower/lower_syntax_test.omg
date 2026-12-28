@@ -23099,15 +23099,15 @@ public machine test_can_zero_specialized_fixed_array_twins()
             tables.type_references.count = 7u64;
 
             // Positive 1: specialized [u8; Cap] -> [u8; 16]
-            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, lit16_arr_ty, 8u64));
+            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, sym_arr_ty, lit16_arr_ty, 8u64));
             // Positive 2: specialized [T; Cap] -> [u8; 16]
-            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_t_arr, lit16_arr_ty, 8u64));
+            require_ok(|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_t_arr, sym_generic_arr_ty, lit16_arr_ty, 8u64));
             // Negative 1: unspecialized [u8; Cap] stays non-zeroable
-            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, sym_arr_ty, 8u64));
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_sym_arr, sym_arr_ty, sym_arr_ty, 8u64));
             // Negative 2: constrained element [u8 in NonZero; Cap] fails closed
-            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_constrained_arr, lit16_arr_ty, 8u64));
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_constrained_arr, sym_arr_ty, lit16_arr_ty, 8u64));
             // Negative 3: mismatched source literal [u8; 4] vs specialized [u8; 16] fails closed
-            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_lit4_arr, lit16_arr_ty, 8u64));
+            require_ok(!|lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, tref_lit4_arr, sym_arr_ty, lit16_arr_ty, 8u64));
 
             |lowered_program|::lowered_program_release(move program);
             |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);

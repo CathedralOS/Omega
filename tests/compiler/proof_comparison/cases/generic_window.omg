@@ -1,0 +1,34 @@
+machine forward<Item [copy]>(
+    source: @[Item],
+    target: @mutable [Item],
+    index: u64
+)
+    requires index <= source.length && source.length == target.length
+{
+    transition {
+        source.length >= 2u64 && index <= source.length - 2u64 -> copy_pair::<Item>(source, target, index),
+        _ -> {}
+    }
+}
+
+machine copy_pair<Item [copy]>(
+    source: @[Item],
+    target: @mutable [Item],
+    index: u64
+)
+    requires index <= source.length && source.length == target.length
+    requires source.length >= 2u64 && index <= source.length - 2u64
+{
+    target [index] = source[index];
+    let next_item: Item = source[index + 1u64];
+    target [index + 1u64] = next_item;
+}
+
+machine main() {
+    mutable bytes: [u8; 2];
+    mutable byte_copy: [u8; 2];
+    mutable words: [u64; 3];
+    mutable word_copy: [u64; 3];
+    forward::<u8>(@bytes[..], @mutable byte_copy[..], 0u64);
+    forward::<u64>(@words[..], @mutable word_copy[..], 1u64);
+}

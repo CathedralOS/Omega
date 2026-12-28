@@ -172,14 +172,20 @@ machine field_or_param_subject(
     facts: @|types|::LoweredTypes,
     value: u32
 ) -> |lowered_program|::GuardSubject {
-    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    // Entry guards identify the original subject of a lossless widening.
+    // Keep the checked u64 endpoint for arithmetic and ranges.
+    let initializer: u32 = |bounds|::unique_immutable_init(program, value);
+    let unwrapped: u32 = match count(program, initializer) {
+        true -> |bounds|::before_widening(program, facts, initializer),
+        false -> initializer
+    };
     let slot: u64 = (unwrapped as u64) -| 1u64;
     let outcome: |lowered_program|::GuardSubject = match unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
         true -> |lowered_program|::GuardSubject { .. },
         false -> {
             let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
             match {
-                inst.op == |lowered_program|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 && inst.arg_b < 4294967295u32 -> {
+                inst.op == |lowered_program|::OP_FIELD_READ && inst.imm_u64 == 0u64 && (inst.type_id == |types|::TYPE_U64 || (unwrapped != initializer && |records|::unsigned_cursor(inst.type_id as u32))) && inst.arg_b < 4294967295u32 -> {
                     let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
                     let ref_rec: u32 = match direct_rec != 0u32 {
                         true -> direct_rec,
@@ -216,8 +222,15 @@ machine field_or_param_subject(
                         false -> |lowered_program|::GuardSubject { .. }
                     }
                 },
-                _ -> |lowered_program|::GuardSubject {
-                        local: |bounds|::stable_local(program, value),
+                _ ->
+                    |lowered_program|::GuardSubject {
+                        local: |bounds|::stable_local(
+                            program,
+                            match unwrapped == initializer {
+                                true -> value,
+                                false -> unwrapped
+                            }
+                        ),
                         field: 0u32,
                         is_length: false
                     }

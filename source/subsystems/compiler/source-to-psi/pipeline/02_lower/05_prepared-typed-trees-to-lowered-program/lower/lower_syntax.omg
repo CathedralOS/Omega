@@ -2256,7 +2256,7 @@ machine emit_literal(
                 let allow_erased_default: bool8 = !field.is_erased || |typed_syntax_side_table|::is_erased_data_type(typed, field_type);
                 match allow_erased_default && field.type_reference.generation == tables.text.sources[0].generation {
                     false -> |lowered_program|::VALUE_NONE,
-                    true -> declared_zero(tables, resolved, typed, field.type_reference, field_type, block, program)
+                    true -> declared_zero(tables, resolved, typed, field.type_reference, field_type, field_type, block, program)
                 }
             }
         };
@@ -2284,13 +2284,14 @@ machine declared_zero(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     reference: |relocation|::PageHandle,
+    declared: u32,
     ty: u32,
     block: u32,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u32 {
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, ty);
     let outcome: u32 = match {
-        !can_zero_declaration(tables, resolved, typed, program, reference, ty, tables.type_references.count) -> |lowered_program|::VALUE_NONE,
+        !can_zero_declaration(tables, resolved, typed, program, reference, declared, ty, tables.type_references.count) -> |lowered_program|::VALUE_NONE,
         kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
             |lowered_program|::append_inst(program, block, |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
         _ -> scalar_zero(typed, ty, block, program)
@@ -3314,6 +3315,7 @@ machine initialize_local(
     local: |flow|::TableLocalData,
     block: u32,
     id: u32,
+    declared: u32,
     ty: u32,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
@@ -3322,7 +3324,7 @@ machine initialize_local(
             && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         false -> {},
         true -> {
-            let zero: u32 = declared_zero(tables, resolved, typed, local.type_reference, ty, block, program);
+            let zero: u32 = declared_zero(tables, resolved, typed, local.type_reference, declared, ty, block, program);
             match zero != |lowered_program|::VALUE_NONE {
                 true -> {
                     let store: u32 = |lowered_program|::append_inst(
@@ -3349,13 +3351,15 @@ machine initialize_local(
 }
 
 // A constrained element can have the same type ID as its carrier. Walk
-// the declaration and the interned type together down to the actual leaf.
+// the declared type alongside its specialization through every array layer.
+// At the parameter itself, require a proved default for its selected image.
 machine can_zero_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     program: @|lowered_program|::LoweredProgram,
     reference: |relocation|::PageHandle,
+    declared: u32,
     ty: u32,
     remaining: u64
 ) -> bool8
@@ -3364,25 +3368,23 @@ machine can_zero_declaration(
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, ty);
     let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, ty);
-    let declared_ty: u32 = match index > 0 && index <= typed.type_ref_types.length {
-        true -> |typed_syntax_side_table|::type_ref_types_get(typed, index - 1),
-        false -> |typed_syntax_side_table|::TYPE_NONE
-    };
-    let declared_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, declared_ty);
-    let specialized_match: bool8 = declared_ty == ty || (declared_kind == |typed_syntax_side_table|::TY_KIND_ARRAY && kind == |typed_syntax_side_table|::TY_KIND_ARRAY)
-        || (declared_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
-        && |typed_syntax_side_table|::type_data_a(@typed.pool, declared_ty) == owner) || (declared_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
-        && ty != |typed_syntax_side_table|::TYPE_NONE);
     let outcome: bool8 = match {
         remaining == 0 || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
-        index > typed.type_ref_types.length || !specialized_match -> false,
+        index > typed.type_ref_types.length || |typed_syntax_side_table|::type_ref_types_get(typed, index - 1) != declared -> false,
         _ -> {
             let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(@tables.type_references, index - 1);
             match node {
                 |references|::TypeReferenceNode::Named { name } -> {
                     let symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, index - 1);
                     match {
-                        declared_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> |record_storage|::zero_available(@typed.pool, program, ty, 8u32),
+                        |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                            symbol != 0 && |typed_syntax_side_table|::type_data_a(@typed.pool, declared) == symbol && |record_storage|::zero_available(
+                                @typed.pool,
+                                program,
+                                ty,
+                                typed.pool.count
+                            ),
+                        declared != ty -> false,
                         // Follow only plain named aliases, as for a record field.
                         // A refinement cannot inherit its carrier's default.
                         kind == |typed_syntax_side_table|::TY_KIND_DATA ->
@@ -3394,14 +3396,25 @@ machine can_zero_declaration(
                         _ -> false
                     }
                 },
-                |references|::TypeReferenceNode::Constrained { .. } -> kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER,
+                |references|::TypeReferenceNode::Constrained { .. } -> declared == ty && kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER,
                 |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                     |typed_syntax_side_table|::closed_boolean_application(resolved, typed, index, arguments.count, lifetime_arguments.count) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
-                        && |lowered_program|::can_zero_application(program, owner, ty)),
+                        && |record_storage|::plain_default_arguments(tables, resolved, arguments) && |lowered_program|::can_zero_application(program, owner, ty)),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                     let extent_ok: bool8 = |record_storage|::matches_extent(length, |typed_syntax_side_table|::array_length(@typed.pool, ty));
-                    match kind == |typed_syntax_side_table|::TY_KIND_ARRAY && extent_ok && reference.generation != 0 && element_type.generation == reference.generation {
-                        true -> can_zero_declaration(tables, resolved, typed, program, element_type, owner, remaining - 1),
+                    match |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_ARRAY && kind == |typed_syntax_side_table|::TY_KIND_ARRAY
+                            && extent_ok && reference.generation != 0 && element_type.generation == reference.generation {
+                        true ->
+                            can_zero_declaration(
+                                tables,
+                                resolved,
+                                typed,
+                                program,
+                                element_type,
+                                |typed_syntax_side_table|::type_data_a(@typed.pool, declared),
+                                owner,
+                                remaining - 1
+                            ),
                         false -> false
                     }
                 },
@@ -5675,6 +5688,8 @@ machine expand_row(
             };
             finish_expand_row(
                 tables,
+                resolved,
+                typed,
                 expression,
                 work,
                 offset,
@@ -5754,6 +5769,8 @@ machine expand_row_large(
                     };
                     finish_expand_row(
                         tables,
+                        resolved,
+                        typed,
                         expression,
                         work,
                         offset,
@@ -5779,6 +5796,8 @@ machine expand_row_large(
 
 machine finish_expand_row(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     expression: |rows|::Dispatch,
     work: LowerWorkItem,
     offset: u32,
@@ -5857,8 +5876,24 @@ machine finish_expand_row(
                 true -> {
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, selected, 0, program);
                     let base: u32 = program.block_count;
-                    reserve_tests(program, state.count);
-                    schedule_tests(selectors, state.count, base, selected, missed, direct, terminal, stack, program);
+                    match state.count > 1 && selectors.length > 0 && |rows|::only_remaining_variant(
+                            tables,
+                            resolved,
+                            typed,
+                            program,
+                            expression,
+                            offset,
+                            selectors[0]
+                        ) {
+                        true -> {
+                            reserve_tests(program, state.count - 1);
+                            schedule_tests(@selectors[1..], state.count - 1, base, selected, missed, direct, terminal, stack, program);
+                        },
+                        false -> {
+                            reserve_tests(program, state.count);
+                            schedule_tests(selectors, state.count, base, selected, missed, direct, terminal, stack, program);
+                        }
+                    };
                 },
                 false -> {}
             };
@@ -6664,7 +6699,7 @@ machine expand_local(
                         false -> {}
                     };
                     match local.initial_value.arena_index == 0 {
-                        true -> initialize_local(tables, resolved, typed, statement, local, block, carrier_local_slot, instance, program),
+                        true -> initialize_local(tables, resolved, typed, statement, local, block, carrier_local_slot, resolved_type, instance, program),
                         false -> {
                             push_work_ext(stack, WORK_STORE_LOCAL, local.initial_value, |relocation|::PageHandle { .. }, carrier_local_slot, carrier, program);
                             // Only the initializer subtree belongs to this binding.

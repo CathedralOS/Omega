@@ -1,0 +1,35 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy] {
+    run: Run;
+    spare: Run;
+    length: u64;
+}
+
+machine clear(
+    slot: @mutable Buffer,
+    length: u64,
+    limit: u64,
+    fresh: Run
+) -> bool8 {
+    let outcome: bool8 = match slot.length <= limit && length <= limit && limit <= slot.run.count {
+        false -> false,
+        true -> {
+            slot.run = fresh;
+            set_extent(slot, length, limit)
+        }
+    };
+    outcome
+}
+
+machine set_extent(
+    slot: @mutable Buffer,
+    length: u64,
+    limit: u64
+) -> bool8
+    requires length <= limit, limit <= slot.run.count, slot.length <= limit
+{
+    true
+}

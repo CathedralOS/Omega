@@ -1,0 +1,14 @@
+data Request [copy] {
+    count: u32;
+    other: u32;
+}
+
+machine preview(
+    request: Request,
+    bytes: @mutable [u8]
+) -> u64
+    requires (request.count as u64) <= bytes.length
+{
+    let prefix: @[u8] = @bytes[..request.other as u64];
+    prefix.length
+}

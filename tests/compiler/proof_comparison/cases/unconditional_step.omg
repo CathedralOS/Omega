@@ -1,0 +1,24 @@
+data Step {
+    ok: bool8;
+    remaining: u64;
+}
+
+machine decrease(
+    remaining: u64
+) -> Step
+    requires remaining > 0u64
+    ensures result.remaining < remaining
+{
+    Step { ok: true, remaining: remaining - 1u64 }
+}
+
+machine forward(
+    remaining: u64
+) -> Step
+    ensures !result.ok || result.remaining < remaining
+{
+    transition {
+        remaining == 0u64 -> Step { ok: false, remaining: 0u64 },
+        _ -> decrease(remaining)
+    }
+}

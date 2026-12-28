@@ -146,11 +146,16 @@ public machine retain_candidate(
                     let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
                     let permits: bool8 = plain_storage(tables, resolved, typed, definition, true, application) && (application != 0 || definition.requires_facts.count == 0
                         || zero_satisfies_bounds(program, @typed.pool, owner, first_bound));
+                    let template: bool8 = definition.generics.type_parameters.count > 0 && application == 0;
+                    match template && permits && record in |lowered_program|::SourceRecord::Fields {
+                        true -> |lowered_program|::retain_default_template(program, owner_id - 1),
+                        false -> {}
+                    };
                     match |lowered_program|::append_record_candidate(
                             program,
                             |lowered_program|::RecordCandidate {
                                 owner: owner,
-                                permits_zero: permits,
+                                permits_zero: permits && !template,
                                 application: application
                             }
                         ) {
@@ -431,10 +436,68 @@ machine empty_cases(
     outcome
 }
 
+// Stage 04 records the concrete type of each applied field. Visit the first
+// field once per receiver, then let the ordinary fixed point resolve nested
+// defaults. Never infer a default from the template or from another receiver.
+machine retain_applications(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    index: u64,
+    limit: u64
+)
+    requires index <= limit
+    terminates by limit - index
+{
+    match index < limit && |lowered_program|::is_ok(program) {
+        false -> {},
+        true -> {
+            let applied: |types|::FieldApplication = |types|::field_applications_get(typed, index);
+            let owner: u32 = |types|::type_data_a(@typed.pool, applied.receiver);
+            match |lowered_program|::permits_default_application(program, owner) && |types|::valid_data_application(typed, applied.receiver) {
+                false -> {},
+                true ->
+                    match |lowered_program|::record_for(program, owner) {
+                        |lowered_program|::SourceRecord::Fields { first, count } -> {
+                            let slot: u64 = first as u64;
+                            match count > 0 && slot < program.fields.length && slot < program.field_count && |lowered_program|::fields_at(program, slot).symbol == applied.symbol {
+                                false -> {},
+                                true -> {
+                                    let candidate: |lowered_program|::RecordCandidate = |lowered_program|::RecordCandidate {
+                                        owner: owner,
+                                        application: applied.receiver,
+                                        permits_zero: true
+                                    };
+                                    match |lowered_program|::append_record_candidate(program, candidate) {
+                                        true -> {},
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
+                                    };
+                                }
+                            };
+                        },
+                        _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                    }
+            };
+            retain_applications(typed, program, index + 1, limit)
+        }
+    };
+}
+
 // Declarations may follow their users, including on other pages. Resolve
 // leaves first and keep only waiting parents for the next pass. A cycle
 // or a missing declaration can never produce evidence for its parents.
 public machine close_records(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    match typed.field_application_count <= typed.field_applications.length {
+        true -> retain_applications(typed, program, 0, typed.field_application_count),
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+    };
+    close_candidates(typed, program);
+}
+
+// Read the final candidate span after all specialized fields have been registered.
+machine close_candidates(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
@@ -482,21 +545,18 @@ public machine close_records(
                     _ -> false
                 };
                 let ready: bool8 = match |lowered_program|::default_fields(program, symbol) {
-                    |lowered_program|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
+                    |lowered_program|::SourceRecord::Fields { first, count as size } ->
+                        established(typed, program, candidate.application, first as u64, size as u64),
                     _ -> false
                 };
                 match (empty || (candidate.permits_zero && ready)) && symbol_id > 0 && symbol_id <= |lowered_program|::MAX_RECORD_SYMBOLS {
                     true -> {
                         |lowered_program|::set_empty_record(program, symbol_id - 1u64, empty);
                         |lowered_program|::set_zeroable_record(program, symbol_id - 1u64, !empty && candidate.application == 0);
-                        |lowered_program|::set_zeroable_application(
-                            program,
-                            symbol_id - 1u64,
-                            match empty {
-                                true -> 0u32,
-                                false -> candidate.application
-                            }
-                        );
+                        match candidate.application > 0 && !empty {
+                            true -> |lowered_program|::set_zeroable_application(program, (candidate.application as u64) - 1, symbol),
+                            false -> {}
+                        };
                         sweep(typed, program, count, index + 1, waiting)
                     },
                     false -> {
@@ -511,8 +571,9 @@ public machine close_records(
     }
 
     machine established(
-        pool: @|types|::TypePool,
+        typed: @|types|::TypedSyntaxSideTable,
         program: @|lowered_program|::LoweredProgram,
+        application: u32,
         index: u64,
         left: u64
     ) -> bool8
@@ -522,11 +583,15 @@ public machine close_records(
             left == 0 -> true,
             index >= program.field_count || index >= program.fields.length || |lowered_program|::fields_at(program, index).erased -> false,
             _ -> {
-                let field: u32 = |lowered_program|::fields_at(program, index).type_id;
-                let ready: bool8 = zero_available(pool, program, field, pool.count);
+                let field: |lowered_program|::SourceField = |lowered_program|::fields_at(program, index);
+                let concrete: u32 = match application == 0 {
+                    true -> field.type_id,
+                    false -> |types|::applied_field_type(typed, application, field.symbol)
+                };
+                let ready: bool8 = zero_available(@typed.pool, program, concrete, typed.pool.count);
                 match ready {
                     false -> false,
-                    true -> established(pool, program, index + 1, left - 1)
+                    true -> established(typed, program, application, index + 1, left - 1)
                 }
             }
         };
@@ -627,7 +692,7 @@ public machine plain_storage(
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = (!defaulting || (definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && !definition.properties.erased))
-        && (definition.generics.type_parameters.count == 0 || !defaulting || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0
+        && (definition.generics.type_parameters.count == 0 || !defaulting || application != 0 || definition.requires_facts.count == 0) && (definition.generics.lifetime_parameters.count == 0
         || ((!defaulting || application != 0) && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
         && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
     let outcome: bool8 = match {
@@ -738,6 +803,108 @@ public machine matches_extent(
     }
 }
 
+// A type application can share its interned carrier with a qualified spelling.
+// Do not use the carrier's proof for an argument that still names a domain.
+public machine plain_default_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arguments: |relocation|::PageHandleSpan
+) -> bool8 {
+    // Only a nested application with siblings needs a saved continuation.
+    // One span per parser nesting level covers the deepest source tree.
+    mutable pending: [|relocation|::PageHandleSpan; 1024];
+    scan(@tables.type_references, resolved, @mutable pending[..], 0, arguments, tables.type_references.argument_count)
+
+    machine scan(
+        page: @|references|::TypeReferenceTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pending: @mutable [|relocation|::PageHandleSpan],
+        depth: u64,
+        active: |relocation|::PageHandleSpan,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let slot: u64 = active.start.arena_index as u64;
+        let outcome: bool8 = match {
+            active.count == 0 -> depth == 0,
+            remaining == 0 || slot == 0 || slot > page.argument_count || slot > page.arguments.length || depth > pending.length -> false,
+            _ -> {
+                let argument: |relocation|::PageHandle = |references|::tref_arguments_get(page, slot - 1);
+                let index: u64 = element(page, argument.arena_index as u64, page.count);
+                match index > 0 && index <= page.count && index <= page.nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(page, index - 1);
+                        let symbol: u64 = |symbols|::type_syms_get(resolved, index - 1) as u64;
+                        let named: bool8 = symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(
+                            resolved,
+                            symbol - 1
+                        ) != |symbols|::KIND_TYPE_ALIAS;
+                        let plain: bool8 = match node {
+                            |references|::TypeReferenceNode::ConstExpression { .. } -> true,
+                            |references|::TypeReferenceNode::Named { .. } -> named,
+                            |references|::TypeReferenceNode::Generic { .. } -> named,
+                            _ -> false
+                        };
+                        let children: |relocation|::PageHandleSpan = match node {
+                            |references|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
+                            _ -> |relocation|::PageHandleSpan { .. }
+                        };
+                        match {
+                            !plain -> false,
+                            active.count > 1 && active.start.arena_index < 4294967295 -> {
+                                let siblings: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+                                    start: |relocation|::PageHandle {
+                                        arena_index: active.start.arena_index + 1,
+                                        generation: active.start.generation
+                                    },
+                                    count: active.count - 1
+                                };
+                                match {
+                                    children.count == 0 -> scan(page, resolved, pending, depth, siblings, remaining - 1),
+                                    depth < pending.length -> {
+                                        pending[depth] = siblings;
+                                        scan(page, resolved, pending, depth + 1, children, remaining - 1)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            active.count != 1 -> false,
+                            children.count > 0 -> scan(page, resolved, pending, depth, children, remaining - 1),
+                            depth == 0 -> true,
+                            depth - 1 < pending.length -> {
+                                let siblings: |relocation|::PageHandleSpan = pending[depth - 1];
+                                scan(page, resolved, pending, depth - 1, siblings, remaining - 1)
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine element(
+        page: @|references|::TypeReferenceTable,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let result: u64 = match {
+            remaining == 0 || index == 0 || index > page.count || index > page.nodes.length -> 0,
+            _ ->
+                match |references|::tref_nodes_get(page, index - 1) {
+                    |references|::TypeReferenceNode::FixedArray { element_type,.. } -> element(page, element_type.arena_index as u64, remaining - 1),
+                    _ -> index
+                }
+        };
+        result
+    }
+}
+
 machine direct_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -780,7 +947,8 @@ machine direct_field(
                     |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                         |types|::closed_boolean_application(resolved, typed, ref, arguments.count, lifetime_arguments.count) || (arguments.count == 0
                             && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context)) || (arguments.count > 0
-                            && lifetime_arguments.count == 0 && generic_data_field(resolved, typed, ref, ty, context)),
+                            && lifetime_arguments.count == 0 && generic_data_field(resolved, typed, ref, ty) && (!(context in FieldUse::Default)
+                            || plain_default_arguments(tables, resolved, arguments))),
                     |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let base: u64 = base_type.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
@@ -805,8 +973,7 @@ machine direct_field(
                         let resolved_length: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
                         match depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation && same_extent(
                                 length,
-                                resolved_length,
-                                context
+                                resolved_length
                             ) {
                             false -> false,
                             true ->
@@ -928,12 +1095,10 @@ machine direct_field(
 
     machine same_extent(
         declared: |references|::FixedArrayLength,
-        resolved: |types|::FixedArrayLength,
-        context: FieldUse
+        resolved: |types|::FixedArrayLength
     ) -> bool8 {
         transition (declared, resolved) {
-            (|references|::FixedArrayLength::ConstParameter { .. }, |types|::FixedArrayLength::ConstParameter { symbol }) ->
-                !(context in FieldUse::Default) && symbol != 0u32,
+            (|references|::FixedArrayLength::ConstParameter { .. }, |types|::FixedArrayLength::ConstParameter { symbol }) -> symbol != 0u32,
             _ -> matches_extent(declared, resolved)
         }
     }
@@ -942,15 +1107,12 @@ machine direct_field(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         reference: u64,
-        instance: u32,
-        context: FieldUse
+        instance: u32
     ) -> bool8 {
         let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
-        !(context in FieldUse::Default) && reference > 0 && reference <= resolved.type_syms.length && owner > 0 && owner <= resolved.symbol_count
-            && owner <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_DATA && |symbols|::type_syms_get(
-            resolved,
-            reference - 1
-        ) as u64 == owner && |types|::valid_data_application(typed, instance)
+        reference > 0 && reference <= resolved.type_syms.length && owner > 0 && owner <= resolved.symbol_count && owner <= resolved.symbol_kind.length
+            && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_DATA && |symbols|::type_syms_get(resolved, reference - 1) as u64 == owner
+            && |types|::valid_data_application(typed, instance)
     }
 
     machine lifetime_field(
@@ -1004,7 +1166,7 @@ machine direct_field(
                             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
                             |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_BUILTIN_TYPE ->
                                 plain_scalar(@typed.pool, ty) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
-                            !(context in FieldUse::Default) && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM ->
+                            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM ->
                                 |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, ty) as u64 == symbol,
                             _ -> {
                                 let target: u64 = |symbols|::named_declaration(resolved, symbol as u32) as u64;

@@ -7,13 +7,13 @@ A small change to a call can make the Omega checker lose a fact that the Rust co
 Build the Rust CLI and the native test executable from the same checkout. Rebuild the executable after changing the Omega checker. It links the checkout's source-to-Psi pipeline.
 
 ```sh
-cargo build --release -p omega
+mbx build --release -p omega
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 target/release/omega build --build-dir target/proof-comparison tests/compiler/proof_comparison/build.omg
 target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The twenty-two controls should exit 0 with eight acceptances and fourteen matching refusals. Check the individual rows too.
+The 59 controls should exit 0 with 26 acceptances and 33 matching refusals. Check the individual rows too.
 
 | File | Expected from both |
 | --- | --- |
@@ -39,6 +39,43 @@ The twenty-two controls should exit 0 with eight acceptances and fourteen matchi
 | `bounds.omg` | Bounds |
 | `overflow.omg` | Arithmetic overflow |
 | `postcondition.omg` | Postcondition |
+| `decrease_length.omg` | Accept a smaller length under an unchanged upper bound |
+| `wrong_extent.omg` | Domain violation when only the backing size bounds the length |
+| `stale_extent.omg` | Domain violation after the field bound changes |
+| `restore_from_field.omg` | Accept a nested capacity bound through a moved immutable subrecord |
+| `wrong_source_field.omg` | Domain violation when a guard names a sibling field |
+| `field_no_wrap.omg` | Accept an address and length whose sum is bounded at entry |
+| `wrong_address.omg` | Precondition when a sibling address is forwarded |
+| `generic_window.omg` | Accept two guarded reads and writes on both byte and word slices |
+| `short_window.omg` | Bounds on the second read under a one-element contract |
+| `weak_window.omg` | Precondition when only one element was checked |
+| `guarded_mapping.omg` | Accept a payload after both competing cases were excluded |
+| `guarded_empty_mapping.omg` | Accept the alignment check in the remaining case |
+| `guarded_wrong_field.omg` | Precondition when the guard constrains the wrong field |
+| `guarded_wildcard.omg` | Precondition when another variant can still reach the fallback |
+| `zeroed_slab.omg` | Accept a default array with a specialized extent |
+| `zeroed_join.omg` | Accept default array storage in generic concatenation |
+| `zeroed_nested_array.omg` | Accept a nested record containing a concrete array |
+| `guarded_move.omg` | Accept the checked capacity when moving a buffer into a call |
+| `wrong_run.omg` | Precondition when the branch checks a different run |
+| `guarded_nested.omg` | Accept a nested bound after writing a sibling field |
+| `stale_run.omg` | Precondition when the caller replaces the guarded run |
+| `stale_lower.omg` | Precondition when a call replaces the checked scalar through a mutable reference |
+| `width_matched.omg` | Accept the same checked modular sum |
+| `width_scalar.omg` | Precondition when a wider sum can exceed its narrower checked result |
+| `widened_window.omg` | Accept an unsigned field widened to the slice endpoint type |
+| `wrong_window_field.omg` | Bounds when a different field selects the endpoint |
+| `narrowed_window.omg` | Arithmetic overflow when a conversion loses high bits |
+| `positive_alignment.omg` | Accept nonzero alignment even for empty storage |
+| `reversed_alignment.omg` | Accept a lower bound on either side of an alignment comparison |
+| `excluded_alignment.omg` | Precondition when a concrete alignment is forbidden |
+| `untouched_scalar.omg` | Accept a checked scalar that still has its original value |
+| `stale_scalar.omg` | Precondition when a call replaced the checked scalar for a direct field |
+| `unconditional_step.omg` | Accept an unconditional strict decrease on the successful path |
+| `nondecreasing_step.omg` | Postcondition when the callee can return the input unchanged |
+| `different_step_guard.omg` | Postcondition when the callee uses a different success condition |
+| `forwarded_variant_constant.omg` | Accept a forwarded result whose length matches the guarded parameter |
+| `wrong_variant_constant.omg` | Postcondition when the parameter differs from the returned length |
 
 To check the [allocator regression cases](../../fixtures/contracts/pass/slab_merge), run
 

@@ -1164,6 +1164,7 @@ const IR_U64_ZEROABLE_RECORD: u64 = 3u64;
 const IR_U64_EMPTY_RECORD: u64 = 4u64;
 const IR_U64_AFFINE_RECORD: u64 = 5u64;
 const IR_U64_ENTRY_MULTIPLE: u64 = 6u64;
+const IR_U64_DEFAULT_TEMPLATE: u64 = 7u64;
 
 const IR_RANGE_ENTRY: u64 = 1u64;
 const IR_RANGE_RESTORATION: u64 = 2u64;
@@ -8000,7 +8001,7 @@ public machine can_zero_application(
     reaches none
 {
     let owner_id: u64 = owner as u64;
-    application != 0u32 && owner_id > 0u64 && zeroable_application_at(program, owner_id - 1u64) == application && default_fields(program, owner) in SourceRecord::Fields
+    application != 0u32 && owner_id > 0u64 && zeroable_application_at(program, (application as u64) - 1u64) == owner && default_fields(program, owner) in SourceRecord::Fields
 }
 
 public machine default_fields(
@@ -8222,6 +8223,28 @@ public machine set_atomic_domain(
     write_sparse_u64_or_refuse(program, slot, IR_U64_ATOMIC_DOMAIN, value as u64);
 }
 
+// A template only authorizes checking its applied fields. It is never a
+// default for the unspecialized declaration.
+public machine permits_default_application(
+    program: @LoweredProgram,
+    owner: u32
+) -> bool8
+    reaches none
+{
+    owner != 0 && ir_sparse_u64_get(@program.sparse_u64, (owner as u64) - 1, IR_U64_DEFAULT_TEMPLATE) != 0
+}
+
+public machine retain_default_template(
+    program: @mutable LoweredProgram,
+    slot: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    write_sparse_bool_or_refuse(program, slot, IR_U64_DEFAULT_TEMPLATE, true);
+}
+
+// Index each applied type separately. The value identifies its declaration.
+// Multiple instantiations of one record can have different defaults.
 public machine zeroable_application_at(
     program: @LoweredProgram,
     slot: u64
@@ -8234,11 +8257,11 @@ public machine zeroable_application_at(
 public machine set_zeroable_application(
     program: @mutable LoweredProgram,
     slot: u64,
-    value: u32
+    owner: u32
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    write_sparse_u64_or_refuse(program, slot, IR_U64_ZEROABLE_APP, value as u64);
+    write_sparse_u64_or_refuse(program, slot, IR_U64_ZEROABLE_APP, owner as u64);
 }
 
 public machine deref_ensure_at(

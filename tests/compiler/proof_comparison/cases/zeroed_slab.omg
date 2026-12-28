@@ -1,0 +1,11 @@
+machine read<const Size: u64>(
+) -> u8
+    requires Size > 0
+{
+    mutable bytes: [u8; Size];
+    bytes[0]
+}
+
+machine main() {
+    _ = read::<4>();
+}

@@ -3,7 +3,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 use read/binary_operators.omg as binary;
 use read/proofs/data_bounds.omg;
-use read/proofs/integer_carrier.omg;
 use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
@@ -114,10 +113,10 @@ public machine subject(
                                             && |lowered_program|::locals_at(program, local_id - 1).type_id != |typed_syntax_side_table|::TYPE_NONE
                                             && |lowered_program|::locals_at(program, local_id - 1).type_id == |policies|::lower_type(
                                             typed,
-                                            |integer_carrier|::substitute(
+                                            |pb_root|::substituted_expr_type(
                                                 resolved,
                                                 typed,
-                                                @prepared.specs,
+                                                prepared,
                                                 row,
                                                 |typed_syntax_side_table|::expr_types_get(typed, slot)
                                             )
@@ -202,7 +201,7 @@ machine deref_param_subject(
                             let inner_type: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, parameter_type);
                             let expression_type: u32 = |policies|::lower_type(
                                 typed,
-                                |integer_carrier|::substitute(resolved, typed, @prepared.specs, row, |typed_syntax_side_table|::expr_types_get(typed, slot))
+                                |pb_root|::substituted_expr_type(resolved, typed, prepared, row, |typed_syntax_side_table|::expr_types_get(typed, slot))
                             ).carrier;
                             match |typed_syntax_side_table|::type_kind(@typed.pool, parameter_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE
                                     && inner_type != |typed_syntax_side_table|::TYPE_NONE && inner_type == expression_type {

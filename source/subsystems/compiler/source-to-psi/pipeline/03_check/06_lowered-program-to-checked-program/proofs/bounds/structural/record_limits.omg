@@ -194,16 +194,28 @@ public machine reads_path(
     record: u32,
     path: |lowered_program|::FieldPath,
     limit: u64
-) -> bool8
+) -> bool8 {
+    let first: u32 = path_root_read(program, value, path, limit);
+    first != 0u32 && record != 0u32 && |bounds|::stable_local(program, instruction(program, first).arg_a) == record
+}
+
+// Return the outermost read only after matching the entire nested path.
+// The caller checks the receiver identity and its storage version.
+public machine path_root_read(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32,
+    path: |lowered_program|::FieldPath,
+    limit: u64
+) -> u32
     terminates by limit
 {
     let row: |lowered_program|::LoweredInst = instruction(program, value);
     let parent: u64 = path.prefix as u64;
-    let outcome: bool8 = match {
-        path.field == 0 || row.op != |lowered_program|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_b != path.field - 1 -> false,
-        parent == 0 -> record != 0 && |bounds|::stable_local(program, row.arg_a) == record,
-        parent > limit || parent > program.field_prefixes.length -> false,
-        _ -> reads_path(program, row.arg_a, record, |lowered_program|::field_prefixes_at(program, parent - 1), parent - 1)
+    let outcome: u32 = match {
+        path.field == 0 || row.op != |lowered_program|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_b != path.field - 1 -> 0u32,
+        parent == 0 -> value,
+        parent > limit || parent > program.field_prefixes.length -> 0u32,
+        _ -> path_root_read(program, row.arg_a, |lowered_program|::field_prefixes_at(program, parent - 1), parent - 1)
     };
     outcome
 }

@@ -1057,13 +1057,22 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     require_true(first_machine == 1u32 && second_machine == 2u32);
 
     |lowered_program|::set_empty_record(@mutable bufs.program, 5u64, true);
-    |lowered_program|::set_zeroable_application(@mutable bufs.program, 5u64, 42u32);
     |lowered_program|::set_zeroable_record(@mutable bufs.program, 5u64, true);
     |lowered_program|::set_callable_bound(@mutable bufs.program, 5u64, |lowered_program|::CallableBound::Input { maximum: 19u64 });
     |lowered_program|::set_affine_record(@mutable bufs.program, 5u64, true);
     |lowered_program|::set_record_at(@mutable bufs.program, 5u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 2u32 });
     |lowered_program|::set_record_at(@mutable bufs.program, 6u64, |lowered_program|::SourceRecord::Opaque);
-    |lowered_program|::set_zeroable_application(@mutable bufs.program, 6u64, 77u32);
+    // Both applications of owner 3 must survive, without granting either default to owner 4.
+    |lowered_program|::set_record_at(@mutable bufs.program, 2u64, |lowered_program|::SourceRecord::Fields { first: 0, count: 0 });
+    |lowered_program|::set_record_at(@mutable bufs.program, 3u64, |lowered_program|::SourceRecord::Fields { first: 0, count: 0 });
+    |lowered_program|::retain_default_template(@mutable bufs.program, 2u64);
+    |lowered_program|::set_zeroable_application(@mutable bufs.program, 41u64, 3u32);
+    |lowered_program|::set_zeroable_application(@mutable bufs.program, 76u64, 3u32);
+    require_true(|lowered_program|::permits_default_application(@bufs.program, 3));
+    require_true(|lowered_program|::can_zero_application(@bufs.program, 3, 42));
+    require_true(|lowered_program|::can_zero_application(@bufs.program, 3, 77));
+    require_true(!|lowered_program|::can_zero_application(@bufs.program, 4, 42));
+    require_true(!|lowered_program|::can_zero_application(@bufs.program, 3, 43));
 
     require_true(|lowered_program|::set_service_row_authored(@mutable bufs.program.reach, 1u64, true));
     require_true(|lowered_program|::set_service_row_count(@mutable bufs.program.reach, 1u64, 3u64));
@@ -1130,11 +1139,12 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
 
     // O(1) arena clear resets all tables cleanly without touching high-water OS pages.
     |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 2u64);
-    require_true(!|lowered_program|::is_empty_record(@bufs.program, 5u64) && |lowered_program|::zeroable_application_at(@bufs.program, 5u64) == 0u32
+    require_true(!|lowered_program|::permits_default_application(@bufs.program, 3));
+    require_true(!|lowered_program|::is_empty_record(@bufs.program, 5u64) && |lowered_program|::zeroable_application_at(@bufs.program, 41u64) == 0u32
         && !|lowered_program|::is_zeroable_record(@bufs.program, 5u64));
     require_true(|lowered_program|::callable_bound_at(@bufs.program, 5u64) in |lowered_program|::CallableBound::Absent);
     require_true(!|lowered_program|::is_affine_record(@bufs.program, 5u64) && (|lowered_program|::record_at(@bufs.program, 5u64) in |lowered_program|::SourceRecord::Absent));
-    require_true(|lowered_program|::zeroable_application_at(@bufs.program, 6u64) == 0u32 && (|lowered_program|::record_at(@bufs.program, 6u64) in |lowered_program|::SourceRecord::Absent));
+    require_true(|lowered_program|::zeroable_application_at(@bufs.program, 76u64) == 0u32 && (|lowered_program|::record_at(@bufs.program, 6u64) in |lowered_program|::SourceRecord::Absent));
 
     require_true(!|lowered_program|::service_row_authored(@bufs.program.reach, 1u64) && |lowered_program|::service_row_count(@bufs.program.reach, 1u64) == 0u64);
     require_true(!|lowered_program|::service_row_authored(@bufs.program.entries, 1u64) && |lowered_program|::service_row_count(@bufs.program.entries, 1u64) == 0u64);
