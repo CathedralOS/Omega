@@ -38,6 +38,8 @@ machine build(
     ];
     let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
 
     |darwin_bindings|::configure_darwin_exit(builder);
 

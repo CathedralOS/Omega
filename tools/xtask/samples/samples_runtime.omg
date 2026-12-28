@@ -1,0 +1,959 @@
+// Shared abort-on-OOM runtime, JSON object validation, typed buffer helpers,
+// and legacy `PageArena`/`TextList` compatibility adapters for `tools/xtask/samples`.
+
+use foundation/byte_text.omg as legacy_byte_text;
+use foundation/host_io.omg as legacy_host_io;
+use foundation/page_arena.omg as legacy_page_arena;
+use foundation/process_runner.omg as legacy_process_runner;
+use foundation/repository.omg as legacy_repository;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console_process/console_process.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/text_list.omg;
+
+// --- Typed abort-on-OOM `DynamicBuffer<T>` helpers ---
+
+public machine vec_create<T [copy]>(
+    initial_capacity: u64
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let capacity: u64 = |byte_buffer|::max_u64(initial_capacity, 8u64);
+    let allocation: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate::<T>(capacity);
+    transition move allocation {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+public machine vec_push<T [copy]>(
+    vector: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    element: T
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let pushed: bool8 = |dynamic_buffer|::push_in_place::<T>(vector, element);
+    transition pushed {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine vec_len<T [copy]>(
+    vector: @|dynamic_buffer|::DynamicBuffer<T>
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<T>(vector)
+}
+
+public machine vec_as_slice<'view, T [copy]>(
+    vector: @'view |dynamic_buffer|::DynamicBuffer<T>
+) -> @'view [T]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<T>(vector)
+}
+
+public machine vec_as_mut_slice<'view, T [copy]>(
+    vector: @'view mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> @'view mutable [T]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<T>(vector)
+}
+
+public machine vec_truncate<T [copy]>(
+    vector: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    new_length: u64
+)
+    reaches none
+{
+    |dynamic_buffer|::truncate::<T>(vector, new_length);
+}
+
+public machine vec_release<T [copy]>(
+    vector: |dynamic_buffer|::DynamicBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::release::<T>(move vector);
+}
+
+// --- Common byte/list helpers ---
+
+public machine rfind_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> u64
+    ensures result <= haystack.length
+    reaches none
+{
+    transition needle.length == 0u64 || haystack.length < needle.length {
+        true -> haystack.length,
+        false -> scan_backward(haystack, needle, haystack.length - needle.length)
+    }
+
+    machine scan_backward(
+        source: @[u8],
+        pattern: @[u8],
+        position: u64
+    ) -> u64
+        requires pattern.length > 0u64 && pattern.length <= source.length && position <= source.length - pattern.length
+        ensures result <= source.length
+        terminates by position
+        reaches none
+    {
+        let matched: bool8 = |byte_buffer|::bytes_equal(@source[position..position + pattern.length], pattern);
+        let outcome: u64 = match matched {
+            true -> position,
+            false ->
+                match position == 0u64 {
+                    true -> source.length,
+                    false -> scan_backward(source, pattern, position - 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+public machine is_trimmed_non_empty(
+    text: @[u8]
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::trim_ascii_bytes(text).length > 0u64
+}
+
+public machine text_list_append_if(
+    list: @mutable |text_list|::TextList,
+    condition: bool8,
+    item: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    match condition {
+        true -> |text_list|::text_list_append(list, item),
+        false -> {}
+    };
+}
+
+public machine text_list_append_pair_if(
+    list: @mutable |text_list|::TextList,
+    condition: bool8,
+    first_item: @[u8],
+    second_item: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    match condition {
+        true -> {
+            |text_list|::text_list_append(list, first_item);
+            |text_list|::text_list_append(list, second_item);
+        },
+        false -> {}
+    };
+}
+
+public machine read_u64_le_at(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none
+{
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+// --- Abort-on-OOM host/environment/path lookups ---
+
+public data BufferLookup {
+    case Missing;
+    case Found(value: |byte_buffer|::ByteBuffer);
+}
+
+public machine buffer_lookup_release(
+    lookup: BufferLookup
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move lookup {
+        BufferLookup::Missing -> {},
+        BufferLookup::Found { value } -> |byte_buffer|::buffer_release(move value)
+    };
+}
+
+public machine read_env_buffer(
+    variable_name: @[u8]
+) -> BufferLookup
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BufferLookup = match |legacy_host_io|::read_env_exact(variable_name) {
+        |legacy_host_io|::EnvReadOutcome::Missing -> BufferLookup::Missing,
+        |legacy_host_io|::EnvReadOutcome::Failed -> BufferLookup::Missing,
+        |legacy_host_io|::EnvReadOutcome::Ready { arena } -> {
+            let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(arena_bytes(@arena));
+            |legacy_page_arena|::arena_close(move arena);
+            BufferLookup::Found { value: move copied }
+        }
+    };
+    move outcome
+}
+
+public machine append_env_pair(
+    environment: @mutable |text_list|::TextList,
+    key: @[u8],
+    value: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(key, "=", value);
+    |text_list|::text_list_append(environment, |byte_buffer|::buffer_as_bytes(@entry));
+    |byte_buffer|::buffer_release(move entry);
+}
+
+public machine append_standard_inherited_env(
+    environment: @mutable |text_list|::TextList,
+    skip_first: @[u8],
+    skip_second: @[u8],
+    skip_third: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    match |legacy_page_arena|::text_list_open() {
+        |legacy_page_arena|::TextListOpenOutcome::Failed -> {
+            crash Abort;
+        },
+        |legacy_page_arena|::TextListOpenOutcome::Ready { list as legacy_env } ->
+            match |legacy_host_io|::push_standard_inherited_env(move legacy_env, skip_first, skip_second, skip_third) {
+                |legacy_page_arena|::TextListOutcome::Failed { list as kept } -> {
+                    |legacy_page_arena|::text_list_close(move kept);
+                    crash Abort;
+                },
+                |legacy_page_arena|::TextListOutcome::Ready { list as populated } -> {
+                    append_legacy_list_into(environment, @populated, 0u64, |legacy_page_arena|::text_list_count(@populated));
+                    |legacy_page_arena|::text_list_close(move populated);
+                }
+            }
+    };
+}
+
+public machine buffer_lookup_found(
+    value: |byte_buffer|::ByteBuffer
+) -> BufferLookup
+    reaches none
+{
+    BufferLookup::Found { value: move value }
+}
+
+public machine buffer_lookup_missing(
+) -> BufferLookup
+    reaches none
+{
+    BufferLookup::Missing
+}
+
+public machine canonicalize_path_buffer(
+    path: @[u8]
+) -> BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BufferLookup = match blocks? |legacy_host_io|::canonicalize_exact(path) {
+        |legacy_page_arena|::ArenaOpenOutcome::Failed -> buffer_lookup_missing(),
+        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> arena_into_buffer_lookup(move arena)
+    };
+    move outcome
+}
+
+public machine read_executable_path_buffer(
+) -> BufferLookup
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BufferLookup = match |legacy_host_io|::read_executable_path_exact() {
+        |legacy_host_io|::EnvReadOutcome::Missing -> buffer_lookup_missing(),
+        |legacy_host_io|::EnvReadOutcome::Failed -> buffer_lookup_missing(),
+        |legacy_host_io|::EnvReadOutcome::Ready { arena } -> arena_into_buffer_lookup(move arena)
+    };
+    move outcome
+}
+
+public machine discover_tool_buffer(
+    tool_name: @[u8]
+) -> BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BufferLookup = match blocks? |legacy_repository|::discover_tool_path(tool_name) {
+        |legacy_page_arena|::ArenaOpenOutcome::Failed -> buffer_lookup_missing(),
+        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> arena_into_buffer_lookup(move arena)
+    };
+    move outcome
+}
+
+public machine discover_omega_buffer(
+    repo_root: @[u8],
+    host_target: |legacy_repository|::HostTarget
+) -> BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let is_windows: bool8 = match host_target {
+        |legacy_repository|::HostTarget::WindowsX86_64 -> true,
+        |legacy_repository|::HostTarget::WindowsArm64 -> true,
+        |legacy_repository|::HostTarget::LinuxX86_64 -> false,
+        |legacy_repository|::HostTarget::LinuxArm64 -> false,
+        |legacy_repository|::HostTarget::MacOsArm64 -> false,
+        |legacy_repository|::HostTarget::MacOsX86_64 -> false
+    };
+    let outcome: BufferLookup = match blocks? |legacy_repository|::discover_omega_binary(repo_root, is_windows) {
+        |legacy_page_arena|::ArenaOpenOutcome::Failed -> buffer_lookup_missing(),
+        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> arena_into_buffer_lookup(move arena)
+    };
+    move outcome
+}
+
+public machine find_repo_root_buffer(
+) -> BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BufferLookup = match blocks? |legacy_repository|::find_repo_root() {
+        |legacy_repository|::RepoRootOutcome::NotFound -> buffer_lookup_missing(),
+        |legacy_repository|::RepoRootOutcome::Found { root_path } -> arena_into_buffer_lookup(move root_path)
+    };
+    move outcome
+}
+
+machine arena_into_buffer_lookup(
+    arena: |legacy_page_arena|::PageArena
+) -> BufferLookup
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(arena_bytes(@arena));
+    |legacy_page_arena|::arena_close(move arena);
+    BufferLookup::Found { value: move copied }
+}
+
+// --- Abort-on-OOM child process runner (supports dynamic TextList args/env, stdin, signal_number, cpu limit) ---
+
+public data ProcessOutcome {
+    spawned: bool8;
+    timed_out: bool8;
+    exited: bool8;
+    signaled: bool8;
+    exit_code: u32;
+    signal_number: u32;
+    error_kind: |console_process|::ProcessErrorKind;
+    stdout_bytes: |byte_buffer|::ByteBuffer;
+    stderr_bytes: |byte_buffer|::ByteBuffer;
+}
+
+public machine process_outcome_succeeded(
+    outcome: @ProcessOutcome
+) -> bool8
+    reaches none
+{
+    outcome.spawned && !outcome.timed_out && outcome.exited && outcome.exit_code == 0u32
+}
+
+public machine process_outcome_stdout<'view>(
+    outcome: @'view ProcessOutcome
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@outcome.stdout_bytes)
+}
+
+public machine process_outcome_stderr<'view>(
+    outcome: @'view ProcessOutcome
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@outcome.stderr_bytes)
+}
+
+public machine process_outcome_release(
+    outcome: ProcessOutcome
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ProcessOutcome {
+        spawned as _,
+        timed_out as _,
+        exited as _,
+        signaled as _,
+        exit_code as _,
+        signal_number as _,
+        error_kind as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move outcome;
+    |byte_buffer|::buffer_release(move stdout_bytes);
+    |byte_buffer|::buffer_release(move stderr_bytes);
+}
+
+public machine failed_process_outcome(
+    error_kind: |console_process|::ProcessErrorKind
+) -> ProcessOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    ProcessOutcome {
+        spawned: false,
+        timed_out: false,
+        exited: false,
+        signaled: false,
+        exit_code: 1u32,
+        signal_number: 0u32,
+        error_kind: error_kind,
+        stdout_bytes: |byte_buffer|::buffer_create(64u64),
+        stderr_bytes: |byte_buffer|::buffer_create(64u64)
+    }
+}
+
+public machine run_process_captured(
+    executable: @[u8],
+    arguments: @|text_list|::TextList,
+    working_directory: @[u8],
+    environment: @|text_list|::TextList,
+    stdin_bytes: @[u8],
+    wall_timeout_ms: u64,
+    cpu_seconds: u32
+) -> ProcessOutcome
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let legacy_arguments: |legacy_page_arena|::TextList = shared_list_to_legacy_list_or_abort(arguments);
+    let legacy_environment: |legacy_page_arena|::TextList = shared_list_to_legacy_list_or_abort(environment);
+    let capture: |legacy_process_runner|::CommandCapture = blocks? |legacy_process_runner|::run_command_captured(
+        executable,
+        @legacy_arguments,
+        working_directory,
+        @legacy_environment,
+        stdin_bytes,
+        wall_timeout_ms,
+        cpu_seconds
+    );
+    |legacy_page_arena|::text_list_close(move legacy_arguments);
+    |legacy_page_arena|::text_list_close(move legacy_environment);
+    let outcome: ProcessOutcome = match move capture {
+        |legacy_process_runner|::CommandCapture::Failed { kind } -> failed_process_outcome(kind),
+        |legacy_process_runner|::CommandCapture::Completed { result } -> {
+            let stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(arena_bytes(@result.stdout_arena));
+            let stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(arena_bytes(@result.stderr_arena));
+            let completed_timed_out: bool8 = result.timed_out;
+            let completed_exited: bool8 = result.exited;
+            let completed_signaled: bool8 = result.signaled;
+            let completed_exit_code: u32 = result.exit_code;
+            let completed_signal_number: u32 = result.signal_number;
+            let completed_error_kind: |console_process|::ProcessErrorKind = result.error_kind;
+            |legacy_process_runner|::completed_capture_close(move result);
+            ProcessOutcome {
+                spawned: true,
+                timed_out: completed_timed_out,
+                exited: completed_exited,
+                signaled: completed_signaled,
+                exit_code: completed_exit_code,
+                signal_number: completed_signal_number,
+                error_kind: completed_error_kind,
+                stdout_bytes: move stdout_buffer,
+                stderr_bytes: move stderr_buffer
+            }
+        }
+    };
+    move outcome
+}
+
+public machine run_git_captured_inherited(
+    working_directory: @[u8],
+    arguments: @|text_list|::TextList
+) -> ProcessOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: ProcessOutcome = match blocks? discover_tool_buffer("git") {
+        BufferLookup::Missing -> failed_process_outcome(|console_process|::ProcessErrorKind::NotFound),
+        BufferLookup::Found { value as git_path } -> {
+            mutable environment: |text_list|::TextList = |text_list|::text_list_create();
+            append_standard_inherited_env(@mutable environment, "", "", "");
+            let captured: ProcessOutcome = blocks? run_process_captured(
+                |byte_buffer|::buffer_as_bytes(@git_path),
+                arguments,
+                working_directory,
+                @environment,
+                "",
+                120000u64,
+                0u32
+            );
+            |byte_buffer|::buffer_release(move git_path);
+            |text_list|::text_list_release(move environment);
+            move captured
+        }
+    };
+    move outcome
+}
+
+public machine process_stdout_trimmed(
+    outcome: ProcessOutcome
+) -> BufferLookup
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let succeeded: bool8 = process_outcome_succeeded(@outcome);
+    let result: BufferLookup = match succeeded {
+        false -> {
+            process_outcome_release(move outcome);
+            BufferLookup::Missing
+        },
+        true -> {
+            let trimmed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(process_outcome_stdout(@outcome)));
+            process_outcome_release(move outcome);
+            BufferLookup::Found { value: move trimmed }
+        }
+    };
+    move result
+}
+
+// --- JSON helpers complementing `{xtask_shared}/json_codec.omg` ---
+
+public machine json_string_equals(
+    json_bytes: @[u8],
+    string_span: |json_codec|::JsonSpan,
+    expected: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match |json_codec|::json_decode_string(json_bytes, string_span) {
+        |json_codec|::JsonStringOutcome::Invalid -> false,
+        |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+            let matches: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@decoded), expected);
+            |byte_buffer|::buffer_release(move decoded);
+            matches
+        }
+    };
+    outcome
+}
+
+public machine json_object_has_duplicate_keys(
+    json_bytes: @[u8],
+    object_span: |json_codec|::JsonSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match object_span.found && object_span.end <= json_bytes.length && object_span.end >= 2u64 && object_span.start <= object_span.end - 2u64 {
+        false -> false,
+        true ->
+            match json_bytes[object_span.start] == 123u8 {
+                false -> false,
+                true -> {
+                    let first_offset: u64 = |json_codec|::json_skip_whitespace(json_bytes, object_span.start + 1u64);
+                    match first_offset >= object_span.end || json_bytes[first_offset] == 125u8 {
+                        true -> false,
+                        false -> {
+                            mutable seen_keys: |text_list|::StringSet = |text_list|::string_set_create();
+                            let duplicated: bool8 = scan_keys(json_bytes, first_offset, object_span.end, @mutable seen_keys);
+                            |text_list|::string_set_release(move seen_keys);
+                            duplicated
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine scan_keys(
+        source: @[u8],
+        cursor: u64,
+        object_end: u64,
+        seen_keys: @mutable |text_list|::StringSet
+    ) -> bool8
+        requires cursor <= object_end && object_end <= source.length
+        terminates by object_end - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let key_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, cursor);
+        let outcome: bool8 = match !key_span.found || key_span.end >= object_end || source[key_span.start] != 34u8 {
+            true -> true,
+            false -> {
+                let colon_offset: u64 = |json_codec|::json_skip_whitespace(source, key_span.end);
+                match colon_offset >= object_end || source[colon_offset] != 58u8 {
+                    true -> true,
+                    false -> {
+                        let value_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, colon_offset + 1u64);
+                        match !value_span.found || value_span.end > object_end {
+                            true -> true,
+                            false -> {
+                                let is_duplicate: bool8 = match |json_codec|::json_decode_string(source, key_span) {
+                                    |json_codec|::JsonStringOutcome::Invalid -> true,
+                                    |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+                                        let inserted: bool8 = |text_list|::string_set_insert(seen_keys, |byte_buffer|::buffer_as_bytes(@decoded));
+                                        |byte_buffer|::buffer_release(move decoded);
+                                        !inserted
+                                    }
+                                };
+                                match is_duplicate {
+                                    true -> true,
+                                    false -> {
+                                        let after_value: u64 = |json_codec|::json_skip_whitespace(source, value_span.end);
+                                        match after_value < object_end && source[after_value] == 44u8 {
+                                            false -> false,
+                                            true -> {
+                                                let next_cursor: u64 = |json_codec|::json_skip_whitespace(source, after_value + 1u64);
+                                                match next_cursor > cursor && next_cursor < object_end {
+                                                    true -> scan_keys(source, next_cursor, object_end, seen_keys),
+                                                    false -> true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine json_object_collect_keys(
+    json_bytes: @[u8],
+    object_span: |json_codec|::JsonSpan,
+    destination: @mutable |text_list|::TextList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match object_span.found && object_span.end <= json_bytes.length && object_span.end >= 2u64 && object_span.start <= object_span.end - 2u64 {
+        false -> false,
+        true ->
+            match json_bytes[object_span.start] == 123u8 {
+                false -> false,
+                true -> {
+                    let first_offset: u64 = |json_codec|::json_skip_whitespace(json_bytes, object_span.start + 1u64);
+                    match first_offset >= object_span.end || json_bytes[first_offset] == 125u8 {
+                        true -> true,
+                        false -> walk_keys(json_bytes, first_offset, object_span.end, destination)
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine walk_keys(
+        source: @[u8],
+        cursor: u64,
+        object_end: u64,
+        destination: @mutable |text_list|::TextList
+    ) -> bool8
+        requires cursor <= object_end && object_end <= source.length
+        terminates by object_end - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let key_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, cursor);
+        let outcome: bool8 = match !key_span.found || key_span.end >= object_end || source[key_span.start] != 34u8 {
+            true -> false,
+            false -> {
+                let colon_offset: u64 = |json_codec|::json_skip_whitespace(source, key_span.end);
+                match colon_offset >= object_end || source[colon_offset] != 58u8 {
+                    true -> false,
+                    false -> {
+                        let value_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, colon_offset + 1u64);
+                        match !value_span.found || value_span.end > object_end {
+                            true -> false,
+                            false -> {
+                                let appended: bool8 = match |json_codec|::json_decode_string(source, key_span) {
+                                    |json_codec|::JsonStringOutcome::Invalid -> false,
+                                    |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+                                        |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@decoded));
+                                        |byte_buffer|::buffer_release(move decoded);
+                                        true
+                                    }
+                                };
+                                match !appended {
+                                    true -> false,
+                                    false -> {
+                                        let after_value: u64 = |json_codec|::json_skip_whitespace(source, value_span.end);
+                                        match after_value < object_end && source[after_value] == 44u8 {
+                                            false -> true,
+                                            true -> {
+                                                let next_cursor: u64 = |json_codec|::json_skip_whitespace(source, after_value + 1u64);
+                                                match next_cursor > cursor && next_cursor < object_end {
+                                                    true -> walk_keys(source, next_cursor, object_end, destination),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine json_collect_string_array(
+    json_bytes: @[u8],
+    array_span: |json_codec|::JsonSpan,
+    destination: @mutable |text_list|::TextList
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let is_array: bool8 = match |json_codec|::json_value_kind(json_bytes, array_span) {
+        |json_codec|::JsonValueKind::Array -> true,
+        |json_codec|::JsonValueKind::Invalid -> false,
+        |json_codec|::JsonValueKind::Null -> false,
+        |json_codec|::JsonValueKind::Bool -> false,
+        |json_codec|::JsonValueKind::Number -> false,
+        |json_codec|::JsonValueKind::String -> false,
+        |json_codec|::JsonValueKind::Object -> false
+    };
+    let outcome: bool8 = match !is_array {
+        true -> false,
+        false -> {
+            let item_count: u64 = |json_codec|::json_array_length(json_bytes, array_span);
+            collect_items(json_bytes, array_span, 0u64, item_count, destination)
+        }
+    };
+    outcome
+
+    machine collect_items(
+        source: @[u8],
+        array_span: |json_codec|::JsonSpan,
+        item_index: u64,
+        total_items: u64,
+        destination: @mutable |text_list|::TextList
+    ) -> bool8
+        requires item_index <= total_items
+        terminates by total_items - item_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: bool8 = match item_index >= total_items {
+            true -> true,
+            false -> {
+                let element_span: |json_codec|::JsonSpan = |json_codec|::json_array_element_at(source, array_span, item_index);
+                match |json_codec|::json_decode_string(source, element_span) {
+                    |json_codec|::JsonStringOutcome::Invalid -> false,
+                    |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+                        |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@decoded));
+                        |byte_buffer|::buffer_release(move decoded);
+                        collect_items(source, array_span, item_index + 1u64, total_items, destination)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Legacy `PageArena` / `TextList` boundary adapters (for external `tools/xtask` callers) ---
+
+public machine arena_bytes<'view>(
+    arena: @'view |legacy_page_arena|::PageArena
+) -> @'view [u8]
+    reaches none
+{
+    let full_slice: @'view [u8] = |pages|::as_slice::<u8>(@arena.run);
+    let used_length: u64 = |byte_buffer|::min_u64(arena.used_bytes, full_slice.length);
+    @full_slice[0..used_length]
+}
+
+public machine bytes_to_arena_open(
+    source_bytes: @[u8]
+) -> |legacy_page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let initial_bytes: u64 = |byte_buffer|::max_u64(source_bytes.length, 64u64);
+    let outcome: |legacy_page_arena|::ArenaOpenOutcome = match |legacy_page_arena|::open_arena(initial_bytes) {
+        |legacy_page_arena|::ArenaOpenOutcome::Failed -> |legacy_page_arena|::ArenaOpenOutcome::Failed,
+        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } ->
+            match |legacy_page_arena|::arena_push_slice(move arena, source_bytes) {
+                |legacy_page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
+                    |legacy_page_arena|::arena_close(move kept);
+                    |legacy_page_arena|::ArenaOpenOutcome::Failed
+                },
+                |legacy_page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |legacy_page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
+            }
+    };
+    move outcome
+}
+
+public machine buffer_into_arena_open(
+    buffer: |byte_buffer|::ByteBuffer
+) -> |legacy_page_arena|::ArenaOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |legacy_page_arena|::ArenaOpenOutcome = bytes_to_arena_open(|byte_buffer|::buffer_as_bytes(@buffer));
+    |byte_buffer|::buffer_release(move buffer);
+    move outcome
+}
+
+public machine bytes_into_arena_grow(
+    arena: |legacy_page_arena|::PageArena,
+    source_bytes: @[u8]
+) -> |legacy_page_arena|::ArenaGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    |legacy_page_arena|::arena_push_slice(move arena, source_bytes)
+}
+
+public machine legacy_list_item<'view>(
+    list: @'view |legacy_page_arena|::TextList,
+    item_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    let backing: @'view [u8] = |pages|::as_slice::<u8>(@list.payload.run);
+    let span: |legacy_byte_text|::ByteSpan = |legacy_page_arena|::text_list_item_span(list, item_index, backing.length);
+    let end_offset: u64 = |byte_buffer|::min_u64(span.end, backing.length);
+    let start_offset: u64 = |byte_buffer|::min_u64(span.start, end_offset);
+    @backing[start_offset..end_offset]
+}
+
+public machine append_legacy_list_into(
+    destination: @mutable |text_list|::TextList,
+    source: @|legacy_page_arena|::TextList,
+    item_index: u64,
+    total_count: u64
+)
+    requires item_index <= total_count
+    terminates by total_count - item_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    match item_index >= total_count {
+        true -> {},
+        false -> |text_list|::text_list_append(destination, legacy_list_item(source, item_index))
+    };
+    transition item_index >= total_count {
+        true -> {},
+        false -> append_legacy_list_into(destination, source, item_index + 1u64, total_count)
+    }
+}
+
+public machine legacy_list_to_shared_list(
+    source: @|legacy_page_arena|::TextList
+) -> |text_list|::TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable converted: |text_list|::TextList = |text_list|::text_list_create();
+    append_legacy_list_into(@mutable converted, source, 0u64, |legacy_page_arena|::text_list_count(source));
+    move converted
+}
+
+public machine shared_list_to_legacy_list(
+    source: @|text_list|::TextList
+) -> |legacy_page_arena|::TextListOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |legacy_page_arena|::TextListOpenOutcome = match |legacy_page_arena|::text_list_open() {
+        |legacy_page_arena|::TextListOpenOutcome::Failed -> |legacy_page_arena|::TextListOpenOutcome::Failed,
+        |legacy_page_arena|::TextListOpenOutcome::Ready { list } -> push_all(source, move list, 0u64, |text_list|::text_list_count(source))
+    };
+    move outcome
+
+    machine push_all(
+        source: @|text_list|::TextList,
+        destination: |legacy_page_arena|::TextList,
+        item_index: u64,
+        total_count: u64
+    ) -> |legacy_page_arena|::TextListOpenOutcome
+        requires item_index <= total_count
+        terminates by total_count - item_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: |legacy_page_arena|::TextListOpenOutcome = match item_index >= total_count {
+            true -> |legacy_page_arena|::TextListOpenOutcome::Ready { list: move destination },
+            false ->
+                match |legacy_page_arena|::text_list_push(move destination, |text_list|::text_list_at(source, item_index)) {
+                    |legacy_page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |legacy_page_arena|::text_list_close(move kept);
+                        |legacy_page_arena|::TextListOpenOutcome::Failed
+                    },
+                    |legacy_page_arena|::TextListOutcome::Ready { list as next_list } -> push_all(source, move next_list, item_index + 1u64, total_count)
+                }
+        };
+        move outcome
+    }
+}
+
+public machine shared_list_to_legacy_list_or_abort(
+    source: @|text_list|::TextList
+) -> |legacy_page_arena|::TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let converted: |legacy_page_arena|::TextListOpenOutcome = shared_list_to_legacy_list(source);
+    transition move converted {
+        |legacy_page_arena|::TextListOpenOutcome::Failed -> {
+            crash Abort;
+        },
+        |legacy_page_arena|::TextListOpenOutcome::Ready { list } -> move list
+    }
+}

@@ -1,7 +1,7 @@
-use foundation/byte_text.omg;
-use foundation/page_arena.omg;
-use {system}/virtual_memory/pages.omg;
+use samples_runtime.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/text_list.omg;
 
 // Negative (`intended-invalid`) and `expected-incomplete` diagnostic judgment,
 // pinned `rejection_at` source site matching, and unjudged refusal exclusion.
@@ -14,7 +14,6 @@ public data RejectionVerdict [copy] {
     case UnjudgedRefusal;
     case MissingFragment;
     case MissingSiteMatch;
-    case AllocationFailed;
 }
 
 public data RejectionSiteSpec [copy] {
@@ -28,117 +27,103 @@ public data IncompleteSpec [copy] {
     code: u64;
 }
 
+data DiagnosticBlockStep [copy] {
+    case Done(verdict: RejectionVerdict);
+    case Continue(next_offset: u64);
+}
+
 public machine is_unjudged_refusal(
     line: @[u8]
 ) -> bool8
-    reaches none {
-    let trimmed_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line);
-    let safe_end: u64 = |page_arena|::minimum_u64(trimmed_span.end, line.length);
-    let safe_start: u64 = |page_arena|::minimum_u64(trimmed_span.start, safe_end);
-    let trimmed: @[u8] = @line[safe_start..safe_end];
+    reaches none
+{
+    let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(line);
     let error_prefix: @[u8] = "error:";
-    let after_error: @[u8] = match trimmed.length >= error_prefix.length && |byte_text|::starts_with(trimmed, error_prefix) {
+    let after_error: @[u8] = match trimmed.length >= error_prefix.length && |byte_buffer|::bytes_starts_with(trimmed, error_prefix) {
         true -> @trimmed[error_prefix.length..trimmed.length],
         false -> trimmed
     };
-    let message_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(after_error);
-    let message_end: u64 = |page_arena|::minimum_u64(message_span.end, after_error.length);
-    let message_start: u64 = |page_arena|::minimum_u64(message_span.start, message_end);
-    let message: @[u8] = @after_error[message_start..message_end];
-    |byte_text|::starts_with(message, "not supported yet") || |byte_text|::starts_with(message, "no product route yet") || |byte_text|::starts_with(
+    let message: @[u8] = |byte_buffer|::trim_ascii_bytes(after_error);
+    |byte_buffer|::bytes_starts_with(message, "not supported yet") || |byte_buffer|::bytes_starts_with(message, "no product route yet") || |byte_buffer|::bytes_starts_with(
         message,
         "compiler defect:"
-    ) || |byte_text|::starts_with(message, "internal compiler error:") || |byte_text|::contains_bytes(line, "the checker does not support this construct yet")
+    ) || |byte_buffer|::bytes_starts_with(message, "internal compiler error:") || |byte_buffer|::bytes_contains(
+        line,
+        "the checker does not support this construct yet"
+    )
 }
 
 public machine extract_rejection_reasons(
-    diagnostics: @[u8],
-    target_arena: |page_arena|::PageArena
-) -> |page_arena|::ArenaGrowOutcome
+    diagnostics: @[u8]
+) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    scan_lines(diagnostics, 0u64, move target_arena, false)
+    crashes? Abort
+{
+    mutable reasons: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(|byte_buffer|::max_u64(diagnostics.length, 256u64));
+    scan_lines(diagnostics, 0u64, @mutable reasons, false);
+    move reasons
 
     machine scan_lines(
         text: @[u8],
         offset: u64,
-        arena: |page_arena|::PageArena,
+        destination: @mutable |byte_buffer|::ByteBuffer,
         wrote_any: bool8
-    ) -> |page_arena|::ArenaGrowOutcome
+    )
         requires offset <= text.length
         terminates by text.length - offset
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: |page_arena|::ArenaGrowOutcome = match offset >= text.length {
-            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+        crashes? Abort
+    {
+        let next_offset: u64 = match offset >= text.length {
+            true -> text.length,
             false -> {
-                let line_end: u64 = |byte_text|::find_byte(text, 10u8, offset);
-                let line_slice: @[u8] = @text[offset..line_end];
-                let next_offset: u64 = match line_end < text.length {
+                let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, offset);
+                match line_end < text.length {
                     true -> line_end + 1u64,
                     false -> line_end
-                };
-                let kept_span: |byte_text|::ByteSpan = keep_reason_span(line_slice);
-                let keep_end: u64 = |page_arena|::minimum_u64(kept_span.end, line_slice.length);
-                let keep_start: u64 = |page_arena|::minimum_u64(kept_span.start, keep_end);
-                match keep_end == keep_start && !is_location_only_line(line_slice) {
-                    true ->
-                        match push_optional_newline(move arena, wrote_any) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> scan_lines(text, next_offset, move next_arena, true)
-                        },
-                    false ->
-                        match is_location_only_line(line_slice) {
-                            true -> scan_lines(text, next_offset, move arena, wrote_any),
-                            false ->
-                                match push_optional_newline(move arena, wrote_any) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_newline } ->
-                                        match |page_arena|::arena_push_slice(move with_newline, @line_slice[keep_start..keep_end]) {
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                            |page_arena|::ArenaGrowOutcome::Ready { arena as with_reason } ->
-                                                scan_lines(text, next_offset, move with_reason, true)
-                                        }
-                                }
-                        }
                 }
             }
         };
-        outcome
-    }
-
-    machine push_optional_newline(
-        arena: |page_arena|::PageArena,
-        wrote_any: bool8
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition wrote_any {
-            true -> |page_arena|::arena_push_byte(move arena, 10u8),
-            false -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena }
+        let next_wrote: bool8 = match offset >= text.length {
+            true -> wrote_any,
+            false -> {
+                let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, offset);
+                let line_slice: @[u8] = @text[offset..line_end];
+                match is_location_only_line(line_slice) {
+                    true -> wrote_any,
+                    false -> {
+                        let kept_span: |byte_buffer|::ByteSpan = keep_reason_span(line_slice);
+                        match wrote_any {
+                            true -> |byte_buffer|::buffer_append_byte(destination, 10u8),
+                            false -> {}
+                        };
+                        |byte_buffer|::buffer_append_bytes(destination, @line_slice[kept_span.start..kept_span.end]);
+                        true
+                    }
+                }
+            }
+        };
+        transition offset >= text.length || next_offset <= offset || next_offset > text.length {
+            true -> {},
+            false -> scan_lines(text, next_offset, destination, next_wrote)
         }
     }
 
     machine is_location_only_line(
         line: @[u8]
     ) -> bool8
-        reaches none {
-        let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line);
-        let safe_end: u64 = |page_arena|::minimum_u64(trim_span.end, line.length);
-        let safe_start: u64 = |page_arena|::minimum_u64(trim_span.start, safe_end);
-        let trimmed: @[u8] = @line[safe_start..safe_end];
-        let is_prefixed: bool8 = |byte_text|::starts_with(trimmed, "at ") || |byte_text|::starts_with(trimmed, "in package `");
+        reaches none
+    {
+        let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(line);
+        let is_prefixed: bool8 = |byte_buffer|::bytes_starts_with(trimmed, "at ") || |byte_buffer|::bytes_starts_with(trimmed, "in package `");
         is_prefixed && has_trailing_line_column(trimmed)
     }
 
     machine has_trailing_line_column(
         text: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let second_colon: u64 = rfind_colon(text, text.length);
         let outcome: bool8 = match second_colon >= text.length || second_colon == 0u64 {
             true -> false,
@@ -147,10 +132,7 @@ public machine extract_rejection_reasons(
                 let first_colon: u64 = rfind_colon(text, second_colon);
                 match first_colon >= second_colon || first_colon == 0u64 {
                     true -> false,
-                    false -> {
-                        let line_slice: @[u8] = @text[first_colon + 1u64..second_colon];
-                        is_all_digits(line_slice) && is_all_digits(column_slice)
-                    }
+                    false -> is_all_digits(@text[first_colon + 1u64..second_colon]) && is_all_digits(column_slice)
                 }
             }
         };
@@ -160,7 +142,8 @@ public machine extract_rejection_reasons(
     machine has_omg_suffix_before_line_column(
         text: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let second_colon: u64 = rfind_colon(text, text.length);
         let outcome: bool8 = match second_colon >= text.length || second_colon == 0u64 {
             true -> false,
@@ -168,82 +151,55 @@ public machine extract_rejection_reasons(
                 let first_colon: u64 = rfind_colon(text, second_colon);
                 match first_colon >= second_colon || first_colon == 0u64 {
                     true -> false,
-                    false -> |byte_text|::ends_with(@text[0..first_colon], ".omg")
+                    false -> |byte_buffer|::bytes_ends_with(@text[0..first_colon], ".omg")
                 }
             }
         };
         outcome
-    }
-
-    machine compute_reason_span(
-        line_length: u64,
-        safe_start: u64,
-        safe_end: u64,
-        colon_offset: u64
-    ) -> |byte_text|::ByteSpan
-        requires safe_start <= safe_end, safe_end <= line_length
-        reaches none {
-        let outcome: |byte_text|::ByteSpan = match safe_end >= 9u64 {
-            false -> |byte_text|::ByteSpan { start: 0u64, end: line_length },
-            true ->
-                match colon_offset <= safe_end - 9u64 {
-                    false -> |byte_text|::ByteSpan { start: 0u64, end: line_length },
-                    true -> {
-                        let tail_offset: u64 = colon_offset + 9u64;
-                        add_tail_span(line_length, safe_start, safe_end, tail_offset)
-                    }
-                }
-        };
-        outcome
-
-        machine add_tail_span(
-            line_length: u64,
-            start_offset: u64,
-            end_offset: u64,
-            delta_offset: u64
-        ) -> |byte_text|::ByteSpan
-            requires start_offset <= end_offset, delta_offset <= end_offset
-            reaches none {
-            transition start_offset <= end_offset - delta_offset {
-                false -> |byte_text|::ByteSpan { start: 0u64, end: line_length },
-                true -> |byte_text|::ByteSpan { start: start_offset + delta_offset, end: end_offset }
-            }
-        }
     }
 
     machine keep_reason_span(
         line: @[u8]
-    ) -> |byte_text|::ByteSpan
-        reaches none {
-        let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line);
-        let safe_end: u64 = |page_arena|::minimum_u64(trim_span.end, line.length);
-        let safe_start: u64 = |page_arena|::minimum_u64(trim_span.start, safe_end);
-        let trimmed: @[u8] = @line[safe_start..safe_end];
+    ) -> |byte_buffer|::ByteSpan
+        ensures result.start <= result.end && result.end <= line.length
+        reaches none
+    {
+        let trim_span: |byte_buffer|::ByteSpan = |byte_buffer|::trim_ascii_span(line);
+        let trimmed: @[u8] = @line[trim_span.start..trim_span.end];
         let error_prefix: @[u8] = "error: ";
-        let outcome: |byte_text|::ByteSpan = match trimmed.length >= error_prefix.length && |byte_text|::starts_with(trimmed, error_prefix) {
-            false -> |byte_text|::ByteSpan { start: 0u64, end: line.length },
-            true -> scan_colon_positions(line.length, safe_start, safe_end, @trimmed[error_prefix.length..trimmed.length], 0u64)
-        };
-        outcome
+        let has_error_prefix: bool8 = trimmed.length >= error_prefix.length && |byte_buffer|::bytes_starts_with(trimmed, error_prefix);
+        transition has_error_prefix {
+            false -> |byte_buffer|::ByteSpan { start: 0u64, end: line.length },
+            true -> scan_colon_positions(line.length, trim_span.start, trim_span.end, @trimmed[error_prefix.length..trimmed.length], 0u64)
+        }
 
         machine scan_colon_positions(
             line_length: u64,
-            safe_start: u64,
-            safe_end: u64,
+            trim_start: u64,
+            trim_end: u64,
             body: @[u8],
             search_from: u64
-        ) -> |byte_text|::ByteSpan
-            requires safe_start <= safe_end, safe_end <= line_length, search_from <= body.length
+        ) -> |byte_buffer|::ByteSpan
+            requires trim_start <= trim_end && trim_end <= line_length && search_from <= body.length
+            ensures result.start <= result.end && result.end <= line_length
             terminates by body.length - search_from
-            reaches none {
-            let colon_offset: u64 = |byte_text|::find_subslice(body, ": ", search_from);
-            let outcome: |byte_text|::ByteSpan = match colon_offset < body.length && body.length - colon_offset >= 2u64 {
-                false -> |byte_text|::ByteSpan { start: 0u64, end: line_length },
+            reaches none
+        {
+            let colon_offset: u64 = |byte_buffer|::find_bytes_from(body, ": ", search_from);
+            let outcome: |byte_buffer|::ByteSpan = match colon_offset < body.length && body.length - colon_offset >= 2u64 {
+                false -> |byte_buffer|::ByteSpan { start: 0u64, end: line_length },
                 true -> {
                     let candidate_location: @[u8] = @body[0..colon_offset];
                     match has_trailing_line_column(candidate_location) && (has_omg_suffix_before_line_column(candidate_location) || looks_absolute_path(candidate_location)) {
-                        true -> compute_reason_span(line_length, safe_start, safe_end, colon_offset),
-                        false -> scan_colon_positions(line_length, safe_start, safe_end, body, colon_offset + 1u64)
+                        true -> {
+                            let delta: u64 = colon_offset +| 9u64;
+                            let candidate_start: u64 = trim_start +| delta;
+                            match trim_end >= delta && trim_start <= trim_end - delta && candidate_start <= trim_end {
+                                true -> |byte_buffer|::ByteSpan { start: candidate_start, end: trim_end },
+                                false -> |byte_buffer|::ByteSpan { start: 0u64, end: line_length }
+                            }
+                        },
+                        false -> scan_colon_positions(line_length, trim_start, trim_end, body, colon_offset + 1u64)
                     }
                 }
             };
@@ -254,11 +210,9 @@ public machine extract_rejection_reasons(
     machine looks_absolute_path(
         path: @[u8]
     ) -> bool8
-        reaches none {
-        transition path.length >= 1u64 && (path[0] == 47u8 || path[0] == 92u8) {
-            true -> true,
-            false -> path.length >= 3u64 && path[1] == 58u8 && (path[2] == 92u8 || path[2] == 47u8)
-        }
+        reaches none
+    {
+        (path.length >= 1u64 && (path[0] == 47u8 || path[0] == 92u8)) || (path.length >= 3u64 && path[1] == 58u8 && (path[2] == 92u8 || path[2] == 47u8))
     }
 
     machine rfind_colon(
@@ -268,7 +222,8 @@ public machine extract_rejection_reasons(
         requires limit <= bytes.length
         ensures result <= bytes.length
         terminates by limit
-        reaches none {
+        reaches none
+    {
         let outcome: u64 = match limit == 0u64 {
             true -> bytes.length,
             false ->
@@ -283,7 +238,8 @@ public machine extract_rejection_reasons(
     machine is_all_digits(
         bytes: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition bytes.length == 0u64 {
             true -> false,
             false -> check_digit(bytes, 0u64)
@@ -295,11 +251,12 @@ public machine extract_rejection_reasons(
         ) -> bool8
             requires position <= bytes.length
             terminates by bytes.length - position
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match position >= bytes.length {
                 true -> true,
                 false ->
-                    match bytes[position] >= 48u8 && bytes[position] <= 57u8 {
+                    match |byte_buffer|::is_ascii_digit(bytes[position]) {
                         true -> check_digit(bytes, position + 1u64),
                         false -> false
                     }
@@ -313,64 +270,32 @@ public machine judge_normal_rejection(
     has_exit: bool8,
     exit_code: i32,
     diagnostics: @[u8],
-    required_fragments: @|page_arena|::TextList,
-    any_fragments: @|page_arena|::TextList,
+    required_fragments: @|text_list|::TextList,
+    any_fragments: @|text_list|::TextList,
     casefold: bool8
 ) -> RejectionVerdict
-    terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let required_count: u64 = |page_arena|::text_list_count(required_fragments);
-    let any_count: u64 = |page_arena|::text_list_count(any_fragments);
-    let outcome: RejectionVerdict = match required_count == 0u64 && any_count == 0u64 {
-        true -> RejectionVerdict::MissingExpectations,
-        false ->
-            match !all_fragments_non_blank(required_fragments, required_count) || !all_fragments_non_blank(any_fragments, any_count) {
-                true -> RejectionVerdict::BlankExpectation,
-                false ->
-                    match !has_exit || exit_code != 1i32 {
-                        true -> RejectionVerdict::WrongExitCode,
-                        false -> check_reasons_and_fragments(diagnostics, required_fragments, required_count, any_fragments, any_count, casefold)
-                    }
-            }
+    crashes? Abort
+{
+    let required_count: u64 = |text_list|::text_list_count(required_fragments);
+    let any_count: u64 = |text_list|::text_list_count(any_fragments);
+    let outcome: RejectionVerdict = match {
+        required_count == 0u64 && any_count == 0u64 -> RejectionVerdict::MissingExpectations,
+        !all_fragments_non_blank(required_fragments, 0u64, required_count) || !all_fragments_non_blank(any_fragments, 0u64, any_count) ->
+            RejectionVerdict::BlankExpectation,
+        !has_exit || exit_code != 1i32 -> RejectionVerdict::WrongExitCode,
+        _ -> {
+            let reasons: |byte_buffer|::ByteBuffer = extract_rejection_reasons(diagnostics);
+            let reasons_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@reasons);
+            let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
+                true -> RejectionVerdict::UnjudgedRefusal,
+                false -> match_fragments_against(reasons_slice, required_fragments, required_count, any_fragments, any_count, casefold)
+            };
+            |byte_buffer|::buffer_release(move reasons);
+            verdict
+        }
     };
     outcome
-
-    machine check_reasons_and_fragments(
-        diagnostics: @[u8],
-        required_fragments: @|page_arena|::TextList,
-        required_count: u64,
-        any_fragments: @|page_arena|::TextList,
-        any_count: u64,
-        casefold: bool8
-    ) -> RejectionVerdict
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RejectionVerdict = match |page_arena|::open_arena(4096u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> RejectionVerdict::AllocationFailed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as reason_arena } ->
-                match extract_rejection_reasons(diagnostics, move reason_arena) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        RejectionVerdict::AllocationFailed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                        let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
-                        let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
-                        let reasons_slice: @[u8] = @reasons_full[0..reasons_used];
-                        let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
-                            true -> RejectionVerdict::UnjudgedRefusal,
-                            false -> match_fragments_against(reasons_slice, required_fragments, required_count, any_fragments, any_count, casefold)
-                        };
-                        |page_arena|::arena_close(move ready_reasons);
-                        verdict
-                    }
-                }
-        };
-        outcome
-    }
 }
 
 machine any_line_unjudged(
@@ -379,11 +304,12 @@ machine any_line_unjudged(
 ) -> bool8
     requires offset <= text.length
     terminates by text.length - offset
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match offset >= text.length {
         true -> false,
         false -> {
-            let line_end: u64 = |byte_text|::find_byte(text, 10u8, offset);
+            let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, offset);
             match is_unjudged_refusal(@text[offset..line_end]) {
                 true -> true,
                 false ->
@@ -397,78 +323,83 @@ machine any_line_unjudged(
     outcome
 }
 
-machine match_fragments_against(
-    haystack: @[u8],
-    required_fragments: @|page_arena|::TextList,
-    required_count: u64,
-    any_fragments: @|page_arena|::TextList,
-    any_count: u64,
-    casefold: bool8
-) -> RejectionVerdict
-    reaches none {
-    let required_backing: @[u8] = |pages|::as_slice::<u8>(@required_fragments.payload.run);
-    let any_backing: @[u8] = |pages|::as_slice::<u8>(@any_fragments.payload.run);
-    let all_required_present: bool8 = check_all_required(haystack, required_fragments, required_backing, 0u64, required_count, casefold);
-    let outcome: RejectionVerdict = match all_required_present {
-        false -> RejectionVerdict::MissingFragment,
-        true ->
-            match any_count == 0u64 || check_any_fragment(haystack, any_fragments, any_backing, 0u64, any_count, casefold) {
-                true -> RejectionVerdict::Accepted,
-                false -> RejectionVerdict::MissingFragment
+machine all_fragments_non_blank(
+    fragments: @|text_list|::TextList,
+    position: u64,
+    total_count: u64
+) -> bool8
+    requires position <= total_count
+    terminates by total_count - position
+    reaches none
+{
+    let outcome: bool8 = match position >= total_count {
+        true -> true,
+        false ->
+            match |samples_runtime|::is_trimmed_non_empty(|text_list|::text_list_at(fragments, position)) {
+                false -> false,
+                true -> all_fragments_non_blank(fragments, position + 1u64, total_count)
             }
     };
     outcome
+}
+
+machine match_fragments_against(
+    haystack: @[u8],
+    required_fragments: @|text_list|::TextList,
+    required_count: u64,
+    any_fragments: @|text_list|::TextList,
+    any_count: u64,
+    casefold: bool8
+) -> RejectionVerdict
+    reaches none
+{
+    let all_required_present: bool8 = check_all_required(haystack, required_fragments, 0u64, required_count, casefold);
+    let any_present: bool8 = any_count == 0u64 || check_any_fragment(haystack, any_fragments, 0u64, any_count, casefold);
+    transition all_required_present && any_present {
+        true -> RejectionVerdict::Accepted,
+        false -> RejectionVerdict::MissingFragment
+    }
 
     machine check_all_required(
         haystack: @[u8],
-        list: @|page_arena|::TextList,
-        backing: @[u8],
+        list: @|text_list|::TextList,
         position: u64,
         total: u64,
         casefold: bool8
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> true,
-            false -> {
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
-                let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
-                let needle: @[u8] = @backing[safe_start..safe_end];
-                match contains_with_case(haystack, needle, casefold) {
+            false ->
+                match contains_with_case(haystack, |text_list|::text_list_at(list, position), casefold) {
                     false -> false,
-                    true -> check_all_required(haystack, list, backing, position + 1u64, total, casefold)
+                    true -> check_all_required(haystack, list, position + 1u64, total, casefold)
                 }
-            }
         };
         outcome
     }
 
     machine check_any_fragment(
         haystack: @[u8],
-        list: @|page_arena|::TextList,
-        backing: @[u8],
+        list: @|text_list|::TextList,
         position: u64,
         total: u64,
         casefold: bool8
     ) -> bool8
         requires position <= total
         terminates by total - position
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match position >= total {
             true -> false,
-            false -> {
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
-                let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
-                let needle: @[u8] = @backing[safe_start..safe_end];
-                match contains_with_case(haystack, needle, casefold) {
+            false ->
+                match contains_with_case(haystack, |text_list|::text_list_at(list, position), casefold) {
                     true -> true,
-                    false -> check_any_fragment(haystack, list, backing, position + 1u64, total, casefold)
+                    false -> check_any_fragment(haystack, list, position + 1u64, total, casefold)
                 }
-            }
         };
         outcome
     }
@@ -478,9 +409,10 @@ machine match_fragments_against(
         needle: @[u8],
         casefold: bool8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition !casefold {
-            true -> |byte_text|::contains_bytes(haystack, needle),
+            true -> |byte_buffer|::bytes_contains(haystack, needle),
             false -> contains_ascii_casefold(haystack, needle)
         }
     }
@@ -489,16 +421,13 @@ machine match_fragments_against(
         haystack: @[u8],
         needle: @[u8]
     ) -> bool8
-        reaches none {
-        let outcome: bool8 = match needle.length == 0u64 {
-            true -> true,
-            false ->
-                match needle.length > 0u64 && needle.length <= haystack.length {
-                    false -> false,
-                    true -> scan_case_insensitive(haystack, needle, 0u64, haystack.length)
-                }
-        };
-        outcome
+        reaches none
+    {
+        transition {
+            needle.length == 0u64 -> true,
+            needle.length > haystack.length -> false,
+            _ -> scan_case_insensitive(haystack, needle, 0u64, haystack.length)
+        }
 
         machine scan_case_insensitive(
             haystack: @[u8],
@@ -506,9 +435,10 @@ machine match_fragments_against(
             position: u64,
             upper_bound: u64
         ) -> bool8
-            requires needle.length > 0u64, needle.length <= haystack.length, upper_bound == haystack.length, position <= upper_bound
+            requires needle.length > 0u64 && needle.length <= haystack.length && upper_bound == haystack.length && position <= upper_bound
             terminates by upper_bound - position
-            reaches none {
+            reaches none
+        {
             let last_start: u64 = haystack.length - needle.length;
             let outcome: bool8 = match position > last_start {
                 true -> false,
@@ -526,9 +456,10 @@ machine match_fragments_against(
             right: @[u8],
             position: u64
         ) -> bool8
-            requires left.length == right.length, position <= left.length
+            requires left.length == right.length && position <= left.length
             terminates by left.length - position
-            reaches none {
+            reaches none
+        {
             let outcome: bool8 = match position >= left.length {
                 true -> true,
                 false ->
@@ -543,45 +474,13 @@ machine match_fragments_against(
         machine lower_ascii(
             byte_value: u8
         ) -> u8
-            reaches none {
+            reaches none
+        {
             transition byte_value >= 65u8 && byte_value <= 90u8 {
                 true -> byte_value + 32u8,
                 false -> byte_value
             }
         }
-    }
-}
-
-machine all_fragments_non_blank(
-    fragments: @|page_arena|::TextList,
-    total_count: u64
-) -> bool8
-    reaches none {
-    let backing: @[u8] = |pages|::as_slice::<u8>(@fragments.payload.run);
-    check_fragment_at(fragments, backing, 0u64, total_count)
-
-    machine check_fragment_at(
-        fragments: @|page_arena|::TextList,
-        backing: @[u8],
-        position: u64,
-        total_count: u64
-    ) -> bool8
-        requires position <= total_count
-        terminates by total_count - position
-        reaches none {
-        let outcome: bool8 = match position >= total_count {
-            true -> true,
-            false -> {
-                let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(fragments, position, backing.length);
-                let safe_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
-                let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
-                match |byte_text|::is_trimmed_non_empty(@backing[safe_start..safe_end]) {
-                    false -> false,
-                    true -> check_fragment_at(fragments, backing, position + 1u64, total_count)
-                }
-            }
-        };
-        outcome
     }
 }
 
@@ -592,258 +491,176 @@ public machine judge_site_rejection(
     line_number: u64,
     column_number: u64,
     diagnostics: @[u8],
-    required_fragments: @|page_arena|::TextList,
-    any_fragments: @|page_arena|::TextList,
+    required_fragments: @|text_list|::TextList,
+    any_fragments: @|text_list|::TextList,
     casefold: bool8
 ) -> RejectionVerdict
     terminates?
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let required_count: u64 = |page_arena|::text_list_count(required_fragments);
-    let any_count: u64 = |page_arena|::text_list_count(any_fragments);
-    let outcome: RejectionVerdict = match required_count == 0u64 && any_count == 0u64 {
-        true -> RejectionVerdict::MissingExpectations,
-        false ->
-            match !all_fragments_non_blank(required_fragments, required_count) || !all_fragments_non_blank(any_fragments, any_count) {
-                true -> RejectionVerdict::BlankExpectation,
-                false ->
-                    match !has_exit || exit_code != 1i32 {
-                        true -> RejectionVerdict::WrongExitCode,
-                        false ->
-                            match check_global_unjudged(diagnostics) {
-                                RejectionVerdict::Accepted ->
-                                    scan_blocks_start(
-                                        expected_path,
-                                        line_number,
-                                        column_number,
-                                        diagnostics,
-                                        required_fragments,
-                                        required_count,
-                                        any_fragments,
-                                        any_count,
-                                        casefold
-                                    ),
-                                global_refusal -> global_refusal
-                            }
-                    }
-            }
+    crashes? Abort
+{
+    let required_count: u64 = |text_list|::text_list_count(required_fragments);
+    let any_count: u64 = |text_list|::text_list_count(any_fragments);
+    let outcome: RejectionVerdict = match {
+        required_count == 0u64 && any_count == 0u64 -> RejectionVerdict::MissingExpectations,
+        !all_fragments_non_blank(required_fragments, 0u64, required_count) || !all_fragments_non_blank(any_fragments, 0u64, any_count) ->
+            RejectionVerdict::BlankExpectation,
+        !has_exit || exit_code != 1i32 -> RejectionVerdict::WrongExitCode,
+        _ -> check_site_blocks(expected_path, line_number, column_number, diagnostics, required_fragments, required_count, any_fragments, any_count, casefold)
     };
     outcome
 
-    machine check_global_unjudged(
-        diagnostics: @[u8]
-    ) -> RejectionVerdict
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RejectionVerdict = match |page_arena|::open_arena(4096u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> RejectionVerdict::AllocationFailed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as reason_arena } ->
-                match extract_rejection_reasons(diagnostics, move reason_arena) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        RejectionVerdict::AllocationFailed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                        let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
-                        let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
-                        let verdict: RejectionVerdict = match any_line_unjudged(@reasons_full[0..reasons_used], 0u64) {
-                            true -> RejectionVerdict::UnjudgedRefusal,
-                            false -> RejectionVerdict::Accepted
-                        };
-                        |page_arena|::arena_close(move ready_reasons);
-                        verdict
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine scan_blocks_start(
+    machine check_site_blocks(
         expected_path: @[u8],
         line_number: u64,
         column_number: u64,
         diagnostics: @[u8],
-        required_fragments: @|page_arena|::TextList,
+        required_fragments: @|text_list|::TextList,
         required_count: u64,
-        any_fragments: @|page_arena|::TextList,
+        any_fragments: @|text_list|::TextList,
         any_count: u64,
         casefold: bool8
     ) -> RejectionVerdict
         terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RejectionVerdict = match |page_arena|::open_arena(512u64) {
-            |page_arena|::ArenaOpenOutcome::Failed -> RejectionVerdict::AllocationFailed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as normalized_expected_arena } -> {
-                let normalized_path_outcome: |page_arena|::ArenaGrowOutcome = push_normalized_path(expected_path, move normalized_expected_arena);
-                let step_first_colon: |page_arena|::ArenaGrowOutcome = push_site_byte(move normalized_path_outcome, 58u8);
-                let step_line: |page_arena|::ArenaGrowOutcome = push_site_u64(move step_first_colon, line_number);
-                let step_second_colon: |page_arena|::ArenaGrowOutcome = push_site_byte(move step_line, 58u8);
-                let step_column: |page_arena|::ArenaGrowOutcome = push_site_u64(move step_second_colon, column_number);
-                match step_column {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        RejectionVerdict::AllocationFailed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as expected_site } -> {
-                        let site_full: @[u8] = |pages|::as_slice::<u8>(@expected_site.run);
-                        let site_used: u64 = |page_arena|::minimum_u64(expected_site.used_bytes, site_full.length);
-                        let site_slice: @[u8] = @site_full[0..site_used];
-                        let overall_verdict: RejectionVerdict = scan_diagnostic_blocks(
-                            diagnostics,
-                            0u64,
-                            site_slice,
-                            required_fragments,
-                            required_count,
-                            any_fragments,
-                            any_count,
-                            casefold
-                        );
-                        |page_arena|::arena_close(move expected_site);
-                        overall_verdict
-                    }
-                }
+        crashes? Abort
+    {
+        let global_reasons: |byte_buffer|::ByteBuffer = extract_rejection_reasons(diagnostics);
+        let has_unjudged: bool8 = any_line_unjudged(|byte_buffer|::buffer_as_bytes(@global_reasons), 0u64);
+        |byte_buffer|::buffer_release(move global_reasons);
+        let outcome: RejectionVerdict = match has_unjudged {
+            true -> RejectionVerdict::UnjudgedRefusal,
+            false -> {
+                mutable expected_site: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(expected_path.length +| 32u64);
+                append_normalized_path(expected_path, @mutable expected_site);
+                |byte_buffer|::buffer_append_byte(@mutable expected_site, 58u8);
+                |byte_buffer|::buffer_append_u64(@mutable expected_site, line_number);
+                |byte_buffer|::buffer_append_byte(@mutable expected_site, 58u8);
+                |byte_buffer|::buffer_append_u64(@mutable expected_site, column_number);
+                let verdict: RejectionVerdict = scan_diagnostic_blocks(
+                    diagnostics,
+                    0u64,
+                    |byte_buffer|::buffer_as_bytes(@expected_site),
+                    required_fragments,
+                    required_count,
+                    any_fragments,
+                    any_count,
+                    casefold
+                );
+                |byte_buffer|::buffer_release(move expected_site);
+                verdict
             }
         };
         outcome
-
-        machine push_site_byte(
-            state: |page_arena|::ArenaGrowOutcome,
-            byte_value: u8
-        ) -> |page_arena|::ArenaGrowOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition state {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_byte(move target_arena, byte_value)
-            }
-        }
-
-        machine push_site_u64(
-            state: |page_arena|::ArenaGrowOutcome,
-            number_value: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition state {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_u64_decimal(move target_arena, number_value)
-            }
-        }
     }
 
-    machine push_normalized_path(
+    machine append_normalized_path(
         source_path: @[u8],
-        destination: |page_arena|::PageArena
-    ) -> |page_arena|::ArenaGrowOutcome
+        destination: @mutable |byte_buffer|::ByteBuffer
+    )
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let verbatim_unc: @[u8] = "\\\\?\\UNC\\";
         let verbatim_local: @[u8] = "\\\\?\\";
-        let outcome: |page_arena|::ArenaGrowOutcome = match source_path.length >= verbatim_unc.length && |byte_text|::starts_with(source_path, verbatim_unc) {
-            true ->
-                match |page_arena|::arena_push_slice(move destination, "//") {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as with_unc } -> walk_bytes(source_path, 8u64, move with_unc, true)
-                },
-            false ->
-                match source_path.length >= verbatim_local.length && |byte_text|::starts_with(source_path, verbatim_local) {
-                    true -> walk_bytes(source_path, 4u64, move destination, false),
-                    false -> walk_bytes(source_path, 0u64, move destination, false)
-                }
+        match {
+            source_path.length >= verbatim_unc.length && |byte_buffer|::bytes_starts_with(source_path, verbatim_unc) -> {
+                |byte_buffer|::buffer_append_bytes(destination, "//");
+                walk_bytes(source_path, 8u64, destination, true);
+            },
+            source_path.length >= verbatim_local.length && |byte_buffer|::bytes_starts_with(source_path, verbatim_local) ->
+                walk_bytes(source_path, 4u64, destination, false),
+            _ -> walk_bytes(source_path, 0u64, destination, false)
         };
-        outcome
 
         machine walk_bytes(
             source_path: @[u8],
             position: u64,
-            arena: |page_arena|::PageArena,
+            destination: @mutable |byte_buffer|::ByteBuffer,
             previous_was_slash: bool8
-        ) -> |page_arena|::ArenaGrowOutcome
+        )
             requires position <= source_path.length
             terminates by source_path.length - position
             reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: |page_arena|::ArenaGrowOutcome = match position >= source_path.length {
-                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
+            crashes? Abort
+        {
+            let next_position: u64 = match position >= source_path.length {
+                true -> source_path.length,
                 false -> {
                     let is_slash: bool8 = source_path[position] == 47u8 || source_path[position] == 92u8;
                     let is_dot_slash: bool8 = previous_was_slash && source_path[position] == 46u8 && source_path.length >= 2u64 && position <= source_path.length - 2u64
                         && (source_path[position + 1u64] == 47u8 || source_path[position + 1u64] == 92u8);
-                    match is_dot_slash {
-                        true -> walk_bytes(source_path, position + 2u64, move arena, true),
-                        false ->
-                            match is_slash && previous_was_slash {
-                                true -> walk_bytes(source_path, position + 1u64, move arena, true),
-                                false -> {
-                                    let out_byte: u8 = match is_slash {
-                                        true -> 47u8,
-                                        false -> source_path[position]
-                                    };
-                                    match |page_arena|::arena_push_byte(move arena, out_byte) {
-                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } ->
-                                            walk_bytes(source_path, position + 1u64, move next_arena, is_slash)
-                                    }
-                                }
-                            }
+                    match {
+                        is_dot_slash -> position + 2u64,
+                        is_slash && previous_was_slash -> position + 1u64,
+                        _ -> {
+                            let output_byte: u8 = match is_slash {
+                                true -> 47u8,
+                                false -> source_path[position]
+                            };
+                            |byte_buffer|::buffer_append_byte(destination, output_byte);
+                            position + 1u64
+                        }
                     }
                 }
             };
-            outcome
+            let next_slash: bool8 = match position >= source_path.length {
+                true -> true,
+                false -> {
+                    let is_slash: bool8 = source_path[position] == 47u8 || source_path[position] == 92u8;
+                    let is_dot_slash: bool8 = previous_was_slash && source_path[position] == 46u8 && source_path.length >= 2u64 && position <= source_path.length - 2u64
+                        && (source_path[position + 1u64] == 47u8 || source_path[position + 1u64] == 92u8);
+                    is_dot_slash || is_slash
+                }
+            };
+            transition position >= source_path.length || next_position <= position || next_position > source_path.length {
+                true -> {},
+                false -> walk_bytes(source_path, next_position, destination, next_slash)
+            }
         }
     }
 
     machine is_severity_start(
         trimmed: @[u8]
     ) -> bool8
-        reaches none {
-        |byte_text|::starts_with(trimmed, "error:") || |byte_text|::starts_with(trimmed, "warning:") || |byte_text|::starts_with(trimmed, "note:")
+        reaches none
+    {
+        |byte_buffer|::bytes_starts_with(trimmed, "error:") || |byte_buffer|::bytes_starts_with(trimmed, "warning:") || |byte_buffer|::bytes_starts_with(
+            trimmed,
+            "note:"
+        )
     }
 
     machine scan_diagnostic_blocks(
         diagnostics: @[u8],
         offset: u64,
         expected_site: @[u8],
-        required_fragments: @|page_arena|::TextList,
+        required_fragments: @|text_list|::TextList,
         required_count: u64,
-        any_fragments: @|page_arena|::TextList,
+        any_fragments: @|text_list|::TextList,
         any_count: u64,
         casefold: bool8
     ) -> RejectionVerdict
-        requires offset <= diagnostics.length
         terminates?
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: RejectionVerdict = match offset >= diagnostics.length {
-            true -> RejectionVerdict::MissingSiteMatch,
+        crashes? Abort
+    {
+        let step: DiagnosticBlockStep = match offset >= diagnostics.length {
+            true -> DiagnosticBlockStep::Done { verdict: RejectionVerdict::MissingSiteMatch },
             false -> {
-                let first_end: u64 = |byte_text|::find_byte(diagnostics, 10u8, offset);
+                let first_end: u64 = |byte_buffer|::find_byte_from(diagnostics, 10u8, offset);
                 let first_next: u64 = match first_end < diagnostics.length {
                     true -> first_end + 1u64,
                     false -> first_end
                 };
-                let first_slice: @[u8] = @diagnostics[offset..first_end];
-                let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(first_slice);
-                let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, first_slice.length);
-                let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
-                let first_trimmed: @[u8] = @first_slice[trim_start..trim_end];
+                let first_trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(@diagnostics[offset..first_end]);
                 let scanned_end: u64 = find_block_end(diagnostics, first_next);
                 let block_end: u64 = match scanned_end >= offset {
                     true -> scanned_end,
                     false -> offset
                 };
-                match |byte_text|::starts_with(first_trimmed, "error: ") {
-                    false ->
-                        scan_diagnostic_blocks(diagnostics, block_end, expected_site, required_fragments, required_count, any_fragments, any_count, casefold),
+                match |byte_buffer|::bytes_starts_with(first_trimmed, "error: ") {
+                    false -> DiagnosticBlockStep::Continue { next_offset: block_end },
                     true ->
                         match evaluate_error_block(
                                 @diagnostics[offset..block_end],
@@ -855,69 +672,22 @@ public machine judge_site_rejection(
                                 any_count,
                                 casefold
                             ) {
-                            RejectionVerdict::Accepted -> RejectionVerdict::Accepted,
-                            RejectionVerdict::AllocationFailed -> RejectionVerdict::AllocationFailed,
-                            RejectionVerdict::UnjudgedRefusal -> RejectionVerdict::UnjudgedRefusal,
-                            RejectionVerdict::MissingExpectations ->
-                                scan_diagnostic_blocks(
-                                    diagnostics,
-                                    block_end,
-                                    expected_site,
-                                    required_fragments,
-                                    required_count,
-                                    any_fragments,
-                                    any_count,
-                                    casefold
-                                ),
-                            RejectionVerdict::BlankExpectation ->
-                                scan_diagnostic_blocks(
-                                    diagnostics,
-                                    block_end,
-                                    expected_site,
-                                    required_fragments,
-                                    required_count,
-                                    any_fragments,
-                                    any_count,
-                                    casefold
-                                ),
-                            RejectionVerdict::WrongExitCode ->
-                                scan_diagnostic_blocks(
-                                    diagnostics,
-                                    block_end,
-                                    expected_site,
-                                    required_fragments,
-                                    required_count,
-                                    any_fragments,
-                                    any_count,
-                                    casefold
-                                ),
-                            RejectionVerdict::MissingFragment ->
-                                scan_diagnostic_blocks(
-                                    diagnostics,
-                                    block_end,
-                                    expected_site,
-                                    required_fragments,
-                                    required_count,
-                                    any_fragments,
-                                    any_count,
-                                    casefold
-                                ),
-                            RejectionVerdict::MissingSiteMatch ->
-                                scan_diagnostic_blocks(
-                                    diagnostics,
-                                    block_end,
-                                    expected_site,
-                                    required_fragments,
-                                    required_count,
-                                    any_fragments,
-                                    any_count,
-                                    casefold
-                                )
+                            RejectionVerdict::Accepted -> DiagnosticBlockStep::Done { verdict: RejectionVerdict::Accepted },
+                            RejectionVerdict::UnjudgedRefusal -> DiagnosticBlockStep::Done { verdict: RejectionVerdict::UnjudgedRefusal },
+                            RejectionVerdict::MissingExpectations -> DiagnosticBlockStep::Continue { next_offset: block_end },
+                            RejectionVerdict::BlankExpectation -> DiagnosticBlockStep::Continue { next_offset: block_end },
+                            RejectionVerdict::WrongExitCode -> DiagnosticBlockStep::Continue { next_offset: block_end },
+                            RejectionVerdict::MissingFragment -> DiagnosticBlockStep::Continue { next_offset: block_end },
+                            RejectionVerdict::MissingSiteMatch -> DiagnosticBlockStep::Continue { next_offset: block_end }
                         }
                 }
             }
         };
-        outcome
+        transition step {
+            DiagnosticBlockStep::Done { verdict } -> verdict,
+            DiagnosticBlockStep::Continue { next_offset } ->
+                scan_diagnostic_blocks(diagnostics, next_offset, expected_site, required_fragments, required_count, any_fragments, any_count, casefold)
+        }
 
         machine find_block_end(
             text: @[u8],
@@ -926,21 +696,17 @@ public machine judge_site_rejection(
             requires position <= text.length
             ensures result <= text.length
             terminates by text.length - position
-            reaches none {
+            reaches none
+        {
             let outcome: u64 = match position >= text.length {
                 true -> position,
                 false -> {
-                    let line_end: u64 = |byte_text|::find_byte(text, 10u8, position);
+                    let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, position);
                     let next_position: u64 = match line_end < text.length {
                         true -> line_end + 1u64,
                         false -> line_end
                     };
-                    let line_slice: @[u8] = @text[position..line_end];
-                    let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_slice);
-                    let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, line_slice.length);
-                    let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
-                    let trimmed: @[u8] = @line_slice[trim_start..trim_end];
-                    match is_severity_start(trimmed) {
+                    match is_severity_start(|byte_buffer|::trim_ascii_bytes(@text[position..line_end])) {
                         true -> position,
                         false -> find_block_end(text, next_position)
                     }
@@ -955,32 +721,14 @@ public machine judge_site_rejection(
         expected_site: @[u8]
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(source_position);
-        let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, source_position.length);
-        let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
-        let trimmed: @[u8] = @source_position[trim_start..trim_end];
-        let reserve_bytes: u64 = match trimmed.length == 0u64 {
-            true -> 4096u64,
-            false -> trimmed.length
-        };
-        let outcome: bool8 = match |page_arena|::open_arena(reserve_bytes) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match push_normalized_path(trimmed, move arena) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        false
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as normalized_site } -> {
-                        let matched_site: bool8 = |page_arena|::arena_bytes_equal(@normalized_site, expected_site);
-                        |page_arena|::arena_close(move normalized_site);
-                        matched_site
-                    }
-                }
-        };
-        outcome
+        crashes? Abort
+    {
+        let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(source_position);
+        mutable normalized_site: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(|byte_buffer|::max_u64(trimmed.length, 64u64));
+        append_normalized_path(trimmed, @mutable normalized_site);
+        let matched_site: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@normalized_site), expected_site);
+        |byte_buffer|::buffer_release(move normalized_site);
+        matched_site
     }
 
     machine error_body_matches_site(
@@ -991,9 +739,9 @@ public machine judge_site_rejection(
         requires scan_position <= error_body.length
         terminates by error_body.length - scan_position
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let separator_position: u64 = |byte_text|::find_subslice(error_body, ": ", scan_position);
+        crashes? Abort
+    {
+        let separator_position: u64 = |byte_buffer|::find_bytes_from(error_body, ": ", scan_position);
         let outcome: bool8 = match separator_position >= error_body.length {
             true -> false,
             false ->
@@ -1013,36 +761,30 @@ public machine judge_site_rejection(
         requires offset <= block.length
         terminates by block.length - offset
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match offset >= block.length {
             true -> false,
             false -> {
-                let line_end: u64 = |byte_text|::find_byte(block, 10u8, offset);
+                let line_end: u64 = |byte_buffer|::find_byte_from(block, 10u8, offset);
                 let next_offset: u64 = match line_end < block.length {
                     true -> line_end + 1u64,
                     false -> line_end
                 };
-                let line_slice: @[u8] = @block[offset..line_end];
-                let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_slice);
-                let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, line_slice.length);
-                let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
-                let trimmed: @[u8] = @line_slice[trim_start..trim_end];
+                let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(@block[offset..line_end]);
                 let at_prefix: @[u8] = "at ";
                 let package_prefix: @[u8] = "in package `";
-                let matched_line: bool8 = match trimmed.length >= at_prefix.length && |byte_text|::starts_with(trimmed, at_prefix) {
-                    true -> position_matches_site(@trimmed[at_prefix.length..trimmed.length], expected_site),
-                    false ->
-                        match trimmed.length >= package_prefix.length && |byte_text|::starts_with(trimmed, package_prefix) {
-                            false -> false,
-                            true -> {
-                                let separator_offset: u64 = |byte_text|::find_subslice(trimmed, "`, ", 12u64);
-                                match separator_offset <= trimmed.length - 3u64 {
-                                    true -> check_package_site(trimmed, separator_offset, expected_site),
-                                    false -> false
-                                }
-                            }
+                let matched_line: bool8 = match {
+                    trimmed.length >= at_prefix.length && |byte_buffer|::bytes_starts_with(trimmed, at_prefix) ->
+                        position_matches_site(@trimmed[at_prefix.length..trimmed.length], expected_site),
+                    trimmed.length >= package_prefix.length && |byte_buffer|::bytes_starts_with(trimmed, package_prefix) -> {
+                        let separator_offset: u64 = |byte_buffer|::find_bytes_from(trimmed, "`, ", 12u64);
+                        match separator_offset <= trimmed.length - 3u64 {
+                            true -> position_matches_site(@trimmed[separator_offset + 3u64..trimmed.length], expected_site),
+                            false -> false
                         }
+                    },
+                    _ -> false
                 };
                 match matched_line {
                     true -> true,
@@ -1051,60 +793,36 @@ public machine judge_site_rejection(
             }
         };
         outcome
-
-        machine check_package_site(
-            trimmed: @[u8],
-            separator_offset: u64,
-            expected_site: @[u8]
-        ) -> bool8
-            requires trimmed.length >= 3u64, separator_offset <= trimmed.length - 3u64
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            position_matches_site(@trimmed[separator_offset + 3u64..trimmed.length], expected_site)
-        }
     }
 
     machine evaluate_error_block(
         block: @[u8],
         first_trimmed: @[u8],
         expected_site: @[u8],
-        required_fragments: @|page_arena|::TextList,
+        required_fragments: @|text_list|::TextList,
         required_count: u64,
-        any_fragments: @|page_arena|::TextList,
+        any_fragments: @|text_list|::TextList,
         any_count: u64,
         casefold: bool8
     ) -> RejectionVerdict
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let error_prefix_skip: u64 = |page_arena|::minimum_u64(7u64, first_trimmed.length);
+        crashes? Abort
+    {
+        let error_prefix_skip: u64 = |byte_buffer|::min_u64(7u64, first_trimmed.length);
         let error_body: @[u8] = @first_trimmed[error_prefix_skip..first_trimmed.length];
         let at_site: bool8 = error_body_matches_site(error_body, 0u64, expected_site) || block_lines_match_site(block, 0u64, expected_site);
         let outcome: RejectionVerdict = match !at_site {
             true -> RejectionVerdict::MissingSiteMatch,
-            false ->
-                match |page_arena|::open_arena(512u64) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> RejectionVerdict::AllocationFailed,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as reason_arena } ->
-                        match extract_rejection_reasons(block, move reason_arena) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                RejectionVerdict::AllocationFailed
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                                let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
-                                let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
-                                let reasons_slice: @[u8] = @reasons_full[0..reasons_used];
-                                let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
-                                    true -> RejectionVerdict::UnjudgedRefusal,
-                                    false -> match_fragments_against(reasons_slice, required_fragments, required_count, any_fragments, any_count, casefold)
-                                };
-                                |page_arena|::arena_close(move ready_reasons);
-                                verdict
-                            }
-                        }
-                }
+            false -> {
+                let reasons: |byte_buffer|::ByteBuffer = extract_rejection_reasons(block);
+                let reasons_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@reasons);
+                let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
+                    true -> RejectionVerdict::UnjudgedRefusal,
+                    false -> match_fragments_against(reasons_slice, required_fragments, required_count, any_fragments, any_count, casefold)
+                };
+                |byte_buffer|::buffer_release(move reasons);
+                verdict
+            }
         };
         outcome
     }
@@ -1119,47 +837,26 @@ public machine judge_incomplete_expectation(
     obligation_contains: @[u8]
 ) -> RejectionVerdict
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: RejectionVerdict = match !|byte_text|::is_trimmed_non_empty(resource_name) || !|byte_text|::is_trimmed_non_empty(obligation_contains) {
-        true -> RejectionVerdict::BlankExpectation,
-        false ->
-            match !has_exit || exit_code != 2i32 {
-                true -> RejectionVerdict::WrongExitCode,
-                false ->
-                    match |page_arena|::open_arena(256u64) {
-                        |page_arena|::ArenaOpenOutcome::Failed -> RejectionVerdict::AllocationFailed,
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as prefix_arena } -> {
-                            let with_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move prefix_arena, " [Incomplete code ");
-                            let with_code: |page_arena|::ArenaGrowOutcome = push_incomplete_u64(move with_prefix, code);
-                            let with_open_paren: |page_arena|::ArenaGrowOutcome = push_incomplete_slice(move with_code, " (");
-                            let with_resource: |page_arena|::ArenaGrowOutcome = push_incomplete_slice(move with_open_paren, resource_name);
-                            let with_obligation_prefix: |page_arena|::ArenaGrowOutcome = push_incomplete_slice(move with_resource, "): obligation ");
-                            match with_obligation_prefix {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                    |page_arena|::arena_close(move kept);
-                                    RejectionVerdict::AllocationFailed
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as provision_arena } -> {
-                                    let provision_full: @[u8] = |pages|::as_slice::<u8>(@provision_arena.run);
-                                    let provision_used: u64 = |page_arena|::minimum_u64(provision_arena.used_bytes, provision_full.length);
-                                    let matched: bool8 = scan_incomplete_errors(
-                                        diagnostics,
-                                        0u64,
-                                        @provision_full[0..provision_used],
-                                        obligation_contains,
-                                        false
-                                    );
-                                    |page_arena|::arena_close(move provision_arena);
-                                    match matched {
-                                        true -> RejectionVerdict::Accepted,
-                                        false -> RejectionVerdict::MissingFragment
-                                    }
-                                }
-                            }
-                        }
-                    }
+    crashes? Abort
+{
+    let outcome: RejectionVerdict = match {
+        !|samples_runtime|::is_trimmed_non_empty(resource_name) || !|samples_runtime|::is_trimmed_non_empty(obligation_contains) ->
+            RejectionVerdict::BlankExpectation,
+        !has_exit || exit_code != 2i32 -> RejectionVerdict::WrongExitCode,
+        _ -> {
+            mutable provision: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(resource_name.length +| 64u64);
+            |byte_buffer|::buffer_append_bytes(@mutable provision, " [Incomplete code ");
+            |byte_buffer|::buffer_append_u64(@mutable provision, code);
+            |byte_buffer|::buffer_append_bytes(@mutable provision, " (");
+            |byte_buffer|::buffer_append_bytes(@mutable provision, resource_name);
+            |byte_buffer|::buffer_append_bytes(@mutable provision, "): obligation ");
+            let matched: bool8 = scan_incomplete_errors(diagnostics, 0u64, |byte_buffer|::buffer_as_bytes(@provision), obligation_contains, false);
+            |byte_buffer|::buffer_release(move provision);
+            match matched {
+                true -> RejectionVerdict::Accepted,
+                false -> RejectionVerdict::MissingFragment
             }
+        }
     };
     outcome
 
@@ -1172,22 +869,19 @@ public machine judge_incomplete_expectation(
     ) -> bool8
         requires offset <= diagnostics.length
         terminates by diagnostics.length - offset
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset >= diagnostics.length {
             true -> matched_any,
             false -> {
-                let line_end: u64 = |byte_text|::find_byte(diagnostics, 10u8, offset);
+                let line_end: u64 = |byte_buffer|::find_byte_from(diagnostics, 10u8, offset);
                 let next_offset: u64 = match line_end < diagnostics.length {
                     true -> line_end + 1u64,
                     false -> line_end
                 };
-                let line_slice: @[u8] = @diagnostics[offset..line_end];
-                let trim_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_slice);
-                let trim_end: u64 = |page_arena|::minimum_u64(trim_span.end, line_slice.length);
-                let trim_start: u64 = |page_arena|::minimum_u64(trim_span.start, trim_end);
-                let trimmed: @[u8] = @line_slice[trim_start..trim_end];
+                let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(@diagnostics[offset..line_end]);
                 let error_colon_space: @[u8] = "error: ";
-                match trimmed.length >= error_colon_space.length && |byte_text|::starts_with(trimmed, error_colon_space) {
+                match trimmed.length >= error_colon_space.length && |byte_buffer|::bytes_starts_with(trimmed, error_colon_space) {
                     false -> scan_incomplete_errors(diagnostics, next_offset, provision, obligation_contains, matched_any),
                     true -> {
                         let error_body: @[u8] = @trimmed[error_colon_space.length..trimmed.length];
@@ -1195,17 +889,18 @@ public machine judge_incomplete_expectation(
                             false -> false,
                             true -> {
                                 let inner: @[u8] = @error_body[0..error_body.length - 1u64];
-                                let provision_position: u64 = |byte_text|::rfind_subslice(inner, provision, inner.length);
+                                let provision_position: u64 = |samples_runtime|::rfind_bytes(inner, provision);
                                 match inner.length >= provision.length && provision_position <= inner.length - provision.length && provision_position <= 18446744073709551615u64 - provision.length {
                                     false -> false,
                                     true -> {
-                                        let coordinate_start: u64 = provision_position + provision.length;
-                                        let coordinate_slice: @[u8] = @inner[coordinate_start..inner.length];
-                                        match |byte_text|::parse_u64_decimal(coordinate_slice) {
-                                            |byte_text|::ParsedU64::Invalid -> false,
-                                            |byte_text|::ParsedU64::Ok { value as _coordinate_value } -> {
-                                                let obligation_slice: @[u8] = @inner[0..provision_position];
-                                                let next_matched: bool8 = matched_any || |byte_text|::contains_bytes(obligation_slice, obligation_contains);
+                                        let coordinate_slice: @[u8] = @inner[provision_position + provision.length..inner.length];
+                                        match |byte_buffer|::parse_u64_decimal(coordinate_slice) {
+                                            |byte_buffer|::ParsedU64::Invalid -> false,
+                                            |byte_buffer|::ParsedU64::Ok { value as _ } -> {
+                                                let next_matched: bool8 = matched_any || |byte_buffer|::bytes_contains(
+                                                    @inner[0..provision_position],
+                                                    obligation_contains
+                                                );
                                                 scan_incomplete_errors(diagnostics, next_offset, provision, obligation_contains, next_matched)
                                             }
                                         }
@@ -1218,31 +913,5 @@ public machine judge_incomplete_expectation(
             }
         };
         outcome
-    }
-
-    machine push_incomplete_slice(
-        state: |page_arena|::ArenaGrowOutcome,
-        bytes: @[u8]
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition state {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_slice(move target_arena, bytes)
-        }
-    }
-
-    machine push_incomplete_u64(
-        state: |page_arena|::ArenaGrowOutcome,
-        value: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition state {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_u64_decimal(move target_arena, value)
-        }
     }
 }
