@@ -14,6 +14,7 @@ use {image_macho}/emit_macho.omg as macho_emit;
 use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {image_macho}/code_signature.omg as macho_sig;
 use {image_macho}/plan.omg as macho_plan;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {object_file}/names.omg as obj_names;
@@ -163,22 +164,22 @@ machine sum_macho_dylib_cmd_sizes(
     index: u64,
     accumulated: u64
 ) -> u64
-    requires dylibs.length <= 15u64 && index <= dylibs.length && accumulated <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
-    ensures result <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
+    requires dylibs.length <= 15u64 && index <= dylibs.length && accumulated <= |macho_sig|::CODE_LIMIT_U32
+    ensures result <= |macho_sig|::CODE_LIMIT_U32
     terminates by dylibs.length - index
 {
     let outcome: u64 = match index < dylibs.length {
         false -> accumulated,
         true -> {
             let length: u64 = dylibs[index].len;
-            let clamped: u64 = match length <= |macho_plan|::MAX_MACHO_DYLIB_PATH_LEN {
+            let clamped: u64 = match length <= |macho_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN {
                 true -> length,
-                false -> |macho_plan|::MAX_MACHO_DYLIB_PATH_LEN
+                false -> |macho_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             };
             let cmd_size: u64 = |macho_plan|::macho_dylib_command_size(clamped);
-            let next_acc: u64 = match cmd_size <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE && accumulated <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE - cmd_size {
+            let next_acc: u64 = match cmd_size <= |macho_sig|::CODE_LIMIT_U32 && accumulated <= |macho_sig|::CODE_LIMIT_U32 - cmd_size {
                 true -> accumulated + cmd_size,
-                false -> |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
+                false -> |macho_sig|::CODE_LIMIT_U32
             };
             sum_macho_dylib_cmd_sizes(dylibs, index + 1u64, next_acc)
         }
@@ -1426,7 +1427,6 @@ machine emit_container(
         && text_length <= text_store.length
         && entry_offset < text_length
         && container_scratch.length >= 8192u64
-        && container_scratch.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
         && signature_scratch.length >= 1024u64
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1482,7 +1482,6 @@ machine emit_container_with_unwind(
         && text_length <= text_store.length
         && entry_offset < text_length
         && container_scratch.length >= 8192u64
-        && container_scratch.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
         && signature_scratch.length >= 1024u64
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1569,10 +1568,10 @@ machine emit_container_with_unwind(
                 container_scratch,
                 image_output
             ),
-        // The Mach-O writer bounds the signed text region independently.
-        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length > |pipeline|::MAX_MACHO_TEXT_BYTES ->
+        // The Mach-O writer bounds the signed text region by the u32 CodeDirectory limit.
+        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length > |macho_sig|::CODE_LIMIT_U32 ->
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, text_length, selected_profile),
-        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= |pipeline|::MAX_MACHO_TEXT_BYTES -> {
+        native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= |macho_sig|::CODE_LIMIT_U32 -> {
             let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
             let macho_platform: u8 = |target_profile_mod|::profile_macho_platform(selected_profile);
             let libsystem_path: [u8; MACHO_LIBSYSTEM_LEN] = imports.darwin.library;
@@ -1660,7 +1659,7 @@ machine emit_container_with_unwind(
                                                         true -> pad_macho_bind_opcodes(container_scratch, data_length, bind.bytes_written),
                                                         false -> 0u64
                                                     };
-                                                    match padded_bind_len == 0u64 {
+                                                    match padded_bind_len == 0u64 || data_length > |macho_sig|::CODE_LIMIT_U32 || padded_bind_len > |macho_sig|::CODE_LIMIT_U32 {
                                                         true -> {
                                                             let refusal_site: u64 = match bind.status != |macho_imports|::IMPORT_OK {
                                                                 true -> bind.status as u64,
@@ -1728,11 +1727,12 @@ machine emit_container_with_unwind(
                                                                         },
                                                                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                                                                     };
-                                                                    let symbol_str_base: u64 = symbol_base + symbol_nlist_capacity;
-                                                                    let symbol_ok: bool8 = symbol_counts.nsyms > 0u64 && symbol_str_base <= container_scratch.length
-                                                                        && symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.strtab_len <= container_scratch.length - symbol_str_base;
+                                                                    let symbol_str_base: u64 = symbol_base +| symbol_nlist_capacity;
+                                                                    let symbol_ok: bool8 = symbol_counts.nsyms > 0u64 && symbol_str_base >= symbol_base
+                                                                        && symbol_str_base <= container_scratch.length && symbol_counts.nlist_len <= symbol_nlist_capacity
+                                                                        && symbol_counts.strtab_len <= container_scratch.length - symbol_str_base;
                                                                     let symbol_n_end: u64 = match symbol_ok {
-                                                                        true -> symbol_base + symbol_counts.nlist_len,
+                                                                        true -> symbol_base +| symbol_counts.nlist_len,
                                                                         false -> symbol_base
                                                                     };
                                                                     let symbol_s_start: u64 = match symbol_ok {
@@ -1740,7 +1740,7 @@ machine emit_container_with_unwind(
                                                                         false -> 0u64
                                                                     };
                                                                     let symbol_s_end: u64 = match symbol_ok {
-                                                                        true -> symbol_str_base + symbol_counts.strtab_len,
+                                                                        true -> symbol_str_base +| symbol_counts.strtab_len,
                                                                         false -> 0u64
                                                                     };
                                                                     let symbol_count_output: u64 = match symbol_ok {
@@ -1828,13 +1828,15 @@ machine emit_container_with_unwind(
                             ),
                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                     };
-                    let symbol_n_end: u64 = match symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.nlist_len <= container_scratch.length {
-                        true -> symbol_counts.nlist_len,
-                        false -> 0u64
+                    let symtab_slice: @[u8] = match symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.nlist_len <= container_scratch.length
+                            && symbol_counts.nlist_len <= |macho_sig|::CODE_LIMIT_U32 {
+                        true -> @container_scratch[0u64..symbol_counts.nlist_len],
+                        false -> empty_slice
                     };
-                    let symbol_s_end: u64 = match symbol_counts.strtab_len <= symbol_strtab_capacity && symbol_nlist_capacity <= container_scratch.length - symbol_counts.strtab_len {
-                        true -> symbol_nlist_capacity + symbol_counts.strtab_len,
-                        false -> symbol_nlist_capacity
+                    let strtab_slice: @[u8] = match symbol_counts.strtab_len <= symbol_strtab_capacity && symbol_counts.strtab_len <= container_scratch.length
+                            && symbol_nlist_capacity <= container_scratch.length - symbol_counts.strtab_len && symbol_counts.strtab_len <= |macho_sig|::CODE_LIMIT_U32 {
+                        true -> @container_scratch[symbol_nlist_capacity..symbol_nlist_capacity + symbol_counts.strtab_len],
+                        false -> empty_slice
                     };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
                         imports.darwin,
@@ -1851,8 +1853,8 @@ machine emit_container_with_unwind(
                         0u64,
                         @libsystem_path[..],
                         @dylib_list[..],
-                        @container_scratch[0u64..symbol_n_end],
-                        @container_scratch[symbol_nlist_capacity..symbol_s_end],
+                        symtab_slice,
+                        strtab_slice,
                         symbol_counts.nsyms,
                         @signature_identifier[..],
                         macho_arch,
@@ -1916,12 +1918,12 @@ machine emit_macho_checked(
     encoded_count: u64,
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
-    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= |pipeline|::MAX_MACHO_TEXT_BYTES && data_length <= container_scratch.length
-        && data_length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES && bind_written <= container_scratch.length - data_length && bind_written <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
-        && symbol_base <= symbol_n_end && symbol_n_end <= container_scratch.length && symbol_n_end - symbol_base <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
-        && symbol_s_start <= symbol_s_end && symbol_s_end <= container_scratch.length && symbol_s_end - symbol_s_start <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
-        && empty_slice.length <= |pipeline|::MAX_CONTAINER_SCRATCH_BYTES && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
-        && signature_identifier.length <= 17u64;
+    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= |macho_sig|::CODE_LIMIT_U32 && data_length <= container_scratch.length
+        && data_length <= |macho_sig|::CODE_LIMIT_U32 && bind_written <= container_scratch.length - data_length && bind_written <= |macho_sig|::CODE_LIMIT_U32
+        && symbol_base <= symbol_n_end && symbol_n_end <= container_scratch.length && symbol_n_end - symbol_base <= |macho_sig|::CODE_LIMIT_U32
+        && symbol_s_start <= symbol_s_end && symbol_s_end <= container_scratch.length && symbol_s_end - symbol_s_start <= |macho_sig|::CODE_LIMIT_U32
+        && empty_slice.length <= |macho_sig|::CODE_LIMIT_U32 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
+        && signature_identifier.length <= |macho_sig|::CODE_LIMIT_U32;
     let outcome: |pipeline|::EmittedNativeImage = match !bounds_ok {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
         false -> {

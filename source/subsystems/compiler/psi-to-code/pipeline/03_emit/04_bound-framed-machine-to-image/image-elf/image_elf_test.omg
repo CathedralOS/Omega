@@ -156,7 +156,7 @@ public machine test_static_elf_sections_and_emission(
         @mutable bufs.file_buf[..],
         |target_profile|::ARCH_X86_64,
         @text[..],
-        @data [..],
+        @data[..],
         0u64,
         16u64,
         0u64
@@ -166,7 +166,7 @@ public machine test_static_elf_sections_and_emission(
         @mutable bufs.file_buf[0u64..8192u64],
         |target_profile|::ARCH_X86_64,
         @text[..],
-        @data [..],
+        @data[..],
         0u64,
         16u64,
         8u64
@@ -176,7 +176,7 @@ public machine test_static_elf_sections_and_emission(
         @mutable bufs.file_buf[..],
         |target_profile|::ARCH_X86_64,
         @text[..],
-        @data [..],
+        @data[..],
         0u64,
         16u64,
         8u64
@@ -189,7 +189,7 @@ public machine test_static_elf_sections_and_emission(
         @mutable bufs.file_buf[..],
         |target_profile|::ARCH_X86_64,
         @text[..],
-        @data [0u64..0u64],
+        @data[0u64..0u64],
         0u64,
         32u64,
         8u64
@@ -219,7 +219,7 @@ public machine test_static_elf_sections_and_emission(
         @mutable bufs.file_buf[..],
         |target_profile|::ARCH_WASM32,
         @text[..],
-        @data [0u64..0u64],
+        @data[0u64..0u64],
         0u64,
         0u64,
         1u64
@@ -536,7 +536,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     let emitted: |executable|::DynamicEmitResult = |executable|::emit_dynamic_elf_executable(
         @bufs.dyn_plan,
         @text[..],
-        @data [..],
+        @data[..],
         @interp[..],
         @dynstr[..],
         @dynsym[..],
@@ -563,7 +563,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     let drifted: |executable|::DynamicEmitResult = |executable|::emit_dynamic_elf_executable(
         @bufs.dyn_plan,
         @text[..],
-        @data [..],
+        @data[..],
         @interp[0..10],
         @dynstr[..],
         @dynsym[..],
@@ -2816,4 +2816,39 @@ public machine test_emit_static_elf_verified_in_place(
         0u64,
         1u64
     ).status != |static_executable|::ELF_OK);
+}
+
+public machine test_zero_fixed_caps_elf_disjoint_fragments_past_32_twins(
+    _bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // Positive twin: 40 unsorted disjoint fragments (> legacy MAX_FRAGMENTS = 32) validate cleanly.
+    mutable frags: [|tables|::FileFragment; 40];
+    mutable scratch: [|tables|::FileFragment; 40];
+    fill_40_disjoint(@mutable frags[..], 0u64);
+    require_ok(|tables|::require_disjoint_fragments_with_scratch(@frags[..], @mutable scratch[..]));
+
+    // Negative twin: overlapping fragment 39 into fragment 0 fails closed.
+    frags[39u64] = |tables|::FileFragment { start: 18u64, end: 22u64 };
+    require_ok(!|tables|::require_disjoint_fragments_with_scratch(@frags[..], @mutable scratch[..]));
+
+    machine fill_40_disjoint(
+        out: @mutable [|tables|::FileFragment],
+        idx: u64
+    )
+        requires idx <= 40u64 && out.length >= 40u64
+        terminates by 40u64 - idx
+    {
+        match idx >= 40u64 {
+            true -> {},
+            false -> {
+                let rev: u64 = 39u64 - idx;
+                let base: u64 = rev * 16u64;
+                out[idx] = |tables|::FileFragment { start: base, end: base + 8u64 };
+                fill_40_disjoint(out, idx + 1u64)
+            }
+        };
+    }
 }

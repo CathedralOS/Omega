@@ -25,13 +25,9 @@ public const EMIT_REFUSAL_CODE_ENCODING: u32 = 407u32;
 public const EMIT_REFUSAL_IMAGE_EMISSION: u32 = 408u32;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 
-// Two outgoing edges per block plus the transfer from the prologue.
-public const DEFAULT_BLOCK_SCRATCH_CAPACITY: u64 = |bound_ir|::MAX_BOUND_BLOCKS;
-public const DEFAULT_BRANCH_PATCH_CAPACITY: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
-const ALPHA_LABELS_SMALL: u64 = 64u64;
-const ALPHA_LABELS_MEDIUM: u64 = 512u64;
-const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
-const ALPHA_FUNCTIONS_MEDIUM: u64 = 128u64;
+// Single <= 4 KiB inline stack fast path (640 bytes) before spilling directly to `DynamicBuffer<u64>`.
+const ALPHA_INLINE_LABELS: u64 = 64u64;
+const ALPHA_INLINE_FUNCTIONS: u64 = 16u64;
 
 machine encode_alpha_with_scratch(
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -86,7 +82,7 @@ machine encode_alpha_with_scratch(
     outcome
 }
 
-machine encode_alpha_small(
+machine encode_alpha_inline(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -106,8 +102,8 @@ machine encode_alpha_small(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
-    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
+    mutable alpha_labels: [u64; ALPHA_INLINE_LABELS];
+    mutable alpha_functions: [u64; ALPHA_INLINE_FUNCTIONS];
     encode_alpha_with_scratch(
         bound,
         bound_functions,
@@ -124,45 +120,7 @@ machine encode_alpha_small(
     )
 }
 
-machine encode_alpha_medium(
-    bound: @|bound_ir|::BoundFramedMachineProgram,
-    bound_functions: @[|bound_ir|::BoundFunctionEntry],
-    bound_parameter_moves: @[|bound_ir|::ParameterMove],
-    bound_blocks: @[|bound_ir|::BoundBlockEntry],
-    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
-    bf_trapping: @[|bound_ir|::TrappingInteger],
-    bound_argument_rows: @[|bound_ir|::CallArgument],
-    selected_profile: u8,
-    image_output: @mutable [u8]
-) -> EmittedNativeImage
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-{
-    mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
-    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
-    encode_alpha_with_scratch(
-        bound,
-        bound_functions,
-        bound_parameter_moves,
-        bound_blocks,
-        bound_instructions,
-        bound_terminators,
-        bf_trapping,
-        bound_argument_rows,
-        selected_profile,
-        image_output,
-        @mutable alpha_labels[..],
-        @mutable alpha_functions[..]
-    )
-}
-
-machine encode_alpha_large(
+machine encode_alpha_dynamic(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -183,10 +141,18 @@ machine encode_alpha_large(
     requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: EmittedNativeImage = match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+    let label_cap: u64 = match bound.block_count == 0u64 {
+        true -> 1u64,
+        false -> bound.block_count
+    };
+    let func_cap: u64 = match bound.function_count == 0u64 {
+        true -> 1u64,
+        false -> bound.function_count
+    };
+    let outcome: EmittedNativeImage = match |dynamic_buffer|::allocate_zeroed::<u64>(label_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_labels } ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(func_cap) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move raw_labels);
                     failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile)
@@ -238,9 +204,9 @@ machine encode_alpha_tiered(
     requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    transition {
-        bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
-            encode_alpha_small(
+    transition bound.block_count <= ALPHA_INLINE_LABELS && bound.function_count <= ALPHA_INLINE_FUNCTIONS {
+        true ->
+            encode_alpha_inline(
                 bound,
                 bound_functions,
                 bound_parameter_moves,
@@ -252,21 +218,8 @@ machine encode_alpha_tiered(
                 selected_profile,
                 image_output
             ),
-        bound.block_count <= ALPHA_LABELS_MEDIUM && bound.function_count <= ALPHA_FUNCTIONS_MEDIUM ->
-            encode_alpha_medium(
-                bound,
-                bound_functions,
-                bound_parameter_moves,
-                bound_blocks,
-                bound_instructions,
-                bound_terminators,
-                bf_trapping,
-                bound_argument_rows,
-                selected_profile,
-                image_output
-            ),
-        _ ->
-            encode_alpha_large(
+        false ->
+            encode_alpha_dynamic(
                 bound,
                 bound_functions,
                 bound_parameter_moves,
@@ -281,17 +234,8 @@ machine encode_alpha_tiered(
     }
 }
 
-// Demand-zeroed OS-page emit scratch capacities sized for self-hosted Omega-in-Omega
-// native binaries (61,680+ machines, up to 256 MiB .text, full PE/ELF/Mach-O local
-// symtabs, and 2M+ call sites). Matches the 256 MiB container/Mach-O guard in
-// `image/container.omg` and `image/hosted_image.omg`.
-public const MAX_CONTAINER_SCRATCH_BYTES: u64 = 268435456u64;
-public const MAX_MACHO_TEXT_BYTES: u64 = 268435456u64;
+// Minimum Mach-O ad-hoc signature buffer floor required by `emit_container`.
 public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
-public const DEFAULT_CONTAINER_SCRATCH_CAPACITY: u64 = 16777216u64;
-// Calls and stack walks span every batch in the admitted program; OS-page backed.
-public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = 262144u64;
-public const DEFAULT_CALL_PATCH_CAPACITY: u64 = 2097152u64;
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 
 public data EmitScratch {
@@ -356,10 +300,7 @@ machine failed_emit(
 }
 
 // End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
-// The canonical in-memory driver reserves scratch in proportion to its IR
-// table. Callers supply their text storage for the entire batch sequence.
-// Demand-zeroed .text reservation matching the 256 MiB container/Mach-O ceiling.
-public const DEFAULT_TEXT_BYTES_CAPACITY: u64 = 268435456u64;
+// Callers supply their text storage sized dynamically for the admitted program.
 
 public data EmitPipelineWorkspace {
     state: EmitScratch;

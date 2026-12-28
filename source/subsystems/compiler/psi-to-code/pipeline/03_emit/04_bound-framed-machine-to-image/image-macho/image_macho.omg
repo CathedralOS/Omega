@@ -135,8 +135,8 @@ public machine macho_code_signature_size(
     identifier_len: u64,
     isa: u8
 ) -> u64
-    requires code_limit <= |code_signature|::CODE_LIMIT_U32 && identifier_len <= |code_signature|::MAX_IDENT_LEN
-    ensures result <= 67108864u64
+    requires code_limit <= |code_signature|::CODE_LIMIT_U32 && identifier_len <= |code_signature|::CODE_LIMIT_U32
+    ensures result <= 4328522240u64
 {
     |code_signature|::code_signature_size(code_limit, identifier_len, isa)
 }
