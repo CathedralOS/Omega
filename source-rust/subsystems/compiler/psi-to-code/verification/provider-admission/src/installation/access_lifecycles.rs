@@ -204,7 +204,8 @@ pub(crate) fn settle_native_lifecycles<'execution>(
 }
 
 pub(crate) fn settle_empty_releases<'execution>(
-    input: &AdmissionSource,
+    module: &TerminalModule,
+    boundary_calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     profile: target::TargetProfile,
     policy: &TerminalAuthorityPolicy,
 ) -> Result<
@@ -214,16 +215,13 @@ pub(crate) fn settle_empty_releases<'execution>(
     ),
     Vec<Diagnostic>,
 > {
-    let module = input.module();
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();
     let mut seen_boundaries = arena::IdSet::new();
     let mut reached = Vec::new();
-    for operation in input.plan().operations() {
-        if let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = operation
-            && seen_boundaries.insert(*boundary)
-        {
-            reached.push(*boundary);
+    for (_, boundary, site) in boundary_calls.sites() {
+        if matches!(site, InvocationSite::Operation(_)) && seen_boundaries.insert(boundary) {
+            reached.push(boundary);
         }
     }
     if reached.len() > 1 && !reached.is_sorted() {

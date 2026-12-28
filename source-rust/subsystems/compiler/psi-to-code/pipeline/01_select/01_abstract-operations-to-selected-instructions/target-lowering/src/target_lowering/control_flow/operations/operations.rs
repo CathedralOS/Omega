@@ -73,7 +73,7 @@ pub(crate) fn lower_operation<'a>(
             prepared,
             parameters_by_place,
         )?;
-        retain_origin(&mut site.operations[first_output..], selected, origin)?;
+        retain_origin(&mut site.operations.rows[first_output..], selected, origin)?;
         return Ok(());
     }
     let first_output = site.operations.len();

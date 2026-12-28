@@ -667,7 +667,7 @@ mod liveness_worklist_tests {
         frame_slot_pointer.insert(ptr_v.0, (FrameStorageSlotId::Local(slot), 0));
         let edge_reads = FlatMap::new();
         let const_u64 = StampMap::new();
-        let protected = StampSet::new();
+        let protected = StampMap::new();
 
         let removed = eliminate_dead_local_stores_cfg(
             &mut func,
@@ -1556,7 +1556,7 @@ mod liveness_worklist_tests {
         let mut frame_slot_pointer = StampMap::new();
         frame_slot_pointer.insert(0, (FrameStorageSlotId::Local(slot), 0));
         let const_u64 = StampMap::new();
-        let protected = StampSet::new();
+        let protected = StampMap::new();
         assert!(
             !eliminate_entry_block_dead_zero_init(
                 &mut DseScratch::default(),

@@ -221,7 +221,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) struct DseFacts<'a> 
         &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     pub(in crate::selected_rewrites::vector_promotion::cleanup) const_u64: &'a StampMap<usize>,
     pub(in crate::selected_rewrites::vector_promotion::cleanup) protected_origin_insts:
-        &'a StampSet,
+        &'a StampMap<usize>,
 }
 
 #[cfg(test)]
@@ -232,7 +232,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_dead_local_store
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
     structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     const_u64: &StampMap<usize>,
-    protected_origin_insts: &StampSet,
+    protected_origin_insts: &StampMap<usize>,
 ) -> bool {
     DseScratch::default().eliminate_dead_local_stores(
         function,
@@ -267,7 +267,7 @@ impl DseScratch {
         }
         let slot_ptr = |register: VirtualRegisterId| frame_slot_ptr.get(register.0).copied();
         let const_len = |register: VirtualRegisterId| const_u64.get(register.0).copied();
-        let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
+        let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains_key(id.0);
 
         let active_slot_index = &mut dse_scratch.active_slot_index;
         active_slot_index.clear();
@@ -809,14 +809,14 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
     frame_slot_pointer: &StampMap<(FrameStorageSlotId, u32)>,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     const_u64: &StampMap<usize>,
-    protected_origin_insts: &StampSet,
+    protected_origin_insts: &StampMap<usize>,
 ) -> bool {
     if slot_sizes.is_empty() {
         return false;
     }
     let slot_ptr = |register: VirtualRegisterId| frame_slot_pointer.get(register.0).copied();
     let const_len = |register: VirtualRegisterId| const_u64.get(register.0).copied();
-    let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
+    let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains_key(id.0);
     let Some(entry_idx) = function
         .blocks
         .iter()
@@ -1487,7 +1487,7 @@ mod dead_store_tests {
                     frame_slot_ptr: &pointers,
                     structural_edge_read_slots: &edge_reads,
                     const_u64: &StampMap::new(),
-                    protected_origin_insts: &StampSet::new(),
+                    protected_origin_insts: &StampMap::new(),
                 },
             );
             assert_eq!(removed, !observed);
@@ -1664,7 +1664,7 @@ mod dead_store_tests {
         frame_slot_pointer.insert(slot_pointer.0, (FrameStorageSlotId::Local(slot), 0));
         let structural_edge_read_slots = FlatMap::default();
         let constant_values = StampMap::default();
-        let protected_origin_instructions = StampSet::default();
+        let protected_origin_instructions = StampMap::default();
 
         let removed = eliminate_dead_local_stores_cfg(
             &mut function,

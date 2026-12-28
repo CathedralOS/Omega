@@ -2,6 +2,7 @@
 
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::dense_id_map::{DenseIdMap, ScopedDenseIdMap};
 use abstract_operations::{AbstractOperation, AbstractParameter};
 use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
@@ -16,7 +17,7 @@ pub(crate) fn lower_integer_widen(
     parameters: &[ScalarAbiValue],
     nonreturning_boundary: bool,
     values: &mut ScopedDenseIdMap<ValueId, KnownUnitInteger>,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
 ) -> Result<(), LoweringError> {
@@ -143,7 +144,7 @@ pub(crate) fn lower_integer_constant(
     nonreturning_boundary: bool,
     integer_constants: &mut DenseIdMap<ValueId, (OperationId, IntegerType, IntegerValue)>,
     scalar_values: &mut ScopedDenseIdMap<ValueId, KnownUnitInteger>,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     if nonreturning_boundary {
@@ -185,7 +186,7 @@ pub(crate) fn lower_boolean_constant(
         ValueId,
         (OperationId, bool, semantic_vocabulary::ScalarType),
     >,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     if nonreturning_boundary
@@ -215,7 +216,7 @@ pub(crate) fn lower_ieee_float_constant(
         ValueId,
         (OperationId, semantic_vocabulary::IeeeFloatValue),
     >,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     if nonreturning_boundary

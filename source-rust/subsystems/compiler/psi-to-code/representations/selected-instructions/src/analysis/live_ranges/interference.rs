@@ -105,6 +105,22 @@ impl VirtualInterferences {
         })
     }
 
+    /// Nonempty contiguous runs in stored order. A lower register can occur
+    /// in multiple runs until the producer canonicalizes the graph.
+    #[inline]
+    pub fn runs(&self) -> impl ExactSizeIterator<Item = (VirtualRegisterId, &[VirtualRegisterId])> {
+        let mut start = 0;
+        self.lower_ids
+            .iter()
+            .copied()
+            .zip(&self.run_ends)
+            .map(move |(lower, &end)| {
+                let higher = &self.higher_ids[start..end];
+                start = end;
+                (lower, higher)
+            })
+    }
+
     pub fn iter(&self) -> Interferences<'_> {
         Interferences {
             rows: self,

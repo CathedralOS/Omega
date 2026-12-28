@@ -1,5 +1,6 @@
 // Identify unique register-returned affine structural call results whose contiguous register fragments can back projected argument reads.
 
+use crate::target_lowering::control_flow::PendingInstructions;
 use calling_conventions::{ValueLocation, ValuePlacement};
 use semantic_vocabulary::PlaceId;
 use target_operations::TargetUnitOperation;
@@ -30,7 +31,7 @@ pub(crate) fn has_store_fragments(placement: &ValuePlacement) -> bool {
 }
 
 pub(crate) fn source(
-    operations: &[TargetUnitOperation],
+    operations: &PendingInstructions,
     place: PlaceId,
 ) -> Option<(&TargetStructuralHomeRequirement, &ValuePlacement)> {
     let mut sources = operations.iter().filter_map(|operation| {

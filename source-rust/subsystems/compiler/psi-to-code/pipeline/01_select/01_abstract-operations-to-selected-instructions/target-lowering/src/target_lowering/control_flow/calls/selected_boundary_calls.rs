@@ -46,15 +46,19 @@ pub(crate) fn resolve(
 }
 
 pub(crate) fn retain_origin(
-    operations: &mut [TargetUnitOperation],
+    operations: &mut [target_operations::TargetInstruction],
     installed: &SelectedBoundaryCall,
     origin: target_operations::NativeCallOrigin,
 ) -> Result<(), LoweringError> {
     let [
-        TargetUnitOperation::Call {
-            psi_operation,
-            target,
-            origin: actual,
+        target_operations::TargetInstruction {
+            kind:
+                TargetUnitOperation::Call {
+                    psi_operation,
+                    target,
+                    origin: actual,
+                    ..
+                },
             ..
         },
     ] = operations

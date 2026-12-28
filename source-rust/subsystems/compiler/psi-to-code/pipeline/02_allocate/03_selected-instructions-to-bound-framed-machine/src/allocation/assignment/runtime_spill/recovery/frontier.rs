@@ -123,7 +123,7 @@ impl SharedSpillProgress {
 
 /// A failed home can have thousands of spillable neighbors while a smaller
 /// clique has already exhausted its spill candidates. Look only at
-/// singleton domains in the focused adjacency rows. Missing rows, wide
+/// singleton domains in the adjacency rows. Missing rows, wide
 /// masks and tied values simply leave the ordinary search running.
 pub(super) fn exhausted_pressure(
     first: &RegisterHomeError,
@@ -169,11 +169,7 @@ pub(super) fn exhausted_pressure(
             continue;
         }
         let mut members = vec![seed];
-        for &neighbor in index
-            .register_neighbors(ranges, seed)
-            .iter()
-            .take(MAX_NEIGHBORS)
-        {
+        for &neighbor in index.register_neighbors(seed).iter().take(MAX_NEIGHBORS) {
             if let Some(views) = retired_views(neighbor)
                 && views & palette == views
                 && members.iter().all(|&member| {

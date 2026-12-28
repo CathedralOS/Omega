@@ -223,7 +223,8 @@ fn admit_native_providers_inner<'request>(
     // it did before.
     let entry_custody = callback_entries::PreparedEntries::new(input, request)
         .map_err(|reason| realization_error("callback entry admission", reason))?;
-    let installation = admit_checked_provider_installation(input, artifact, request)?;
+    let boundary_calls = crate::bindings::boundary_calls::BoundaryCalls::new(input.plan());
+    let installation = admit_checked_provider_installation(&boundary_calls, artifact, request)?;
     let reached_operations = input.reached_operations();
     let installed_interrupts = static_interrupts::admit(
         &reached_operations,
@@ -240,7 +241,6 @@ fn admit_native_providers_inner<'request>(
         request.terminal_authority_policy,
     )?;
     let compiler_builtins = compiler_builtins::reached_builtins(input, artifact, request)?;
-    let boundary_calls = crate::bindings::boundary_calls::BoundaryCalls::new(input.plan());
     let (native_settlements, native_mechanisms) = crate::native_binding_settlements::settle(
         input,
         &boundary_calls,
@@ -380,7 +380,8 @@ fn admit_native_providers_inner<'request>(
         }
     }
     let (run_settlements, run_mechanisms) = access_lifecycles::settle_empty_releases(
-        input,
+        input.module(),
+        &boundary_calls,
         request.profile,
         request.terminal_authority_policy,
     )?;
@@ -553,11 +554,11 @@ fn admit_native_providers_inner<'request>(
 }
 
 fn admit_checked_provider_installation(
-    input: &AdmissionSource,
+    boundary_calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     request: &ProviderAdmissionRequest<'_, '_>,
 ) -> Result<Option<AdmittedProviderInstallation>, Vec<Diagnostic>> {
-    let plan = input.plan();
+    let plan = boundary_calls.plan();
     let view = artifact.view();
     let dependencies = target_provider_admission::matching_folded_constant_dependencies(
         view,
@@ -583,7 +584,7 @@ fn admit_checked_provider_installation(
     }
     let mut installation =
         crate::provider_installation::admit_provider_installation_with_projection(
-            plan,
+            boundary_calls,
             view,
             request.checked_adapters,
         )

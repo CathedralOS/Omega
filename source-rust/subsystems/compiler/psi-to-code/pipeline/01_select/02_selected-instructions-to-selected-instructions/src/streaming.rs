@@ -412,6 +412,30 @@ impl PreparedSelectedOptimization {
             && let Some(config) = &self.packed_config
         {
             let deployment = self.base_contracts.x86_deployment_features().with_implied();
+            // Without an entry feature, a local probe or an existing wide
+            // operation, promotion cannot establish an AVX path. Share the
+            // original graph only if the ABI effects are also invariant.
+            if !deployment.contains(X86TargetFeature::Avx)
+                && let Some(dispatch) = &x86_pre_dispatch
+                && dispatch.probes.is_empty()
+                && let Some(policy) = worker.machines.calling_policy(&function)
+                && let Some(upper) = summarize_vzeroupper_function(
+                    &function,
+                    &self.ordered_machines,
+                    policy == calling_conventions::CallingPolicy::MicrosoftX64,
+                    &self.register_environment,
+                    &self.keys,
+                )
+                && upper.scalar_effects_are_stable()
+            {
+                return Ok(Stage05Pass0Summary {
+                    encoded_scalar,
+                    x86_pre_dispatch,
+                    x86_post_avx_dispatch: None,
+                    vzeroupper: Some(upper),
+                    needs_late_x86: false,
+                });
+            }
             let outcome = promote_and_simplify_one_function(
                 &mut function,
                 X86FeatureSet::EMPTY,
@@ -455,7 +479,7 @@ impl PreparedSelectedOptimization {
 
     /// Solves global Pass-0 summaries (`EncodedScalarPlan`, x86 entry feature
     /// proofs, `use_vex_xmm_saves`, and `VZeroUpperPlan`) once before Pass 1.
-    pub fn finalize_pass0(&mut self, summaries: Vec<Stage05Pass0Summary>) {
+    pub fn finalize_pass0(&mut self, mut summaries: Vec<Stage05Pass0Summary>) {
         let function_count = self.ordered_machines.len();
         let mut encoded_obs = Vec::with_capacity(if self.has_packed_vector {
             summaries.len()
@@ -466,17 +490,23 @@ impl PreparedSelectedOptimization {
         let mut post_avx_dispatch = Vec::new();
         let mut vzu_summaries = Vec::new();
         let mut any_late_x86 = false;
-        for summary in summaries {
-            if let Some(obs) = summary.encoded_scalar {
+        let mut changed_dispatch = false;
+        for summary in &mut summaries {
+            if let Some(obs) = summary.encoded_scalar.take() {
                 encoded_obs.push(obs);
             }
-            if let Some(dispatch) = summary.x86_pre_dispatch {
+            if let Some(dispatch) = summary.x86_pre_dispatch.as_ref() {
                 pre_dispatch.push(dispatch);
             }
-            if let Some(dispatch) = summary.x86_post_avx_dispatch {
+            changed_dispatch |= summary.x86_post_avx_dispatch.is_some();
+            if let Some(dispatch) = summary
+                .x86_post_avx_dispatch
+                .as_ref()
+                .or(summary.x86_pre_dispatch.as_ref())
+            {
                 post_avx_dispatch.push(dispatch);
             }
-            if let Some(vzu) = summary.vzeroupper {
+            if let Some(vzu) = summary.vzeroupper.take() {
                 vzu_summaries.push(vzu);
             }
             any_late_x86 |= summary.needs_late_x86;
@@ -526,7 +556,7 @@ impl PreparedSelectedOptimization {
             let promotion_entries = before.entries(vector_features, function_count);
             let graph_search_entries =
                 before.entries(&[X86TargetFeature::Avx512vl], function_count);
-            let mut after = if post_avx_dispatch.is_empty() {
+            let mut after = if !changed_dispatch {
                 before
             } else {
                 DispatchProofs::new(&post_avx_dispatch, &self.base_contracts)
@@ -1182,7 +1212,7 @@ struct DispatchGraph {
 
 impl DispatchGraph {
     fn new(
-        summaries: &[X86FunctionDispatchSummary],
+        summaries: &[&X86FunctionDispatchSummary],
         contracts: Option<&SelectedProgramContracts>,
     ) -> Self {
         let function_count = summaries.len();
@@ -1274,7 +1304,10 @@ struct DispatchProofs {
 }
 
 impl DispatchProofs {
-    fn new(summaries: &[X86FunctionDispatchSummary], contracts: &SelectedProgramContracts) -> Self {
+    fn new(
+        summaries: &[&X86FunctionDispatchSummary],
+        contracts: &SelectedProgramContracts,
+    ) -> Self {
         let probes = summaries
             .iter()
             .fold(X86FeatureSet::EMPTY, |set, summary| {

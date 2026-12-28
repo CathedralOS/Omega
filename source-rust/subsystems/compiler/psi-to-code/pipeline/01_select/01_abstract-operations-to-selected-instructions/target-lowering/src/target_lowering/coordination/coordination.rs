@@ -6,9 +6,7 @@ use super::function::lower_function;
 use super::scalar_abi::{
     derive_fixed_scalar_function_abi, derive_mixed_structural_scalar_function_abi,
 };
-use crate::preparation::{
-    PreparationEvidence, PreparedCallableInvocations, Projection, ProjectionInputs,
-};
+use crate::preparation::{CallableProjection, PreparationEvidence, Projection, ProjectionInputs};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -19,6 +17,7 @@ use settlement_roster::validate_settlement_roster;
 use std::borrow::Cow;
 use target::NativeTarget;
 use target_operations::{BoundarySettlementBinding, TargetFunction, TargetOperationPlan};
+use verified_optimization_input::publication::EmissionProgramFacts;
 
 mod installed_provider_calls;
 pub(crate) mod native_callbacks;
@@ -44,17 +43,30 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     target: NativeTarget,
     options: TargetLoweringOptions<'_>,
     preparation: ProjectionInputs<'_>,
-    invocations: &PreparedCallableInvocations,
+    callable_projection: CallableProjection<'_>,
     selection: optimization_core::OptimizationSelectionIdentity,
     budget: optimization_core::OptimizationWorkBudget,
 ) -> Result<
     (
         TargetOperationPlan,
         legalized_operations::PreparedExecutionPlan,
+        EmissionProgramFacts,
     ),
     LoweringError,
 > {
     let unit = input.as_ref();
+    // Both consumers read the same frozen roster. Finish the callable query
+    // and drop its descriptor graph before creating target instructions.
+    let ranges = crate::operation_ranges::<Workers>(unit);
+    let (invocations, publication) = Workers::join(
+        move || callable_projection.solve::<Workers>(&unit.callables),
+        || crate::preparation::capture_source_publication_from_unit::<Workers>(plan, unit, &ranges),
+    );
+    let invocations = invocations.map_err(|reason| {
+        super::optimized::preparation_error(
+            crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
+        )
+    })?;
     let TargetLoweringOptions {
         settlement_bindings,
         installation,
@@ -296,16 +308,12 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     };
     drop(unit_functions_by_machine);
     drop(boundary_calls);
-    // Publication and lowering visit the same operation roster. Equal function
-    // counts leave one worker carrying entire runs of large generated bodies.
-    let ranges = crate::operation_ranges::<Workers>(unit);
-    let publication =
-        crate::preparation::capture_source_publication_from_unit::<Workers>(plan, unit, &ranges);
+    let (publication, emission) = publication.map_err(|reason| LoweringError::Publication {
+        machine: plan.entry,
+        reason: reason.into(),
+    })?;
     let mut target_plan = TargetOperationPlan {
-        publication: publication.map_err(|reason| LoweringError::Publication {
-            machine: plan.entry,
-            reason: reason.into(),
-        })?,
+        publication,
         borrowed_storage_layouts: borrowed_layouts.clone(),
         psi: plan.psi,
         target,
@@ -445,13 +453,13 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         proved,
         evidence,
         rosters,
-        invocations,
+        &invocations,
         abis,
         selection,
         budget,
     )
     .map_err(super::optimized::preparation_error)?;
-    Ok((target_plan, prepared))
+    Ok((target_plan, prepared, emission))
 }
 
 #[cfg(test)]
@@ -474,10 +482,10 @@ fn lower_fixture<Workers: legalized_operations::function_ranges::FunctionRanges>
             &module,
             &interrupts,
         );
-    let invocations = PreparedCallableInvocations::new(
-        &input,
-        &crate::preparation::NativeCallableBindings::default(),
-    )
+    let roots = crate::preparation::NativeCallableBindings::default();
+    let callable_projection = CallableProjection::new::<
+        legalized_operations::function_ranges::SingleRange,
+    >(&input, &roots, None, &[])
     .unwrap();
     lower_and_prepare::<Workers>(
         plan,
@@ -495,10 +503,11 @@ fn lower_fixture<Workers: legalized_operations::function_ranges::FunctionRanges>
             types: crate::test_support::fixture_types(),
             eliminate_invariants: false,
         },
-        &invocations,
+        callable_projection,
         optimization_core::OptimizationSelections::default().identity(),
         crate::test_support::standalone_budget(),
     )
+    .map(|(target, prepared, _)| (target, prepared))
 }
 
 #[test]

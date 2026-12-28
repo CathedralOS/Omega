@@ -28,6 +28,25 @@ mod selection;
 mod single_function;
 
 pub(crate) use batch_loop::probe_placement;
+fn pressure_function(error: &crate::allocation::RegisterHomeError) -> Option<usize> {
+    match error {
+        crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
+        | crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. }
+        | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { function, .. } => {
+            Some(*function)
+        }
+        crate::allocation::RegisterHomeError::RootMismatch
+        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
+    }
+}
 use batch_loop::{recover_before_legality as recover_before_legality_loop, recover_over};
 use candidates::is_recovery_candidate;
 pub(crate) use candidates::{BatchFunctionIndex, candidates, transformations};

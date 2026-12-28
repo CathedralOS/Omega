@@ -2,6 +2,7 @@
 use super::{
     AdmittedLoweringFacts, VerifiedPsiOptimizationInput, checked_call,
     inline_views::has_inline_views,
+    reference_slots::{FunctionDemand, ReferenceDemand},
 };
 use abstract_operations::{
     AbstractBoundaryResult, AbstractOperation, AbstractStructuralCallResult,
@@ -114,16 +115,13 @@ impl VerifiedPsiOptimizationInput {
                 let mut local_bodies = Vec::new();
                 let mut local_results = Vec::new();
                 let mut local_pending = Vec::new();
-                let mut local_has_borrow_at = false;
                 let mut local_call_edges: Vec<MachineId> = Vec::new();
-                let mut local_function_edges: Vec<(usize, bool)> = Vec::with_capacity(range.len());
+                let mut local_function_edges = Vec::with_capacity(range.len());
                 for function in &plan.functions[range] {
                     let mut reaches_opaque = false;
+                    let mut demand = FunctionDemand::new(function, &type_index);
                     for operation in function.operations() {
-                        if matches!(operation, AbstractOperation::BorrowAt { .. }) {
-                            local_has_borrow_at = true;
-                            continue;
-                        }
+                        demand.observe(operation, &type_index);
                         if matches!(
                             operation,
                             AbstractOperation::Jump { .. }
@@ -228,14 +226,13 @@ impl VerifiedPsiOptimizationInput {
                             origins: Vec::new(),
                         });
                     }
-                    local_function_edges.push((local_call_edges.len(), reaches_opaque));
+                    local_function_edges.push((local_call_edges.len(), reaches_opaque, demand));
                 }
                 Ok::<_, String>((
                     local_bindings,
                     local_bodies,
                     local_results,
                     local_pending,
-                    local_has_borrow_at,
                     local_call_edges,
                     local_function_edges,
                 ))
@@ -243,7 +240,7 @@ impl VerifiedPsiOptimizationInput {
         );
         drop(type_index);
         let mut pending = Vec::new();
-        let mut has_borrow_at = false;
+        let mut demand = ReferenceDemand::default();
         let mut call_graph_offsets = Vec::with_capacity(plan.functions.len() + 1);
         call_graph_offsets.push(0usize);
         let mut call_graph_edges: Vec<MachineId> = Vec::new();
@@ -254,11 +251,9 @@ impl VerifiedPsiOptimizationInput {
                 local_bodies,
                 local_results,
                 local_pending,
-                local_has_borrow_at,
                 local_call_edges,
                 local_function_edges,
             ) = part?;
-            has_borrow_at |= local_has_borrow_at;
             calls.bindings.extend(local_bindings);
             calls.bodies.extend(local_bodies);
             let result_base = calls.results.len();
@@ -266,11 +261,13 @@ impl VerifiedPsiOptimizationInput {
             calls.results.extend(local_results);
             let edge_base = call_graph_edges.len();
             call_graph_edges.extend(local_call_edges);
-            for (local_end, opaque) in local_function_edges {
+            for (local_end, opaque, function_demand) in local_function_edges {
+                demand.record(function_demand);
                 call_graph_offsets.push(edge_base + local_end);
                 call_graph_opaque.push(opaque);
             }
         }
+        let has_borrow_at = demand.has_borrow_at();
         let call_graph = DescriptorCallGraph {
             offsets: call_graph_offsets,
             edges: call_graph_edges,
@@ -393,7 +390,7 @@ impl VerifiedPsiOptimizationInput {
         };
         let view_origins = compute_views()?;
         let (reference_slots, reusable_reference_graph) =
-            crate::reference_slots::catalog::<Workers>(self, &seed, &calls, &call_graph);
+            crate::reference_slots::catalog::<Workers>(self, &seed, &calls, &call_graph, demand);
         for (index, origins) in view_origins.into_iter().flatten() {
             calls.results[index].origins = origins;
         }

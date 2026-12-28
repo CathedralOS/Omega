@@ -21,23 +21,22 @@ pub struct PreparedCallableInvocations {
     )>, // Separate fixed-point summaries for each activated callback, interrupt, or selected-body root so whole-program unions never widen an independent entry's inputs.
 }
 
-impl PreparedCallableInvocations {
-    #[allow(dead_code)]
-    pub fn new(
-        unit: &optimization_unit::PsiOptimizationUnit,
-        bindings: &NativeCallableBindings,
-    ) -> Result<Self, &'static str> {
-        Self::new_reusing::<legalized_operations::function_ranges::SingleRange>(
-            unit,
-            bindings,
-            None,
-            &[],
-        )
-    }
+/// The invocation solver owns its flow rows. It needs the immutable catalog
+/// but no longer borrows the function bodies that the target workers consume.
+pub(crate) struct CallableProjection<'a> {
+    rows: terminal_semantics::callable_values::CallableValueRows,
+    bindings: &'a NativeCallableBindings,
+    structural_types: abstract_operations::StructuralTypeCatalog,
+    psi: terminal_psi::TerminalPsiIdentity,
+    optimization_unit: optimization_core::OptimizationUnitIdentity,
+    work_schedule: semantic_vocabulary::WorkScheduleIdentity,
+    entry: semantic_vocabulary::MachineId,
+}
 
-    pub fn new_reusing<Workers: legalized_operations::function_ranges::FunctionRanges>(
+impl<'a> CallableProjection<'a> {
+    pub(crate) fn new<Workers: legalized_operations::function_ranges::FunctionRanges>(
         unit: &optimization_unit::PsiOptimizationUnit,
-        bindings: &NativeCallableBindings,
+        bindings: &'a NativeCallableBindings,
         reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
         invalidated_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<Self, &'static str> {
@@ -48,19 +47,40 @@ impl PreparedCallableInvocations {
             invalidated_machines,
         )?
         .into_rows();
+        Ok(Self {
+            rows,
+            bindings,
+            structural_types: unit.structural_types.clone(),
+            psi: unit.psi,
+            optimization_unit: unit.identity,
+            work_schedule: unit.work_schedule,
+            entry: unit.entry,
+        })
+    }
+
+    pub(crate) fn solve<Workers: legalized_operations::function_ranges::FunctionRanges>(
+        self,
+        callables: &terminal_psi::TerminalCallableCatalog,
+    ) -> Result<PreparedCallableInvocations, &'static str> {
+        let Self {
+            rows,
+            bindings,
+            structural_types,
+            psi,
+            optimization_unit,
+            work_schedule,
+            entry,
+        } = self;
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            unit.structural_types.as_slice(),
+            structural_types.as_slice(),
         );
-        let view = rows.view_with_catalog(
-            &unit.callables,
-            unit.structural_types.as_slice(),
-            Some(&type_index),
-        );
+        let view =
+            rows.view_with_catalog(callables, structural_types.as_slice(), Some(&type_index));
         let roots = bindings.private_entries();
         let invocations =
             terminal_semantics::callable_values::reachable_callable_invocations_with_roots(
                 view,
-                bindings.roots(unit.entry),
+                bindings.roots(entry),
                 roots,
             )?;
         // Each activated callback, interrupt or selected-body root is a real
@@ -71,7 +91,7 @@ impl PreparedCallableInvocations {
             .roots
             .iter()
             .copied()
-            .filter(|&entry| entry != unit.entry)
+            .filter(|&candidate| candidate != entry)
             .collect();
         let compute_entry = |entry: semantic_vocabulary::MachineId| {
             let summary =
@@ -97,14 +117,25 @@ impl PreparedCallableInvocations {
             entry_invocations.extend(part?);
         }
         drop(rows);
-        Ok(Self {
-            psi: unit.psi,
-            optimization_unit: unit.identity,
-            work_schedule: unit.work_schedule,
-            entry: unit.entry,
+        Ok(PreparedCallableInvocations {
+            psi,
+            optimization_unit,
+            work_schedule,
+            entry,
             invocations: std::sync::Arc::new(invocations),
             entry_invocations,
         })
+    }
+}
+impl PreparedCallableInvocations {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(
+        unit: &optimization_unit::PsiOptimizationUnit,
+        bindings: &NativeCallableBindings,
+    ) -> Result<Self, &'static str> {
+        use legalized_operations::function_ranges::SingleRange;
+        CallableProjection::new::<SingleRange>(unit, bindings, None, &[])?
+            .solve::<SingleRange>(&unit.callables)
     }
 
     pub(crate) fn for_target(

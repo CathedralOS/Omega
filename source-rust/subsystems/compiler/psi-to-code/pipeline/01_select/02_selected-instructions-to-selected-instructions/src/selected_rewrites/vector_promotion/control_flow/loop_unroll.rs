@@ -1751,14 +1751,9 @@ pub(super) fn unroll_with_ranges(
             break;
         }
 
-        let kept: Vec<SelectedBlock> = function
+        function
             .blocks
-            .iter()
-            .enumerate()
-            .filter(|&(block_index, _)| !removed_blocks[block_index])
-            .map(|(_, block)| block.clone())
-            .collect();
-        function.blocks = SelectedBlocks::from(kept);
+            .retain_indexed(|block_index, _| !removed_blocks[block_index]);
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
         selected_instructions::compaction::compact_with_ranges(

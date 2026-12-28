@@ -150,7 +150,7 @@ pub struct PreparedSelectionSession {
     can_defer_contracts: bool,
     caller_updates: CallerRangeUpdates,
     dispatch_entries: Vec<target::X86FeatureSet>,
-    local_wide_features: Vec<Vec<target::X86FeatureSet>>, // Non-empty only for `dispatch` functions needing wide reselect.
+    local_wide_features: Vec<Option<Vec<target::X86FeatureSet>>>, // Some(empty) means only the entry contributes.
 }
 
 impl PreparedSelectionSession {
@@ -687,264 +687,179 @@ impl PreparedSelectionSession {
         let call_key_index = &self.call_key_index;
         let target_facts = self.target_facts;
         let proofs = &self.proofs;
-        let unique_catalogs = &self.unique_catalogs;
-        let target = bound.plan().target;
+        // Dispatch initially knows only deployment and local guards. Keep each
+        // body's small observations by ordinal, so a stronger entry proof only
+        // replaces facts for bodies which actually consume the new feature.
         let dispatch = self.dispatch;
         let deployment_features = self.flags.x86_deployment_features;
         let dispatch_analysis =
             dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
-
-        let step0_parts = map_selection_ranges::<Workers, _>(
-            (0..function_count).map(|index| self.selection_work(index)),
-            |range| {
-                let geometries = build_geometries(unique_catalogs, target)
-                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
-                let mut cleanup = CleanupScratch::new();
-                let mut instructions = Vec::new();
-                let mut worker_state = if run_observer {
-                    Some(init_worker().map_err(Err)?)
-                } else {
-                    None
-                };
-                let mut caller_facts = CallerFacts::default();
-                let mut dispatch_summaries = Vec::new();
-                let mut wide_features_rows = Vec::new();
-                let mut call_summaries = Vec::new();
-                let mut observed = Vec::new();
-
-                for sorted_index in range {
-                    let source = self.source_ref(sorted_index);
-                    let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                    let (declarations, inputs) = source.native_layout_inputs();
-                    let normalize_entry_integers =
-                        base_contracts.requires_entry_integer_normalization(source.machine);
-                    let bundle = scalar_graph::build(
-                        sorted_index,
-                        source,
-                        geometries.get(declarations, inputs).ok_or_else(|| {
-                            Ok(OptimizedSelectionPipelineError::Selection(
-                                SelectedInstructionError::custody(),
-                            ))
-                        })?,
-                        SelectionContext {
-                            constraints,
-                            environment,
-                            call_key_index,
-                            backings: &backings,
-                            input: &selection,
-                            wide_features: None,
-                            normalize_entry_integers,
-                            defer_contracts: pass0_defer,
-                            target_facts,
-                        },
-                        &mut cleanup,
-                        &mut instructions,
-                    )
-                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
-
-                    if let Some(analysis) = &dispatch_analysis {
-                        dispatch_summaries.push(analysis.summarize(&bundle.function));
-                        let may_reselect = needs_wide_reselect(source, deployment_features, None);
-                        if may_reselect {
-                            wide_features_rows.push((sorted_index, bundle.local_wide_features));
-                        } else {
-                            if need_callers {
-                                caller_facts.record(&bundle, base_contracts, &bound, environment);
-                            }
-                            if collect_call_summaries {
-                                call_summaries.push((
-                                    sorted_index,
-                                    selected_call_summary_of(&bundle.function),
-                                ));
-                            }
-                            if let Some(state) = worker_state.as_mut() {
-                                let summary = observe_function(
-                                    state,
-                                    sorted_index,
-                                    bundle.function,
-                                    bundle.transport.selected_value_ranges,
-                                )
-                                .map_err(Err)?;
-                                observed.push((sorted_index, summary));
-                            }
-                        }
+        type WideProofs<'a> = (
+            &'a [target::X86FeatureSet],
+            &'a [Option<Vec<target::X86FeatureSet>>],
+        );
+        let select = |indices: &[usize], proved: Option<WideProofs<'_>>| {
+            map_selection_ranges::<Workers, _>(
+                indices.iter().map(|&index| self.selection_work(index)),
+                |range| {
+                    let mut scratch = self.new_worker_scratch().map_err(Ok)?;
+                    let mut worker_state = if run_observer {
+                        Some(init_worker().map_err(Err)?)
                     } else {
+                        None
+                    };
+                    let mut rows = Vec::with_capacity(range.len());
+                    for &sorted_index in &indices[range] {
+                        let source = self.source_ref(sorted_index);
+                        let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                        let (declarations, inputs) = source.native_layout_inputs();
+                        let wide_features = proved.map(|(entries, local)| WideFeatures {
+                            entry: entries[sorted_index],
+                            blocks: local[sorted_index].as_deref().expect("selected wide proof"),
+                        });
+                        let bundle = scalar_graph::build(
+                            sorted_index,
+                            source,
+                            scratch
+                                .geometries
+                                .get(declarations, inputs)
+                                .ok_or_else(|| {
+                                    Ok(OptimizedSelectionPipelineError::Selection(
+                                        SelectedInstructionError::custody(),
+                                    ))
+                                })?,
+                            SelectionContext {
+                                constraints,
+                                environment,
+                                call_key_index,
+                                backings: &backings,
+                                input: &selection,
+                                wide_features,
+                                normalize_entry_integers: base_contracts
+                                    .requires_entry_integer_normalization(source.machine),
+                                defer_contracts: pass0_defer,
+                                target_facts,
+                            },
+                            &mut scratch.cleanup,
+                            &mut scratch.instructions,
+                        )
+                        .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+                        let guards = if proved.is_none() {
+                            dispatch_analysis
+                                .as_ref()
+                                .map(|analysis| analysis.summarize(&bundle.function))
+                        } else {
+                            None
+                        };
+                        let mut callers = CallerFacts::default();
                         if need_callers {
-                            caller_facts.record(&bundle, base_contracts, &bound, environment);
+                            callers.record(&bundle, base_contracts, &bound, environment);
                         }
-                        if collect_call_summaries {
-                            call_summaries
-                                .push((sorted_index, selected_call_summary_of(&bundle.function)));
-                        }
-                        if let Some(state) = worker_state.as_mut() {
-                            let summary = observe_function(
+                        let calls = collect_call_summaries
+                            .then(|| selected_call_summary_of(&bundle.function));
+                        let observed = worker_state.as_mut().map(|state| {
+                            observe_function(
                                 state,
                                 sorted_index,
                                 bundle.function,
                                 bundle.transport.selected_value_ranges,
                             )
-                            .map_err(Err)?;
-                            observed.push((sorted_index, summary));
-                        }
+                        });
+                        let observed = match observed {
+                            Some(Err(error)) => {
+                                // Only an unresolved dispatch candidate may still
+                                // change. Never let failed scratch reach a peer.
+                                if guards.is_none()
+                                    || !needs_wide_reselect(source, deployment_features, None)
+                                {
+                                    return Err(Err(error));
+                                }
+                                worker_state = Some(init_worker().map_err(Err)?);
+                                Some(Err(error))
+                            }
+                            other => other,
+                        };
+                        rows.push((
+                            sorted_index,
+                            guards,
+                            bundle.local_wide_features,
+                            (callers, calls, observed),
+                        ));
                     }
-                    // `bundle` drops here — zero whole-program SelectedFunction retention.
+                    Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
+                },
+            )
+        };
+
+        let mut indices: Vec<_> = (0..function_count).collect();
+        let mut summaries = Vec::with_capacity(if dispatch { function_count } else { 0 });
+        let mut local_features = Vec::with_capacity(summaries.capacity());
+        let mut facts = Vec::with_capacity(function_count);
+        for part in select(&indices, None) {
+            for (index, guards, features, row) in part? {
+                debug_assert_eq!(index, facts.len());
+                if let Some(guards) = guards {
+                    summaries.push(guards);
+                    local_features.push(Some(features));
                 }
-                Ok::<_, Result<OptimizedSelectionPipelineError, E>>((
-                    caller_facts,
-                    dispatch_summaries,
-                    wide_features_rows,
-                    call_summaries,
-                    observed,
-                ))
-            },
-        );
-
-        let mut all_caller_facts = Vec::new();
-        let mut all_dispatch_summaries =
-            Vec::with_capacity(if dispatch { function_count } else { 0 });
-        let mut reselect_candidates: Vec<(usize, Vec<target::X86FeatureSet>)> = Vec::new();
-        let mut call_summaries_indexed: Vec<Option<SelectedCallSummary>> = if collect_call_summaries
-        {
-            (0..function_count).map(|_| None).collect()
-        } else {
-            Vec::new()
-        };
-        let mut observed_indexed: Vec<Option<Summary>> = if run_observer {
-            (0..function_count).map(|_| None).collect()
-        } else {
-            Vec::new()
-        };
-
-        for part in step0_parts {
-            let (callers, summaries, wide_rows, call_sums, obs) = part?;
-            if need_callers {
-                all_caller_facts.push(callers);
-            }
-            all_dispatch_summaries.extend(summaries);
-            reselect_candidates.extend(wide_rows);
-            for (sorted_index, summary) in call_sums {
-                call_summaries_indexed[sorted_index] = Some(summary);
-            }
-            for (sorted_index, summary) in obs {
-                observed_indexed[sorted_index] = Some(summary);
+                facts.push(row);
             }
         }
-
         if dispatch {
-            all_dispatch_summaries.sort_unstable_by_key(|summary| summary.machine());
-            let entries = dispatch_entries(&all_dispatch_summaries, base_contracts);
-            drop(all_dispatch_summaries);
-
-            let mut local_wide_features = vec![Vec::new(); function_count];
-            for (sorted_index, blocks) in &reselect_candidates {
-                local_wide_features[*sorted_index] = blocks.clone();
-            }
-
-            if !reselect_candidates.is_empty()
-                && (need_callers || collect_call_summaries || run_observer)
+            let entries = dispatch_entries(&summaries, base_contracts);
+            drop(summaries);
+            indices.retain(|&index| {
+                let proof = WideFeatures {
+                    entry: entries[index],
+                    blocks: local_features[index]
+                        .as_deref()
+                        .expect("initial block features"),
+                };
+                let needed =
+                    needs_wide_reselect(self.source_ref(index), deployment_features, Some(&proof));
+                if !needed {
+                    local_features[index] = None;
+                }
+                needed
+            });
+            // An observer error for a candidate whose features did not change
+            // still outranks later candidates, including their selection errors.
+            if let Some(first) = facts
+                .iter()
+                .enumerate()
+                .position(|(index, (_, _, observed))| {
+                    local_features[index].is_none() && matches!(observed, Some(Err(_)))
+                })
             {
-                let step1_parts = map_selection_ranges::<Workers, _>(
-                    reselect_candidates
-                        .iter()
-                        .map(|(index, _)| self.selection_work(*index)),
-                    |range| {
-                        let geometries =
-                            build_geometries(unique_catalogs, target).map_err(|error| {
-                                Ok(OptimizedSelectionPipelineError::Selection(error))
-                            })?;
-                        let mut cleanup = CleanupScratch::new();
-                        let mut instructions = Vec::new();
-                        let mut worker_state = if run_observer {
-                            Some(init_worker().map_err(Err)?)
-                        } else {
-                            None
-                        };
-                        let mut caller_facts = CallerFacts::default();
-                        let mut call_sums = Vec::new();
-                        let mut obs = Vec::new();
-                        for candidate_pos in range {
-                            let (sorted_index, ref local_blocks) =
-                                reselect_candidates[candidate_pos];
-                            let source = self.source_ref(sorted_index);
-                            let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                            let proof = WideFeatures {
-                                entry: entries[sorted_index],
-                                blocks: local_blocks,
-                            };
-                            let wide =
-                                needs_wide_reselect(source, deployment_features, Some(&proof))
-                                    .then_some(proof);
-                            let (declarations, inputs) = source.native_layout_inputs();
-                            let bundle = scalar_graph::build(
-                                sorted_index,
-                                source,
-                                geometries.get(declarations, inputs).ok_or_else(|| {
-                                    Ok(OptimizedSelectionPipelineError::Selection(
-                                        SelectedInstructionError::custody(),
-                                    ))
-                                })?,
-                                SelectionContext {
-                                    constraints,
-                                    environment,
-                                    call_key_index,
-                                    backings: &backings,
-                                    input: &selection,
-                                    wide_features: wide,
-                                    normalize_entry_integers: base_contracts
-                                        .requires_entry_integer_normalization(source.machine),
-                                    defer_contracts: pass0_defer,
-                                    target_facts,
-                                },
-                                &mut cleanup,
-                                &mut instructions,
-                            )
-                            .map_err(|error| {
-                                Ok(OptimizedSelectionPipelineError::Selection(error))
-                            })?;
-                            if need_callers {
-                                caller_facts.record(&bundle, base_contracts, &bound, environment);
-                            }
-                            if collect_call_summaries {
-                                call_sums.push((
-                                    sorted_index,
-                                    selected_call_summary_of(&bundle.function),
-                                ));
-                            }
-                            if let Some(state) = worker_state.as_mut() {
-                                let summary = observe_function(
-                                    state,
-                                    sorted_index,
-                                    bundle.function,
-                                    bundle.transport.selected_value_ranges,
-                                )
-                                .map_err(Err)?;
-                                obs.push((sorted_index, summary));
-                            }
-                        }
-                        Ok::<_, Result<OptimizedSelectionPipelineError, E>>((
-                            caller_facts,
-                            call_sums,
-                            obs,
-                        ))
-                    },
-                );
-                for part in step1_parts {
-                    let (callers, call_sums, obs) = part?;
-                    if need_callers {
-                        all_caller_facts.push(callers);
-                    }
-                    for (sorted_index, summary) in call_sums {
-                        call_summaries_indexed[sorted_index] = Some(summary);
-                    }
-                    for (sorted_index, summary) in obs {
-                        observed_indexed[sorted_index] = Some(summary);
+                indices.truncate(indices.partition_point(|&index| index < first));
+            }
+            if !indices.is_empty() && (need_callers || collect_call_summaries || run_observer) {
+                for part in select(&indices, Some((&entries, &local_features))) {
+                    for (index, _, _, row) in part? {
+                        // The earlier observation (including its verdict) described
+                        // the superseded selection. Publish only the final one.
+                        facts[index] = row;
                     }
                 }
             }
             self.dispatch_entries = entries;
-            self.local_wide_features = local_wide_features;
+            self.local_wide_features = local_features;
         }
 
+        let mut all_caller_facts = Vec::new();
+        let mut call_summaries = Vec::new();
+        let mut observations = Vec::new();
+        for (callers, calls, observed) in facts {
+            if need_callers {
+                all_caller_facts.push(callers);
+            }
+            if let Some(summary) = calls {
+                call_summaries.push(summary);
+            }
+            if let Some(observation) = observed {
+                observations.push(observation.map_err(Err)?);
+            }
+        }
         if need_callers {
             self.caller_updates =
                 caller_ranges::resolve(&self.expected_caller_sites, all_caller_facts).ok_or_else(
@@ -955,16 +870,7 @@ impl PreparedSelectionSession {
                     },
                 )?;
         }
-
-        let final_call_summaries = call_summaries_indexed
-            .into_iter()
-            .map(|slot| slot.expect("every function produced a call summary"))
-            .collect();
-        let final_observed = observed_indexed
-            .into_iter()
-            .map(|slot| slot.expect("every function was observed during prepass"))
-            .collect();
-        Ok((final_call_summaries, final_observed))
+        Ok((call_summaries, observations))
     }
 
     /// Move out the owned function slots after the interprocedural prepass.
@@ -998,13 +904,12 @@ impl PreparedSelectionSession {
         };
         let target_op_count = self.operation_counts[sorted_index] as u64;
         let wide_features = if self.dispatch {
-            let local_blocks = &self.local_wide_features[sorted_index];
-            let proof = WideFeatures {
-                entry: self.dispatch_entries[sorted_index],
-                blocks: local_blocks,
-            };
-            needs_wide_reselect(source_ref, self.flags.x86_deployment_features, Some(&proof))
-                .then_some(proof)
+            self.local_wide_features[sorted_index]
+                .as_deref()
+                .map(|blocks| WideFeatures {
+                    entry: self.dispatch_entries[sorted_index],
+                    blocks,
+                })
         } else {
             None
         };

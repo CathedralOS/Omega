@@ -636,23 +636,7 @@ fn recover_over_unsealed(
     let mut round_had_single_failure = pending_pressure.is_empty();
     loop {
         let selected = current.selected();
-        let failure_function = match &failure {
-            crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
-            | crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. }
-            | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
-                function, ..
-            } => Some(*function),
-            crate::allocation::RegisterHomeError::RootMismatch
-            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
-            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
-            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
-            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
-            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
-            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
-            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
-            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
-            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
-        };
+        let failure_function = pressure_function(&failure);
         if let Some(func_idx) = failure_function
             && batch_indices.get(func_idx).is_none_or(Option::is_none)
             && let Some(func_ranges) = current_facts.range_functions().get(func_idx)
@@ -662,7 +646,7 @@ fn recover_over_unsealed(
             }
             let function_body = selected.plan().functions.get(func_idx);
             batch_indices[func_idx] =
-                Some(BatchFunctionIndex::with_function_legality_depths_and_focus(
+                Some(BatchFunctionIndex::with_function_legality_and_pressure(
                     func_ranges,
                     function_body,
                     current_facts
@@ -671,7 +655,7 @@ fn recover_over_unsealed(
                         .map(|legality| legality.as_ref()),
                     Some(environment.physical()),
                     None,
-                    None,
+                    0,
                 ));
         }
         let domain = FailedDomain::of(&failure, current_facts.range_functions(), &batch_indices);

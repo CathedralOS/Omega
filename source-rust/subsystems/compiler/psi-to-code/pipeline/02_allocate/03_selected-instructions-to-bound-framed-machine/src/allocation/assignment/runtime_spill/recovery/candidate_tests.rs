@@ -1,4 +1,4 @@
-// Unit tests for recovery candidate ranking, loop-aware spill priority, natural/SCC loop depth, cold headroom, and focused `BatchFunctionIndex` lookups.
+// Unit tests for recovery candidate ranking, loop-aware spill priority, natural/SCC loop depth, cold headroom, and `BatchFunctionIndex` lookups.
 use super::{FailedDomain, candidate_position};
 use crate::allocation::RegisterHomeError;
 use register_model::RegisterClassId;
@@ -309,7 +309,7 @@ fn pressure_batch_defers_shared_and_interfering_regions_but_keeps_disjoint_ones(
 }
 
 #[test]
-fn pending_pressure_matches_full_scan_for_unindexed_victims_and_tied_peers() {
+fn pending_pressure_matches_full_scan_for_victims_and_tied_peers() {
     use super::BatchFunctionIndex;
     // The victim 7 shares a home with 8. Only 8 interferes with the pending
     // component 3/4. Register 5 also interferes with the original failure.
@@ -320,7 +320,7 @@ fn pending_pressure_matches_full_scan_for_unindexed_victims_and_tied_peers() {
     );
     let focus = [0, 3, 5, 6].map(VirtualRegisterId);
     let index =
-        BatchFunctionIndex::with_function_depths_and_focus(&ranges, None, None, Some(&focus));
+        BatchFunctionIndex::with_function_depths_and_pressure(&ranges, None, None, focus.len());
     let indexed = FailedDomain::in_function(0, &ranges, Some(&index), focus[0]);
     let reference = FailedDomain::in_function(0, &ranges, None, focus[0]);
     for victim in [7, 8, 9] {
@@ -1298,39 +1298,30 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
 }
 
 #[test]
-fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_registers() {
-    use super::BatchFunctionIndex;
-    use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId};
+fn recovery_neighbors_match_both_directions_across_reused_rounds() {
+    use super::candidates::{BatchFunctionIndex, BatchFunctionIndexScratch};
 
-    let mut ranges = split_ranges(&[], &[], &[(0, 1), (0, 2), (0, 4), (1, 3), (2, 5), (3, 5)]);
-    for id in 0..=5 {
-        push_virtual_range(
-            &mut ranges,
-            VirtualRegisterId(id),
-            register_model::RegisterClassId(0),
-            Vec::new(),
-            vec![LiveRangeFragment {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-            }],
-            Vec::new(),
-        );
-    }
-    let full = BatchFunctionIndex::with_function_and_depths(&ranges, None, None);
-    let focused = BatchFunctionIndex::with_function_depths_and_focus(
-        &ranges,
-        None,
-        None,
-        Some(&[VirtualRegisterId(0), VirtualRegisterId(5)]),
-    );
-    for id in 0..=5 {
-        let reg = VirtualRegisterId(id);
-        assert_eq!(focused.register_degree(reg), full.register_degree(reg));
-        assert_eq!(
-            focused.register_neighbors(&ranges, reg).as_ref(),
-            full.register_neighbors(&ranges, reg).as_ref()
-        );
+    let mut scratch = BatchFunctionIndexScratch::default();
+    let pairs = [(3, 7), (3, 5), (1, 3), (2, 6), (2, 3), (1, 7), (0, 3)];
+    for edges in [pairs.as_slice(), &pairs[1..3], &[], &pairs] {
+        let ranges = split_ranges(&[], &[], edges);
+        let graph =
+            BatchFunctionIndex::build_reusing(&ranges, None, None, None, None, 1, &mut scratch);
+        for register in 0..=8 {
+            let mut expected = Vec::new();
+            for &(lower, higher) in edges {
+                if register == lower {
+                    expected.push(VirtualRegisterId(higher));
+                } else if register == higher {
+                    expected.push(VirtualRegisterId(lower));
+                }
+            }
+            expected.sort_unstable();
+            let register = VirtualRegisterId(register);
+            assert_eq!(graph.register_degree(register), expected.len());
+            assert_eq!(graph.register_neighbors(register), expected);
+        }
+        scratch.recycle(graph);
     }
 }
 
@@ -1389,13 +1380,13 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
             )
         }),
     );
-    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+    let index = BatchFunctionIndex::with_function_legality_and_pressure(
         &ranges,
         None,
         Some(&legality),
         Some(physical),
         None,
-        None,
+        0,
     );
     let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     assert_eq!(
@@ -1507,13 +1498,13 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
         ],
     );
 
-    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+    let index = BatchFunctionIndex::with_function_legality_and_pressure(
         &ranges,
         None,
         Some(&legality),
         Some(physical),
         None,
-        None,
+        0,
     );
 
     // Positive: callee-saved GPR failure excludes VECTOR128 (v1), pinned x0 (v2),
@@ -1655,13 +1646,13 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         ],
     );
 
-    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+    let index = BatchFunctionIndex::with_function_legality_and_pressure(
         &ranges,
         None,
         Some(&legality),
         Some(physical),
         None,
-        None,
+        0,
     );
     let domain = FailedDomain::in_function(0, &ranges, Some(&index), VirtualRegisterId(0));
     let roster = FunctionRoster::new(

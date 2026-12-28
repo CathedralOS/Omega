@@ -5,6 +5,7 @@
 use super::primitive_storage::retain_result;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::function_signature::{
     PreparedFunctionSignature, prepare_function_signature,
@@ -46,7 +47,7 @@ pub(crate) fn lower_no_normal(
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     live: &LiveDefinitions<'_>,
-    operations: &[TargetUnitOperation],
+    operations: &PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<target_operations::TargetControlTerminator, LoweringError> {
     let AbstractOperation::InvokeNoNormal {
@@ -943,7 +944,7 @@ pub(crate) fn structural_argument(
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     live: &LiveDefinitions<'_>,
-    operations: &[TargetUnitOperation],
+    operations: &PendingInstructions,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     let formal_has_qualifications = !formal.qualifications.is_empty();
     let formal_has_projected_qualifications = !formal.projected_qualifications.is_empty();
@@ -1162,7 +1163,7 @@ pub(crate) fn lower_cleanup_calls(
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions<'_>,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
 ) -> Result<(), LoweringError> {
     for (edge, actions) in terminator.cleanup_rosters() {
         for (ordinal, action) in actions.iter().enumerate() {

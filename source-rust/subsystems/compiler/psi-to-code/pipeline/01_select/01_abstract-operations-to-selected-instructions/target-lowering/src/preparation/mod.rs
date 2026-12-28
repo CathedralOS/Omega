@@ -25,6 +25,7 @@ pub(crate) use legalized_operations::structural_inputs;
 mod callable_bindings;
 pub use callable_bindings::NativeCallableBindings;
 mod callable_invocations;
+pub(crate) use callable_invocations::CallableProjection;
 pub use callable_invocations::PreparedCallableInvocations;
 mod publication;
 #[cfg(any(test, feature = "test-support"))]

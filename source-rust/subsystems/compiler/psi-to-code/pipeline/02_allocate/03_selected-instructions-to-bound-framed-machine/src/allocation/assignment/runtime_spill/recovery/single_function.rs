@@ -547,8 +547,6 @@ fn recover_single_function_pass(
     let mut round = shortage::RoundShortage::default();
     let constants = &mut scratch.constants;
     let pending_remats = &mut scratch.pending_remats;
-    let mut focus_buf: Vec<VirtualRegisterId> = Vec::new();
-    let focus = &mut focus_buf;
     let mut batch_spills = 0usize;
     let mut direct_batch = true;
     let mut pending_spills: Vec<(
@@ -651,23 +649,7 @@ fn recover_single_function_pass(
         }
         let selected = current.selected();
         let fresh_round = batch_indices.is_empty();
-        let failure_function = match &failure {
-            crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
-            | crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. }
-            | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
-                function, ..
-            } => Some(*function),
-            crate::allocation::RegisterHomeError::RootMismatch
-            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
-            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
-            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
-            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
-            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
-            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
-            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
-            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
-            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
-        };
+        let failure_function = pressure_function(&failure);
         if let Some(failed_index) = failure_function
             && batch_indices.get(failed_index).is_none_or(Option::is_none)
             && let Some(func_ranges) = current_facts.range_functions().get(failed_index)
@@ -679,42 +661,10 @@ fn recover_single_function_pass(
                     function_body,
                 ))
             });
-            focus.clear();
-            let push_failure = |home_error: &crate::allocation::RegisterHomeError,
-                                out: &mut Vec<VirtualRegisterId>| {
-                match home_error {
-                    crate::allocation::RegisterHomeError::NoCompatibleHome {
-                        function,
-                        register,
-                    }
-                    | crate::allocation::RegisterHomeError::NoCommonCandidate {
-                        function,
-                        register,
-                    }
-                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
-                        function,
-                        register,
-                        ..
-                    } if *function == failed_index => out.push(VirtualRegisterId(*register)),
-                    crate::allocation::RegisterHomeError::RootMismatch
-                    | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
-                    | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
-                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
-                    | crate::allocation::RegisterHomeError::NoLivePoints { .. }
-                    | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
-                    | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
-                    | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
-                    | crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
-                    | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
-                    | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
-                    | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
-                    | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {}
-                }
-            };
-            push_failure(&failure, focus);
-            for pending_error in &pending_pressure {
-                push_failure(pending_error, focus);
-            }
+            let pressure_count = 1 + pending_pressure
+                .iter()
+                .filter(|error| pressure_function(error) == Some(failed_index))
+                .count();
             if failed_index >= batch_indices.len() {
                 batch_indices.resize_with(failed_index + 1, || None);
             }
@@ -727,7 +677,7 @@ fn recover_single_function_pass(
                     .map(|legality| legality.as_ref()),
                 Some(environment.physical()),
                 Some(topology),
-                Some(focus),
+                pressure_count,
                 batch_index_scratch,
             ));
         }

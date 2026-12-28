@@ -4,54 +4,32 @@
 
 use abstract_operations::{AbstractOperation as Operation, AbstractStructuralCallResult};
 use verified_optimization_input::publication::{
-    DescriptorProducer, DescriptorProducerFact, EmissionFunctionFacts, EmissionProgramFacts,
-    OptimizedProgramProjection, PrimitiveLocalFact, RamObligation, RamSource, ScalarCallOrigin,
-    ScalarCallResultFact, SemanticEmissionFacts,
+    DescriptorProducer, DescriptorProducerFact, EmissionFunctionFacts, PrimitiveLocalFact,
+    RamObligation, RamSource, ScalarCallOrigin, ScalarCallResultFact,
 };
 
-pub(crate) fn project<Workers: legalized_operations::function_ranges::FunctionRanges>(
-    optimized: &optimization_unit::OptimizedAbstractProgram,
-    lowering: &verified_optimization_input::AdmittedLoweringFacts,
-) -> SemanticEmissionFacts {
-    let plan = optimized.plan();
-    SemanticEmissionFacts::new(
-        lowering.emission_admission(),
-        EmissionProgramFacts {
-            psi: plan.psi,
-            entry: plan.entry,
-            functions: legalized_operations::function_ranges::map_ranges::<Workers, _>(
-                plan.functions.len(),
-                |range| {
-                    range
-                        .map(|index| {
-                            function(&plan.functions[index], &optimized.unit().functions[index])
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .into_iter()
-            .flatten()
-            .collect(),
-        },
-        OptimizedProgramProjection {
-            selection: optimized.selections().identity(),
-            terminal: optimized.unit().psi,
-            final_unit: optimized.unit().identity,
-        },
-    )
-}
-
-fn function(
+/// Publish operation identities and emission facts in the same ordered walk.
+/// The ordinal is the index in the final, inlined function including terminators.
+pub(crate) fn capture_function<'a>(
     source: &abstract_operations::AbstractFunction,
-    unit: &optimization_unit::PsiOptimizationFunction,
-) -> EmissionFunctionFacts {
-    let mut source_occurrences = Vec::new();
+    count: usize,
+    operations: impl Iterator<Item = &'a Operation>,
+    mut record_site: impl FnMut(
+        u32,
+        &Operation,
+        Option<semantic_vocabulary::OperationId>,
+    ) -> Result<(), String>,
+) -> Result<EmissionFunctionFacts, String> {
+    let mut source_occurrences = Vec::with_capacity(count);
     let mut descriptors = Vec::new();
     let mut primitive_locals = Vec::new();
     let mut scalar_call_results = Vec::new();
     let mut ram_obligations = Vec::new();
-    for operation in unit.operations() {
+    for (ordinal, operation) in operations.enumerate() {
+        let ordinal = u32::try_from(ordinal)
+            .map_err(|_| "publication source ordinal exceeds its wire range")?;
         let identity = operation.psi_operation();
+        record_site(ordinal, operation, identity)?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 100+ variant operation catalog"
@@ -196,7 +174,7 @@ fn function(
             });
         }
     }
-    EmissionFunctionFacts {
+    Ok(EmissionFunctionFacts {
         machine: source.machine,
         attachment: source.attachment,
         parameters: std::sync::Arc::clone(&source.parameters),
@@ -208,5 +186,5 @@ fn function(
         primitive_locals: primitive_locals.into(),
         scalar_call_results: scalar_call_results.into(),
         ram_obligations: ram_obligations.into(),
-    }
+    })
 }

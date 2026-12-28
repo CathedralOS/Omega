@@ -1532,55 +1532,47 @@ pub(super) fn fold_impossible_cpu_feature_probes(
     target: target::NativeTarget,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
-    let claim_rollback = (!function.block_entry_claims.is_empty())
-        .then(|| (function.blocks.clone(), function.inlined_origins.clone()));
+    // Folding a probe changes no edge or storage claim. Record its value now,
+    // then materialize it only after the control-flow edits pass the claim check.
+    // Merging jumps moves operations but cannot introduce new constants.
+    let impossible_probe = |operation: &AbstractOperation| {
+        if let AbstractOperation::RegisterAccess {
+            psi_operation,
+            event: RegisterAccessEvent::CpuFeatureProbe(feature),
+            result: Some(result),
+            ..
+        } = operation
+            && cpu_feature_impossible_on_target(*feature, target)
+        {
+            Some((*psi_operation, result.value, result.scalar_type))
+        } else {
+            None
+        }
+    };
     let mut any_folded_probe = false;
-    let mut any_folded_branch = false;
     let mut const_bools: DenseIdMap<ValueId, bool> = DenseIdMap::new();
-    let mut targets = Vec::new();
-    let mut eliminated_places = Vec::new();
-
-    for _ in 0..8 {
-        let mut folded_probe = false;
-        let mut propagated = false;
-        for block in &mut function.blocks {
-            for operation in &mut block.operations {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "only CpuFeatureProbe and BooleanConstant feed target-impossible probe folding"
-                )]
-                match operation {
-                    AbstractOperation::RegisterAccess {
-                        psi_operation,
-                        event: RegisterAccessEvent::CpuFeatureProbe(feature),
-                        result: Some(result_value),
-                        ..
-                    } if cpu_feature_impossible_on_target(*feature, target) => {
-                        let psi_op = *psi_operation;
-                        let result_val = result_value.value;
-                        let result_type = result_value.scalar_type;
-                        *operation = AbstractOperation::BooleanConstant {
-                            psi_operation: psi_op,
-                            result: result_val,
-                            result_type,
-                            value: false,
-                        };
-                        const_bools.insert(result_val, false);
-                        folded_probe = true;
-                        any_folded_probe = true;
-                    }
-                    AbstractOperation::BooleanConstant { result, value, .. }
-                        if !const_bools.contains_key(result) =>
-                    {
-                        const_bools.insert(*result, *value);
-                    }
-                    _ => {}
-                }
+    for block in &function.blocks {
+        for operation in &block.operations {
+            if let Some((_, result, _)) = impossible_probe(operation) {
+                const_bools.insert(result, false);
+                any_folded_probe = true;
+            } else if let AbstractOperation::BooleanConstant { result, value, .. } = operation
+                && !const_bools.contains_key(result)
+            {
+                const_bools.insert(*result, *value);
             }
         }
-        if const_bools.is_empty() {
-            return false;
-        }
+    }
+    if const_bools.is_empty() {
+        return false;
+    }
+    let mut claim_rollback = None;
+    let mut any_folded_branch = false;
+    let mut targets = Vec::new();
+    let mut eliminated_places = Vec::new();
+    for round in 0..8 {
+        let folded_probe = round == 0 && any_folded_probe;
+        let mut propagated = false;
         let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
         for block in &function.blocks {
             targets.clear();
@@ -1650,20 +1642,24 @@ pub(super) fn fold_impossible_cpu_feature_probes(
             propagated = true;
         }
         let mut folded_branch = false;
-        for block in &mut function.blocks {
-            let constant_cond = match block.operations.last() {
-                Some(AbstractOperation::Conditional { condition, .. }) => {
-                    const_bools.get(condition).copied()
+        for block_index in 0..function.blocks.len() {
+            if let Some(AbstractOperation::Conditional { condition, .. }) =
+                function.blocks[block_index].operations.last()
+                && let Some(&cond) = const_bools.get(condition)
+            {
+                if !any_folded_branch && !function.block_entry_claims.is_empty() {
+                    claim_rollback =
+                        Some((function.blocks.clone(), function.inlined_origins.clone()));
                 }
-                _ => None,
-            };
-            if let Some(cond) = constant_cond
-                && let Some(AbstractOperation::Conditional {
+                let block = &mut function.blocks[block_index];
+                let Some(AbstractOperation::Conditional {
                     when_true,
                     when_false,
                     ..
                 }) = block.operations.pop()
-            {
+                else {
+                    unreachable!("the inspected terminator is conditional")
+                };
                 let chosen = if cond { when_true } else { when_false };
                 block.operations.push(AbstractOperation::Jump {
                     psi_edge: chosen.psi_edge,
@@ -1739,6 +1735,20 @@ pub(super) fn fold_impossible_cpu_feature_probes(
     }
     if !any_folded_probe && !any_folded_branch {
         return false;
+    }
+    if any_folded_probe {
+        for block in &mut function.blocks {
+            for operation in &mut block.operations {
+                if let Some((psi_operation, result, result_type)) = impossible_probe(operation) {
+                    *operation = AbstractOperation::BooleanConstant {
+                        psi_operation,
+                        result,
+                        result_type,
+                        value: false,
+                    };
+                }
+            }
+        }
     }
     if any_folded_branch
         && function.blocks.len() > 1

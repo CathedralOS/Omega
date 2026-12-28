@@ -15,6 +15,19 @@ pub(crate) struct VZeroUpperFunctionSummary {
     pub(crate) has_vzeroupper_barrier_inst: bool,
 }
 
+impl VZeroUpperFunctionSummary {
+    /// The promotion contract preserves direct and indirect calls. A scalar
+    /// leaf stays clean and an indirect call always needs a barrier. A Win64
+    /// XMM save fixes the clean-entry rule independently of local register
+    /// promotion. Foreign and hosted barriers alone can disappear on a fold.
+    pub(crate) fn scalar_effects_are_stable(&self) -> bool {
+        !self.directly_dirty
+            && (self.has_indirect_call
+                || (!self.has_vzeroupper_barrier_inst
+                    && (self.direct_callees.is_empty() || self.saves_xmm_for_call)))
+    }
+}
+
 pub(crate) fn summarize_vzeroupper_function(
     function: &SelectedFunction,
     ordered_machines: &[semantic_vocabulary::MachineId],
@@ -1056,4 +1069,65 @@ pub(super) fn insert_late_vzeroupper(
         }
     }
     inserted
+}
+
+#[test]
+fn scalar_summary_reuse_preserves_clean_entry_with_and_without_legacy_registers() {
+    use semantic_vocabulary::MachineId;
+    let scalar = MachineId::new(1).unwrap();
+    let wide = MachineId::new(2).unwrap();
+    let mut functions = [
+        VZeroUpperFunctionSummary {
+            machine: scalar,
+            directly_dirty: false,
+            direct_callees: Vec::new(),
+            tail_callees: Vec::new(),
+            has_indirect_call: false,
+            external_win64: false,
+            touches_non_gpr: false,
+            saves_xmm_for_call: false,
+            has_vzeroupper_barrier_inst: false,
+        },
+        VZeroUpperFunctionSummary {
+            machine: wide,
+            directly_dirty: true,
+            direct_callees: Vec::new(),
+            tail_callees: Vec::new(),
+            has_indirect_call: false,
+            external_win64: false,
+            touches_non_gpr: true,
+            saves_xmm_for_call: false,
+            has_vzeroupper_barrier_inst: false,
+        },
+    ];
+    let clean_entry = |functions: &mut [VZeroUpperFunctionSummary; 2], touches_non_gpr| {
+        functions[0].touches_non_gpr = touches_non_gpr;
+        VZeroUpperPlan::solve(functions, &[false, true], None, vec![scalar, wide])
+            .unwrap()
+            .callee_requires_clean_entry[0]
+    };
+    let assert_stable = |functions: &mut [VZeroUpperFunctionSummary; 2]| {
+        assert!(functions[0].scalar_effects_are_stable());
+        assert_eq!(clean_entry(functions, false), clean_entry(functions, true));
+    };
+
+    assert_stable(&mut functions);
+    functions[0].direct_callees.push(1);
+    assert!(!functions[0].scalar_effects_are_stable());
+    assert!(!clean_entry(&mut functions, false));
+    assert!(clean_entry(&mut functions, true));
+
+    functions[0].has_vzeroupper_barrier_inst = true;
+    assert!(!functions[0].scalar_effects_are_stable());
+    assert!(clean_entry(&mut functions, false));
+    functions[0].has_indirect_call = true;
+    assert_stable(&mut functions);
+
+    functions[0].has_indirect_call = false;
+    functions[0].has_vzeroupper_barrier_inst = false;
+    functions[0].external_win64 = true;
+    functions[0].saves_xmm_for_call = true;
+    assert_stable(&mut functions);
+    functions[0].directly_dirty = true;
+    assert!(!functions[0].scalar_effects_are_stable());
 }

@@ -126,16 +126,15 @@ struct RegisterIndexEntry {
     live_points: u64,
     degree: u32,
     occurrence_count: u32,
-    neighbor_start: u32,
-    neighbor_end: u32,
+    neighbor_end: usize,
     zero_relief: bool,
+    in_edge_transfer: bool,
 }
 
-#[derive(Clone, Copy, Default)]
-struct RegisterBuildScratch {
-    cursor: u32,
-    row_unsorted: bool,
-    in_edge_transfer: bool,
+impl RegisterIndexEntry {
+    fn neighbor_range(&self) -> std::ops::Range<usize> {
+        self.neighbor_end - self.degree as usize..self.neighbor_end
+    }
 }
 
 struct LoopUseSlot {
@@ -159,8 +158,7 @@ impl LoopUseSlot {
 #[derive(Default)]
 struct BatchGraphBuffers {
     registers: Vec<RegisterIndexEntry>, // Interference degree, CSR neighbor range, live-range span, occurrence count, and zero-relief flag per `VirtualRegisterId`.
-    indexed_bits: Vec<u64>, // Focus bitset words when `has_indexed_bits` is true; capacity kept across rounds.
-    neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for indexed registers.
+    neighbor_targets: Vec<VirtualRegisterId>, // Sorted interference neighbors for all registers.
 }
 
 /// Reusable loop-use buffers transferred between `BatchFunctionIndexScratch` and `LoopUseIndex`.
@@ -174,7 +172,6 @@ struct LoopUseBuffers {
 #[derive(Default)]
 pub(super) struct BatchFunctionIndexScratch {
     graph: BatchGraphBuffers,
-    build_scratch: Vec<RegisterBuildScratch>,
     loop_use: LoopUseBuffers,
 }
 
@@ -190,8 +187,6 @@ pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
     graph: BatchGraphBuffers,
     pub(super) pressure_count: usize, // Failed homes at the start of this placement round.
-    has_indexed_bits: bool,           // When false, every register has a CSR row in `graph`.
-    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>, // Lazy fallback neighbor cache for registers excluded by `graph.indexed_bits`.
     loop_use_index: LoopUseIndex, // Lazy depth-weighted loop-use scorer queried only on failing neighborhoods.
     pub(super) topology: std::sync::Arc<LoopTopology>, // Natural + SCC loop depths and exit edges shared with `next_use`.
     component_unit_masks: Vec<RegisterMask>, // Per-component-leader physical register unit bitmask from common legality candidate views; empty when legality/model metadata was not supplied.
@@ -1246,33 +1241,33 @@ impl BatchFunctionIndex {
         body: Option<&SelectedFunction>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
     ) -> Self {
-        Self::with_function_depths_and_focus(ranges, body, cached_topology, None)
+        Self::with_function_depths_and_pressure(ranges, body, cached_topology, 0)
     }
 
     #[cfg(test)]
-    pub(crate) fn with_function_depths_and_focus(
+    pub(crate) fn with_function_depths_and_pressure(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
-        focus: Option<&[VirtualRegisterId]>,
+        pressure_count: usize,
     ) -> Self {
-        Self::with_function_legality_depths_and_focus(
+        Self::with_function_legality_and_pressure(
             ranges,
             body,
             None,
             None,
             cached_topology,
-            focus,
+            pressure_count,
         )
     }
 
-    pub(crate) fn with_function_legality_depths_and_focus(
+    pub(crate) fn with_function_legality_and_pressure(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
         legality: Option<&register_homes::FunctionAllocationLegality>,
         physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
-        focus: Option<&[VirtualRegisterId]>,
+        pressure_count: usize,
     ) -> Self {
         let mut scratch = BatchFunctionIndexScratch::default();
         Self::build_reusing(
@@ -1281,7 +1276,7 @@ impl BatchFunctionIndex {
             legality,
             physical,
             cached_topology,
-            focus,
+            pressure_count,
             &mut scratch,
         )
     }
@@ -1292,7 +1287,7 @@ impl BatchFunctionIndex {
         legality: Option<&register_homes::FunctionAllocationLegality>,
         physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
-        focus: Option<&[VirtualRegisterId]>,
+        pressure_count: usize,
         scratch: &mut BatchFunctionIndexScratch,
     ) -> Self {
         let components =
@@ -1312,126 +1307,58 @@ impl BatchFunctionIndex {
         graph
             .registers
             .resize(max_reg_id + 1, RegisterIndexEntry::default());
-        for pair in &ranges.interference {
-            let l_idx = pair.lower.0 as usize;
-            let h_idx = pair.higher.0 as usize;
-            let needed = l_idx.max(h_idx);
-            if needed > max_reg_id {
-                max_reg_id = needed;
+        // Every pressure round visits the interference graph. Count one
+        // compressed row at a time and prefix-sum the degrees into cursors.
+        // The scatter fills both directions once, including registers that
+        // only become relevant after a failed component has been explored.
+        for (lower, higher_ids) in ranges.interference.runs() {
+            let lower_index = lower.0 as usize;
+            if lower_index > max_reg_id {
+                max_reg_id = lower_index;
                 graph
                     .registers
                     .resize(max_reg_id + 1, RegisterIndexEntry::default());
             }
-            graph.registers[l_idx].degree += 1;
-            graph.registers[h_idx].degree += 1;
-        }
-        let has_indexed_bits = if let Some(regs) = focus {
-            graph.indexed_bits.clear();
-            graph.indexed_bits.resize((max_reg_id + 1).div_ceil(64), 0);
-            for &reg in regs {
-                components.visit_members(reg, |member| {
-                    let member_index = member.0 as usize;
-                    if member_index <= max_reg_id {
-                        graph.indexed_bits[member_index >> 6] |= 1u64 << (member_index & 63);
-                    }
-                });
-            }
-            true
-        } else {
-            graph.indexed_bits.clear();
-            false
-        };
-        let build_scratch = &mut scratch.build_scratch;
-        build_scratch.clear();
-        build_scratch.resize(max_reg_id + 1, RegisterBuildScratch::default());
-        let mut total_neighbors = 0u32;
-        if has_indexed_bits {
-            let bits = &graph.indexed_bits;
-            for (register_index, entry) in graph.registers.iter_mut().enumerate() {
-                let start = total_neighbors;
-                let add = if (bits[register_index >> 6] & (1u64 << (register_index & 63))) != 0 {
-                    entry.degree
-                } else {
-                    0
-                };
-                total_neighbors += add;
-                entry.neighbor_start = start;
-                entry.neighbor_end = total_neighbors;
-                build_scratch[register_index].cursor = start;
-            }
-        } else {
-            for (register_index, entry) in graph.registers.iter_mut().enumerate() {
-                let start = total_neighbors;
-                total_neighbors += entry.degree;
-                entry.neighbor_start = start;
-                entry.neighbor_end = total_neighbors;
-                build_scratch[register_index].cursor = start;
+            graph.registers[lower_index].degree +=
+                u32::try_from(higher_ids.len()).expect("interference degree exceeds u32");
+            for higher in higher_ids {
+                let higher_index = higher.0 as usize;
+                if higher_index > max_reg_id {
+                    max_reg_id = higher_index;
+                    graph
+                        .registers
+                        .resize(max_reg_id + 1, RegisterIndexEntry::default());
+                }
+                graph.registers[higher_index].degree += 1;
             }
         }
-        graph.neighbor_targets.clear();
+        let mut total_neighbors = 0usize;
+        for entry in &mut graph.registers {
+            entry.neighbor_end = total_neighbors;
+            total_neighbors += entry.degree as usize;
+        }
+        // All live slots are overwritten. Keep initialized capacity between
+        // rounds instead of clearing and zeroing the entire edge array.
         graph
             .neighbor_targets
-            .resize(total_neighbors as usize, VirtualRegisterId(0));
-        let mut any_row_unsorted = false;
-        if has_indexed_bits {
-            let bits = &graph.indexed_bits;
-            for pair in &ranges.interference {
-                let l_idx = pair.lower.0 as usize;
-                if (bits[l_idx >> 6] & (1u64 << (l_idx & 63))) != 0 {
-                    let l_pos = build_scratch[l_idx].cursor as usize;
-                    if l_pos > graph.registers[l_idx].neighbor_start as usize
-                        && graph.neighbor_targets[l_pos - 1] > pair.higher
-                    {
-                        build_scratch[l_idx].row_unsorted = true;
-                        any_row_unsorted = true;
-                    }
-                    graph.neighbor_targets[l_pos] = pair.higher;
-                    build_scratch[l_idx].cursor = (l_pos + 1) as u32;
-                }
-                let h_idx = pair.higher.0 as usize;
-                if (bits[h_idx >> 6] & (1u64 << (h_idx & 63))) != 0 {
-                    let h_pos = build_scratch[h_idx].cursor as usize;
-                    if h_pos > graph.registers[h_idx].neighbor_start as usize
-                        && graph.neighbor_targets[h_pos - 1] > pair.lower
-                    {
-                        build_scratch[h_idx].row_unsorted = true;
-                        any_row_unsorted = true;
-                    }
-                    graph.neighbor_targets[h_pos] = pair.lower;
-                    build_scratch[h_idx].cursor = (h_pos + 1) as u32;
-                }
-            }
-        } else {
-            for pair in &ranges.interference {
-                let l_idx = pair.lower.0 as usize;
-                let h_idx = pair.higher.0 as usize;
-                let l_pos = build_scratch[l_idx].cursor as usize;
-                if l_pos > graph.registers[l_idx].neighbor_start as usize
-                    && graph.neighbor_targets[l_pos - 1] > pair.higher
-                {
-                    build_scratch[l_idx].row_unsorted = true;
-                    any_row_unsorted = true;
-                }
-                graph.neighbor_targets[l_pos] = pair.higher;
-                build_scratch[l_idx].cursor = (l_pos + 1) as u32;
-                let h_pos = build_scratch[h_idx].cursor as usize;
-                if h_pos > graph.registers[h_idx].neighbor_start as usize
-                    && graph.neighbor_targets[h_pos - 1] > pair.lower
-                {
-                    build_scratch[h_idx].row_unsorted = true;
-                    any_row_unsorted = true;
-                }
-                graph.neighbor_targets[h_pos] = pair.lower;
-                build_scratch[h_idx].cursor = (h_pos + 1) as u32;
+            .resize(total_neighbors, VirtualRegisterId(0));
+        for (lower, higher_ids) in ranges.interference.runs() {
+            let cursor = &mut graph.registers[lower.0 as usize].neighbor_end;
+            let end = *cursor + higher_ids.len();
+            graph.neighbor_targets[*cursor..end].copy_from_slice(higher_ids);
+            *cursor = end;
+            for higher in higher_ids {
+                let position = &mut graph.registers[higher.0 as usize].neighbor_end;
+                graph.neighbor_targets[*position] = lower;
+                *position += 1;
             }
         }
-        if any_row_unsorted {
-            for (reg_idx, entry) in graph.registers.iter().enumerate() {
-                if build_scratch[reg_idx].row_unsorted {
-                    graph.neighbor_targets
-                        [entry.neighbor_start as usize..entry.neighbor_end as usize]
-                        .sort_unstable();
-                }
+        // Canonical lower/higher runs already yield sorted rows. Recovery
+        // must also accept noncanonical order after graph transformations.
+        for entry in &graph.registers {
+            let neighbors = &mut graph.neighbor_targets[entry.neighbor_range()];
+            if !neighbors.is_sorted() {
+                neighbors.sort_unstable();
             }
         }
         let topology = cached_topology
@@ -1439,8 +1366,8 @@ impl BatchFunctionIndex {
             .unwrap_or_else(|| std::sync::Arc::new(compute_loop_topology(ranges, body)));
         let depths = &topology.depths;
         for transfer in &ranges.edge_transfers {
-            build_scratch[transfer.argument.0 as usize].in_edge_transfer = true;
-            build_scratch[transfer.parameter.0 as usize].in_edge_transfer = true;
+            graph.registers[transfer.argument.0 as usize].in_edge_transfer = true;
+            graph.registers[transfer.parameter.0 as usize].in_edge_transfer = true;
         }
         let mut loop_use = std::mem::take(&mut scratch.loop_use);
         loop_use.slots.clear();
@@ -1468,7 +1395,7 @@ impl BatchFunctionIndex {
                 && points <= 2
                 && range.fragments.len() == 1
                 && range.edge_connectors.is_empty()
-                && !build_scratch[reg_idx].in_edge_transfer;
+                && !entry.in_edge_transfer;
             if !loop_use.slots.is_empty() {
                 loop_use.slots[reg_idx].reg_to_range = range_index as u32;
             }
@@ -1493,9 +1420,7 @@ impl BatchFunctionIndex {
         Self {
             components,
             graph,
-            pressure_count: focus.map_or(0, <[_]>::len),
-            has_indexed_bits,
-            extra_neighbors: std::cell::RefCell::new(ExtraNeighborTable::default()),
+            pressure_count,
             loop_use_index,
             topology,
             component_unit_masks,
@@ -1596,47 +1521,11 @@ impl BatchFunctionIndex {
     }
 
     #[inline]
-    fn is_indexed(&self, register: VirtualRegisterId) -> bool {
-        if !self.has_indexed_bits {
-            return true;
-        }
-        let register_index = register.0 as usize;
-        self.graph
-            .indexed_bits
-            .get(register_index >> 6)
-            .is_some_and(|&word| (word & (1u64 << (register_index & 63))) != 0)
-    }
-
-    pub(super) fn register_neighbors(
-        &self,
-        ranges: &FunctionLiveRanges,
-        register: VirtualRegisterId,
-    ) -> std::borrow::Cow<'_, [VirtualRegisterId]> {
+    pub(super) fn register_neighbors(&self, register: VirtualRegisterId) -> &[VirtualRegisterId] {
         let Some(entry) = self.graph.registers.get(register.0 as usize) else {
-            return std::borrow::Cow::Borrowed(&[]);
+            return &[];
         };
-        if self.is_indexed(register) {
-            return std::borrow::Cow::Borrowed(
-                &self.graph.neighbor_targets
-                    [entry.neighbor_start as usize..entry.neighbor_end as usize],
-            );
-        }
-        let mut neighbor_rows = self.extra_neighbors.borrow_mut();
-        let neighbors = neighbor_rows.get_or_insert_with(register, |out| {
-            out.reserve(entry.degree as usize);
-            let start = out.len();
-            for pair in &ranges.interference {
-                if pair.lower == register {
-                    out.push(pair.higher);
-                } else if pair.higher == register {
-                    out.push(pair.lower);
-                }
-            }
-            if !out[start..].is_sorted() {
-                out[start..].sort_unstable();
-            }
-        });
-        std::borrow::Cow::Owned(neighbors.to_vec())
+        &self.graph.neighbor_targets[entry.neighbor_range()]
     }
 }
 
@@ -1767,129 +1656,4 @@ fn compute_component_unit_masks(
         }
     }
     component_masks
-}
-
-const EXTRA_NEIGHBOR_INLINE_LIMIT: usize = 16;
-
-#[inline]
-fn hash_virtual_register_id(register: VirtualRegisterId) -> u64 {
-    let mut mixed = u64::from(register.0);
-    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    mixed ^ (mixed >> 31)
-}
-
-const EXTRA_NEIGHBOR_EMPTY_SLOT: u32 = u32::MAX;
-
-#[derive(Default)]
-struct ExtraNeighborTable {
-    entries: Vec<(VirtualRegisterId, u32, u32)>, // Linearly scanned up to `EXTRA_NEIGHBOR_INLINE_LIMIT` (16) entries; ranges into `neighbors`.
-    neighbors: Vec<VirtualRegisterId>,           // Flat pool holding cached neighbor slices.
-    slots: Vec<u32>, // Open-addressed index into `entries` once above 16 entries; rehashed above 50% load.
-}
-
-impl ExtraNeighborTable {
-    fn find_index(&self, register: VirtualRegisterId) -> Option<usize> {
-        if self.slots.is_empty() {
-            return self
-                .entries
-                .iter()
-                .position(|&(existing, _, _)| existing == register);
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_position = (hash_virtual_register_id(register) as usize) & slot_mask;
-        loop {
-            let slot_value = self.slots[slot_position];
-            if slot_value == EXTRA_NEIGHBOR_EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = slot_value as usize;
-            if self.entries[entry_index].0 == register {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-    }
-
-    fn get_or_insert_with(
-        &mut self,
-        register: VirtualRegisterId,
-        build: impl FnOnce(&mut Vec<VirtualRegisterId>),
-    ) -> &[VirtualRegisterId] {
-        if let Some(entry_index) = self.find_index(register) {
-            let (_, start, end) = self.entries[entry_index];
-            return &self.neighbors[start as usize..end as usize];
-        }
-        let entry_index = self.entries.len();
-        let start = u32::try_from(self.neighbors.len()).expect("extra neighbors pool fits in u32");
-        build(&mut self.neighbors);
-        let end = u32::try_from(self.neighbors.len()).expect("extra neighbors pool fits in u32");
-        self.entries.push((register, start, end));
-        if !self.slots.is_empty() {
-            if self.entries.len() * 2 > self.slots.len() {
-                self.rehash();
-            } else {
-                self.place_slot(entry_index);
-            }
-        } else if self.entries.len() > EXTRA_NEIGHBOR_INLINE_LIMIT {
-            self.rehash();
-        }
-        &self.neighbors[start as usize..end as usize]
-    }
-
-    fn rehash(&mut self) {
-        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        self.slots.clear();
-        self.slots.resize(slot_count, EXTRA_NEIGHBOR_EMPTY_SLOT);
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(entry_register, _, _)) in self.entries.iter().enumerate() {
-            let compact_index =
-                u32::try_from(entry_index).expect("extra neighbor count fits in u32");
-            debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
-            let mut slot_position = (hash_virtual_register_id(entry_register) as usize) & slot_mask;
-            while self.slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            self.slots[slot_position] = compact_index;
-        }
-    }
-
-    fn place_slot(&mut self, entry_index: usize) {
-        let register_hash = hash_virtual_register_id(self.entries[entry_index].0);
-        let compact_index = u32::try_from(entry_index).expect("extra neighbor count fits in u32");
-        debug_assert_ne!(compact_index, EXTRA_NEIGHBOR_EMPTY_SLOT);
-        if self.slots.is_empty() {
-            return;
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_position = (register_hash as usize) & slot_mask;
-        while self.slots[slot_position] != EXTRA_NEIGHBOR_EMPTY_SLOT {
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-        self.slots[slot_position] = compact_index;
-    }
-}
-
-#[cfg(test)]
-mod extra_neighbor_table_tests {
-    use super::*;
-
-    #[test]
-    fn extra_neighbor_table_rehashes_and_reuses_rows() {
-        let mut table = ExtraNeighborTable::default();
-        for step in (1u32..=36).rev() {
-            let reg = VirtualRegisterId(step * 9);
-            let built = table.get_or_insert_with(reg, |out| out.push(VirtualRegisterId(step)));
-            assert_eq!(built, &[VirtualRegisterId(step)]);
-            let reused = table.get_or_insert_with(reg, |_| panic!("row must be reused"));
-            assert_eq!(reused, &[VirtualRegisterId(step)]);
-        }
-        assert!(!table.slots.is_empty());
-        assert_eq!(table.entries.len(), 36);
-        for step in 1u32..=36 {
-            let reg = VirtualRegisterId(step * 9);
-            let reused = table.get_or_insert_with(reg, |_| panic!("row must remain indexed"));
-            assert_eq!(reused, &[VirtualRegisterId(step)]);
-        }
-    }
 }

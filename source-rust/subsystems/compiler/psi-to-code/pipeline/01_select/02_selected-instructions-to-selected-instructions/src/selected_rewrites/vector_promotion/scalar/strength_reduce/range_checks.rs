@@ -675,14 +675,9 @@ pub(super) fn fold_branch_range_checks(
         if !folded_one {
             break;
         }
-        let kept: Vec<_> = function
+        function
             .blocks
-            .iter()
-            .enumerate()
-            .filter(|&(block_index, _)| !dead_blocks[block_index])
-            .map(|(_, block)| block.clone())
-            .collect();
-        function.blocks = SelectedBlocks::from(kept);
+            .retain_indexed(|block_index, _| !dead_blocks[block_index]);
     }
 
     any_changed

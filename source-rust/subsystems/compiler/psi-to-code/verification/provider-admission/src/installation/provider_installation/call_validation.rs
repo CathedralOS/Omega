@@ -15,7 +15,7 @@
 // scanning.
 
 use super::ProviderInstallationError;
-use abstract_operations::{AbstractFunctionResult, AbstractOperation, AbstractOperationPlan};
+use abstract_operations::{AbstractFunctionResult, AbstractOperation};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use terminal_psi::{
     ClaimContentProjection, ProviderCandidateConformance, StructuralParameterDeclaration,
@@ -142,13 +142,14 @@ impl ClaimMatchTracker {
 }
 
 pub(super) fn validate_installed_provider_calls(
-    plan: &AbstractOperationPlan,
+    boundary_calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     module: &terminal_psi::TerminalModule,
     installed: &[ProviderCandidateConformance],
 ) -> Result<Vec<InstalledProviderCallEvidence>, ProviderInstallationError> {
     if installed.is_empty() {
         return Ok(Vec::new());
     }
+    let plan = boundary_calls.plan();
     let installed_by_boundary = SortedKeyIndex::new(installed, |row| row.boundary);
     let boundary_by_id = SortedKeyIndex::new(&plan.boundary_machines, |row| row.id);
     let function_by_id = SortedKeyIndex::new(&plan.functions, |row| row.machine);
@@ -156,8 +157,8 @@ pub(super) fn validate_installed_provider_calls(
         Vec::new();
     let mut matched_claims = ClaimMatchTracker::new();
     let mut calls = Vec::new();
-    for caller in &plan.functions {
-        for operation in caller.operations() {
+    for (caller, operations) in boundary_calls.by_caller() {
+        for operation in operations {
             if let AbstractOperation::ExternalCompletion {
                 psi_edge,
                 boundary,
@@ -271,7 +272,7 @@ pub(super) fn validate_installed_provider_calls(
                 completion_receipts,
             } = operation
             else {
-                continue;
+                unreachable!("boundary roster contains only calls and external completions");
             };
             let Some(provider) = installed_by_boundary.get(*boundary) else {
                 continue;

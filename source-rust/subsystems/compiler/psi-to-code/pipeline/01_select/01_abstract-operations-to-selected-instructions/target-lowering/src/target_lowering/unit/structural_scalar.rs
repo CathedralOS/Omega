@@ -1,6 +1,7 @@
 // Lower projected scalar field stores into parameters, owned homes, block arrivals, or dereferenced referents after verifying dominating sources and field bounds.
 
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractOperation;
@@ -31,7 +32,7 @@ pub(crate) fn lower_field_store(
     >,
     scalar_sources: &crate::target_lowering::control_flow::scalar_sources::ScalarSources<'_>,
 
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     let AbstractOperation::StructuralScalarFieldStore {
