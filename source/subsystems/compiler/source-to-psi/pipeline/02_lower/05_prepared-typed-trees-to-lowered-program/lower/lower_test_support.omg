@@ -1,0 +1,1690 @@
+// Shared test-fixture builders, allocation helpers, and lowering wrappers for
+// Stage 05 (`prepared_typed_trees_to_lowered_program`) tests.
+
+use {compiler_foundation}/numeric-literals/numeric_literals.omg;
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg as expression_values;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/spelling_fixtures.omg;
+use {syntax_trees_text}/storage/string_pool.omg;
+use {syntax_trees_text}/syntax_trees.omg;
+use {syntax_trees_text}/types/types.omg as type_references;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use lower/lower_syntax.omg as syntax_lowerer;
+use read/proofs/parameter_bounds.omg;
+use read/typing/instance_types.omg;
+
+public machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine make_handle(
+    slot_index: u64
+) -> |relocation|::PageHandle
+    requires slot_index < |expression_values|::EXPRESSION_CAPACITY
+    reaches none
+{
+    |relocation|::PageHandle { arena_index: (slot_index + 1u64) as u32, generation: 1u32 }
+}
+
+public machine make_span(
+    start_slot: u64,
+    element_count: u64
+) -> |relocation|::PageHandleSpan
+    requires start_slot < |expression_values|::EXPRESSION_CAPACITY && element_count <= 4294967295u64
+    reaches none
+{
+    |relocation|::PageHandleSpan { start: make_handle(start_slot), count: element_count as u32 }
+}
+
+public machine make_indexed_handle(
+    arena_index: u64
+) -> |relocation|::PageHandle
+    requires arena_index <= 4294967295u64
+    reaches none
+{
+    |relocation|::PageHandle { arena_index: arena_index as u32, generation: 1u32 }
+}
+
+public machine make_indexed_span(
+    start_index: u64,
+    element_count: u64
+) -> |relocation|::PageHandleSpan
+    requires start_index <= 4294967295u64 && element_count <= 4294967295u64
+    reaches none
+{
+    |relocation|::PageHandleSpan {
+        start: make_indexed_handle(start_index),
+        count: element_count as u32
+    }
+}
+
+public machine make_source_identifier(
+    start_offset: u32,
+    end_offset: u32
+) -> |identifiers|::Identifier
+    reaches none
+{
+    |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: start_offset, end: end_offset }
+        },
+        ..
+    }
+}
+
+public machine shrink_test_buffer<Element [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    element_count: u64
+)
+    requires slot.length <= 4294967294u64 && element_count <= 4294967294u64
+    ensures slot.length <= 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate_zeroed::<Element>(element_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as replacement_buffer } -> {
+            let previous_buffer: |dynamic_buffer|::DynamicBuffer<Element> = swap_test_buffer::<Element>(slot, move replacement_buffer);
+            |dynamic_buffer|::release::<Element>(move previous_buffer);
+        }
+    };
+
+    machine swap_test_buffer<Item [copy]>(
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<Item>,
+        replacement: |dynamic_buffer|::DynamicBuffer<Item>
+    ) -> |dynamic_buffer|::DynamicBuffer<Item>
+        ensures destination.length == replacement.length
+        reaches none
+    {
+        let prior: |dynamic_buffer|::DynamicBuffer<Item> = move $destination;
+        $destination = move replacement;
+        move prior
+    }
+}
+
+public machine shrink_test_tables_capacity(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    expression_capacity: u64
+)
+    requires expression_capacity <= 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    shrink_test_buffer::<|expression_values|::ExpressionNode>(@mutable tables.expressions.nodes, expression_capacity);
+    shrink_test_buffer::<|expression_values|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
+    shrink_test_buffer::<|expression_values|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
+    shrink_test_buffer::<|control_flow|::StatementNode>(@mutable tables.statements.statements, 128u64);
+    shrink_test_buffer::<|type_references|::TypeReferenceNode>(@mutable tables.type_references.nodes, 128u64);
+    shrink_test_buffer::<|declarations|::DataMember>(@mutable tables.data_members, 64u64);
+    shrink_test_buffer::<|expression_values|::TableIntegerExpression>(@mutable tables.expressions.integer_expressions, expression_capacity);
+    shrink_test_buffer::<|expression_values|::TableCastExpression>(@mutable tables.expressions.cast_expressions, 64u64);
+    shrink_test_buffer::<|expression_values|::TableCallExpression>(@mutable tables.expressions.call_expressions, 64u64);
+    shrink_test_buffer::<|expression_values|::TableMemberExpression>(@mutable tables.expressions.member_expressions, 64u64);
+    shrink_test_buffer::<|expression_values|::TableMembershipExpression>(@mutable tables.expressions.membership_expressions, 64u64);
+    shrink_test_buffer::<|expression_values|::TableMatchArm>(@mutable tables.expressions.arms, 64u64);
+    shrink_test_buffer::<|control_flow|::DispatchPattern>(@mutable tables.statements.dispatches.patterns, 64u64);
+    shrink_test_buffer::<|control_flow|::TransitionTargetNode>(@mutable tables.statements.targets, 64u64);
+    shrink_test_buffer::<|type_references|::DomainConstraint>(@mutable tables.type_references.constraints, 64u64);
+    shrink_test_buffer::<|declarations|::TypeParameter>(@mutable tables.generics.types, 64u64);
+}
+
+public machine shrink_test_tables(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    shrink_test_tables_capacity(tables, 128u64);
+}
+
+public machine shrink_test_parameters(
+    parameter_page: @mutable |machine_declarations|::ParameterPage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    shrink_test_buffer::<|machine_declarations|::StateParameterNode>(@mutable parameter_page.items, 128u64);
+}
+
+public machine shrink_test_clauses(
+    clause_page: @mutable |machine_declarations|::ClausePage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    shrink_test_buffer::<|machine_declarations|::OperationalClause>(@mutable clause_page.items, 128u64);
+    shrink_test_buffer::<|machine_declarations|::ProofFact>(@mutable clause_page.facts, 128u64);
+}
+
+public machine init_test_resolved(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::init_side_table(resolved);
+    |resolved_syntax_side_table|::begin_page(resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |resolved_syntax_side_table|::ensure_symbol_len(resolved, 256u64);
+    _ = |resolved_syntax_side_table|::ensure_file_len(resolved, 16u64);
+    _ = |resolved_syntax_side_table|::ensure_file_alias_len(resolved, 16u64);
+}
+
+public machine init_test_typed(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::init_typed_side_table(typed);
+    |typed_syntax_side_table|::begin_page(typed, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |typed_syntax_side_table|::ensure_symbol_len(typed, 256u64);
+    _ = |typed_syntax_side_table|::ensure_type_args(@mutable typed.pool, 64u64);
+    _ = |dynamic_buffer|::ensure_len_zeroed_in_place::<|typed_syntax_side_table|::BoundaryApplication>(@mutable typed.boundary_applications, 16u64);
+}
+
+public machine init_test_prepared(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |prepared_syntax_side_table|::init_prepared_side_table(prepared);
+    _ = |prepared_syntax_side_table|::ensure_expr_len(prepared, 256u64);
+    _ = |prepared_syntax_side_table|::ensure_sym_len(prepared, 256u64);
+    _ = |prepared_syntax_side_table|::ensure_spec_len(prepared, 32u64);
+    _ = |prepared_syntax_side_table|::ensure_spec_args_len(@mutable prepared.specs, 32u64);
+    _ = |prepared_syntax_side_table|::ensure_open_arguments_len(prepared, 32u64);
+    _ = |prepared_syntax_side_table|::ensure_aggregate_operands_len(prepared, 32u64);
+}
+
+public machine create_raw_resolved(
+) -> |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved
+    };
+    move outcome
+}
+
+public machine create_resolved(
+) -> |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_raw_resolved();
+    init_test_resolved(@mutable resolved);
+    move resolved
+}
+
+public machine create_compact_resolved(
+    expression_capacity: u64,
+    fact_capacity: u64
+) -> |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_raw_resolved();
+    |resolved_syntax_side_table|::init_side_table(@mutable resolved);
+    _ = |resolved_syntax_side_table|::ensure_expr_len(@mutable resolved, expression_capacity);
+    _ = |resolved_syntax_side_table|::ensure_fact_len(@mutable resolved, fact_capacity);
+    move resolved
+}
+
+public machine create_raw_typed(
+) -> |typed_syntax_side_table|::TypedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |typed_syntax_side_table|::TypedSyntaxSideTable = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed
+    };
+    move outcome
+}
+
+public machine create_typed(
+) -> |typed_syntax_side_table|::TypedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = create_raw_typed();
+    init_test_typed(@mutable typed);
+    move typed
+}
+
+public machine create_compact_typed(
+    expression_capacity: u64,
+    fact_capacity: u64
+) -> |typed_syntax_side_table|::TypedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = create_raw_typed();
+    |typed_syntax_side_table|::init_typed_side_table(@mutable typed);
+    _ = |typed_syntax_side_table|::ensure_expr_len(@mutable typed, expression_capacity);
+    _ = |typed_syntax_side_table|::ensure_fact_len(@mutable typed, fact_capacity);
+    move typed
+}
+
+public machine create_raw_prepared(
+) -> |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |prepared_syntax_side_table|::PreparedSyntaxSideTable = match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared } -> move prepared
+    };
+    move outcome
+}
+
+public machine create_prepared(
+) -> |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = create_raw_prepared();
+    init_test_prepared(@mutable prepared);
+    move prepared
+}
+
+public machine create_compact_prepared(
+    expression_capacity: u64,
+    symbol_capacity: u64
+) -> |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = create_raw_prepared();
+    |prepared_syntax_side_table|::init_prepared_side_table(@mutable prepared);
+    _ = |prepared_syntax_side_table|::ensure_expr_len(@mutable prepared, expression_capacity);
+    _ = |prepared_syntax_side_table|::ensure_sym_len(@mutable prepared, symbol_capacity);
+    move prepared
+}
+
+public machine create_raw_tables(
+) -> |syntax_trees|::SyntaxTreeTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |syntax_trees|::SyntaxTreeTables = match |syntax_trees|::syntax_tree_tables_create() {
+        |syntax_trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax_trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables
+    };
+    move outcome
+}
+
+public machine create_tables(
+) -> |syntax_trees|::SyntaxTreeTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = create_raw_tables();
+    |syntax_trees|::clear(@mutable tables);
+    shrink_test_tables(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    move tables
+}
+
+public machine create_cleared_tables(
+) -> |syntax_trees|::SyntaxTreeTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = create_raw_tables();
+    |syntax_trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    move tables
+}
+
+public machine create_raw_parameters(
+) -> |machine_declarations|::ParameterPage
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |machine_declarations|::ParameterPage = match |machine_declarations|::parameter_page_create() {
+        |machine_declarations|::ParameterPageCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |machine_declarations|::ParameterPageCreateOutcome::Ok { value } -> move value
+    };
+    move outcome
+}
+
+public machine create_parameters(
+) -> |machine_declarations|::ParameterPage
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable parameters: |machine_declarations|::ParameterPage = create_raw_parameters();
+    shrink_test_parameters(@mutable parameters);
+    move parameters
+}
+
+public machine create_raw_clauses(
+) -> |machine_declarations|::ClausePage
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |machine_declarations|::ClausePage = match |machine_declarations|::clause_page_create() {
+        |machine_declarations|::ClausePageCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |machine_declarations|::ClausePageCreateOutcome::Ok { value } -> move value
+    };
+    move outcome
+}
+
+public machine create_clauses(
+) -> |machine_declarations|::ClausePage
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable clauses: |machine_declarations|::ClausePage = create_raw_clauses();
+    shrink_test_clauses(@mutable clauses);
+    move clauses
+}
+
+public machine create_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    move outcome
+}
+
+public machine create_substitution(
+) -> |instance_types|::Substitution
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |instance_types|::Substitution = match |instance_types|::substitution_create() {
+        |instance_types|::SubstitutionCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |instance_types|::SubstitutionCreateOutcome::Ok { bindings } -> move bindings
+    };
+    move outcome
+}
+
+public machine create_string_pool(
+) -> |string_pool|::StringPool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |string_pool|::StringPool = match |string_pool|::string_pool_create() {
+        |string_pool|::StringPoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |string_pool|::StringPoolCreateOutcome::Ok { pool } -> move pool
+    };
+    move outcome
+}
+
+public machine create_type_references(
+) -> |type_references|::TypeReferenceTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |type_references|::TypeReferenceTable = match |type_references|::type_reference_table_create() {
+        |type_references|::TypeReferenceTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |type_references|::TypeReferenceTableCreateOutcome::Ok { value } -> move value
+    };
+    move outcome
+}
+
+public machine create_expression_value_map(
+) -> |syntax_lowerer|::ExprValueMap
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |syntax_lowerer|::ExprValueMap = match |syntax_lowerer|::expr_value_map_create() {
+        |syntax_lowerer|::ExprValueMapCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax_lowerer|::ExprValueMapCreateOutcome::Ok { values } -> move values
+    };
+    move outcome
+}
+
+public machine set_machine_entry(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    lowered_machine: |lowered_program|::LoweredMachine
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match machine_slot == 18446744073709551615u64 {
+        true -> false,
+        false ->
+            |lowered_program|::set_machines_at(program, machine_slot, lowered_machine) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::MachineContractRow>(
+                @mutable program.machine_meta,
+                machine_slot + 1u64
+            )
+    };
+    outcome
+}
+
+public machine declare_symbol(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    symbol_kind: u8,
+    spelling: @[u8],
+    declaration_index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let name_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, spelling);
+    |resolved_syntax_side_table|::insert_symbol_raw(resolved, symbol_kind, parent_symbol, name_id, true, declaration_index, 0u64, 0u64)
+}
+
+public machine declare_named_symbol(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol_kind: u8,
+    parent_symbol: u32,
+    spelling: @[u8],
+    is_public: bool8,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let name_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, spelling);
+    |resolved_syntax_side_table|::insert_symbol_raw(resolved, symbol_kind, parent_symbol, name_id, is_public, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_machine(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(
+        resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        spelling,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_data(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(
+        resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        spelling,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_domain(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(
+        resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        spelling,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_trait(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(
+        resolved,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        spelling,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_constant(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_CONSTANT, parent_symbol, spelling, true, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_field(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_FIELD, parent_symbol, spelling, true, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_variant(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_VARIANT, parent_symbol, spelling, true, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_parameter(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_PARAMETER, parent_symbol, spelling, false, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_public_parameter(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_PARAMETER, parent_symbol, spelling, true, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_local(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(resolved, |resolved_syntax_side_table|::KIND_LOCAL, parent_symbol, spelling, false, declaration_index, start_offset, end_offset)
+}
+
+public machine declare_generic_parameter(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    spelling: @[u8],
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    declare_named_symbol(
+        resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        parent_symbol,
+        spelling,
+        false,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_indexed_machine(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    name_id: u32,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        name_id,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_indexed_data(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    name_id: u32,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        name_id,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_indexed_domain(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    name_id: u32,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        name_id,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_indexed_field(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        parent_symbol,
+        name_id,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine declare_indexed_parameter(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    declaration_index: u32,
+    start_offset: u64,
+    end_offset: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::insert_symbol_raw(
+        resolved,
+        |resolved_syntax_side_table|::KIND_PARAMETER,
+        parent_symbol,
+        name_id,
+        true,
+        declaration_index,
+        start_offset,
+        end_offset
+    )
+}
+
+public machine set_symbol_type(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    symbol_id: u32,
+    type_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(symbol_id > 0u32);
+    let symbol_slot: u64 = (symbol_id - 1u32) as u64;
+    require_ok(symbol_slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |typed_syntax_side_table|::sym_types_set(typed, symbol_slot, type_id);
+}
+
+public machine set_field_offset(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    field_symbol: u32,
+    byte_offset: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(field_symbol > 0u32);
+    let symbol_slot: u64 = (field_symbol - 1u32) as u64;
+    require_ok(symbol_slot < |prepared_syntax_side_table|::MAX_PREPARED_SYMS);
+    |prepared_syntax_side_table|::sym_field_offset_set(prepared, symbol_slot, byte_offset);
+}
+
+public machine intern_type(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    type_kind: u8,
+    payload_symbol: u32,
+    first_argument: u32,
+    second_argument: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::intern_type(@mutable typed.pool, type_kind, payload_symbol, first_argument, second_argument)
+}
+
+public machine intern_data_type(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    data_symbol: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, data_symbol, 0u32, 0u32)
+}
+
+public machine intern_reference_type(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    pointee_type: u32,
+    access_kind: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_REFERENCE, pointee_type, access_kind, 0u32)
+}
+
+public machine intern_machine_type(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    parameter_start: u32,
+    parameter_count: u32,
+    return_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_MACHINE, parameter_start, parameter_count, return_type)
+}
+
+public machine make_binary_expression(
+    operator: |expression_values|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64
+) -> |expression_values|::ExpressionNode
+    requires left_slot < |expression_values|::EXPRESSION_CAPACITY && right_slot < |expression_values|::EXPRESSION_CAPACITY
+    reaches none
+{
+    |expression_values|::ExpressionNode::Binary {
+        expression: |expression_values|::TableBinaryExpression {
+            operator: operator,
+            left: make_handle(left_slot),
+            right: make_handle(right_slot),
+            policy: |arithmetic|::ARITH_EXACT,
+            ..
+        }
+    }
+}
+
+public machine set_binary_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    operator: |expression_values|::BinaryOperator,
+    left_handle: |relocation|::PageHandle,
+    right_handle: |relocation|::PageHandle,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: left_handle,
+                operator: operator,
+                policy: |arithmetic|::ARITH_EXACT,
+                right: right_handle,
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_name_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    member_span: |relocation|::PageHandleSpan,
+    symbol_id: u32,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Name {
+            members: member_span,
+            extra: |expression_values|::store_name_extra(
+                @mutable tables.expressions,
+                |identifiers|::ident_missing(),
+                member_span,
+                |expression_values|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    |resolved_syntax_side_table|::expr_syms_set(resolved, expression_slot, symbol_id);
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_plain_name_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    symbol_id: u32,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Name { members: make_indexed_span(1u64, 1u64), extra: 0u32 }
+    );
+    |resolved_syntax_side_table|::expr_syms_set(resolved, expression_slot, symbol_id);
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_result_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    owner_symbol: u32,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Name { members: make_indexed_span(1u64, 1u64), extra: 0u32 }
+    );
+    |resolved_syntax_side_table|::result_owner_set(resolved, expression_slot, owner_symbol);
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_member_field_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    receiver_handle: |relocation|::PageHandle,
+    field_symbol: u32,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member_slot: u32 = |expression_values|::store_member(
+        @mutable tables.expressions,
+        |expression_values|::TableMemberExpression { receiver: receiver_handle, .. }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Member { slot: member_slot });
+    |typed_syntax_side_table|::member_fields_set(typed, expression_slot, field_symbol);
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_named_member_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    receiver_slot: u64,
+    start_offset: u32,
+    end_offset: u32,
+    expression_type: u32
+)
+    requires receiver_slot < |expression_values|::EXPRESSION_CAPACITY
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member_slot: u32 = |expression_values|::store_member(
+        @mutable tables.expressions,
+        |expression_values|::TableMemberExpression {
+            receiver: make_handle(receiver_slot),
+            member: make_source_identifier(start_offset, end_offset),
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Member { slot: member_slot });
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_call_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    callee_slot: u64,
+    argument_start: u64,
+    argument_count: u64,
+    expression_type: u32
+)
+    requires callee_slot < |expression_values|::EXPRESSION_CAPACITY
+        && argument_start < |expression_values|::EXPRESSION_CAPACITY
+        && argument_count <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let call_slot: u32 = |expression_values|::store_call(
+        @mutable tables.expressions,
+        |expression_values|::TableCallExpression {
+            callee: make_handle(callee_slot),
+            arguments: make_span(argument_start, argument_count),
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Call { slot: call_slot });
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_integer_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    expression_slot: u64,
+    literal_value: u64,
+    expression_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let literal_slot: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numeric_literals|::IntegerLiteral { magnitude: literal_value, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Integer { slot: literal_slot });
+    |prepared_syntax_side_table|::expr_const_set(prepared, expression_slot, |prepared_syntax_side_table|::const_uint(literal_value));
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, expression_type);
+}
+
+public machine set_empty_name_node(
+    expressions: @mutable |expression_values|::ExpressionTable,
+    expression_slot: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_name_node(expressions, expression_slot, |relocation|::PageHandleSpan { .. });
+}
+
+public machine set_name_node(
+    expressions: @mutable |expression_values|::ExpressionTable,
+    expression_slot: u64,
+    member_span: |relocation|::PageHandleSpan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Name {
+            members: member_span,
+            extra: |expression_values|::store_name_extra(
+                expressions,
+                |identifiers|::ident_missing(),
+                member_span,
+                |expression_values|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+}
+
+public machine set_binary_node(
+    expressions: @mutable |expression_values|::ExpressionTable,
+    expression_slot: u64,
+    operator: |expression_values|::BinaryOperator,
+    left_handle: |relocation|::PageHandle,
+    right_handle: |relocation|::PageHandle,
+    arithmetic_policy: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(
+        expressions,
+        expression_slot,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: left_handle,
+                operator: operator,
+                right: right_handle,
+                policy: arithmetic_policy,
+                negation: false
+            }
+        }
+    );
+}
+
+public machine set_exact_binary_node(
+    expressions: @mutable |expression_values|::ExpressionTable,
+    expression_slot: u64,
+    operator: |expression_values|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64
+)
+    requires left_slot < |expression_values|::EXPRESSION_CAPACITY && right_slot < |expression_values|::EXPRESSION_CAPACITY
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_binary_node(expressions, expression_slot, operator, make_handle(left_slot), make_handle(right_slot), |arithmetic|::ARITH_EXACT);
+}
+
+public machine set_integer_node(
+    expressions: @mutable |expression_values|::ExpressionTable,
+    expression_slot: u64,
+    signed_value: i64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let literal_slot: u32 = |expression_values|::store_integer(
+        expressions,
+        |numeric_literals|::int_lit_from_value(signed_value),
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(expressions, expression_slot, |expression_values|::ExpressionNode::Integer { slot: literal_slot });
+}
+
+public machine set_indexed_member(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    receiver_index: u64,
+    field_symbol: u32,
+    expression_type: u32
+)
+    requires receiver_index <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_member_field_expression(tables, typed, expression_slot, make_indexed_handle(receiver_index), field_symbol, expression_type);
+}
+
+public machine set_indexed_length_member(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    receiver_index: u64
+)
+    requires receiver_index <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_length_member_expression(tables, typed, expression_slot, make_indexed_handle(receiver_index));
+}
+
+public machine set_indexed_equal(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    left_index: u64,
+    right_index: u64
+)
+    requires left_index <= 4294967295u64 && right_index <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_binary_expression(
+        tables,
+        typed,
+        expression_slot,
+        |expression_values|::BinaryOperator::Equal,
+        make_indexed_handle(left_index),
+        make_indexed_handle(right_index),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+}
+
+public machine set_indexed_fact(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    clauses: @mutable |machine_declarations|::ClausePage,
+    fact_slot: u64,
+    expression_index: u64,
+    owner_symbol: u32
+)
+    requires expression_index <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_clause_fact(resolved, typed, clauses, fact_slot, make_indexed_handle(expression_index), owner_symbol);
+}
+
+public machine set_indexed_membership(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    clauses: @mutable |machine_declarations|::ClausePage,
+    fact_slot: u64,
+    value_index: u64,
+    domain_symbol: u32,
+    owner_symbol: u32
+)
+    requires value_index <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_membership_fact(resolved, typed, clauses, fact_slot, make_indexed_handle(value_index), domain_symbol, owner_symbol);
+}
+
+public machine set_const_u64_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    expression_slot: u64,
+    literal_value: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_const_integer_expression(
+        tables,
+        typed,
+        prepared,
+        expression_slot,
+        |prepared_syntax_side_table|::ConstValue {
+            kind: |prepared_syntax_side_table|::CONST_UINT,
+            u64_val: literal_value,
+            ..
+        }
+    );
+}
+
+public machine set_const_i64_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    expression_slot: u64,
+    literal_value: i64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_const_integer_expression(
+        tables,
+        typed,
+        prepared,
+        expression_slot,
+        |prepared_syntax_side_table|::ConstValue {
+            kind: |prepared_syntax_side_table|::CONST_INT,
+            i64_val: literal_value,
+            ..
+        }
+    );
+}
+
+public machine set_clause_fact(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    clauses: @mutable |machine_declarations|::ClausePage,
+    fact_slot: u64,
+    expression_handle: |relocation|::PageHandle,
+    owner_symbol: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |machine_declarations|::clause_facts_set(clauses, fact_slot, |machine_declarations|::ProofFact::Expression { value: expression_handle });
+    |typed_syntax_side_table|::fact_values_set(typed, fact_slot, expression_handle);
+    |resolved_syntax_side_table|::scalar_guarantee_owner_set(resolved, fact_slot, owner_symbol);
+}
+
+public machine lower_machine_with_spellings(
+    source_text: @[u8],
+    spelling_text: @[u8],
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: @|machine_declarations|::ParameterPage,
+    clauses: @|machine_declarations|::ClausePage,
+    declaration: |machine_declarations|::Machine,
+    owner_symbol: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |syntax_lowerer|::init_lowered_program(program);
+    |spelling_fixtures|::prepare(@mutable tables.spellings, spelling_text);
+    |syntax_lowerer|::lower_machine(source_text, tables, resolved, typed, prepared, parameters, clauses, declaration, owner_symbol, program);
+}
+
+public machine lower_spelled(
+    spelling_text: @[u8],
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: @|machine_declarations|::ParameterPage,
+    clauses: @|machine_declarations|::ClausePage,
+    declaration: |machine_declarations|::Machine,
+    owner_symbol: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    lower_machine_with_spellings("", spelling_text, tables, resolved, typed, prepared, parameters, clauses, declaration, owner_symbol, program);
+}
+
+public machine lower_machine_direct(
+    source_text: @[u8],
+    tables: @|syntax_trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: @|machine_declarations|::ParameterPage,
+    clauses: @|machine_declarations|::ClausePage,
+    declaration: |machine_declarations|::Machine,
+    owner_symbol: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |syntax_lowerer|::init_lowered_program(program);
+    |syntax_lowerer|::lower_machine(source_text, tables, resolved, typed, prepared, parameters, clauses, declaration, owner_symbol, program);
+}
+
+public machine create_initialized_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    move program
+}
+
+public machine create_cleared_tables_with_members(
+) -> |syntax_trees|::SyntaxTreeTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = create_cleared_tables();
+    |expression_values|::expr_member_expressions_set(@mutable tables.expressions, 15u64, |expression_values|::TableMemberExpression { .. });
+    move tables
+}
+
+public machine set_length_member_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    expression_slot: u64,
+    receiver_handle: |relocation|::PageHandle
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member_slot: u32 = |expression_values|::store_member(
+        @mutable tables.expressions,
+        |expression_values|::TableMemberExpression { receiver: receiver_handle, .. }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Member { slot: member_slot });
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, |typed_syntax_side_table|::TYPE_U64);
+}
+
+public machine set_const_integer_expression(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    expression_slot: u64,
+    constant_value: |prepared_syntax_side_table|::ConstValue
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, expression_slot, |expression_values|::ExpressionNode::Integer { slot: 0u32 });
+    |typed_syntax_side_table|::expr_types_set(typed, expression_slot, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::expr_const_set(prepared, expression_slot, constant_value);
+}
+
+public machine finalize_expression_slots(
+    tables: @mutable |syntax_trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    last_slot: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::expr_syms_set(resolved, last_slot, 0u32);
+    |resolved_syntax_side_table|::result_owner_set(resolved, last_slot, 0u32);
+    |typed_syntax_side_table|::member_fields_set(typed, last_slot, 0u32);
+    |typed_syntax_side_table|::call_targets_set(typed, last_slot, 0u32);
+    |prepared_syntax_side_table|::expr_const_set(prepared, last_slot, |prepared_syntax_side_table|::ConstValue { .. });
+    tables.expressions.count = last_slot +| 1u64;
+}
+
+public machine set_membership_fact(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    clauses: @mutable |machine_declarations|::ClausePage,
+    fact_slot: u64,
+    value_handle: |relocation|::PageHandle,
+    domain_symbol: u32,
+    owner_symbol: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |machine_declarations|::clause_facts_set(
+        clauses,
+        fact_slot,
+        |machine_declarations|::ProofFact::Membership {
+            test: |expression_values|::TableMembershipExpression { value: value_handle, .. }
+        }
+    );
+    |typed_syntax_side_table|::fact_values_set(typed, fact_slot, value_handle);
+    |typed_syntax_side_table|::fact_targets_set(typed, fact_slot, domain_symbol);
+    |resolved_syntax_side_table|::fact_syms_set(resolved, fact_slot, domain_symbol);
+    |resolved_syntax_side_table|::scalar_guarantee_owner_set(resolved, fact_slot, owner_symbol);
+}
+
+public machine set_lowered_machine(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    symbol_id: u32,
+    specialization_id: u32,
+    parameter_start: u32,
+    parameter_count: u32,
+    return_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_machines_at(
+        program,
+        machine_slot,
+        |lowered_program|::LoweredMachine {
+            sym_id: symbol_id,
+            spec_id: specialization_id,
+            param_start: parameter_start,
+            param_count: parameter_count,
+            local_start: parameter_start,
+            local_count: parameter_count,
+            return_type: return_type,
+            ..
+        }
+    );
+}
+
+public machine set_simple_machine_entry(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    symbol_id: u32,
+    parameter_start: u32,
+    parameter_count: u32,
+    return_type: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_machine_entry(
+        program,
+        machine_slot,
+        |lowered_program|::LoweredMachine {
+            sym_id: symbol_id,
+            param_start: parameter_start,
+            param_count: parameter_count,
+            return_type: return_type,
+            ..
+        }
+    )
+}
+
+public machine lower_postcondition_bound(
+    tables: @|syntax_trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    clauses: @|machine_declarations|::ClausePage,
+    fact_start: u64,
+    machine_index: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    requires fact_start <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    |parameter_bounds|::lower(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        clauses,
+        make_indexed_span(fact_start, 1u64),
+        |parameter_bounds|::Target::Machine { machine_index: machine_index, postcondition: true },
+        program
+    );
+}
+
+public machine lower_machine_bounds(
+    tables: @|syntax_trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    clauses: @|machine_declarations|::ClausePage,
+    fact_start: u64,
+    fact_count: u64,
+    machine_index: u64,
+    postcondition: bool8,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    requires fact_start < |expression_values|::EXPRESSION_CAPACITY && fact_count <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    |parameter_bounds|::lower(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        clauses,
+        make_span(fact_start, fact_count),
+        |parameter_bounds|::Target::Machine { machine_index: machine_index, postcondition: postcondition },
+        program
+    );
+}
+
+public machine release_lower_stack(
+    tables: |syntax_trees|::SyntaxTreeTables,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |machine_declarations|::ParameterPage,
+    clauses: |machine_declarations|::ClausePage,
+    program: |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::lowered_program_release(move program);
+    |machine_declarations|::clause_page_release(move clauses);
+    |machine_declarations|::parameter_page_release(move parameters);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_clause_stack(
+    tables: |syntax_trees|::SyntaxTreeTables,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    clauses: |machine_declarations|::ClausePage,
+    program: |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::lowered_program_release(move program);
+    |machine_declarations|::clause_page_release(move clauses);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_tables_and_program(
+    tables: |syntax_trees|::SyntaxTreeTables,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::lowered_program_release(move program);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_four_tables(
+    tables: |syntax_trees|::SyntaxTreeTables,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_three_and_program(
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::lowered_program_release(move program);
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_three_side_tables(
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_resolved_typed_program(
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::lowered_program_release(move program);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_resolved_typed(
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine release_tables_params_clauses(
+    tables: |syntax_trees|::SyntaxTreeTables,
+    parameters: |machine_declarations|::ParameterPage,
+    clauses: |machine_declarations|::ClausePage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |machine_declarations|::clause_page_release(move clauses);
+    |machine_declarations|::parameter_page_release(move parameters);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+}
