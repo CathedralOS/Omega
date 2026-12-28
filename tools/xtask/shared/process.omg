@@ -1,16 +1,25 @@
-// Shared abort-on-OOM child-process runner, git helpers, and repository-root
-// discovery for `tools/xtask`.
+// Shared abort-on-OOM child-process runner (with automatic POSIX `$PATH` and
+// Windows `PATH`/`PATHEXT` resolution), host target detection, git helpers,
+// and repository / tool discovery for `tools/xtask`.
 
 use byte_buffer.omg;
 use host_io.omg;
+use text_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const DEFAULT_GIT_TIMEOUT_MS: u64 = 120000u64;
+public const SPAWN_MAX_ARG_COUNT: u64 = 127u64;
+public const SPAWN_MAX_ENV_COUNT: u64 = 64u64;
+public const SPAWN_MAX_ARG_BYTES: u64 = 24000u64;
 
 public data CommandResult [linear] {
     spawned: bool8;
@@ -18,6 +27,18 @@ public data CommandResult [linear] {
     exited: bool8;
     signaled: bool8;
     exit_code: u32;
+    stdout_bytes: |byte_buffer|::ByteBuffer;
+    stderr_bytes: |byte_buffer|::ByteBuffer;
+}
+
+public data ProcessCapture [linear] {
+    spawned: bool8;
+    timed_out: bool8;
+    exited: bool8;
+    signaled: bool8;
+    exit_code: u32;
+    signal_number: u32;
+    error_kind: |console_process|::ProcessErrorKind;
     stdout_bytes: |byte_buffer|::ByteBuffer;
     stderr_bytes: |byte_buffer|::ByteBuffer;
 }
@@ -31,6 +52,47 @@ public data RepoRootOutcome {
     case NotFound;
     case Ok(root_path: |byte_buffer|::ByteBuffer);
 }
+
+public data HostTarget [copy] {
+    case WindowsX86_64;
+    case WindowsArm64;
+    case LinuxX86_64;
+    case LinuxArm64;
+    case MacOsArm64;
+    case MacOsX86_64;
+}
+
+public data UnameClassifyOutcome [copy] {
+    case Fallback;
+    case Resolved(target: HostTarget);
+}
+
+public data MetadataIdentityOutcome [copy] {
+    case Same;
+    case Different;
+    case Unavailable;
+}
+
+data MarkerProbeOutcome [copy] {
+    case RegularFile;
+    case MissingOrNonRegular;
+    case Failed;
+}
+
+data GitBarrierProbeOutcome [copy] {
+    case Present;
+    case Missing;
+    case Failed;
+}
+
+data CandidateProbeOutcome {
+    case NotFound;
+    case BlockedByGit;
+    case Failed;
+    case Found(root_path: |byte_buffer|::ByteBuffer);
+}
+
+// --- CommandResult and ProcessCapture accessors ---
 
 public machine command_result_succeeded(
     result: @CommandResult
@@ -74,111 +136,1550 @@ public machine command_result_release(
     |byte_buffer|::buffer_release(move stderr_bytes);
 }
 
-public machine run_captured_command(
+public machine process_capture_succeeded(
+    capture: @ProcessCapture
+) -> bool8
+    reaches none
+{
+    capture.spawned && capture.exited && !capture.timed_out && !capture.signaled && capture.exit_code == 0u32
+}
+
+public machine process_capture_stdout<'view>(
+    capture: @'view ProcessCapture
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@capture.stdout_bytes)
+}
+
+public machine process_capture_stderr<'view>(
+    capture: @'view ProcessCapture
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@capture.stderr_bytes)
+}
+
+public machine process_capture_release(
+    capture: ProcessCapture
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ProcessCapture {
+        spawned as _,
+        timed_out as _,
+        exited as _,
+        signaled as _,
+        exit_code as _,
+        signal_number as _,
+        error_kind as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move capture;
+    |byte_buffer|::buffer_release(move stdout_bytes);
+    |byte_buffer|::buffer_release(move stderr_bytes);
+}
+
+// --- Host target detection ---
+
+public machine host_target_name(
+    target_kind: HostTarget
+) -> @[u8]
+    reaches none
+{
+    transition target_kind {
+        HostTarget::WindowsX86_64 -> "windows_x86_64",
+        HostTarget::WindowsArm64 -> "windows_arm64",
+        HostTarget::LinuxX86_64 -> "linux_x86_64",
+        HostTarget::LinuxArm64 -> "linux_arm64",
+        HostTarget::MacOsArm64 -> "macos_arm64",
+        HostTarget::MacOsX86_64 -> "macos_x86_64"
+    }
+}
+
+public machine host_target_is_windows(
+    target_kind: HostTarget
+) -> bool8
+    reaches none
+{
+    transition target_kind {
+        HostTarget::WindowsX86_64 -> true,
+        HostTarget::WindowsArm64 -> true,
+        HostTarget::LinuxX86_64 -> false,
+        HostTarget::LinuxArm64 -> false,
+        HostTarget::MacOsArm64 -> false,
+        HostTarget::MacOsX86_64 -> false
+    }
+}
+
+public machine detect_host_target(
+) -> HostTarget
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let is_windows_nt: bool8 = match |host_io|::read_env_value("OS") {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "Windows_NT");
+            |byte_buffer|::buffer_release(move value);
+            matched
+        }
+    };
+    transition is_windows_nt {
+        true -> detect_windows_arch(),
+        false -> detect_posix_target()
+    }
+
+    machine detect_windows_arch(
+    ) -> HostTarget
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let is_arm64: bool8 = match |host_io|::read_env_value("PROCESSOR_ARCHITECTURE") {
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value } -> {
+                let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "ARM64");
+                |byte_buffer|::buffer_release(move value);
+                matched
+            }
+        };
+        transition is_arm64 {
+            true -> HostTarget::WindowsArm64,
+            false -> HostTarget::WindowsX86_64
+        }
+    }
+
+    machine detect_posix_target(
+    ) -> HostTarget
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let is_macos_hint: bool8 = match |host_io|::read_env_value("__CF_USER_TEXT_ENCODING") {
+            |host_io|::BufferLookup::Found { value } -> {
+                |byte_buffer|::buffer_release(move value);
+                true
+            },
+            |host_io|::BufferLookup::Missing ->
+                match |host_io|::read_env_value("TMPDIR") {
+                    |host_io|::BufferLookup::Missing -> false,
+                    |host_io|::BufferLookup::Found { value } -> {
+                        let has_darwin_var: bool8 = |byte_buffer|::bytes_contains(|byte_buffer|::buffer_as_bytes(@value), "/var/folders/");
+                        |byte_buffer|::buffer_release(move value);
+                        has_darwin_var
+                    }
+                }
+        };
+        let is_arm64: bool8 = match |host_io|::read_env_value("HOSTTYPE") {
+            |host_io|::BufferLookup::Found { value } -> {
+                let bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                let arm_flag: bool8 = |byte_buffer|::bytes_contains(bytes, "arm64") || |byte_buffer|::bytes_contains(bytes, "aarch64");
+                |byte_buffer|::buffer_release(move value);
+                arm_flag
+            },
+            |host_io|::BufferLookup::Missing ->
+                match |host_io|::read_env_value("MACHTYPE") {
+                    |host_io|::BufferLookup::Missing -> false,
+                    |host_io|::BufferLookup::Found { value } -> {
+                        let bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                        let arm_flag: bool8 = |byte_buffer|::bytes_contains(bytes, "arm64") || |byte_buffer|::bytes_contains(bytes, "aarch64");
+                        |byte_buffer|::buffer_release(move value);
+                        arm_flag
+                    }
+                }
+        };
+        let selected: HostTarget = match is_macos_hint {
+            true ->
+                match is_arm64 {
+                    true -> HostTarget::MacOsArm64,
+                    false -> HostTarget::MacOsX86_64
+                },
+            false ->
+                match is_arm64 {
+                    true -> HostTarget::LinuxArm64,
+                    false -> HostTarget::LinuxX86_64
+                }
+        };
+        selected
+    }
+}
+
+public machine classify_uname_output(
+    exited: bool8,
+    exit_code: u32,
+    timed_out: bool8,
+    signaled: bool8,
+    stdout_bytes: @[u8]
+) -> UnameClassifyOutcome
+    reaches none
+{
+    let outcome: UnameClassifyOutcome = match exited && !timed_out && !signaled && exit_code == 0u32 {
+        false -> UnameClassifyOutcome::Fallback,
+        true -> {
+            let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(stdout_bytes);
+            match trimmed.length == 0u64 {
+                true -> UnameClassifyOutcome::Fallback,
+                false ->
+                    match |byte_buffer|::bytes_contains(trimmed, "Darwin") {
+                        true ->
+                            match |byte_buffer|::bytes_contains(trimmed, "arm64") || |byte_buffer|::bytes_contains(trimmed, "aarch64") {
+                                true -> UnameClassifyOutcome::Resolved { target: HostTarget::MacOsArm64 },
+                                false ->
+                                    match |byte_buffer|::bytes_contains(trimmed, "x86_64") || |byte_buffer|::bytes_contains(trimmed, "amd64") {
+                                        true -> UnameClassifyOutcome::Resolved { target: HostTarget::MacOsX86_64 },
+                                        false -> UnameClassifyOutcome::Fallback
+                                    }
+                            },
+                        false ->
+                            match |byte_buffer|::bytes_contains(trimmed, "Linux") {
+                                true ->
+                                    match |byte_buffer|::bytes_contains(trimmed, "aarch64") || |byte_buffer|::bytes_contains(trimmed, "arm64") {
+                                        true -> UnameClassifyOutcome::Resolved { target: HostTarget::LinuxArm64 },
+                                        false ->
+                                            match |byte_buffer|::bytes_contains(trimmed, "x86_64") || |byte_buffer|::bytes_contains(trimmed, "amd64") {
+                                                true -> UnameClassifyOutcome::Resolved { target: HostTarget::LinuxX86_64 },
+                                                false -> UnameClassifyOutcome::Fallback
+                                            }
+                                    },
+                                false -> UnameClassifyOutcome::Fallback
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine detect_host_target_exact(
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let is_windows_nt: bool8 = match |host_io|::read_env_value("OS") {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "Windows_NT");
+            |byte_buffer|::buffer_release(move value);
+            matched
+        }
+    };
+    transition is_windows_nt {
+        true -> detect_exact_windows_target(),
+        false -> blocks? probe_uname_target()
+    }
+
+    machine detect_exact_windows_target(
+    ) -> |host_io|::BufferLookup
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: |host_io|::BufferLookup = match |host_io|::read_env_value("PROCESSOR_ARCHITECTURE") {
+            |host_io|::BufferLookup::Missing -> |host_io|::BufferLookup::Missing,
+            |host_io|::BufferLookup::Found { value } -> {
+                let architecture: @[u8] = |byte_buffer|::buffer_as_bytes(@value);
+                let is_arm64: bool8 = |byte_buffer|::bytes_equal(architecture, "ARM64") || |byte_buffer|::bytes_equal(architecture, "aarch64");
+                let is_x86_64: bool8 = |byte_buffer|::bytes_equal(architecture, "AMD64") || |byte_buffer|::bytes_equal(architecture, "x86_64");
+                |byte_buffer|::buffer_release(move value);
+                match is_arm64 {
+                    true -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes("windows_arm64") },
+                    false ->
+                        match is_x86_64 {
+                            true -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes("windows_x86_64") },
+                            false -> |host_io|::BufferLookup::Missing
+                        }
+                }
+            }
+        };
+        move outcome
+    }
+
+    machine probe_uname_target(
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let uname_arguments: [@[u8]; 1] = ["-sm"];
+        let empty_environment: [@[u8]; 0] = [];
+        let captured: CommandResult = blocks? run_captured_command("uname", @uname_arguments[..], ".", @empty_environment[..], 5000u64);
+        let classified: UnameClassifyOutcome = match captured.spawned {
+            false -> UnameClassifyOutcome::Fallback,
+            true -> classify_uname_output(captured.exited, captured.exit_code, captured.timed_out, captured.signaled, command_result_stdout(@captured))
+        };
+        command_result_release(move captured);
+        let outcome: |host_io|::BufferLookup = match classified {
+            UnameClassifyOutcome::Fallback -> |host_io|::BufferLookup::Missing,
+            UnameClassifyOutcome::Resolved { target } -> |host_io|::BufferLookup::Found {
+                    value: |byte_buffer|::buffer_from_bytes(host_target_name(target))
+                }
+        };
+        move outcome
+    }
+}
+
+// --- Executable PATH and Windows PATHEXT resolution ---
+
+public machine has_path_separator(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    scan_separator(bytes, 0u64)
+
+    machine scan_separator(
+        source: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= source.length
+        terminates by source.length - offset
+        reaches none
+    {
+        transition offset >= source.length {
+            true -> false,
+            false -> scan_separator_step(source, offset)
+        }
+    }
+
+    machine scan_separator_step(
+        source: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset < source.length
+        terminates by source.length - offset
+        reaches none
+    {
+        let byte_value: u8 = source[offset];
+        transition byte_value == 47u8 || byte_value == 92u8 {
+            true -> true,
+            false -> scan_separator(source, offset + 1u64)
+        }
+    }
+}
+
+public machine resolve_tool_in_path_list(
+    tool_name: @[u8],
+    path_value: @[u8],
+    pathext_value: @[u8],
+    is_windows: bool8
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let invalid_name: bool8 = tool_name.length == 0u64 || !|byte_observation|::no_nul(tool_name);
+    transition invalid_name {
+        true -> |host_io|::BufferLookup::Missing,
+        false -> blocks? resolve_valid_tool(tool_name, path_value, pathext_value, is_windows)
+    }
+
+    machine resolve_valid_tool(
+        name_slice: @[u8],
+        search_path: @[u8],
+        pathext_slice: @[u8],
+        windows_mode: bool8
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let effective_pathext: @[u8] = match pathext_slice.length > 0u64 {
+            true -> pathext_slice,
+            false -> ".COM;.EXE;.BAT;.CMD"
+        };
+        transition windows_mode {
+            true -> blocks? resolve_windows_in_list(name_slice, search_path, effective_pathext),
+            false -> blocks? resolve_posix_in_list(name_slice, search_path)
+        }
+    }
+
+    machine is_regular_file_strict(
+        candidate_path: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_path: bool8 = |byte_observation|::no_nul(candidate_path);
+        transition valid_path {
+            false -> false,
+            true -> blocks? check_regular_file(candidate_path)
+        }
+    }
+
+    machine check_regular_file(
+        valid_path: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let queried: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path);
+        let outcome: bool8 = match queried {
+            |filesystem|::MetadataResult::Error { kind as _ } -> false,
+            |filesystem|::MetadataResult::Ok { meta } ->
+                match meta.kind {
+                    |filesystem|::FileKind::File -> true,
+                    |filesystem|::FileKind::Directory -> false,
+                    |filesystem|::FileKind::Symlink -> false,
+                    |filesystem|::FileKind::CharacterDevice -> false,
+                    |filesystem|::FileKind::BlockDevice -> false,
+                    |filesystem|::FileKind::Fifo -> false,
+                    |filesystem|::FileKind::Socket -> false,
+                    |filesystem|::FileKind::Other -> false
+                }
+        };
+        outcome
+    }
+
+    machine is_posix_executable_strict(
+        candidate_path: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_path: bool8 = |byte_observation|::no_nul(candidate_path);
+        transition valid_path {
+            false -> false,
+            true -> blocks? check_posix_executable(candidate_path)
+        }
+    }
+
+    machine check_posix_executable(
+        valid_path: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let queried: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |filesystem_host|::Path);
+        let outcome: bool8 = match queried {
+            |filesystem|::MetadataResult::Error { kind as _ } -> false,
+            |filesystem|::MetadataResult::Ok { meta } -> {
+                let is_file: bool8 = match meta.kind {
+                    |filesystem|::FileKind::File -> true,
+                    |filesystem|::FileKind::Directory -> false,
+                    |filesystem|::FileKind::Symlink -> false,
+                    |filesystem|::FileKind::CharacterDevice -> false,
+                    |filesystem|::FileKind::BlockDevice -> false,
+                    |filesystem|::FileKind::Fifo -> false,
+                    |filesystem|::FileKind::Socket -> false,
+                    |filesystem|::FileKind::Other -> false
+                };
+                match is_file {
+                    false -> false,
+                    true ->
+                        match |filesystem|::metadata_posix(@meta) {
+                            |filesystem|::PosixMetadataResult::Error { kind as _ } -> false,
+                            |filesystem|::PosixMetadataResult::Ok { details } -> (details.mode & 73u32) != 0u32
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine resolve_posix_in_list(
+        name_slice: @[u8],
+        search_path: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let explicit_path: bool8 = has_path_separator(name_slice);
+        transition explicit_path {
+            true -> blocks? probe_explicit_posix_path(name_slice),
+            false -> blocks? scan_posix_path_entries(search_path, 0u64, name_slice)
+        }
+    }
+
+    machine probe_explicit_posix_path(
+        explicit_path: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let is_executable: bool8 = blocks? is_posix_executable_strict(explicit_path);
+        let outcome: |host_io|::BufferLookup = match is_executable {
+            true -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(explicit_path) },
+            false -> |host_io|::BufferLookup::Missing
+        };
+        move outcome
+    }
+
+    machine probe_posix_dir_tool(
+        directory_slice: @[u8],
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: |host_io|::BufferLookup = match directory_slice.length == 0u64 {
+            true -> |host_io|::BufferLookup::Missing,
+            false -> {
+                let candidate: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory_slice, name_slice);
+                let is_executable: bool8 = blocks? is_posix_executable_strict(|byte_buffer|::buffer_as_bytes(@candidate));
+                match is_executable {
+                    true -> |host_io|::BufferLookup::Found { value: move candidate },
+                    false -> {
+                        |byte_buffer|::buffer_release(move candidate);
+                        |host_io|::BufferLookup::Missing
+                    }
+                }
+            }
+        };
+        move outcome
+    }
+
+    machine scan_posix_path_entries(
+        search_path: @[u8],
+        offset: u64,
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires offset <= search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition offset >= search_path.length {
+            true -> |host_io|::BufferLookup::Missing,
+            false -> blocks? scan_posix_entry_step(search_path, offset, name_slice)
+        }
+    }
+
+    machine scan_posix_entry_step(
+        search_path: @[u8],
+        offset: u64,
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires offset < search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let next_colon: u64 = |byte_buffer|::find_byte_from(search_path, 58u8, offset);
+        let next_offset: u64 = match next_colon < search_path.length {
+            true -> next_colon + 1u64,
+            false -> search_path.length
+        };
+        transition next_colon == offset {
+            true -> blocks? scan_posix_path_entries(search_path, next_offset, name_slice),
+            false -> blocks? probe_posix_then_continue(search_path, @search_path[offset..next_colon], next_offset, name_slice)
+        }
+    }
+
+    machine probe_posix_then_continue(
+        search_path: @[u8],
+        directory_slice: @[u8],
+        next_offset: u64,
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires next_offset <= search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let probed: |host_io|::BufferLookup = blocks? probe_posix_dir_tool(directory_slice, name_slice);
+        transition move probed {
+            |host_io|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value },
+            |host_io|::BufferLookup::Missing -> blocks? scan_posix_path_entries(search_path, next_offset, name_slice)
+        }
+    }
+
+    machine resolve_windows_in_list(
+        name_slice: @[u8],
+        search_path: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let explicit_path: bool8 = has_path_separator(name_slice);
+        transition explicit_path {
+            true -> blocks? probe_windows_candidate_with_exts("", name_slice, pathext_slice),
+            false -> blocks? scan_windows_path_entries(search_path, 0u64, name_slice, pathext_slice)
+        }
+    }
+
+    machine strip_optional_quotes(
+        segment: @[u8]
+    ) -> @[u8]
+        reaches none
+    {
+        let trimmed_start: u64 = match segment.length >= 1u64 && segment[0] == 34u8 {
+            true -> 1u64,
+            false -> 0u64
+        };
+        let trimmed_end: u64 = match segment.length > trimmed_start && segment[segment.length - 1u64] == 34u8 {
+            true -> segment.length - 1u64,
+            false -> segment.length
+        };
+        @segment[trimmed_start..trimmed_end]
+    }
+
+    machine leaf_has_dot(
+        name_slice: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        let last_sep: u64 = rfind_separator_position(name_slice, name_slice.length);
+        let leaf_start: u64 = match last_sep < name_slice.length {
+            true -> last_sep + 1u64,
+            false -> 0u64
+        };
+        |byte_buffer|::find_byte_from(name_slice, 46u8, leaf_start) < name_slice.length
+    }
+
+    machine rfind_separator_position(
+        bytes: @[u8],
+        limit: u64
+    ) -> u64
+        requires limit <= bytes.length
+        ensures result <= bytes.length
+        terminates by limit
+        reaches none
+    {
+        transition limit == 0u64 {
+            true -> bytes.length,
+            false -> rfind_separator_step(bytes, limit)
+        }
+    }
+
+    machine rfind_separator_step(
+        bytes: @[u8],
+        limit: u64
+    ) -> u64
+        requires limit > 0u64 && limit <= bytes.length
+        ensures result <= bytes.length
+        terminates by limit
+        reaches none
+    {
+        let byte_value: u8 = bytes[limit - 1u64];
+        transition byte_value == 47u8 || byte_value == 92u8 {
+            true -> limit - 1u64,
+            false -> rfind_separator_position(bytes, limit - 1u64)
+        }
+    }
+
+    machine scan_windows_path_entries(
+        search_path: @[u8],
+        offset: u64,
+        name_slice: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires offset <= search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition offset >= search_path.length {
+            true -> |host_io|::BufferLookup::Missing,
+            false -> blocks? scan_windows_entry_step(search_path, offset, name_slice, pathext_slice)
+        }
+    }
+
+    machine scan_windows_entry_step(
+        search_path: @[u8],
+        offset: u64,
+        name_slice: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires offset < search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let next_semicolon: u64 = |byte_buffer|::find_byte_from(search_path, 59u8, offset);
+        let entry_slice: @[u8] = strip_optional_quotes(@search_path[offset..next_semicolon]);
+        let next_offset: u64 = match next_semicolon < search_path.length {
+            true -> next_semicolon + 1u64,
+            false -> search_path.length
+        };
+        transition entry_slice.length == 0u64 {
+            true -> blocks? scan_windows_path_entries(search_path, next_offset, name_slice, pathext_slice),
+            false -> blocks? probe_windows_then_continue(search_path, entry_slice, next_offset, name_slice, pathext_slice)
+        }
+    }
+
+    machine probe_windows_then_continue(
+        search_path: @[u8],
+        entry_slice: @[u8],
+        next_offset: u64,
+        name_slice: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        requires next_offset <= search_path.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let probed: |host_io|::BufferLookup = blocks? probe_windows_candidate_with_exts(entry_slice, name_slice, pathext_slice);
+        transition move probed {
+            |host_io|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value },
+            |host_io|::BufferLookup::Missing -> blocks? scan_windows_path_entries(search_path, next_offset, name_slice, pathext_slice)
+        }
+    }
+
+    machine probe_windows_candidate_with_exts(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let has_dot: bool8 = leaf_has_dot(name_slice);
+        transition has_dot {
+            false -> blocks? scan_pathext_entries(directory_slice, name_slice, pathext_slice, 0u64),
+            true -> blocks? probe_direct_then_pathext(directory_slice, name_slice, pathext_slice)
+        }
+    }
+
+    machine probe_direct_then_pathext(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        pathext_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let direct_probe: |host_io|::BufferLookup = blocks? probe_windows_single_candidate(directory_slice, name_slice, "");
+        transition move direct_probe {
+            |host_io|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value },
+            |host_io|::BufferLookup::Missing -> blocks? scan_pathext_entries(directory_slice, name_slice, pathext_slice, 0u64)
+        }
+    }
+
+    machine scan_pathext_entries(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        pathext_slice: @[u8],
+        offset: u64
+    ) -> |host_io|::BufferLookup
+        requires offset <= pathext_slice.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition offset >= pathext_slice.length {
+            true -> |host_io|::BufferLookup::Missing,
+            false -> blocks? scan_pathext_step(directory_slice, name_slice, pathext_slice, offset)
+        }
+    }
+
+    machine scan_pathext_step(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        pathext_slice: @[u8],
+        offset: u64
+    ) -> |host_io|::BufferLookup
+        requires offset < pathext_slice.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let next_semicolon: u64 = |byte_buffer|::find_byte_from(pathext_slice, 59u8, offset);
+        let next_offset: u64 = match next_semicolon < pathext_slice.length {
+            true -> next_semicolon + 1u64,
+            false -> pathext_slice.length
+        };
+        transition next_semicolon == offset {
+            true -> blocks? scan_pathext_entries(directory_slice, name_slice, pathext_slice, next_offset),
+            false -> blocks? probe_pathext_then_continue(directory_slice, name_slice, pathext_slice, @pathext_slice[offset..next_semicolon], next_offset)
+        }
+    }
+
+    machine probe_pathext_then_continue(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        pathext_slice: @[u8],
+        extension_slice: @[u8],
+        next_offset: u64
+    ) -> |host_io|::BufferLookup
+        requires next_offset <= pathext_slice.length
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let probed: |host_io|::BufferLookup = blocks? probe_windows_single_candidate(directory_slice, name_slice, extension_slice);
+        transition move probed {
+            |host_io|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value },
+            |host_io|::BufferLookup::Missing -> blocks? scan_pathext_entries(directory_slice, name_slice, pathext_slice, next_offset)
+        }
+    }
+
+    machine probe_windows_single_candidate(
+        directory_slice: @[u8],
+        name_slice: @[u8],
+        extension_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable candidate: |byte_buffer|::ByteBuffer = match directory_slice.length == 0u64 {
+            true -> |byte_buffer|::buffer_from_bytes(name_slice),
+            false -> |host_io|::path_join(directory_slice, name_slice)
+        };
+        match extension_slice.length > 0u64 {
+            true -> |byte_buffer|::buffer_append_bytes(@mutable candidate, extension_slice),
+            false -> {}
+        };
+        let is_file: bool8 = blocks? is_regular_file_strict(|byte_buffer|::buffer_as_bytes(@candidate));
+        let outcome: |host_io|::BufferLookup = match is_file {
+            true -> |host_io|::BufferLookup::Found { value: move candidate },
+            false -> {
+                |byte_buffer|::buffer_release(move candidate);
+                |host_io|::BufferLookup::Missing
+            }
+        };
+        move outcome
+    }
+}
+
+public machine discover_tool_path(
+    tool_name: @[u8]
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Abort
+{
+    let invalid_name: bool8 = tool_name.length == 0u64 || !|byte_observation|::no_nul(tool_name);
+    transition invalid_name {
+        true -> |host_io|::BufferLookup::Missing,
+        false -> blocks? discover_valid_tool(tool_name)
+    }
+
+    machine discover_valid_tool(
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let windows_host: bool8 = host_target_is_windows(detect_host_target());
+        transition windows_host {
+            true -> blocks? discover_windows_tool(name_slice),
+            false -> blocks? discover_posix_tool(name_slice)
+        }
+    }
+
+    machine discover_posix_tool(
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let outcome: |host_io|::BufferLookup = match has_path_separator(name_slice) {
+            true -> blocks? resolve_tool_in_path_list(name_slice, "", "", false),
+            false ->
+                match |host_io|::read_env_value("PATH") {
+                    |host_io|::BufferLookup::Missing ->
+                        blocks? resolve_tool_in_path_list(name_slice, "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "", false),
+                    |host_io|::BufferLookup::Found { value as path_env } -> {
+                        let resolved: |host_io|::BufferLookup = blocks? resolve_tool_in_path_list(
+                            name_slice,
+                            |byte_buffer|::buffer_as_bytes(@path_env),
+                            "",
+                            false
+                        );
+                        |byte_buffer|::buffer_release(move path_env);
+                        move resolved
+                    }
+                }
+        };
+        move outcome
+    }
+
+    machine discover_windows_tool(
+        name_slice: @[u8]
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let pathext_lookup: |host_io|::BufferLookup = |host_io|::read_env_value("PATHEXT");
+        let path_lookup: |host_io|::BufferLookup = match |host_io|::read_env_value("PATH") {
+            |host_io|::BufferLookup::Found { value } -> |host_io|::BufferLookup::Found { value: move value },
+            |host_io|::BufferLookup::Missing -> |host_io|::read_env_value("Path")
+        };
+        let resolved: |host_io|::BufferLookup = blocks? resolve_windows_buffers(name_slice, @path_lookup, @pathext_lookup);
+        |host_io|::buffer_lookup_release(move path_lookup);
+        |host_io|::buffer_lookup_release(move pathext_lookup);
+        move resolved
+    }
+
+    machine resolve_windows_buffers(
+        name_slice: @[u8],
+        path_lookup: @|host_io|::BufferLookup,
+        pathext_lookup: @|host_io|::BufferLookup
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition path_lookup {
+            |host_io|::BufferLookup::Missing -> blocks? resolve_windows_with_path(name_slice, "", pathext_lookup),
+            |host_io|::BufferLookup::Found { value } -> blocks? resolve_windows_with_path_buffer(name_slice, value, pathext_lookup)
+        }
+    }
+
+    machine resolve_windows_with_path_buffer(
+        name_slice: @[u8],
+        path_buffer: @|byte_buffer|::ByteBuffer,
+        pathext_lookup: @|host_io|::BufferLookup
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        blocks? resolve_windows_with_path(name_slice, |byte_buffer|::buffer_as_bytes(path_buffer), pathext_lookup)
+    }
+
+    machine resolve_windows_with_path(
+        name_slice: @[u8],
+        path_slice: @[u8],
+        pathext_lookup: @|host_io|::BufferLookup
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let needs_path_env: bool8 = !has_path_separator(name_slice) && path_slice.length == 0u64;
+        transition needs_path_env {
+            true -> |host_io|::BufferLookup::Missing,
+            false -> blocks? resolve_windows_with_pathext(name_slice, path_slice, pathext_lookup)
+        }
+    }
+
+    machine resolve_windows_with_pathext(
+        name_slice: @[u8],
+        path_slice: @[u8],
+        pathext_lookup: @|host_io|::BufferLookup
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition pathext_lookup {
+            |host_io|::BufferLookup::Missing -> blocks? resolve_tool_in_path_list(name_slice, path_slice, ".COM;.EXE;.BAT;.CMD", true),
+            |host_io|::BufferLookup::Found { value } -> blocks? resolve_windows_with_pathext_buffer(name_slice, path_slice, value)
+        }
+    }
+
+    machine resolve_windows_with_pathext_buffer(
+        name_slice: @[u8],
+        path_slice: @[u8],
+        pathext_buffer: @|byte_buffer|::ByteBuffer
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        blocks? resolve_tool_in_path_list(name_slice, path_slice, |byte_buffer|::buffer_as_bytes(pathext_buffer), true)
+    }
+}
+
+// --- Child-process launch and capture ---
+
+machine spawn_resolved(
     executable: @[u8],
     arguments: @[@[u8]],
     working_directory: @[u8],
     environment: @[@[u8]],
+    stdio: |console_process|::StdioConfig,
+    cpu_seconds: u32
+) -> |console_process|::SpawnOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let explicit_path: bool8 = has_path_separator(executable);
+    transition explicit_path {
+        true -> blocks? invoke_spawn(executable, arguments, working_directory, environment, stdio, cpu_seconds),
+        false -> blocks? resolve_and_spawn(executable, arguments, working_directory, environment, stdio, cpu_seconds)
+    }
+
+    machine invoke_spawn(
+        resolved_executable: @[u8],
+        argument_views: @[@[u8]],
+        working_directory_path: @[u8],
+        environment_views: @[@[u8]],
+        stdio_config: |console_process|::StdioConfig,
+        cpu_limit_seconds: u32
+    ) -> |console_process|::SpawnOutcome
+        blocks?
+        reaches |program_launch|::ProgramLaunch
+    {
+        transition cpu_limit_seconds > 0u32 {
+            true ->
+                blocks? |console_process|::ConsoleProcessService::spawn_limited(
+                    resolved_executable,
+                    argument_views,
+                    working_directory_path,
+                    environment_views,
+                    stdio_config,
+                    cpu_limit_seconds
+                ),
+            false ->
+                blocks? |console_process|::ConsoleProcessService::spawn(
+                    resolved_executable,
+                    argument_views,
+                    working_directory_path,
+                    environment_views,
+                    stdio_config
+                )
+        }
+    }
+
+    machine resolve_and_spawn(
+        bare_executable: @[u8],
+        argument_views: @[@[u8]],
+        working_directory_path: @[u8],
+        environment_views: @[@[u8]],
+        stdio_config: |console_process|::StdioConfig,
+        cpu_limit_seconds: u32
+    ) -> |console_process|::SpawnOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let resolved_lookup: |host_io|::BufferLookup = blocks? discover_tool_path(bare_executable);
+        let outcome: |console_process|::SpawnOutcome = match move resolved_lookup {
+            |host_io|::BufferLookup::Missing -> |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::NotFound },
+            |host_io|::BufferLookup::Found { value as resolved_path } -> {
+                let spawn_result: |console_process|::SpawnOutcome = blocks? invoke_spawn(
+                    |byte_buffer|::buffer_as_bytes(@resolved_path),
+                    argument_views,
+                    working_directory_path,
+                    environment_views,
+                    stdio_config,
+                    cpu_limit_seconds
+                );
+                |byte_buffer|::buffer_release(move resolved_path);
+                move spawn_result
+            }
+        };
+        move outcome
+    }
+}
+
+public machine spawn_from_text_lists(
+    executable: @[u8],
+    arguments: @|text_list|::TextList,
+    arg_count: u64,
+    working_directory: @[u8],
+    environment: @|text_list|::TextList,
+    env_count: u64,
+    stdio: |console_process|::StdioConfig,
+    cpu_seconds: u32
+) -> |console_process|::SpawnOutcome
+    requires arg_count <= 127u64, env_count <= 64u64
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    transition arg_count <= 16u64 && env_count <= 16u64 {
+        true -> blocks? spawn_small_16(executable, arguments, arg_count, working_directory, environment, env_count, stdio, cpu_seconds),
+        false -> blocks? spawn_wide(executable, arguments, arg_count, working_directory, environment, env_count, stdio, cpu_seconds)
+    }
+
+    machine extract_16_text_views<'list>(
+        source_list: @'list |text_list|::TextList,
+        base_index: u64
+    ) -> [@'list [u8]; 16]
+        reaches none
+    {
+        [
+            |text_list|::text_list_at(source_list, base_index),
+            |text_list|::text_list_at(source_list, base_index +| 1u64),
+            |text_list|::text_list_at(source_list, base_index +| 2u64),
+            |text_list|::text_list_at(source_list, base_index +| 3u64),
+            |text_list|::text_list_at(source_list, base_index +| 4u64),
+            |text_list|::text_list_at(source_list, base_index +| 5u64),
+            |text_list|::text_list_at(source_list, base_index +| 6u64),
+            |text_list|::text_list_at(source_list, base_index +| 7u64),
+            |text_list|::text_list_at(source_list, base_index +| 8u64),
+            |text_list|::text_list_at(source_list, base_index +| 9u64),
+            |text_list|::text_list_at(source_list, base_index +| 10u64),
+            |text_list|::text_list_at(source_list, base_index +| 11u64),
+            |text_list|::text_list_at(source_list, base_index +| 12u64),
+            |text_list|::text_list_at(source_list, base_index +| 13u64),
+            |text_list|::text_list_at(source_list, base_index +| 14u64),
+            |text_list|::text_list_at(source_list, base_index +| 15u64)
+        ]
+    }
+
+    machine build_wide_arg_views<'list>(
+        source_list: @'list |text_list|::TextList
+    ) -> [@'list [u8]; 127]
+        reaches none
+    {
+        let block0: [@'list [u8]; 16] = extract_16_text_views(source_list, 0u64);
+        let block1: [@'list [u8]; 16] = extract_16_text_views(source_list, 16u64);
+        let block2: [@'list [u8]; 16] = extract_16_text_views(source_list, 32u64);
+        let block3: [@'list [u8]; 16] = extract_16_text_views(source_list, 48u64);
+        let block4: [@'list [u8]; 16] = extract_16_text_views(source_list, 64u64);
+        let block5: [@'list [u8]; 16] = extract_16_text_views(source_list, 80u64);
+        let block6: [@'list [u8]; 16] = extract_16_text_views(source_list, 96u64);
+        let block7: [@'list [u8]; 16] = extract_16_text_views(source_list, 112u64);
+        [
+            block0[0],
+            block0[1],
+            block0[2],
+            block0[3],
+            block0[4],
+            block0[5],
+            block0[6],
+            block0[7],
+            block0[8],
+            block0[9],
+            block0[10],
+            block0[11],
+            block0[12],
+            block0[13],
+            block0[14],
+            block0[15],
+            block1[0],
+            block1[1],
+            block1[2],
+            block1[3],
+            block1[4],
+            block1[5],
+            block1[6],
+            block1[7],
+            block1[8],
+            block1[9],
+            block1[10],
+            block1[11],
+            block1[12],
+            block1[13],
+            block1[14],
+            block1[15],
+            block2[0],
+            block2[1],
+            block2[2],
+            block2[3],
+            block2[4],
+            block2[5],
+            block2[6],
+            block2[7],
+            block2[8],
+            block2[9],
+            block2[10],
+            block2[11],
+            block2[12],
+            block2[13],
+            block2[14],
+            block2[15],
+            block3[0],
+            block3[1],
+            block3[2],
+            block3[3],
+            block3[4],
+            block3[5],
+            block3[6],
+            block3[7],
+            block3[8],
+            block3[9],
+            block3[10],
+            block3[11],
+            block3[12],
+            block3[13],
+            block3[14],
+            block3[15],
+            block4[0],
+            block4[1],
+            block4[2],
+            block4[3],
+            block4[4],
+            block4[5],
+            block4[6],
+            block4[7],
+            block4[8],
+            block4[9],
+            block4[10],
+            block4[11],
+            block4[12],
+            block4[13],
+            block4[14],
+            block4[15],
+            block5[0],
+            block5[1],
+            block5[2],
+            block5[3],
+            block5[4],
+            block5[5],
+            block5[6],
+            block5[7],
+            block5[8],
+            block5[9],
+            block5[10],
+            block5[11],
+            block5[12],
+            block5[13],
+            block5[14],
+            block5[15],
+            block6[0],
+            block6[1],
+            block6[2],
+            block6[3],
+            block6[4],
+            block6[5],
+            block6[6],
+            block6[7],
+            block6[8],
+            block6[9],
+            block6[10],
+            block6[11],
+            block6[12],
+            block6[13],
+            block6[14],
+            block6[15],
+            block7[0],
+            block7[1],
+            block7[2],
+            block7[3],
+            block7[4],
+            block7[5],
+            block7[6],
+            block7[7],
+            block7[8],
+            block7[9],
+            block7[10],
+            block7[11],
+            block7[12],
+            block7[13],
+            block7[14]
+        ]
+    }
+
+    machine build_wide_env_views<'list>(
+        source_list: @'list |text_list|::TextList
+    ) -> [@'list [u8]; 64]
+        reaches none
+    {
+        let block0: [@'list [u8]; 16] = extract_16_text_views(source_list, 0u64);
+        let block1: [@'list [u8]; 16] = extract_16_text_views(source_list, 16u64);
+        let block2: [@'list [u8]; 16] = extract_16_text_views(source_list, 32u64);
+        let block3: [@'list [u8]; 16] = extract_16_text_views(source_list, 48u64);
+        [
+            block0[0],
+            block0[1],
+            block0[2],
+            block0[3],
+            block0[4],
+            block0[5],
+            block0[6],
+            block0[7],
+            block0[8],
+            block0[9],
+            block0[10],
+            block0[11],
+            block0[12],
+            block0[13],
+            block0[14],
+            block0[15],
+            block1[0],
+            block1[1],
+            block1[2],
+            block1[3],
+            block1[4],
+            block1[5],
+            block1[6],
+            block1[7],
+            block1[8],
+            block1[9],
+            block1[10],
+            block1[11],
+            block1[12],
+            block1[13],
+            block1[14],
+            block1[15],
+            block2[0],
+            block2[1],
+            block2[2],
+            block2[3],
+            block2[4],
+            block2[5],
+            block2[6],
+            block2[7],
+            block2[8],
+            block2[9],
+            block2[10],
+            block2[11],
+            block2[12],
+            block2[13],
+            block2[14],
+            block2[15],
+            block3[0],
+            block3[1],
+            block3[2],
+            block3[3],
+            block3[4],
+            block3[5],
+            block3[6],
+            block3[7],
+            block3[8],
+            block3[9],
+            block3[10],
+            block3[11],
+            block3[12],
+            block3[13],
+            block3[14],
+            block3[15]
+        ]
+    }
+
+    machine spawn_small_16(
+        executable_path: @[u8],
+        arg_list: @|text_list|::TextList,
+        arg_len: u64,
+        working_dir: @[u8],
+        env_list: @|text_list|::TextList,
+        env_len: u64,
+        stdio_config: |console_process|::StdioConfig,
+        cpu_limit: u32
+    ) -> |console_process|::SpawnOutcome
+        requires arg_len <= 16u64, env_len <= 16u64
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let arg_views: [@[u8]; 16] = extract_16_text_views(arg_list, 0u64);
+        let env_views: [@[u8]; 16] = extract_16_text_views(env_list, 0u64);
+        blocks? spawn_resolved(executable_path, @arg_views[0..arg_len], working_dir, @env_views[0..env_len], stdio_config, cpu_limit)
+    }
+
+    machine spawn_wide(
+        executable_path: @[u8],
+        arg_list: @|text_list|::TextList,
+        arg_len: u64,
+        working_dir: @[u8],
+        env_list: @|text_list|::TextList,
+        env_len: u64,
+        stdio_config: |console_process|::StdioConfig,
+        cpu_limit: u32
+    ) -> |console_process|::SpawnOutcome
+        requires arg_len <= 127u64, env_len <= 64u64
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let arg_views: [@[u8]; 127] = build_wide_arg_views(arg_list);
+        let env_views: [@[u8]; 64] = build_wide_env_views(env_list);
+        blocks? spawn_resolved(executable_path, @arg_views[0..arg_len], working_dir, @env_views[0..env_len], stdio_config, cpu_limit)
+    }
+}
+
+machine failed_process_capture(
+    kind: |console_process|::ProcessErrorKind
+) -> ProcessCapture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    ProcessCapture {
+        spawned: false,
+        timed_out: false,
+        exited: false,
+        signaled: false,
+        exit_code: 1u32,
+        signal_number: 0u32,
+        error_kind: kind,
+        stdout_bytes: |byte_buffer|::buffer_create(64u64),
+        stderr_bytes: |byte_buffer|::buffer_create(64u64)
+    }
+}
+
+machine capture_spawned_child(
+    spawned: |console_process|::SpawnedChild,
+    stdin_bytes: @[u8],
     timeout_milliseconds: u64
-) -> CommandResult
+) -> ProcessCapture
     blocks?
     terminates?
     reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
-    let spawned: |console_process|::SpawnOutcome = blocks? |console_process|::ConsoleProcessService::spawn(
-        executable,
-        arguments,
-        working_directory,
-        environment,
-        stdio
-    );
-    let outcome: CommandResult = match move spawned {
-        |console_process|::SpawnOutcome::Error { kind as _ } ->
-            CommandResult {
-                spawned: false,
-                timed_out: false,
-                exited: false,
-                signaled: false,
-                exit_code: 1u32,
-                stdout_bytes: |byte_buffer|::buffer_create(64u64),
-                stderr_bytes: |byte_buffer|::buffer_create(64u64)
-            },
-        |console_process|::SpawnOutcome::Ok { child } -> blocks? capture_spawned_child(move child, timeout_milliseconds)
-    };
-    move outcome
-
-    machine capture_spawned_child(
-        spawned: |console_process|::SpawnedChild,
-        timeout_ms: u64
-    ) -> CommandResult
-        blocks?
-        terminates?
-        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let |console_process|::SpawnedChild { process, stdin, stdout, stderr } = move spawned;
-        let _closed_stdin: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move stdin);
-        let start_instant: |time|::Instant = |time|::instant_now();
-        mutable stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
-        mutable stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
-        mutable stdout_scratch: [u8; 4096];
-        mutable stderr_scratch: [u8; 4096];
-        let stdout_open: bool8 = |console_process|::pipe_reader_is_open(@stdout);
-        let stderr_open: bool8 = |console_process|::pipe_reader_is_open(@stderr);
-        mutable status_flags: [bool8; 4] = [false, false, false, false];
-        mutable status_code: [u32; 1] = [1u32];
-        let finished_process: |console_process|::ChildProcess = blocks? pump_capture(
-            move process,
-            @stdout,
-            @stderr,
-            stdout_open,
-            stderr_open,
-            @mutable stdout_buffer,
-            @mutable stderr_buffer,
-            @mutable stdout_scratch,
-            @mutable stderr_scratch,
-            start_instant,
-            timeout_ms,
-            @mutable status_flags,
-            @mutable status_code
-        );
-        match |console_process|::pipe_reader_is_open(@stdout) {
-            true -> {
-                _ = |console_process|::ConsoleProcessService::close_reader(move stdout);
-            },
-            false -> {
-                let |console_process|::PipeReader { handle as _ } = move stdout;
-            }
-        };
-        match |console_process|::pipe_reader_is_open(@stderr) {
-            true -> {
-                _ = |console_process|::ConsoleProcessService::close_reader(move stderr);
-            },
-            false -> {
-                let |console_process|::PipeReader { handle as _ } = move stderr;
-            }
-        };
-        match |console_process|::child_is_live(@finished_process) {
-            true -> {
-                _ = blocks? |console_process|::ConsoleProcessService::terminate(move finished_process);
-            },
-            false -> {
-                let |console_process|::ChildProcess { handle as _, job_handle as _ } = move finished_process;
-            }
-        };
-        CommandResult {
-            spawned: true,
-            timed_out: status_flags[1],
-            exited: status_flags[0] && !status_flags[1] && !status_flags[2] && !status_flags[3],
-            signaled: status_flags[2],
-            exit_code: status_code[0],
-            stdout_bytes: move stdout_buffer,
-            stderr_bytes: move stderr_buffer
+    let |console_process|::SpawnedChild { process, stdin, stdout, stderr } = move spawned;
+    let initial_stdin: |console_process|::PipeWriter = match stdin_bytes.length == 0u64 {
+        true -> {
+            let _closed_empty: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move stdin);
+            |console_process|::PipeWriter { handle: 0u64 }
+        },
+        false -> {
+            let _nonblock: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::set_writer_nonblocking(@stdin);
+            move stdin
         }
+    };
+    let start_instant: |time|::Instant = |time|::instant_now();
+    mutable stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
+    mutable stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
+    mutable stdout_scratch: [u8; 4096];
+    mutable stderr_scratch: [u8; 4096];
+    let stdout_open: bool8 = |console_process|::pipe_reader_is_open(@stdout);
+    let stderr_open: bool8 = |console_process|::pipe_reader_is_open(@stderr);
+    mutable status_flags: [bool8; 4] = [false, false, false, false];
+    mutable status_codes: [u32; 2] = [1u32, 0u32];
+    mutable status_errors: [|console_process|::ProcessErrorKind; 1] = [|console_process|::ProcessErrorKind::Other];
+    mutable stdin_state: [u64; 1] = [0u64];
+    let finished_process: |console_process|::ChildProcess = blocks? pump_capture(
+        move process,
+        move initial_stdin,
+        @stdout,
+        @stderr,
+        stdin_bytes,
+        @mutable stdin_state,
+        stdout_open,
+        stderr_open,
+        @mutable stdout_buffer,
+        @mutable stderr_buffer,
+        @mutable stdout_scratch,
+        @mutable stderr_scratch,
+        start_instant,
+        timeout_milliseconds,
+        @mutable status_flags,
+        @mutable status_codes,
+        @mutable status_errors
+    );
+    match |console_process|::pipe_reader_is_open(@stdout) {
+        true -> {
+            _ = |console_process|::ConsoleProcessService::close_reader(move stdout);
+        },
+        false -> {
+            let |console_process|::PipeReader { handle as _ } = move stdout;
+        }
+    };
+    match |console_process|::pipe_reader_is_open(@stderr) {
+        true -> {
+            _ = |console_process|::ConsoleProcessService::close_reader(move stderr);
+        },
+        false -> {
+            let |console_process|::PipeReader { handle as _ } = move stderr;
+        }
+    };
+    match |console_process|::child_is_live(@finished_process) {
+        true -> {
+            _ = blocks? |console_process|::ConsoleProcessService::terminate(move finished_process);
+        },
+        false -> {
+            let |console_process|::ChildProcess { handle as _, job_handle as _ } = move finished_process;
+        }
+    };
+    ProcessCapture {
+        spawned: true,
+        timed_out: status_flags[1],
+        exited: status_flags[0] && !status_flags[1] && !status_flags[2] && !status_flags[3],
+        signaled: status_flags[2],
+        exit_code: status_codes[0],
+        signal_number: status_codes[1],
+        error_kind: status_errors[0],
+        stdout_bytes: move stdout_buffer,
+        stderr_bytes: move stderr_buffer
+    }
+
+    machine step_pump_stdin(
+        writer: |console_process|::PipeWriter,
+        input_bytes: @[u8],
+        stdin_cursor: @mutable [u64; 1],
+        child_exited: bool8
+    ) -> |console_process|::PipeWriter
+        blocks?
+        reaches |program_launch|::ProgramLaunch
+    {
+        let current_position: u64 = |byte_buffer|::min_u64(stdin_cursor[0], input_bytes.length);
+        let outcome: |console_process|::PipeWriter = match |console_process|::pipe_writer_is_open(@writer) {
+            false -> move writer,
+            true ->
+                match current_position < input_bytes.length && !child_exited {
+                    true -> {
+                        let remaining: @[u8] = @input_bytes[current_position..input_bytes.length];
+                        match blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(@writer, remaining) {
+                            |console_process|::PipeTransferOutcome::Ok { count } -> {
+                                let updated: u64 = current_position + |byte_buffer|::min_u64(count, remaining.length);
+                                stdin_cursor[0] = updated;
+                                match updated >= input_bytes.length {
+                                    true -> {
+                                        let _closed: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+                                        |console_process|::PipeWriter { handle: 0u64 }
+                                    },
+                                    false -> move writer
+                                }
+                            },
+                            |console_process|::PipeTransferOutcome::Error { kind } ->
+                                match kind {
+                                    |console_process|::ProcessErrorKind::ResourceExhausted -> move writer,
+                                    |console_process|::ProcessErrorKind::Interrupted -> move writer,
+                                    |console_process|::ProcessErrorKind::Other -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::NotFound -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::PermissionDenied -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::InvalidInput -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::StartFailed -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::BrokenPipe -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::Closed -> close_writer_now(move writer),
+                                    |console_process|::ProcessErrorKind::Unsupported -> close_writer_now(move writer)
+                                }
+                        }
+                    },
+                    false -> close_writer_now(move writer)
+                }
+        };
+        move outcome
+    }
+
+    machine close_writer_now(
+        writer: |console_process|::PipeWriter
+    ) -> |console_process|::PipeWriter
+        reaches none
+    {
+        match |console_process|::pipe_writer_is_open(@writer) {
+            true -> {
+                let _closed: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move writer);
+            },
+            false -> {
+                let |console_process|::PipeWriter { handle as _ } = move writer;
+            }
+        };
+        |console_process|::PipeWriter { handle: 0u64 }
     }
 
     machine drain_pipe(
@@ -212,7 +1713,13 @@ public machine run_captured_command(
                                 progress_flags[0] = false;
                                 false
                             },
-                            _ -> child_exited
+                            |console_process|::ProcessErrorKind::Other -> child_exited,
+                            |console_process|::ProcessErrorKind::NotFound -> child_exited,
+                            |console_process|::ProcessErrorKind::PermissionDenied -> child_exited,
+                            |console_process|::ProcessErrorKind::InvalidInput -> child_exited,
+                            |console_process|::ProcessErrorKind::StartFailed -> child_exited,
+                            |console_process|::ProcessErrorKind::Interrupted -> child_exited,
+                            |console_process|::ProcessErrorKind::ResourceExhausted -> child_exited
                         }
                 };
                 match !should_read {
@@ -235,7 +1742,39 @@ public machine run_captured_command(
                             |console_process|::PipeTransferOutcome::Error { kind } ->
                                 match kind {
                                     |console_process|::ProcessErrorKind::Interrupted -> true,
-                                    _ -> {
+                                    |console_process|::ProcessErrorKind::Other -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::NotFound -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::PermissionDenied -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::InvalidInput -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::StartFailed -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::BrokenPipe -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::Closed -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::ResourceExhausted -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    |console_process|::ProcessErrorKind::Unsupported -> {
                                         progress_flags[0] = false;
                                         false
                                     }
@@ -252,8 +1791,11 @@ public machine run_captured_command(
 
     machine pump_capture(
         process: |console_process|::ChildProcess,
+        stdin_writer: |console_process|::PipeWriter,
         stdout_reader: @|console_process|::PipeReader,
         stderr_reader: @|console_process|::PipeReader,
+        input_bytes: @[u8],
+        stdin_cursor: @mutable [u64; 1],
         stdout_open: bool8,
         stderr_open: bool8,
         stdout_buffer: @mutable |byte_buffer|::ByteBuffer,
@@ -263,14 +1805,16 @@ public machine run_captured_command(
         start_instant: |time|::Instant,
         timeout_ms: u64,
         status_flags: @mutable [bool8; 4],
-        status_code: @mutable [u32; 1]
+        status_codes: @mutable [u32; 2],
+        status_errors: @mutable [|console_process|::ProcessErrorKind; 1]
     ) -> |console_process|::ChildProcess
         blocks?
         terminates?
-        reaches |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
+        let active_writer: |console_process|::PipeWriter = blocks? step_pump_stdin(move stdin_writer, input_bytes, stdin_cursor, status_flags[0]);
         mutable out_flags: [bool8; 2] = [stdout_open, false];
         blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, stdout_scratch, status_flags[0], @mutable out_flags);
         mutable err_flags: [bool8; 2] = [stderr_open, false];
@@ -280,16 +1824,34 @@ public machine run_captured_command(
         let made_progress: bool8 = out_flags[1] || err_flags[1];
         let updated_process: |console_process|::ChildProcess = match status_flags[0] {
             true -> move process,
-            false -> blocks? poll_process(move process, stdout_reader, stderr_reader, start_instant, timeout_ms, made_progress, status_flags, status_code)
+            false ->
+                blocks? poll_process(
+                    move process,
+                    stdout_reader,
+                    stderr_reader,
+                    start_instant,
+                    timeout_ms,
+                    made_progress,
+                    status_flags,
+                    status_codes,
+                    status_errors
+                )
         };
         let done: bool8 = status_flags[0] && !next_stdout_open && !next_stderr_open;
+        let final_writer: |console_process|::PipeWriter = match done {
+            true -> close_writer_now(move active_writer),
+            false -> move active_writer
+        };
         transition done {
-            true -> move updated_process,
+            true -> finalize_completed_process(move updated_process, move final_writer),
             false ->
                 blocks? pump_capture(
                     move updated_process,
+                    move final_writer,
                     stdout_reader,
                     stderr_reader,
+                    input_bytes,
+                    stdin_cursor,
                     next_stdout_open,
                     next_stderr_open,
                     stdout_buffer,
@@ -299,9 +1861,20 @@ public machine run_captured_command(
                     start_instant,
                     timeout_ms,
                     status_flags,
-                    status_code
+                    status_codes,
+                    status_errors
                 )
         }
+    }
+
+    machine finalize_completed_process(
+        finished_child: |console_process|::ChildProcess,
+        closed_writer: |console_process|::PipeWriter
+    ) -> |console_process|::ChildProcess
+        reaches none
+    {
+        let |console_process|::PipeWriter { handle as _ } = move closed_writer;
+        move finished_child
     }
 
     machine poll_process(
@@ -312,7 +1885,8 @@ public machine run_captured_command(
         timeout_ms: u64,
         made_progress: bool8,
         status_flags: @mutable [bool8; 4],
-        status_code: @mutable [u32; 1]
+        status_codes: @mutable [u32; 2],
+        status_errors: @mutable [|console_process|::ProcessErrorKind; 1]
     ) -> |console_process|::ChildProcess
         blocks?
         reaches |time_host|::TimeHost
@@ -328,7 +1902,8 @@ public machine run_captured_command(
                 status_flags[1] = true;
                 status_flags[2] = false;
                 status_flags[3] = false;
-                status_code[0] = 124u32;
+                status_codes[0] = 124u32;
+                status_codes[1] = 0u32;
                 |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
             },
             false ->
@@ -347,32 +1922,170 @@ public machine run_captured_command(
                             |console_process|::ExitStatus::Exited { code } -> {
                                 status_flags[2] = false;
                                 status_flags[3] = false;
-                                status_code[0] = code;
+                                status_codes[0] = code;
+                                status_codes[1] = 0u32;
                             },
                             |console_process|::ExitStatus::Signaled { signal } -> {
                                 status_flags[2] = true;
                                 status_flags[3] = false;
-                                status_code[0] = 128u32 +! signal;
+                                status_codes[0] = 128u32 +! signal;
+                                status_codes[1] = signal;
                             },
                             |console_process|::ExitStatus::Unknown -> {
                                 status_flags[2] = false;
                                 status_flags[3] = true;
-                                status_code[0] = 1u32;
+                                status_codes[0] = 1u32;
+                                status_codes[1] = 0u32;
                             }
                         };
                         |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
                     },
-                    |console_process|::WaitPollOutcome::Error { kind as _ } -> {
+                    |console_process|::WaitPollOutcome::Error { kind } -> {
                         status_flags[0] = true;
                         status_flags[1] = false;
                         status_flags[2] = false;
                         status_flags[3] = true;
-                        status_code[0] = 1u32;
+                        status_codes[0] = 1u32;
+                        status_codes[1] = 0u32;
+                        status_errors[0] = kind;
                         |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
                     }
                 }
         };
         move next_process
+    }
+}
+
+public machine run_captured_command(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    timeout_milliseconds: u64
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
+    let spawned: |console_process|::SpawnOutcome = blocks? spawn_resolved(executable, arguments, working_directory, environment, stdio, 0u32);
+    let captured: ProcessCapture = match move spawned {
+        |console_process|::SpawnOutcome::Error { kind } -> failed_process_capture(kind),
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? capture_spawned_child(move child, "", timeout_milliseconds)
+    };
+    let ProcessCapture {
+        spawned as did_spawn,
+        timed_out,
+        exited,
+        signaled,
+        exit_code,
+        signal_number as _,
+        error_kind as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move captured;
+    CommandResult {
+        spawned: did_spawn,
+        timed_out: timed_out,
+        exited: exited,
+        signaled: signaled,
+        exit_code: exit_code,
+        stdout_bytes: move stdout_bytes,
+        stderr_bytes: move stderr_bytes
+    }
+}
+
+public machine run_captured_text_lists(
+    executable: @[u8],
+    arguments: @|text_list|::TextList,
+    working_directory: @[u8],
+    environment: @|text_list|::TextList,
+    stdin_bytes: @[u8],
+    wall_timeout_ms: u64,
+    cpu_seconds: u32
+) -> ProcessCapture
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let arg_count: u64 = |text_list|::text_list_count(arguments);
+    let env_count: u64 = |text_list|::text_list_count(environment);
+    let total_arg_bytes: u64 = measure_text_list_bytes(arguments, 0u64, arg_count, 0u64);
+    let exceeds_limits: bool8 = arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT || total_arg_bytes > SPAWN_MAX_ARG_BYTES;
+    transition exceeds_limits {
+        true -> failed_process_capture(|console_process|::ProcessErrorKind::InvalidInput),
+        false ->
+            blocks? launch_captured_lists(
+                executable,
+                arguments,
+                arg_count,
+                working_directory,
+                environment,
+                env_count,
+                stdin_bytes,
+                wall_timeout_ms,
+                cpu_seconds
+            )
+    }
+
+    machine measure_text_list_bytes(
+        source_list: @|text_list|::TextList,
+        entry_index: u64,
+        total_count: u64,
+        accumulated: u64
+    ) -> u64
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches none
+    {
+        let finished: bool8 = entry_index >= total_count || accumulated > SPAWN_MAX_ARG_BYTES;
+        let next_accumulated: u64 = match finished {
+            true -> accumulated,
+            false -> accumulated +| |text_list|::text_list_at(source_list, entry_index).length +| 1u64
+        };
+        transition finished {
+            true -> accumulated,
+            false -> measure_text_list_bytes(source_list, entry_index + 1u64, total_count, next_accumulated)
+        }
+    }
+
+    machine launch_captured_lists(
+        executable_path: @[u8],
+        arg_list: @|text_list|::TextList,
+        arg_len: u64,
+        working_dir: @[u8],
+        env_list: @|text_list|::TextList,
+        env_len: u64,
+        input_bytes: @[u8],
+        timeout_ms: u64,
+        cpu_limit: u32
+    ) -> ProcessCapture
+        requires arg_len <= 127u64, env_len <= 64u64
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
+        let spawned: |console_process|::SpawnOutcome = blocks? spawn_from_text_lists(
+            executable_path,
+            arg_list,
+            arg_len,
+            working_dir,
+            env_list,
+            env_len,
+            stdio,
+            cpu_limit
+        );
+        transition move spawned {
+            |console_process|::SpawnOutcome::Error { kind } -> failed_process_capture(kind),
+            |console_process|::SpawnOutcome::Ok { child } -> blocks? capture_spawned_child(move child, input_bytes, timeout_ms)
+        }
     }
 }
 
@@ -382,7 +2095,7 @@ public machine run_git_command(
 ) -> CommandResult
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -396,7 +2109,7 @@ public machine run_git_trimmed(
 ) -> GitTrimmedOutcome
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -416,12 +2129,706 @@ public machine run_git_trimmed(
     move outcome
 }
 
+// --- Repository root and Omega binary discovery ---
+
+public machine same_fs_identity_outcome(
+    left_meta: @|filesystem|::Metadata,
+    right_meta: @|filesystem|::Metadata
+) -> MetadataIdentityOutcome
+    reaches none
+{
+    let outcome: MetadataIdentityOutcome = match |filesystem|::metadata_posix(left_meta) {
+        |filesystem|::PosixMetadataResult::Ok { details as left_posix } ->
+            match |filesystem|::metadata_posix(right_meta) {
+                |filesystem|::PosixMetadataResult::Ok { details as right_posix } ->
+                    match left_posix.dev == right_posix.dev && left_posix.ino == right_posix.ino {
+                        true -> MetadataIdentityOutcome::Same,
+                        false -> MetadataIdentityOutcome::Different
+                    },
+                |filesystem|::PosixMetadataResult::Error { kind as _ } -> MetadataIdentityOutcome::Unavailable
+            },
+        |filesystem|::PosixMetadataResult::Error { kind as _ } ->
+            match |filesystem|::metadata_windows_identity(left_meta) {
+                |filesystem|::WindowsIdentityResult::Ok { details as left_win } ->
+                    match |filesystem|::metadata_windows_identity(right_meta) {
+                        |filesystem|::WindowsIdentityResult::Ok { details as right_win } ->
+                            match left_win.volume_serial_number == right_win.volume_serial_number && left_win.file_id_low == right_win.file_id_low
+                                    && left_win.file_id_high == right_win.file_id_high {
+                                true -> MetadataIdentityOutcome::Same,
+                                false -> MetadataIdentityOutcome::Different
+                            },
+                        |filesystem|::WindowsIdentityResult::Error { kind as _ } -> MetadataIdentityOutcome::Unavailable
+                    },
+                |filesystem|::WindowsIdentityResult::Error { kind as _ } -> MetadataIdentityOutcome::Unavailable
+            }
+    };
+    outcome
+}
+
+public machine find_repo_root(
+) -> RepoRootOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Abort
+{
+    let env_root: |host_io|::BufferLookup = |host_io|::read_env_value("OMEGA_REPO_ROOT");
+    transition move env_root {
+        |host_io|::BufferLookup::Missing -> blocks? find_from_working_directory(),
+        |host_io|::BufferLookup::Found { value } -> blocks? check_explicit_repo_root(move value)
+    }
+
+    machine check_explicit_repo_root(
+        candidate: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let non_empty: bool8 = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@candidate)).length > 0u64;
+        transition non_empty {
+            true -> RepoRootOutcome::Ok { root_path: move candidate },
+            false -> blocks? drop_and_find_from_cwd(move candidate)
+        }
+    }
+
+    machine drop_and_find_from_cwd(
+        empty_value: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_release(move empty_value);
+        blocks? find_from_working_directory()
+    }
+
+    machine find_from_working_directory(
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let walked: CandidateProbeOutcome = blocks? probe_depth(0u64);
+        transition move walked {
+            CandidateProbeOutcome::Found { root_path } -> RepoRootOutcome::Ok { root_path: move root_path },
+            CandidateProbeOutcome::BlockedByGit -> RepoRootOutcome::NotFound,
+            CandidateProbeOutcome::Failed -> blocks? find_via_verified_pwd(),
+            CandidateProbeOutcome::NotFound -> blocks? find_via_verified_pwd()
+        }
+    }
+
+    machine find_via_verified_pwd(
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let pwd_lookup: |host_io|::BufferLookup = |host_io|::read_env_value("PWD");
+        transition move pwd_lookup {
+            |host_io|::BufferLookup::Missing -> RepoRootOutcome::NotFound,
+            |host_io|::BufferLookup::Found { value as pwd_buffer } -> blocks? check_verified_pwd_buffer(move pwd_buffer)
+        }
+    }
+
+    machine check_verified_pwd_buffer(
+        pwd_buffer: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let pwd_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@pwd_buffer);
+        let pwd_trimmed_end: u64 = trim_trailing_separators(pwd_slice, pwd_slice.length);
+        let pwd_matches_cwd: bool8 = match pwd_trimmed_end > 0u64 && |host_io|::is_absolute_prefix(@pwd_slice[0..pwd_trimmed_end]) {
+            true -> blocks? directory_matches_cwd(@pwd_slice[0..pwd_trimmed_end]),
+            false -> false
+        };
+        transition pwd_matches_cwd {
+            false -> release_pwd_not_found(move pwd_buffer),
+            true -> blocks? probe_pwd_ancestors_and_release(move pwd_buffer, pwd_trimmed_end)
+        }
+    }
+
+    machine release_pwd_not_found(
+        pwd_buffer: |byte_buffer|::ByteBuffer
+    ) -> RepoRootOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move pwd_buffer);
+        RepoRootOutcome::NotFound
+    }
+
+    machine probe_pwd_ancestors_and_release(
+        pwd_buffer: |byte_buffer|::ByteBuffer,
+        pwd_trimmed_end: u64
+    ) -> RepoRootOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let pwd_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@pwd_buffer);
+        let safe_end: u64 = match pwd_trimmed_end <= pwd_slice.length {
+            true -> pwd_trimmed_end,
+            false -> pwd_slice.length
+        };
+        let probed: CandidateProbeOutcome = blocks? probe_ancestors(@pwd_slice[0..safe_end], safe_end);
+        |byte_buffer|::buffer_release(move pwd_buffer);
+        transition move probed {
+            CandidateProbeOutcome::Found { root_path } -> RepoRootOutcome::Ok { root_path: move root_path },
+            CandidateProbeOutcome::BlockedByGit -> RepoRootOutcome::NotFound,
+            CandidateProbeOutcome::Failed -> RepoRootOutcome::NotFound,
+            CandidateProbeOutcome::NotFound -> RepoRootOutcome::NotFound
+        }
+    }
+
+    machine directory_matches_cwd(
+        candidate_dir: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_dir: bool8 = |byte_observation|::no_nul(candidate_dir);
+        transition valid_dir {
+            false -> false,
+            true -> blocks? compare_cwd_identity(candidate_dir)
+        }
+    }
+
+    machine compare_cwd_identity(
+        valid_dir: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_dir)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path("." as + |filesystem_host|::Path) {
+            |filesystem|::MetadataResult::Error { kind as _ } -> false,
+            |filesystem|::MetadataResult::Ok { meta as cwd_meta } ->
+                match blocks? |filesystem|::Filesystem::metadata_path(valid_dir as + |filesystem_host|::Path) {
+                    |filesystem|::MetadataResult::Error { kind as _ } -> false,
+                    |filesystem|::MetadataResult::Ok { meta as candidate_meta } ->
+                        match same_fs_identity_outcome(@cwd_meta, @candidate_meta) {
+                            MetadataIdentityOutcome::Same -> true,
+                            MetadataIdentityOutcome::Different -> false,
+                            MetadataIdentityOutcome::Unavailable -> false
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine trim_trailing_separators(
+        bytes: @[u8],
+        end_position: u64
+    ) -> u64
+        requires end_position <= bytes.length
+        ensures result <= end_position
+        reaches none
+    {
+        let root_floor: u64 = |host_io|::absolute_root_prefix_length(@bytes[0..end_position]);
+        trim_above_floor(bytes, end_position, root_floor)
+    }
+
+    machine trim_above_floor(
+        bytes: @[u8],
+        position: u64,
+        root_floor: u64
+    ) -> u64
+        requires position <= bytes.length && root_floor <= position
+        ensures result <= position
+        terminates by position
+        reaches none
+    {
+        transition position == 0u64 || position <= root_floor {
+            true -> position,
+            false -> trim_above_floor_step(bytes, position, root_floor)
+        }
+    }
+
+    machine trim_above_floor_step(
+        bytes: @[u8],
+        position: u64,
+        root_floor: u64
+    ) -> u64
+        requires position > 0u64 && position <= bytes.length && root_floor < position
+        ensures result <= position
+        terminates by position
+        reaches none
+    {
+        let last_byte: u8 = bytes[position - 1u64];
+        transition last_byte == 47u8 || last_byte == 92u8 {
+            true -> trim_above_floor(bytes, position - 1u64, root_floor),
+            false -> position
+        }
+    }
+
+    machine rfind_separator(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result <= position && result <= bytes.length
+        terminates by position
+        reaches none
+    {
+        transition position == 0u64 {
+            true -> 0u64,
+            false -> rfind_separator_step(bytes, position)
+        }
+    }
+
+    machine rfind_separator_step(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position > 0u64 && position <= bytes.length
+        ensures result <= position && result <= bytes.length
+        terminates by position
+        reaches none
+    {
+        let byte_value: u8 = bytes[position - 1u64];
+        transition byte_value == 47u8 || byte_value == 92u8 {
+            true -> position - 1u64,
+            false -> rfind_separator(bytes, position - 1u64)
+        }
+    }
+
+    machine probe_marker_file_strict(
+        base_dir: @[u8],
+        relative_marker: @[u8]
+    ) -> MarkerProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(base_dir, relative_marker);
+        let outcome: MarkerProbeOutcome = blocks? probe_marker_slice(|byte_buffer|::buffer_as_bytes(@joined));
+        |byte_buffer|::buffer_release(move joined);
+        outcome
+    }
+
+    machine probe_marker_slice(
+        marker_slice: @[u8]
+    ) -> MarkerProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_path: bool8 = |byte_observation|::no_nul(marker_slice);
+        transition valid_path {
+            false -> MarkerProbeOutcome::Failed,
+            true -> blocks? query_marker_file(marker_slice)
+        }
+    }
+
+    machine query_marker_file(
+        valid_marker: @[u8]
+    ) -> MarkerProbeOutcome
+        requires |byte_observation|::no_nul(valid_marker)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let queried: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(valid_marker as + |filesystem_host|::Path);
+        let outcome: MarkerProbeOutcome = match queried {
+            |filesystem|::MetadataResult::Ok { meta } ->
+                match meta.kind {
+                    |filesystem|::FileKind::File -> MarkerProbeOutcome::RegularFile,
+                    |filesystem|::FileKind::Directory -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::Symlink -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::CharacterDevice -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::BlockDevice -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::Fifo -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::Socket -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::FileKind::Other -> MarkerProbeOutcome::MissingOrNonRegular
+                },
+            |filesystem|::MetadataResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::NotFound -> MarkerProbeOutcome::MissingOrNonRegular,
+                    |filesystem|::ErrorKind::PermissionDenied -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::AlreadyExists -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::BadDescriptor -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::IsADirectory -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::WouldBlock -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Unsupported -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::InvalidInput -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::WriteZero -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::BrokenPipe -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Interrupted -> MarkerProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Other -> MarkerProbeOutcome::Failed
+                }
+        };
+        outcome
+    }
+
+    machine probe_git_barrier_strict(
+        base_dir: @[u8]
+    ) -> GitBarrierProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let git_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(base_dir, ".git");
+        let outcome: GitBarrierProbeOutcome = blocks? probe_git_slice(|byte_buffer|::buffer_as_bytes(@git_path));
+        |byte_buffer|::buffer_release(move git_path);
+        outcome
+    }
+
+    machine probe_git_slice(
+        git_slice: @[u8]
+    ) -> GitBarrierProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_path: bool8 = |byte_observation|::no_nul(git_slice);
+        transition valid_path {
+            false -> GitBarrierProbeOutcome::Failed,
+            true -> blocks? query_git_barrier(git_slice)
+        }
+    }
+
+    machine query_git_barrier(
+        valid_git_path: @[u8]
+    ) -> GitBarrierProbeOutcome
+        requires |byte_observation|::no_nul(valid_git_path)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let queried: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(valid_git_path as + |filesystem_host|::Path);
+        let outcome: GitBarrierProbeOutcome = match queried {
+            |filesystem|::MetadataResult::Ok { meta as _ } -> GitBarrierProbeOutcome::Present,
+            |filesystem|::MetadataResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::NotFound -> GitBarrierProbeOutcome::Missing,
+                    |filesystem|::ErrorKind::PermissionDenied -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::AlreadyExists -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::BadDescriptor -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::IsADirectory -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::WouldBlock -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Unsupported -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::InvalidInput -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::WriteZero -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::BrokenPipe -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Interrupted -> GitBarrierProbeOutcome::Failed,
+                    |filesystem|::ErrorKind::Other -> GitBarrierProbeOutcome::Failed
+                }
+        };
+        outcome
+    }
+
+    machine check_workspace_candidate(
+        base_dir: @[u8]
+    ) -> CandidateProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let cargo_probe: MarkerProbeOutcome = blocks? probe_marker_file_strict(base_dir, "Cargo.toml");
+        transition cargo_probe {
+            MarkerProbeOutcome::Failed -> CandidateProbeOutcome::Failed,
+            MarkerProbeOutcome::MissingOrNonRegular -> blocks? resolve_missing_workspace_barrier(base_dir),
+            MarkerProbeOutcome::RegularFile -> blocks? check_xtask_marker(base_dir)
+        }
+    }
+
+    machine check_xtask_marker(
+        base_dir: @[u8]
+    ) -> CandidateProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let xtask_probe: MarkerProbeOutcome = blocks? probe_marker_file_strict(base_dir, "tools/xtask/build.omg");
+        transition xtask_probe {
+            MarkerProbeOutcome::Failed -> CandidateProbeOutcome::Failed,
+            MarkerProbeOutcome::MissingOrNonRegular -> blocks? resolve_missing_workspace_barrier(base_dir),
+            MarkerProbeOutcome::RegularFile -> blocks? check_root_build_marker(base_dir)
+        }
+    }
+
+    machine check_root_build_marker(
+        base_dir: @[u8]
+    ) -> CandidateProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let root_probe: MarkerProbeOutcome = blocks? probe_marker_file_strict(base_dir, "build.omg");
+        transition root_probe {
+            MarkerProbeOutcome::Failed -> CandidateProbeOutcome::Failed,
+            MarkerProbeOutcome::MissingOrNonRegular -> blocks? resolve_missing_workspace_barrier(base_dir),
+            MarkerProbeOutcome::RegularFile -> make_found_candidate(base_dir)
+        }
+    }
+
+    machine make_found_candidate(
+        base_dir: @[u8]
+    ) -> CandidateProbeOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        CandidateProbeOutcome::Found { root_path: |byte_buffer|::buffer_from_bytes(base_dir) }
+    }
+
+    machine resolve_missing_workspace_barrier(
+        candidate_dir: @[u8]
+    ) -> CandidateProbeOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let barrier: GitBarrierProbeOutcome = blocks? probe_git_barrier_strict(candidate_dir);
+        transition barrier {
+            GitBarrierProbeOutcome::Present -> CandidateProbeOutcome::BlockedByGit,
+            GitBarrierProbeOutcome::Missing -> CandidateProbeOutcome::NotFound,
+            GitBarrierProbeOutcome::Failed -> CandidateProbeOutcome::Failed
+        }
+    }
+
+    machine probe_ancestors(
+        base_slice: @[u8],
+        end_position: u64
+    ) -> CandidateProbeOutcome
+        requires end_position <= base_slice.length
+        blocks?
+        terminates by end_position
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition end_position == 0u64 {
+            true -> CandidateProbeOutcome::NotFound,
+            false -> blocks? probe_ancestors_step(base_slice, end_position)
+        }
+    }
+
+    machine probe_ancestors_step(
+        base_slice: @[u8],
+        end_position: u64
+    ) -> CandidateProbeOutcome
+        requires end_position > 0u64 && end_position <= base_slice.length
+        blocks?
+        terminates by end_position
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let checked: CandidateProbeOutcome = blocks? check_workspace_candidate(@base_slice[0..end_position]);
+        transition move checked {
+            CandidateProbeOutcome::Found { root_path } -> CandidateProbeOutcome::Found { root_path: move root_path },
+            CandidateProbeOutcome::BlockedByGit -> CandidateProbeOutcome::BlockedByGit,
+            CandidateProbeOutcome::Failed -> CandidateProbeOutcome::Failed,
+            CandidateProbeOutcome::NotFound -> blocks? probe_parent_ancestor(base_slice, end_position)
+        }
+    }
+
+    machine probe_parent_ancestor(
+        base_slice: @[u8],
+        end_position: u64
+    ) -> CandidateProbeOutcome
+        requires end_position > 0u64 && end_position <= base_slice.length
+        blocks?
+        terminates by end_position
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let root_floor: u64 = |host_io|::absolute_root_prefix_length(@base_slice[0..end_position]);
+        let next_end: u64 = match root_floor == 0u64 || end_position <= root_floor {
+            true -> end_position,
+            false -> {
+                let parent_separator: u64 = rfind_separator(base_slice, end_position);
+                match parent_separator < root_floor {
+                    true -> root_floor,
+                    false -> {
+                        let trimmed_parent: u64 = trim_trailing_separators(base_slice, parent_separator);
+                        match trimmed_parent < root_floor {
+                            true -> root_floor,
+                            false -> trimmed_parent
+                        }
+                    }
+                }
+            }
+        };
+        transition next_end < end_position {
+            true -> blocks? probe_ancestors(base_slice, next_end),
+            false -> CandidateProbeOutcome::NotFound
+        }
+    }
+
+    machine build_relative_parent(
+        depth: u64
+    ) -> |byte_buffer|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        mutable path_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create((depth *| 3u64) +| 16u64);
+        match depth == 0u64 {
+            true -> |byte_buffer|::buffer_append_bytes(@mutable path_buffer, "."),
+            false -> append_parent_segments(@mutable path_buffer, 0u64, depth)
+        };
+        move path_buffer
+    }
+
+    machine append_parent_segments(
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        step: u64,
+        depth: u64
+    )
+        requires step <= depth
+        terminates by depth - step
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match step >= depth {
+            true -> {},
+            false ->
+                match step == 0u64 {
+                    true -> |byte_buffer|::buffer_append_bytes(destination, ".."),
+                    false -> |byte_buffer|::buffer_append_bytes(destination, "/..")
+                }
+        };
+        transition step >= depth {
+            true -> {},
+            false -> append_parent_segments(destination, step + 1u64, depth)
+        }
+    }
+
+    machine reached_filesystem_root(
+        dir_slice: @[u8]
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let valid_dir: bool8 = |byte_observation|::no_nul(dir_slice);
+        transition valid_dir {
+            false -> true,
+            true -> blocks? check_parent_identity(dir_slice)
+        }
+    }
+
+    machine check_parent_identity(
+        valid_dir: @[u8]
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_dir)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_dir as + |filesystem_host|::Path) {
+            |filesystem|::MetadataResult::Error { kind as _ } -> true,
+            |filesystem|::MetadataResult::Ok { meta as current_meta } -> {
+                let parent_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(valid_dir, "..");
+                let same_or_unavailable: bool8 = blocks? query_parent_same(|byte_buffer|::buffer_as_bytes(@parent_path), @current_meta);
+                |byte_buffer|::buffer_release(move parent_path);
+                same_or_unavailable
+            }
+        };
+        outcome
+    }
+
+    machine query_parent_same(
+        parent_slice: @[u8],
+        current_meta: @|filesystem|::Metadata
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let valid_parent: bool8 = |byte_observation|::no_nul(parent_slice);
+        transition valid_parent {
+            false -> true,
+            true -> blocks? compare_parent_meta(parent_slice, current_meta)
+        }
+    }
+
+    machine compare_parent_meta(
+        valid_parent: @[u8],
+        current_meta: @|filesystem|::Metadata
+    ) -> bool8
+        requires |byte_observation|::no_nul(valid_parent)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_parent as + |filesystem_host|::Path) {
+            |filesystem|::MetadataResult::Error { kind as _ } -> true,
+            |filesystem|::MetadataResult::Ok { meta as parent_meta } ->
+                match same_fs_identity_outcome(current_meta, @parent_meta) {
+                    MetadataIdentityOutcome::Same -> true,
+                    MetadataIdentityOutcome::Unavailable -> true,
+                    MetadataIdentityOutcome::Different -> false
+                }
+        };
+        outcome
+    }
+
+    machine probe_depth(
+        depth: u64
+    ) -> CandidateProbeOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let candidate_buffer: |byte_buffer|::ByteBuffer = build_relative_parent(depth);
+        let checked: CandidateProbeOutcome = blocks? check_workspace_candidate(|byte_buffer|::buffer_as_bytes(@candidate_buffer));
+        transition move checked {
+            CandidateProbeOutcome::Found { root_path } -> finish_found_depth(move candidate_buffer, move root_path),
+            CandidateProbeOutcome::BlockedByGit -> finish_terminal_depth(move candidate_buffer, 1u8),
+            CandidateProbeOutcome::Failed -> finish_terminal_depth(move candidate_buffer, 2u8),
+            CandidateProbeOutcome::NotFound -> blocks? advance_or_stop_depth(move candidate_buffer, depth)
+        }
+    }
+
+    machine finish_found_depth(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        root_path: |byte_buffer|::ByteBuffer
+    ) -> CandidateProbeOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        CandidateProbeOutcome::Found { root_path: move root_path }
+    }
+
+    machine finish_terminal_depth(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        kind_tag: u8
+    ) -> CandidateProbeOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        transition kind_tag {
+            1u8 -> CandidateProbeOutcome::BlockedByGit,
+            _ -> CandidateProbeOutcome::Failed
+        }
+    }
+
+    machine advance_or_stop_depth(
+        candidate_buffer: |byte_buffer|::ByteBuffer,
+        depth: u64
+    ) -> CandidateProbeOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let at_root: bool8 = blocks? reached_filesystem_root(|byte_buffer|::buffer_as_bytes(@candidate_buffer));
+        |byte_buffer|::buffer_release(move candidate_buffer);
+        transition at_root {
+            true -> CandidateProbeOutcome::NotFound,
+            false -> blocks? probe_depth(depth +| 1u64)
+        }
+    }
+}
+
 public machine discover_repository_root(
     start_directory: @[u8]
 ) -> RepoRootOutcome
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -456,4 +2863,107 @@ public machine discover_repository_root(
         }
     };
     move outcome
+}
+
+public machine discover_omega_binary(
+    repo_root: @[u8],
+    is_windows: bool8
+) -> |host_io|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+    crashes? Abort
+{
+    let explicit_lookup: |host_io|::BufferLookup = |host_io|::read_env_value("OMEGA_BIN");
+    transition move explicit_lookup {
+        |host_io|::BufferLookup::Missing -> blocks? probe_release_candidate(repo_root, is_windows),
+        |host_io|::BufferLookup::Found { value } -> blocks? check_explicit_omega_bin(move value, repo_root, is_windows)
+    }
+
+    machine check_explicit_omega_bin(
+        candidate: |byte_buffer|::ByteBuffer,
+        root_dir: @[u8],
+        windows_mode: bool8
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let non_empty: bool8 = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@candidate)).length > 0u64;
+        transition non_empty {
+            true -> |host_io|::BufferLookup::Found { value: move candidate },
+            false -> blocks? drop_and_probe_release(move candidate, root_dir, windows_mode)
+        }
+    }
+
+    machine drop_and_probe_release(
+        empty_value: |byte_buffer|::ByteBuffer,
+        root_dir: @[u8],
+        windows_mode: bool8
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_release(move empty_value);
+        blocks? probe_release_candidate(root_dir, windows_mode)
+    }
+
+    machine probe_release_candidate(
+        root_dir: @[u8],
+        windows_mode: bool8
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        let relative_release: @[u8] = match windows_mode {
+            true -> "target/release/omega.exe",
+            false -> "target/release/omega"
+        };
+        let release_candidate: |byte_buffer|::ByteBuffer = |host_io|::path_join(root_dir, relative_release);
+        let release_exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@release_candidate));
+        transition release_exists {
+            true -> |host_io|::BufferLookup::Found { value: move release_candidate },
+            false -> blocks? drop_and_probe_debug(move release_candidate, root_dir, windows_mode)
+        }
+    }
+
+    machine drop_and_probe_debug(
+        missing_release: |byte_buffer|::ByteBuffer,
+        root_dir: @[u8],
+        windows_mode: bool8
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_release(move missing_release);
+        let relative_debug: @[u8] = match windows_mode {
+            true -> "target/debug/omega.exe",
+            false -> "target/debug/omega"
+        };
+        let debug_candidate: |byte_buffer|::ByteBuffer = |host_io|::path_join(root_dir, relative_debug);
+        let debug_exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@debug_candidate));
+        transition debug_exists {
+            true -> |host_io|::BufferLookup::Found { value: move debug_candidate },
+            false -> blocks? drop_and_discover_path(move debug_candidate)
+        }
+    }
+
+    machine drop_and_discover_path(
+        missing_debug: |byte_buffer|::ByteBuffer
+    ) -> |host_io|::BufferLookup
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+        crashes? Abort
+    {
+        |byte_buffer|::buffer_release(move missing_debug);
+        blocks? discover_tool_path("omega")
+    }
 }

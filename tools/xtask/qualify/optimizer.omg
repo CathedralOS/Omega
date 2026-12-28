@@ -10,7 +10,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/application.omg;
 use {xtask_samples}/discovery.omg;
 use {xtask_samples}/foreign_fixture.omg;
-use {xtask_samples}/foundation/page_arena.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
@@ -78,15 +77,14 @@ machine sample_batch_failed(
 machine create_empty_prepared_fixture(
 ) -> |foreign_fixture|::PreparedFixture
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
     |foreign_fixture|::PreparedFixture {
         active: false,
-        host_binary: |arithmetic|::open_page_arena_or_abort(1u64),
-        host_sha256: |arithmetic|::open_page_arena_or_abort(1u64),
-        library_paths: |arithmetic|::open_page_text_list_or_abort(),
-        library_sha256s: |arithmetic|::open_page_text_list_or_abort(),
+        host_binary: |byte_buffer|::buffer_create(64u64),
+        host_sha256: |byte_buffer|::buffer_create(64u64),
+        library_paths: |text_list|::text_list_create(),
+        library_sha256s: |text_list|::text_list_create(),
         allows_memset: false,
         allows_host_audio: false,
         scratch_filesystem: false,
@@ -916,45 +914,39 @@ public machine verify_selected_samples_with_producer(
         crashes? Trap
         crashes? Abort
     {
-        let empty_filters: |page_arena|::TextList = |arithmetic|::open_page_text_list_or_abort();
-        let discovery_outcome: |discovery|::SampleDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory(
+        let empty_filters: |text_list|::TextList = |text_list|::text_list_create();
+        let discovery_outcome: |discovery|::SharedDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory_shared(
             sample_directory,
             repository_root,
             @empty_filters,
             false
         );
-        |page_arena|::text_list_close(move empty_filters);
+        |text_list|::text_list_release(move empty_filters);
         let outcome: |arithmetic|::OptionalBuffer = match move discovery_outcome {
-            |discovery|::SampleDiscoveryOutcome::Failed -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("sample discovery failed")),
-            |discovery|::SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
-                |page_arena|::arena_close(move unmatched_paths);
+            |discovery|::SharedDiscoveryOutcome::Failed -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("sample discovery failed")),
+            |discovery|::SharedDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                |byte_buffer|::buffer_release(move unmatched_paths);
                 |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("sample discovery failed"))
             },
-            |discovery|::SampleDiscoveryOutcome::Ready { inventory } -> {
+            |discovery|::SharedDiscoveryOutcome::Ready { inventory } -> {
                 let sample_result: |arithmetic|::OptionalBuffer = match inventory.sample_count != 1u64 {
                     true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes("expected exactly one sample at requested path")),
-                    false -> {
-                        let role_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::legacy_text_list_item_copy(@inventory.roles, 0u64);
-                        let entry_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::legacy_text_list_item_copy(@inventory.entries, 0u64);
-                        let ran: |arithmetic|::OptionalBuffer = blocks? run_discovered_sample(
+                    false ->
+                        blocks? run_discovered_sample(
                             repository_root,
                             sample_directory,
                             sample_relative_path,
-                            |byte_buffer|::buffer_as_bytes(@role_buffer),
-                            |byte_buffer|::buffer_as_bytes(@entry_buffer),
+                            |text_list|::text_list_at(@inventory.roles, 0u64),
+                            |text_list|::text_list_at(@inventory.entries, 0u64),
                             cli_path,
                             library_root,
                             target_host,
                             host_target,
                             is_windows_host,
                             evidence_directory
-                        );
-                        |byte_buffer|::buffer_release(move role_buffer);
-                        |byte_buffer|::buffer_release(move entry_buffer);
-                        move ran
-                    }
+                        )
                 };
-                |discovery|::sample_inventory_close(move inventory);
+                |discovery|::shared_sample_inventory_release(move inventory);
                 move sample_result
             }
         };
@@ -1043,7 +1035,7 @@ public machine verify_selected_samples_with_producer(
         crashes? Trap
         crashes? Abort
     {
-        let sample_outcome: |application|::SampleOutcome = blocks? |application|::verify_single_sample_full(
+        let sample_outcome: |application|::SharedSampleOutcome = blocks? |application|::verify_single_sample_shared(
             cli_path,
             "",
             cli_path,
@@ -1063,12 +1055,10 @@ public machine verify_selected_samples_with_producer(
             evidence_directory
         );
         let outcome: |arithmetic|::OptionalBuffer = match move sample_outcome {
-            |application|::SampleOutcome::AllocationFailed -> |arithmetic|::optional_buffer_missing(),
-            |application|::SampleOutcome::Ready { state } -> |arithmetic|::optional_buffer_ok(|arithmetic|::page_arena_to_buffer_and_close(move state)),
-            |application|::SampleOutcome::Failed { message } -> {
-                let message_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::page_arena_to_buffer_and_close(move message);
-                let prefixed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2("error: ", |byte_buffer|::buffer_as_bytes(@message_buffer));
-                |byte_buffer|::buffer_release(move message_buffer);
+            |application|::SharedSampleOutcome::Ready { state } -> |arithmetic|::optional_buffer_ok(move state),
+            |application|::SharedSampleOutcome::Failed { message } -> {
+                let prefixed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2("error: ", |byte_buffer|::buffer_as_bytes(@message));
+                |byte_buffer|::buffer_release(move message);
                 |arithmetic|::optional_buffer_ok(move prefixed)
             }
         };
@@ -1293,17 +1283,15 @@ public machine verify_selected_samples_with_producer(
                     false -> {
                         let initial_fixture: |foreign_fixture|::PreparedFixture = |foreign_fixture|::PreparedFixture {
                             active: false,
-                            host_binary: |arithmetic|::bytes_to_page_arena(|byte_buffer|::buffer_as_bytes(@host_binary_buffer)),
-                            host_sha256: |arithmetic|::bytes_to_page_arena(|byte_buffer|::buffer_as_bytes(@host_sha256_buffer)),
-                            library_paths: |arithmetic|::open_page_text_list_or_abort(),
-                            library_sha256s: |arithmetic|::open_page_text_list_or_abort(),
+                            host_binary: move host_binary_buffer,
+                            host_sha256: move host_sha256_buffer,
+                            library_paths: |text_list|::text_list_create(),
+                            library_sha256s: |text_list|::text_list_create(),
                             allows_memset: false,
                             allows_host_audio: false,
                             scratch_filesystem: false,
                             retained_native_image: false
                         };
-                        |byte_buffer|::buffer_release(move host_binary_buffer);
-                        |byte_buffer|::buffer_release(move host_sha256_buffer);
                         let populated: QualifyFixtureOutcome = blocks? apply_fixture_kinds_loop(
                             repository_root,
                             fixture_base,
@@ -1715,8 +1703,8 @@ public machine verify_selected_samples_with_producer(
             active: active,
             host_binary: move host_binary,
             host_sha256: move host_sha256,
-            library_paths: |arithmetic|::push_page_text_list_or_abort(move library_paths, library_path),
-            library_sha256s: |arithmetic|::push_page_text_list_or_abort(move library_sha256s, sha256_hex),
+            library_paths: |text_list|::text_list_push(move library_paths, library_path),
+            library_sha256s: |text_list|::text_list_push(move library_sha256s, sha256_hex),
             allows_memset: allows_memset,
             allows_host_audio: allows_host_audio,
             scratch_filesystem: scratch_filesystem,
@@ -1724,25 +1712,10 @@ public machine verify_selected_samples_with_producer(
         }
     }
 
-    machine fixture_family_relative_path(
-        kind: |foreign_fixture|::HostFixtureKind
-    ) -> |byte_buffer|::ByteBuffer
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let family_arena: |page_arena|::PageArena = |arithmetic|::unwrap_page_arena_grow_or_abort(|foreign_fixture|::push_fixture_family_path(
-            |arithmetic|::open_page_arena_or_abort(128u64),
-            kind
-        ));
-        |arithmetic|::page_arena_to_buffer_and_close(move family_arena)
-    }
-
     machine adopt_foreign_library_outcome(
         outcome: |foreign_fixture|::PreparedLibraryOutcome
     ) -> |producer_pin|::PreparedLibraryResult
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
         let converted: |producer_pin|::PreparedLibraryResult = match move outcome {
@@ -1750,8 +1723,8 @@ public machine verify_selected_samples_with_producer(
             |foreign_fixture|::PreparedLibraryOutcome::Ready { library_path, sha256_hex } ->
                 |producer_pin|::PreparedLibraryResult {
                     valid: true,
-                    library_path: |arithmetic|::page_arena_to_buffer_and_close(move library_path),
-                    sha256_hex: |arithmetic|::page_arena_to_buffer_and_close(move sha256_hex)
+                    library_path: move library_path,
+                    sha256_hex: move sha256_hex
                 }
         };
         move converted
@@ -1770,10 +1743,11 @@ public machine verify_selected_samples_with_producer(
         crashes? Abort
     {
         let is_macos: bool8 = |byte_buffer|::bytes_equal(target_host, "macos_arm64") || |byte_buffer|::bytes_equal(target_host, "macos_x86_64");
-        let family_relative: |byte_buffer|::ByteBuffer = fixture_family_relative_path(|foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage);
-        let family_directory: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(repository_root, |byte_buffer|::buffer_as_bytes(@family_relative));
-        |byte_buffer|::buffer_release(move family_relative);
-        let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::page_arena_open_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
+        let family_directory: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(
+            repository_root,
+            |foreign_fixture|::fixture_family_path_slice(|foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage)
+        );
+        let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
         let compiled: |producer_pin|::PreparedLibraryResult = match !compiler_result.valid {
             true -> |producer_pin|::prepared_library_failed(),
             false ->
@@ -1810,7 +1784,7 @@ public machine verify_selected_samples_with_producer(
         let tool_result: |arithmetic|::OptionalBuffer = match cached_prep_tool.length > 0u64 {
             true -> |arithmetic|::optional_buffer_ok(|byte_buffer|::buffer_from_bytes(cached_prep_tool)),
             false ->
-                |arithmetic|::page_arena_open_to_optional(blocks? |foreign_fixture|::build_spec_fixture_prepare(
+                |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::build_spec_fixture_prepare(
                     repository_root,
                     cli_path,
                     library_root,
@@ -1821,20 +1795,11 @@ public machine verify_selected_samples_with_producer(
         let outcome: |producer_pin|::PreparedLibraryResult = match !tool_result.valid {
             true -> |producer_pin|::prepared_library_failed(),
             false -> {
-                let family_relative: |byte_buffer|::ByteBuffer = fixture_family_relative_path(kind);
-                let family_directory: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(repository_root, |byte_buffer|::buffer_as_bytes(@family_relative));
-                |byte_buffer|::buffer_release(move family_relative);
-                let define_arena: |page_arena|::PageArena = |arithmetic|::unwrap_page_arena_grow_or_abort(|foreign_fixture|::push_prepare_spec_define(
-                    |arithmetic|::open_page_arena_or_abort(64u64),
-                    kind
-                ));
-                let define_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::page_arena_to_buffer_and_close(move define_arena);
-                let stem_arena: |page_arena|::PageArena = |arithmetic|::unwrap_page_arena_grow_or_abort(|foreign_fixture|::push_prepare_spec_stem(
-                    |arithmetic|::open_page_arena_or_abort(64u64),
-                    kind
-                ));
-                let stem_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::page_arena_to_buffer_and_close(move stem_arena);
-                let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::page_arena_open_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
+                let family_directory: |byte_buffer|::ByteBuffer = |shared_host_io|::path_join(
+                    repository_root,
+                    |foreign_fixture|::fixture_family_path_slice(kind)
+                );
+                let compiler_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |foreign_fixture|::resolve_c_compiler(is_windows_host));
                 let built: |producer_pin|::PreparedLibraryResult = match !compiler_result.valid {
                     true -> |producer_pin|::prepared_library_failed(),
                     false ->
@@ -1843,8 +1808,8 @@ public machine verify_selected_samples_with_producer(
                             |byte_buffer|::buffer_as_bytes(@compiler_result.value),
                             |byte_buffer|::buffer_as_bytes(@family_directory),
                             fixture_base,
-                            |byte_buffer|::buffer_as_bytes(@stem_buffer),
-                            |byte_buffer|::buffer_as_bytes(@define_buffer),
+                            |foreign_fixture|::prepare_spec_stem_slice(kind),
+                            |foreign_fixture|::prepare_spec_define_slice(kind),
                             target_host,
                             |foreign_fixture|::prepare_spec_controls(kind),
                             |foreign_fixture|::prepare_spec_darwin_stat(kind),
@@ -1852,8 +1817,6 @@ public machine verify_selected_samples_with_producer(
                         ))
                 };
                 |arithmetic|::optional_buffer_release(move compiler_result);
-                |byte_buffer|::buffer_release(move stem_buffer);
-                |byte_buffer|::buffer_release(move define_buffer);
                 |byte_buffer|::buffer_release(move family_directory);
                 move built
             }

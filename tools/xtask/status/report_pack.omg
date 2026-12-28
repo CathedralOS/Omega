@@ -1,9 +1,7 @@
 use inventory_check.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/page_arena.omg;
 use {xtask_samples}/summary.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
@@ -373,50 +371,11 @@ machine normalize_diagnostic_bytes(
     detail_slice: @[u8]
 ) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let initial_arena: |page_arena|::PageArena = open_legacy_arena(detail_slice.length +| 256u64);
-    let normalized_arena: |page_arena|::PageArena = apply_normalized_diagnostic(move initial_arena, detail_slice);
-    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@normalized_arena.run);
-    let used_length: u64 = |byte_buffer|::min_u64(normalized_arena.used_bytes, backing_bytes.length);
-    let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@backing_bytes[0..used_length]);
-    |page_arena|::arena_close(move normalized_arena);
-    move copied
-
-    machine open_legacy_arena(
-        reserve_bytes: u64
-    ) -> |page_arena|::PageArena
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let opened: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(reserve_bytes);
-        transition move opened {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                crash Abort;
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> move arena
-        }
-    }
-
-    machine apply_normalized_diagnostic(
-        target_arena: |page_arena|::PageArena,
-        detail_text: @[u8]
-    ) -> |page_arena|::PageArena
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-    {
-        let outcome: |page_arena|::PageArena = match |summary|::push_normalized_diagnostic(move target_arena, detail_text) {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as leftover } -> {
-                |page_arena|::arena_close(move leftover);
-                crash Abort;
-            },
-            |page_arena|::ArenaGrowOutcome::Ready { arena } -> move arena
-        };
-        move outcome
-    }
+    mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(detail_slice.length +| 256u64);
+    |summary|::append_normalized_diagnostic(@mutable output, detail_slice);
+    move output
 }
 
 public machine load_and_summarize_report(

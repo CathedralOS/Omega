@@ -33,9 +33,5 @@ machine build(
     let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
     _ = |dependency|::add(builder, shared_dependency, @allowed_services[..]);
 
-    // Retained solely for `tools/xtask/main.omg`'s legacy `@|page_arena|::TextList` argument adapter.
-    let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
-    _ = |dependency|::add(builder, samples_dependency, @allowed_services[..]);
-
     _ = builder.tests.group::<|tests|::BenchTests::run>();
 }

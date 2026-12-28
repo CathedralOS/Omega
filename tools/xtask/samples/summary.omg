@@ -1,4 +1,3 @@
-use foundation/page_arena.omg as legacy_page_arena;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -142,25 +141,6 @@ public machine append_normalized_diagnostic(
             false -> normalize_backticks(destination, line_bytes, next_position, !inside_ticks)
         }
     }
-}
-
-// Legacy `PageArena` compatibility wrapper preserved for `tools/xtask/status/report_pack.omg`.
-public machine push_normalized_diagnostic(
-    target_arena: |legacy_page_arena|::PageArena,
-    detail: @[u8]
-) -> |legacy_page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    mutable normalized: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(|byte_buffer|::max_u64(detail.length, 64u64));
-    append_normalized_diagnostic(@mutable normalized, detail);
-    let outcome: |legacy_page_arena|::ArenaGrowOutcome = |samples_runtime|::bytes_into_arena_grow(
-        move target_arena,
-        |byte_buffer|::buffer_as_bytes(@normalized)
-    );
-    |byte_buffer|::buffer_release(move normalized);
-    move outcome
 }
 
 machine json_span_is_string(

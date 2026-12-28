@@ -8,11 +8,9 @@ use {system}/console_process/console_process.omg;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/page_arena.omg as legacy_arena;
-use {xtask_samples}/foundation/repository.omg as host_repository;
 use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -1549,20 +1547,6 @@ public machine build_qualify_job_script(
 
 // --- `$PATH` executable discovery and repository root bridge ---
 
-machine copy_legacy_arena_and_close(
-    legacy: |legacy_arena|::PageArena
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let full_slice: @[u8] = |pages|::as_slice::<u8>(@legacy.run);
-    let used_length: u64 = |byte_buffer|::min_u64(legacy.used_bytes, full_slice.length);
-    let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@full_slice[0..used_length]);
-    |legacy_arena|::arena_close(move legacy);
-    move copied
-}
-
 public machine discover_tool_executable(
     tool_name: @[u8]
 ) -> OptionalPath
@@ -1572,15 +1556,12 @@ public machine discover_tool_executable(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OptionalPath = match blocks? |host_repository|::discover_tool_path(tool_name) {
-        |legacy_arena|::ArenaOpenOutcome::Failed -> OptionalPath {
+    let outcome: OptionalPath = match blocks? |process|::discover_tool_path(tool_name) {
+        |host_io|::BufferLookup::Missing -> OptionalPath {
                 found: false,
                 path_bytes: |byte_buffer|::buffer_create(64u64)
             },
-        |legacy_arena|::ArenaOpenOutcome::Ready { arena } -> OptionalPath {
-                found: true,
-                path_bytes: copy_legacy_arena_and_close(move arena)
-            }
+        |host_io|::BufferLookup::Found { value } -> OptionalPath { found: true, path_bytes: move value }
     };
     move outcome
 }
@@ -1593,15 +1574,12 @@ public machine discover_repo_root_path(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OptionalPath = match blocks? |host_repository|::find_repo_root() {
-        |host_repository|::RepoRootOutcome::NotFound -> OptionalPath {
+    let outcome: OptionalPath = match blocks? |process|::find_repo_root() {
+        |process|::RepoRootOutcome::NotFound -> OptionalPath {
                 found: false,
                 path_bytes: |byte_buffer|::buffer_create(64u64)
             },
-        |host_repository|::RepoRootOutcome::Found { root_path } -> OptionalPath {
-                found: true,
-                path_bytes: copy_legacy_arena_and_close(move root_path)
-            }
+        |process|::RepoRootOutcome::Ok { root_path } -> OptionalPath { found: true, path_bytes: move root_path }
     };
     move outcome
 }

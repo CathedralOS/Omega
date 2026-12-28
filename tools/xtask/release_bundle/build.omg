@@ -34,9 +34,6 @@ machine build(
     let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
     _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
 
-    let samples_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../samples" });
-    _ = |dependency|::add(builder, samples_dependency, @allowed[..]);
-
     _ = builder.tests.group::<|tests|::ReleaseBundleTests::run>();
     let host_group: TestGroup = builder.tests.group::<|tests|::HostSuite::run>();
     host_group.inputs.private_filesystem = true;

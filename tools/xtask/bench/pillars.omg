@@ -1035,7 +1035,7 @@ public machine run_pillars_command(
     ) -> |byte_buffer|::ParsedU64
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort
     {
@@ -1072,7 +1072,7 @@ public machine run_pillars_command(
             requires iteration <= total
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -1474,7 +1474,7 @@ public machine run_pillars_command(
     ) -> KernelSampleOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort
     {
@@ -1513,7 +1513,7 @@ public machine run_pillars_command(
             requires run_index <= total_runs
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -2120,7 +2120,7 @@ public machine run_pillars_command(
         ) -> |byte_buffer|::ParsedU64
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort
         {
@@ -2144,7 +2144,7 @@ public machine run_pillars_command(
         ) -> ResultTimingOutcome
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -2204,7 +2204,7 @@ public machine run_pillars_command(
                 requires iteration <= total
                 blocks?
                 terminates?
-                reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+                reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
             {
@@ -3773,7 +3773,7 @@ public machine run_pillars_command(
         ) -> u64
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -3797,7 +3797,7 @@ public machine run_pillars_command(
                 requires iteration <= total
                 blocks?
                 terminates?
-                reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+                reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
             {
@@ -3964,7 +3964,7 @@ public machine run_pillars_command(
         ) -> i32
             blocks?
             terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -4451,7 +4451,7 @@ public machine run_pillars_command(
                 requires position <= total, family_bytes.length == 4u64, family_nanos.length == 4u64, family_proved.length == 4u64, family_total.length == 4u64, totals_pair.length == 2u64
                 blocks?
                 terminates?
-                reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+                reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
             {

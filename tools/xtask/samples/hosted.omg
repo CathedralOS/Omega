@@ -1,4 +1,3 @@
-use foundation/host_io.omg as legacy_host_io;
 use native_report.omg;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
@@ -442,7 +441,7 @@ public machine build_hosted_compiler(
                     },
                     |samples_runtime|::BufferLookup::Found { value as executable_path } -> {
                         let executable_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@executable_path);
-                        let valid_location: bool8 = |legacy_host_io|::path_is_inside_directory(executable_slice, |byte_buffer|::buffer_as_bytes(@build_path))
+                        let valid_location: bool8 = |host_io|::path_is_inside_directory(executable_slice, |byte_buffer|::buffer_as_bytes(@build_path))
                             && blocks? |host_io|::path_is_file(executable_slice);
                         |byte_buffer|::buffer_release(move build_path);
                         match !valid_location {
@@ -843,13 +842,13 @@ public machine compute_dirty_digest_hex(
                         |byte_buffer|::buffer_append_byte(manifest, 0u8);
                         let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(target_repo, name_slice);
                         let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
-                        let entry_ok: bool8 = match blocks? |legacy_host_io|::symlink_stat(path_slice) {
-                            |legacy_host_io|::FileStatInfo::Missing -> {
+                        let entry_ok: bool8 = match blocks? |host_io|::symlink_stat(path_slice) {
+                            |host_io|::FileStatInfo::Missing -> {
                                 |byte_buffer|::buffer_append_bytes(manifest, "deleted");
                                 true
                             },
-                            |legacy_host_io|::FileStatInfo::Error { kind as _ } -> false,
-                            |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
+                            |host_io|::FileStatInfo::Error { kind as _ } -> false,
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                                 match kind {
                                     |filesystem|::FileKind::File -> blocks? append_regular_file_digest(path_slice, manifest),
                                     |filesystem|::FileKind::Symlink -> blocks? append_symlink_digest(path_slice, manifest),

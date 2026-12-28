@@ -1,11 +1,13 @@
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as pipeline;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg as text;
-use {xtask_samples}/foundation/page_arena.omg as arena;
-use {xtask_samples}/foundation/process_runner.omg as runner;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as pipeline;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/program_launch.omg as launch;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/process.omg as shared_process;
+use {xtask_shared}/text_list.omg;
 
 // Only a completed Stage 06 verdict is comparable. Earlier phases, unsupported
 // checks and process failures must never be credited as matching rejections.
@@ -75,19 +77,21 @@ machine first_error(
         terminates by report.length - offset
         requires offset < report.length
     {
-        let boundary: |text|::LineBoundary = |text|::line_boundary(report, offset);
-        let raw: @[u8] = @report[offset..boundary.end];
-        let span: |text|::ByteSpan = |text|::trim_ascii_span(raw);
-        let line: @[u8] = @raw[span.start..span.end];
-        let condition_met: bool8 = |text|::starts_with(line, "error: cannot prove requires contract for call ");
+        let line_end: u64 = |byte_buffer|::find_byte_from(report, 10u8, offset);
+        let next_offset: u64 = match line_end < report.length {
+            true -> line_end + 1u64,
+            false -> report.length
+        };
+        let line: @[u8] = |byte_buffer|::trim_ascii_bytes(@report[offset..line_end]);
+        let condition_met: bool8 = |byte_buffer|::bytes_starts_with(line, "error: cannot prove requires contract for call ");
         let chosen_arm: u32 = match {
             condition_met -> 0u32,
-            |text|::starts_with(line, "error: cannot prove ensures contract for exit ") -> 1u32,
-            |text|::starts_with(line, "error: cannot prove requires clause ") -> 2u32,
-            |text|::starts_with(line, "error: exact arithmetic in machine ") && |text|::contains_bytes(line, " may overflow ") -> 3u32,
-            (|text|::starts_with(line, "error: cannot prove operation safety in machine ") || |text|::starts_with(line, "error: cannot prove storage index bounds in machine ")) && |text|::contains_bytes(line, "cannot prove index is within length") ->
+            |byte_buffer|::bytes_starts_with(line, "error: cannot prove ensures contract for exit ") -> 1u32,
+            |byte_buffer|::bytes_starts_with(line, "error: cannot prove requires clause ") -> 2u32,
+            |byte_buffer|::bytes_starts_with(line, "error: exact arithmetic in machine ") && |byte_buffer|::bytes_contains(line, " may overflow ") -> 3u32,
+            (|byte_buffer|::bytes_starts_with(line, "error: cannot prove operation safety in machine ") || |byte_buffer|::bytes_starts_with(line, "error: cannot prove storage index bounds in machine ")) && |byte_buffer|::bytes_contains(line, "cannot prove index is within length") ->
                 4u32,
-            |text|::starts_with(line, "error:") -> 5u32,
+            |byte_buffer|::bytes_starts_with(line, "error:") -> 5u32,
             _ -> 6u32
         };
         transition chosen_arm {
@@ -97,25 +101,22 @@ machine first_error(
             3u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW },
             4u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS },
             5u32 -> Outcome::UnknownDiagnostic,
-            _ -> first_error(report, boundary.next)
+            _ -> first_error(report, next_offset)
         }
     }
 }
 
 machine classify(
-    capture: @|runner|::CommandCapture
+    capture: @|shared_process|::ProcessCapture
 ) -> Outcome {
-    let outcome: Outcome = match capture {
-        |runner|::CommandCapture::Failed { .. } -> Outcome::Failed,
-        |runner|::CommandCapture::Completed { result } ->
-            match {
-                result.timed_out -> Outcome::Timeout,
-                !result.exited || result.signaled -> Outcome::Failed,
-                result.exit_code == 0u32 -> Outcome::Accepted,
-                result.exit_code == 1u32 -> first_error(|runner|::completed_capture_stderr_slice(result), 0u64),
-                result.exit_code == 2u32 -> Outcome::Unsupported,
-                _ -> Outcome::Failed
-            }
+    let outcome: Outcome = match {
+        !capture.spawned -> Outcome::Failed,
+        capture.timed_out -> Outcome::Timeout,
+        !capture.exited || capture.signaled -> Outcome::Failed,
+        capture.exit_code == 0u32 -> Outcome::Accepted,
+        capture.exit_code == 1u32 -> first_error(|shared_process|::process_capture_stderr(capture), 0u64),
+        capture.exit_code == 2u32 -> Outcome::Unsupported,
+        _ -> Outcome::Failed
     };
     outcome
 }
@@ -123,45 +124,28 @@ machine classify(
 public machine check_rust(
     executable: @[u8],
     path: @[u8],
-    environment: @|arena|::TextList
+    environment: @|text_list|::TextList
 ) -> Outcome
     blocks?
     terminates?
-    reaches |launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let outcome: Outcome = match |arena|::text_list_open() {
-        |arena|::TextListOpenOutcome::Failed -> Outcome::Failed,
-        |arena|::TextListOpenOutcome::Ready { list } ->
-            match |arena|::text_list_push(move list, "--check") {
-                |arena|::TextListOutcome::Failed { list as failed } -> {
-                    |arena|::text_list_close(move failed);
-                    Outcome::Failed
-                },
-                |arena|::TextListOutcome::Ready { list as flags } ->
-                    match |arena|::text_list_push(move flags, path) {
-                        |arena|::TextListOutcome::Failed { list as failed } -> {
-                            |arena|::text_list_close(move failed);
-                            Outcome::Failed
-                        },
-                        |arena|::TextListOutcome::Ready { list as arguments } -> {
-                            let capture: |runner|::CommandCapture = blocks? |runner|::run_command_captured(
-                                executable,
-                                @arguments,
-                                ".",
-                                environment,
-                                "",
-                                30000u64,
-                                0u32
-                            );
-                            let result: Outcome = classify(@capture);
-                            |runner|::command_capture_close(move capture);
-                            |arena|::text_list_close(move arguments);
-                            result
-                        }
-                    }
-            }
-    };
-    outcome
+    mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable arguments, "--check");
+    |text_list|::text_list_append(@mutable arguments, path);
+    let capture: |shared_process|::ProcessCapture = blocks? |shared_process|::run_captured_text_lists(
+        executable,
+        @arguments,
+        ".",
+        environment,
+        "",
+        30000u64,
+        0u32
+    );
+    let result: Outcome = classify(@capture);
+    |shared_process|::process_capture_release(move capture);
+    |text_list|::text_list_release(move arguments);
+    result
 }

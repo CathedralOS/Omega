@@ -2,8 +2,6 @@
 // `sample.json` field extraction, `// Expected ...` oracle parsing, and `NestedSchedule`
 // ancestor/descendant overlap checking.
 
-use foundation/host_io.omg as legacy_host_io;
-use foundation/page_arena.omg as legacy_page_arena;
 use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -16,22 +14,6 @@ use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
 use {xtask_shared}/text_list.omg;
 
-// --- Public external compatibility types (imported by `status` and `qualify`) ---
-
-public data SampleInventory [linear] {
-    directories: |legacy_page_arena|::TextList;
-    rel_paths: |legacy_page_arena|::TextList;
-    roles: |legacy_page_arena|::TextList;
-    entries: |legacy_page_arena|::TextList;
-    sample_count: u64;
-}
-
-public data SampleDiscoveryOutcome {
-    case Failed;
-    case UnmatchedExact(unmatched_paths: |legacy_page_arena|::PageArena);
-    case Ready(inventory: SampleInventory);
-}
-
 public data HeaderOracle [copy] {
     has_exit: bool8;
     expected_exit: i32;
@@ -40,7 +22,7 @@ public data HeaderOracle [copy] {
     contains_end: u64;
 }
 
-// --- Abort-on-OOM internal discovery types (backed by `{xtask_shared}`) ---
+// --- Abort-on-OOM discovery types (backed by `{xtask_shared}`) ---
 
 public data SharedSampleInventory [linear] {
     directories: |text_list|::TextList;
@@ -75,20 +57,6 @@ data SubtreeBoundaryOutcome [copy] {
     case Clean;
     case HasBoundary;
     case Failed;
-}
-
-public machine sample_inventory_close(
-    inventory: SampleInventory
-)
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let SampleInventory { directories, rel_paths, roles, entries, sample_count as _ } = move inventory;
-    |legacy_page_arena|::text_list_close(move directories);
-    |legacy_page_arena|::text_list_close(move rel_paths);
-    |legacy_page_arena|::text_list_close(move roles);
-    |legacy_page_arena|::text_list_close(move entries);
 }
 
 public machine shared_sample_inventory_release(
@@ -975,10 +943,10 @@ public machine discover_sample_inventory_shared(
                     false -> {
                         let subdirectory_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(current_directory, entry_name);
                         let subdirectory_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@subdirectory_path);
-                        let ok: bool8 = match blocks? |legacy_host_io|::symlink_stat(subdirectory_slice) {
-                            |legacy_host_io|::FileStatInfo::Missing -> true,
-                            |legacy_host_io|::FileStatInfo::Error { kind as _ } -> false,
-                            |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } -> {
+                        let ok: bool8 = match blocks? |host_io|::symlink_stat(subdirectory_slice) {
+                            |host_io|::FileStatInfo::Missing -> true,
+                            |host_io|::FileStatInfo::Error { kind as _ } -> false,
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as _ } -> {
                                 match kind {
                                     |filesystem|::FileKind::Directory -> |text_list|::text_list_append(queue, subdirectory_slice),
                                     |filesystem|::FileKind::File -> {},
@@ -1393,50 +1361,6 @@ public machine discover_sample_inventory_shared(
     }
 }
 
-// External compatibility entrypoint converting `SharedDiscoveryOutcome` into legacy `SampleDiscoveryOutcome`.
-public machine discover_sample_inventory(
-    search_root: @[u8],
-    repo_root: @[u8],
-    filters: @|legacy_page_arena|::TextList,
-    exact_match: bool8
-) -> SampleDiscoveryOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let shared_filters: |text_list|::TextList = |samples_runtime|::legacy_list_to_shared_list(filters);
-    let shared_outcome: SharedDiscoveryOutcome = blocks? discover_sample_inventory_shared(search_root, repo_root, @shared_filters, exact_match);
-    |text_list|::text_list_release(move shared_filters);
-    let legacy_outcome: SampleDiscoveryOutcome = match move shared_outcome {
-        SharedDiscoveryOutcome::Failed -> SampleDiscoveryOutcome::Failed,
-        SharedDiscoveryOutcome::UnmatchedExact { unmatched_paths } ->
-            match |samples_runtime|::buffer_into_arena_open(move unmatched_paths) {
-                |legacy_page_arena|::ArenaOpenOutcome::Failed -> SampleDiscoveryOutcome::Failed,
-                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths: move arena }
-            },
-        SharedDiscoveryOutcome::Ready { inventory } -> {
-            let legacy_directories: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@inventory.directories);
-            let legacy_rel_paths: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@inventory.rel_paths);
-            let legacy_roles: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@inventory.roles);
-            let legacy_entries: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@inventory.entries);
-            let count: u64 = inventory.sample_count;
-            shared_sample_inventory_release(move inventory);
-            SampleDiscoveryOutcome::Ready {
-                inventory: SampleInventory {
-                    directories: move legacy_directories,
-                    rel_paths: move legacy_rel_paths,
-                    roles: move legacy_roles,
-                    entries: move legacy_entries,
-                    sample_count: count
-                }
-            }
-        }
-    };
-    move legacy_outcome
-}
-
 // --- Target binding inspection ---
 
 public machine bound_targets_allows(
@@ -1707,10 +1631,10 @@ public machine collect_project_source_inputs_shared(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match blocks? |legacy_host_io|::symlink_stat(absolute_slice) {
-            |legacy_host_io|::FileStatInfo::Missing -> true,
-            |legacy_host_io|::FileStatInfo::Error { kind as _ } -> false,
-            |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
+        let outcome: bool8 = match blocks? |host_io|::symlink_stat(absolute_slice) {
+            |host_io|::FileStatInfo::Missing -> true,
+            |host_io|::FileStatInfo::Error { kind as _ } -> false,
+            |host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                 match kind {
                     |filesystem|::FileKind::Directory -> {
                         let is_sub_package: bool8 = blocks? child_file_exists(absolute_slice, "build.omg") || blocks? child_file_exists(
@@ -1835,10 +1759,10 @@ public machine collect_project_source_inputs_shared(
                         false -> {
                             let child_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory_path, entry_name);
                             let child_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@child_path);
-                            let child_step: SubtreeBoundaryOutcome = match blocks? |legacy_host_io|::symlink_stat(child_slice) {
-                                |legacy_host_io|::FileStatInfo::Missing -> SubtreeBoundaryOutcome::Clean,
-                                |legacy_host_io|::FileStatInfo::Error { kind as _ } -> SubtreeBoundaryOutcome::Failed,
-                                |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
+                            let child_step: SubtreeBoundaryOutcome = match blocks? |host_io|::symlink_stat(child_slice) {
+                                |host_io|::FileStatInfo::Missing -> SubtreeBoundaryOutcome::Clean,
+                                |host_io|::FileStatInfo::Error { kind as _ } -> SubtreeBoundaryOutcome::Failed,
+                                |host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                                     match kind {
                                         |filesystem|::FileKind::Directory -> {
                                             let is_sub_package: bool8 = blocks? child_file_exists(child_slice, "build.omg") || blocks? child_file_exists(

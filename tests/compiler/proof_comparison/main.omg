@@ -1,16 +1,15 @@
 use checker.omg;
-use {xtask_samples}/foundation/byte_text.omg as text;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {xtask_samples}/foundation/host_io.omg as io;
-use {xtask_samples}/foundation/page_arena.omg as arena;
-use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg;
-use {system}/time/time_host.omg;
-use {system}/console/console.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch;
+use {system}/console/console.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg as io;
+use {xtask_shared}/text_list.omg;
 
 data Totals {
     accepted: u64;
@@ -61,29 +60,29 @@ machine describe(
     reaches |process|::StandardOutput
 {
     match outcome {
-        |checker|::Outcome::Accepted -> |io|::stdout_write("accepted"),
+        |checker|::Outcome::Accepted -> |console|::Console::write("accepted"),
         |checker|::Outcome::Refused { kind } -> {
             match {
-                kind == |verdict|::CHECK_REFUSAL_PRECONDITION -> |io|::stdout_write("precondition"),
-                kind == |verdict|::CHECK_REFUSAL_POSTCONDITION -> |io|::stdout_write("postcondition"),
-                kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> |io|::stdout_write("domain"),
-                kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> |io|::stdout_write("overflow"),
-                kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> |io|::stdout_write("bounds"),
+                kind == |verdict|::CHECK_REFUSAL_PRECONDITION -> |console|::Console::write("precondition"),
+                kind == |verdict|::CHECK_REFUSAL_POSTCONDITION -> |console|::Console::write("postcondition"),
+                kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> |console|::Console::write("domain"),
+                kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> |console|::Console::write("overflow"),
+                kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> |console|::Console::write("bounds"),
                 _ -> {
-                    |io|::stdout_write("refusal-");
+                    |console|::Console::write("refusal-");
                     number(kind as u64);
                 }
             }
         },
-        |checker|::Outcome::Parse -> |io|::stdout_write("parse"),
-        |checker|::Outcome::Resolve -> |io|::stdout_write("resolve"),
-        |checker|::Outcome::Type -> |io|::stdout_write("type"),
-        |checker|::Outcome::Prepare -> |io|::stdout_write("prepare"),
-        |checker|::Outcome::Lower -> |io|::stdout_write("lower"),
-        |checker|::Outcome::Unsupported -> |io|::stdout_write("unsupported"),
-        |checker|::Outcome::UnknownDiagnostic -> |io|::stdout_write("unclassified"),
-        |checker|::Outcome::Timeout -> |io|::stdout_write("timeout"),
-        |checker|::Outcome::Failed -> |io|::stdout_write("failed")
+        |checker|::Outcome::Parse -> |console|::Console::write("parse"),
+        |checker|::Outcome::Resolve -> |console|::Console::write("resolve"),
+        |checker|::Outcome::Type -> |console|::Console::write("type"),
+        |checker|::Outcome::Prepare -> |console|::Console::write("prepare"),
+        |checker|::Outcome::Lower -> |console|::Console::write("lower"),
+        |checker|::Outcome::Unsupported -> |console|::Console::write("unsupported"),
+        |checker|::Outcome::UnknownDiagnostic -> |console|::Console::write("unclassified"),
+        |checker|::Outcome::Timeout -> |console|::Console::write("timeout"),
+        |checker|::Outcome::Failed -> |console|::Console::write("failed")
     };
 }
 
@@ -99,27 +98,27 @@ machine record(
     match {
         left == 0u32 || right == 0u32 -> {
             totals.errors = totals.errors +| 1u64;
-            |io|::stdout_write("inconclusive");
+            |console|::Console::write("inconclusive");
         },
         left == 1u32 && right == 1u32 -> {
             totals.accepted = totals.accepted +| 1u64;
-            |io|::stdout_write("both-accept");
+            |console|::Console::write("both-accept");
         },
         left == 1u32 -> {
             totals.missing = totals.missing +| 1u64;
-            |io|::stdout_write("omega-refused");
+            |console|::Console::write("omega-refused");
         },
         right == 1u32 -> {
             totals.unexpected = totals.unexpected +| 1u64;
-            |io|::stdout_write("omega-accepted");
+            |console|::Console::write("omega-accepted");
         },
         left == right -> {
             totals.refused = totals.refused +| 1u64;
-            |io|::stdout_write("same-kind");
+            |console|::Console::write("same-kind");
         },
         _ -> {
             totals.different = totals.different +| 1u64;
-            |io|::stdout_write("different-kind");
+            |console|::Console::write("different-kind");
         }
     };
 
@@ -141,31 +140,18 @@ machine standalone(
     path: @[u8]
 ) -> bool8
     blocks?
-    crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
     let end: u64 = parent_end(path, path.length);
-    let outcome: bool8 = match |arena|::open_arena(4096u64) {
-        |arena|::ArenaOpenOutcome::Failed -> false,
-        |arena|::ArenaOpenOutcome::Ready { arena as buffer } ->
-            match |io|::path_join_into(move buffer, @path[..end], "build.omg") {
-                |arena|::ArenaGrowOutcome::Failed { arena as failed } -> {
-                    |arena|::arena_close(move failed);
-                    false
-                },
-                |arena|::ArenaGrowOutcome::Ready { arena as sibling } -> {
-                    let absent: bool8 = match blocks? |io|::symlink_stat(bytes(@sibling)) {
-                        |io|::FileStatInfo::Missing -> true,
-                        |io|::FileStatInfo::Ok { .. } -> false,
-                        |io|::FileStatInfo::Error { .. } -> false
-                    };
-                    |arena|::arena_close(move sibling);
-                    absent
-                }
-            }
+    let sibling: |byte_buffer|::ByteBuffer = |io|::path_join(@path[..end], "build.omg");
+    let absent: bool8 = match blocks? |io|::symlink_stat(|byte_buffer|::buffer_as_bytes(@sibling)) {
+        |io|::FileStatInfo::Missing -> true,
+        |io|::FileStatInfo::Ok { .. } -> false,
+        |io|::FileStatInfo::Error { .. } -> false
     };
-    outcome
+    |byte_buffer|::buffer_release(move sibling);
+    absent
 
     machine parent_end(
         path: @[u8],
@@ -186,7 +172,7 @@ machine standalone(
 machine check_path(
     executable: @[u8],
     path: @[u8],
-    environment: @|arena|::TextList,
+    environment: @|text_list|::TextList,
     totals: @mutable Totals
 )
     blocks?
@@ -195,18 +181,18 @@ machine check_path(
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
-    match path.length == 0u64 || path[0] == 45u8 || !|text|::ends_with(path, ".omg") {
+    match path.length == 0u64 || path[0] == 45u8 || !|byte_buffer|::bytes_ends_with(path, ".omg") {
         true -> {
-            |io|::stdout_write("invalid-path\t-\t-\t");
-            |io|::stdout_write_line(path);
+            |console|::Console::write("invalid-path\t-\t-\t");
+            |console|::Console::write_line(path);
             totals.errors = totals.errors +| 1u64;
         },
         false -> {
             match blocks? standalone(path) {
                 true -> blocks? compare(executable, path, environment, totals),
                 false -> {
-                    |io|::stdout_write("not-standalone\t-\t-\t");
-                    |io|::stdout_write_line(path);
+                    |console|::Console::write("not-standalone\t-\t-\t");
+                    |console|::Console::write_line(path);
                     totals.errors = totals.errors +| 1u64;
                 }
             }
@@ -217,7 +203,7 @@ machine check_path(
 machine compare(
     executable: @[u8],
     path: @[u8],
-    environment: @|arena|::TextList,
+    environment: @|text_list|::TextList,
     totals: @mutable Totals
 )
     blocks?
@@ -226,32 +212,30 @@ machine compare(
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
-    match blocks? |io|::read_file_exact(path) {
-        |io|::FileReadOutcome::Failed { .. } -> {
-            |io|::stdout_write("read-error\t-\t-\t");
-            |io|::stdout_write_line(path);
+    match blocks? |io|::read_whole_file(path) {
+        |io|::FileReadOutcome::Missing -> {
+            |console|::Console::write("read-error\t-\t-\t");
+            |console|::Console::write_line(path);
             totals.errors = totals.errors +| 1u64;
         },
-        |io|::FileReadOutcome::Ready { arena as source } -> {
+        |io|::FileReadOutcome::Failed { .. } -> {
+            |console|::Console::write("read-error\t-\t-\t");
+            |console|::Console::write_line(path);
+            totals.errors = totals.errors +| 1u64;
+        },
+        |io|::FileReadOutcome::Ok { contents as source } -> {
             let rust: |checker|::Outcome = blocks? |checker|::check_rust(executable, path, environment);
-            let omega: |checker|::Outcome = |checker|::check_omega(bytes(@source));
-            |arena|::arena_close(move source);
+            let omega: |checker|::Outcome = |checker|::check_omega(|byte_buffer|::buffer_as_bytes(@source));
+            |byte_buffer|::buffer_release(move source);
             record(rust, omega, totals);
-            |io|::stdout_write("\t");
+            |console|::Console::write("\t");
             describe(rust);
-            |io|::stdout_write("\t");
+            |console|::Console::write("\t");
             describe(omega);
-            |io|::stdout_write("\t");
-            |io|::stdout_write_line(path);
+            |console|::Console::write("\t");
+            |console|::Console::write_line(path);
         }
     };
-}
-
-machine bytes<'view>(
-    buffer: @'view |arena|::PageArena
-) -> @'view [u8] {
-    let full: @'view [u8] = |pages|::as_slice::<u8>(@buffer.run);
-    @full[..|arena|::minimum_u64(full.length, buffer.used_bytes)]
 }
 
 machine finish(
@@ -259,19 +243,19 @@ machine finish(
 ) -> i32
     reaches |process|::StandardOutput
 {
-    |io|::stdout_write("both-accept=");
+    |console|::Console::write("both-accept=");
     number(totals.accepted);
-    |io|::stdout_write(" same-kind=");
+    |console|::Console::write(" same-kind=");
     number(totals.refused);
-    |io|::stdout_write(" omega-refused=");
+    |console|::Console::write(" omega-refused=");
     number(totals.missing);
-    |io|::stdout_write(" omega-accepted=");
+    |console|::Console::write(" omega-accepted=");
     number(totals.unexpected);
-    |io|::stdout_write(" different-kind=");
+    |console|::Console::write(" different-kind=");
     number(totals.different);
-    |io|::stdout_write(" inconclusive=");
+    |console|::Console::write(" inconclusive=");
     number(totals.errors);
-    |io|::stdout_write_line("");
+    |console|::Console::write_line("");
     transition {
         totals.errors != 0u64 -> 2i32,
         totals.missing != 0u64 || totals.unexpected != 0u64 || totals.different != 0u64 -> 1i32,
@@ -281,7 +265,7 @@ machine finish(
 
 machine run(
     executable: @[u8],
-    environment: @|arena|::TextList,
+    environment: @|text_list|::TextList,
     position: u64,
     totals: @mutable Totals
 ) -> i32
@@ -291,11 +275,11 @@ machine run(
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
-    let selected_branch: |io|::ArgReadOutcome = |io|::read_argument_exact(position);
-    transition selected_branch {
+    let selected_branch: |io|::ArgReadOutcome = |io|::read_process_argument(position);
+    transition move selected_branch {
         |io|::ArgReadOutcome::End -> blocks? run_finish(position, totals),
         |io|::ArgReadOutcome::Failed -> 2i32,
-        |io|::ArgReadOutcome::Ready { arena as path } -> blocks? run_advance(executable, environment, position, totals, move path)
+        |io|::ArgReadOutcome::Ready { value as path } -> blocks? run_advance(executable, environment, position, totals, move path)
     }
 
     machine run_finish(
@@ -316,10 +300,10 @@ machine run(
 
     machine run_advance(
         executable: @[u8],
-        environment: @|arena|::TextList,
+        environment: @|text_list|::TextList,
         position: u64,
         totals: @mutable Totals,
-        path: |arena|::PageArena
+        path: |byte_buffer|::ByteBuffer
     ) -> i32
         blocks?
         terminates?
@@ -327,8 +311,8 @@ machine run(
         crashes? Abort
         reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
-        blocks? check_path(executable, bytes(@path), environment, totals);
-        |arena|::arena_close(move path);
+        blocks? check_path(executable, |byte_buffer|::buffer_as_bytes(@path), environment, totals);
+        |byte_buffer|::buffer_release(move path);
         blocks? run(executable, environment, position +| 1u64, totals)
     }
 }
@@ -337,7 +321,7 @@ machine usage(
 ) -> i32
     reaches |process|::StandardOutput
 {
-    |io|::stdout_write_line("usage: proof_comparison <rust-omega> <file.omg>...");
+    |console|::Console::write_line("usage: proof_comparison <rust-omega> <file.omg>...");
     2i32
 }
 
@@ -349,32 +333,21 @@ machine start(
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
-    let outcome: i32 = match |arena|::text_list_open() {
-        |arena|::TextListOpenOutcome::Failed -> 2i32,
-        |arena|::TextListOpenOutcome::Ready { list } ->
-            match |io|::push_standard_inherited_env(move list, "", "", "") {
-                |arena|::TextListOutcome::Failed { list as partial } -> {
-                    |arena|::text_list_close(move partial);
-                    2i32
-                },
-                |arena|::TextListOutcome::Ready { list as environment } -> {
-                    let code: i32 = match |io|::read_argument_exact(1u64) {
-                        |io|::ArgReadOutcome::Ready { arena as executable } -> {
-                            |io|::stdout_write_line("comparison\trust\tomega\tfile");
-                            mutable totals: Totals;
-                            let result: i32 = blocks? run(bytes(@executable), @environment, 2u64, @mutable totals);
-                            |arena|::arena_close(move executable);
-                            result
-                        },
-                        |io|::ArgReadOutcome::Failed -> 2i32,
-                        |io|::ArgReadOutcome::End -> usage()
-                    };
-                    |arena|::text_list_close(move environment);
-                    code
-                }
-            }
+    mutable environment: |text_list|::TextList = |text_list|::text_list_create();
+    |io|::append_standard_inherited_env(@mutable environment, "", "", "");
+    let code: i32 = match |io|::read_process_argument(1u64) {
+        |io|::ArgReadOutcome::Ready { value as executable } -> {
+            |console|::Console::write_line("comparison\trust\tomega\tfile");
+            mutable totals: Totals;
+            let result: i32 = blocks? run(|byte_buffer|::buffer_as_bytes(@executable), @environment, 2u64, @mutable totals);
+            |byte_buffer|::buffer_release(move executable);
+            result
+        },
+        |io|::ArgReadOutcome::Failed -> 2i32,
+        |io|::ArgReadOutcome::End -> usage()
     };
-    outcome
+    |text_list|::text_list_release(move environment);
+    code
 }
 
 public machine main()

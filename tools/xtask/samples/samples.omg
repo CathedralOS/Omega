@@ -3,9 +3,6 @@ use cache.omg;
 use darwin_exit.omg;
 use discovery.omg;
 use foreign_fixture.omg;
-use foundation/page_arena.omg as legacy_page_arena;
-use foundation/process_runner.omg as legacy_process_runner;
-use foundation/repository.omg as legacy_repository;
 use hosted.omg;
 use samples_runtime.omg;
 use summary.omg;
@@ -26,6 +23,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -353,42 +351,53 @@ machine shared_fixture_spec_release(
     |text_list|::text_list_release(move library_sha256s);
 }
 
-machine shared_fixture_to_legacy(
+machine shared_fixture_to_prepared(
     fixture: @SharedFixtureSpec
 ) -> |foreign_fixture|::PreparedFixture
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
     crashes? Abort
 {
-    let host_binary: |legacy_page_arena|::PageArena = bytes_to_legacy_arena_or_abort(|byte_buffer|::buffer_as_bytes(@fixture.host_binary));
-    let host_sha256: |legacy_page_arena|::PageArena = bytes_to_legacy_arena_or_abort(|byte_buffer|::buffer_as_bytes(@fixture.host_sha256));
-    let library_paths: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@fixture.library_paths);
-    let library_sha256s: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@fixture.library_sha256s);
     |foreign_fixture|::PreparedFixture {
         active: fixture.active,
-        host_binary: move host_binary,
-        host_sha256: move host_sha256,
-        library_paths: move library_paths,
-        library_sha256s: move library_sha256s,
+        host_binary: |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@fixture.host_binary)),
+        host_sha256: |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@fixture.host_sha256)),
+        library_paths: clone_text_list(@fixture.library_paths),
+        library_sha256s: clone_text_list(@fixture.library_sha256s),
         allows_memset: fixture.allows_memset,
         allows_host_audio: fixture.allows_host_audio,
         scratch_filesystem: fixture.scratch_filesystem,
         retained_native_image: fixture.retained_native_image
     }
 
-    machine bytes_to_legacy_arena_or_abort(
-        bytes: @[u8]
-    ) -> |legacy_page_arena|::PageArena
+    machine clone_text_list(
+        source_list: @|text_list|::TextList
+    ) -> |text_list|::TextList
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
         crashes? Abort
     {
-        let opened: |legacy_page_arena|::ArenaOpenOutcome = |samples_runtime|::bytes_to_arena_open(bytes);
-        transition move opened {
-            |legacy_page_arena|::ArenaOpenOutcome::Failed -> {
-                crash Abort;
-            },
-            |legacy_page_arena|::ArenaOpenOutcome::Ready { arena } -> move arena
+        mutable copied: |text_list|::TextList = |text_list|::text_list_create();
+        copy_entry(source_list, 0u64, |text_list|::text_list_count(source_list), @mutable copied);
+        move copied
+    }
+
+    machine copy_entry(
+        source_list: @|text_list|::TextList,
+        entry_index: u64,
+        total_entries: u64,
+        destination: @mutable |text_list|::TextList
+    )
+        requires entry_index <= total_entries
+        terminates by total_entries - entry_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match entry_index >= total_entries {
+            true -> {},
+            false -> |text_list|::text_list_append(destination, |text_list|::text_list_at(source_list, entry_index))
+        };
+        transition entry_index >= total_entries {
+            true -> {},
+            false -> copy_entry(source_list, entry_index + 1u64, total_entries, destination)
         }
     }
 }
@@ -2963,10 +2972,10 @@ machine prepare_producer_omega(
     }
 }
 
-// --- Top-level CLI entrypoint (keeps legacy TextList signature for tools/xtask/main.omg) ---
+// --- Top-level CLI entrypoint ---
 
 public machine run_sample_gate_cli(
-    command_arguments: @|legacy_page_arena|::TextList
+    command_arguments: @|text_list|::TextList
 ) -> i32
     blocks?
     terminates?
@@ -2974,10 +2983,7 @@ public machine run_sample_gate_cli(
     crashes? Trap
     crashes? Abort
 {
-    let shared_arguments: |text_list|::TextList = |samples_runtime|::legacy_list_to_shared_list(command_arguments);
-    let exit_code: i32 = blocks? dispatch_sample_gate_cli(@shared_arguments);
-    |text_list|::text_list_release(move shared_arguments);
-    exit_code
+    blocks? dispatch_sample_gate_cli(command_arguments)
 
     machine dispatch_sample_gate_cli(
         arguments: @|text_list|::TextList
@@ -3136,13 +3142,13 @@ public machine run_sample_gate_cli(
         crashes? Trap
         crashes? Abort
     {
-        let dispatch_outcome: i32 = match blocks? |legacy_repository|::detect_host_target_exact() {
-            |legacy_page_arena|::ArenaOpenOutcome::Failed -> {
+        let dispatch_outcome: i32 = match blocks? |process|::detect_host_target_exact() {
+            |host_io|::BufferLookup::Missing -> {
                 |stderr|::ErrorConsole::write_line("sample-gate: failed detecting host target");
                 4i32
             },
-            |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as host_target_arena } -> {
-                let host_target_name: @[u8] = |samples_runtime|::arena_bytes(@host_target_arena);
+            |host_io|::BufferLookup::Found { value as host_target_buffer } -> {
+                let host_target_name: @[u8] = |byte_buffer|::buffer_as_bytes(@host_target_buffer);
                 let is_windows_host: bool8 = |byte_buffer|::bytes_equal(host_target_name, "windows_x86_64") || |byte_buffer|::bytes_equal(
                     host_target_name,
                     "windows_arm64"
@@ -3166,7 +3172,7 @@ public machine run_sample_gate_cli(
                             false -> blocks? execute_sample_gate(move options, available_cpus, is_windows_host, host_target_name)
                         }
                 };
-                |legacy_page_arena|::arena_close(move host_target_arena);
+                |byte_buffer|::buffer_release(move host_target_buffer);
                 exit_code
             }
         };
@@ -4373,7 +4379,7 @@ public machine run_sample_gate_cli(
             |byte_buffer|::buffer_as_bytes(@run_context.evidence_directory),
             relative_path
         );
-        let legacy_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_legacy(fixture);
+        let prepared_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_prepared(fixture);
         let outcome: |application|::SharedSampleOutcome = blocks? |application|::verify_single_sample_shared(
             |byte_buffer|::buffer_as_bytes(@run_context.producer_cli),
             |byte_buffer|::buffer_as_bytes(@run_context.hosted_peer_cli),
@@ -4388,16 +4394,16 @@ public machine run_sample_gate_cli(
             has_build,
             has_manifest,
             fixture.active,
-            @legacy_fixture,
+            @prepared_fixture,
             |byte_buffer|::buffer_as_bytes(@run_context.target_name),
             options.mode,
             |byte_buffer|::buffer_as_bytes(@sample_evidence_directory)
         );
         let fixture_unchanged: bool8 = match fixture.active {
             false -> true,
-            true -> blocks? |foreign_fixture|::verify_prepared_fixture(@legacy_fixture)
+            true -> blocks? |foreign_fixture|::verify_prepared_fixture(@prepared_fixture)
         };
-        |foreign_fixture|::prepared_fixture_close(move legacy_fixture);
+        |foreign_fixture|::prepared_fixture_close(move prepared_fixture);
         match !fixture_unchanged {
             true -> {
                 |application|::shared_sample_outcome_release(move outcome);
@@ -4706,10 +4712,10 @@ public machine run_sample_gate_cli(
                 |foreign_fixture|::PreparedLibraryOutcome::Failed -> false,
                 |foreign_fixture|::PreparedLibraryOutcome::Ready { library_path, sha256_hex } -> {
                     |text_list|::text_list_append(built_kinds, canonical_name);
-                    |text_list|::text_list_append(built_paths, |samples_runtime|::arena_bytes(@library_path));
-                    |text_list|::text_list_append(built_sha256s, |samples_runtime|::arena_bytes(@sha256_hex));
-                    |legacy_page_arena|::arena_close(move library_path);
-                    |legacy_page_arena|::arena_close(move sha256_hex);
+                    |text_list|::text_list_append(built_paths, |byte_buffer|::buffer_as_bytes(@library_path));
+                    |text_list|::text_list_append(built_sha256s, |byte_buffer|::buffer_as_bytes(@sha256_hex));
+                    |byte_buffer|::buffer_release(move library_path);
+                    |byte_buffer|::buffer_release(move sha256_hex);
                     true
                 }
             };
@@ -4840,17 +4846,17 @@ public machine run_sample_gate_cli(
                         true -> false,
                         false ->
                             match blocks? |foreign_fixture|::resolve_c_compiler(is_windows) {
-                                |legacy_page_arena|::ArenaOpenOutcome::Failed -> false,
-                                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as cc_arena } -> {
+                                |host_io|::BufferLookup::Missing -> false,
+                                |host_io|::BufferLookup::Found { value as compiler_path } -> {
                                     let compiled: |foreign_fixture|::PreparedLibraryOutcome = blocks? |foreign_fixture|::compile_c_fixture(
-                                        |samples_runtime|::arena_bytes(@cc_arena),
+                                        |byte_buffer|::buffer_as_bytes(@compiler_path),
                                         |byte_buffer|::buffer_as_bytes(@family_dir),
                                         |byte_buffer|::buffer_as_bytes(@family_out),
                                         "omega_zeroleaf_fixture",
                                         is_windows,
                                         is_macos
                                     );
-                                    |legacy_page_arena|::arena_close(move cc_arena);
+                                    |byte_buffer|::buffer_release(move compiler_path);
                                     record_prepared_library_into_pool(canonical_name, move compiled, built_kinds, built_paths, built_sha256s)
                                 }
                             }
@@ -4984,10 +4990,10 @@ public machine run_sample_gate_cli(
                 true -> true,
                 false ->
                     match blocks? |foreign_fixture|::build_spec_fixture_prepare(repo_root, producer_cli, library_root, fixture_base, is_windows) {
-                        |legacy_page_arena|::ArenaOpenOutcome::Failed -> false,
-                        |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as built_tool } -> {
-                            |byte_buffer|::buffer_append_bytes(prep_tool, |samples_runtime|::arena_bytes(@built_tool));
-                            |legacy_page_arena|::arena_close(move built_tool);
+                        |host_io|::BufferLookup::Missing -> false,
+                        |host_io|::BufferLookup::Found { value as built_tool } -> {
+                            |byte_buffer|::buffer_append_bytes(prep_tool, |byte_buffer|::buffer_as_bytes(@built_tool));
+                            |byte_buffer|::buffer_release(move built_tool);
                             true
                         }
                     }
@@ -5001,11 +5007,11 @@ public machine run_sample_gate_cli(
                         true -> false,
                         false ->
                             match blocks? |foreign_fixture|::resolve_c_compiler(is_windows) {
-                                |legacy_page_arena|::ArenaOpenOutcome::Failed -> false,
-                                |legacy_page_arena|::ArenaOpenOutcome::Ready { arena as cc_arena } -> {
+                                |host_io|::BufferLookup::Missing -> false,
+                                |host_io|::BufferLookup::Found { value as compiler_path } -> {
                                     let prepared: |foreign_fixture|::PreparedLibraryOutcome = blocks? |foreign_fixture|::run_prepare_fixture(
                                         |byte_buffer|::buffer_as_bytes(prep_tool),
-                                        |samples_runtime|::arena_bytes(@cc_arena),
+                                        |byte_buffer|::buffer_as_bytes(@compiler_path),
                                         |byte_buffer|::buffer_as_bytes(@family_dir),
                                         |byte_buffer|::buffer_as_bytes(@family_out),
                                         |foreign_fixture|::prepare_spec_stem_slice(kind),
@@ -5015,7 +5021,7 @@ public machine run_sample_gate_cli(
                                         |foreign_fixture|::prepare_spec_darwin_stat(kind),
                                         is_windows
                                     );
-                                    |legacy_page_arena|::arena_close(move cc_arena);
+                                    |byte_buffer|::buffer_release(move compiler_path);
                                     record_prepared_library_into_pool(canonical_name, move prepared, built_kinds, built_paths, built_sha256s)
                                 }
                             }
@@ -6334,7 +6340,7 @@ public machine run_sample_gate_cli(
         ) -> |console_process|::SpawnOutcome
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
@@ -6346,26 +6352,22 @@ public machine run_sample_gate_cli(
             |samples_runtime|::append_standard_inherited_env(@mutable environment, "", "", "");
             let argument_count: u64 = |text_list|::text_list_count(@arguments);
             let environment_count: u64 = |text_list|::text_list_count(@environment);
-            let legacy_arguments: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@arguments);
-            let legacy_environment: |legacy_page_arena|::TextList = |samples_runtime|::shared_list_to_legacy_list_or_abort(@environment);
-            |text_list|::text_list_release(move arguments);
-            |text_list|::text_list_release(move environment);
             let spawn_outcome: |console_process|::SpawnOutcome = match argument_count <= 127u64 && environment_count <= 64u64 {
                 false -> |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::InvalidInput },
                 true ->
-                    blocks? |legacy_process_runner|::spawn_from_text_lists(
+                    blocks? |process|::spawn_from_text_lists(
                         observer_binary,
-                        @legacy_arguments,
+                        @arguments,
                         argument_count,
                         repo_root,
-                        @legacy_environment,
+                        @environment,
                         environment_count,
                         |console_process|::stdio_inherit(),
                         0u32
                     )
             };
-            |legacy_page_arena|::text_list_close(move legacy_arguments);
-            |legacy_page_arena|::text_list_close(move legacy_environment);
+            |text_list|::text_list_release(move arguments);
+            |text_list|::text_list_release(move environment);
             move spawn_outcome
         }
 
@@ -6441,7 +6443,7 @@ public machine run_sample_gate_cli(
             requires slot_index <= total_slots
             blocks?
             terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort
         {
@@ -6468,13 +6470,13 @@ public machine run_sample_gate_cli(
                                 |text_list|::text_list_at(@batch.slot_strings, strings_base +| 4u64),
                                 @batch.library_strings
                             );
-                            let legacy_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_legacy(@reconstructed);
+                            let prepared_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_prepared(@reconstructed);
                             shared_fixture_spec_release(move reconstructed);
                             let fixture_unchanged: bool8 = match slot.fixture_active {
                                 false -> true,
-                                true -> blocks? |foreign_fixture|::verify_prepared_fixture(@legacy_fixture)
+                                true -> blocks? |foreign_fixture|::verify_prepared_fixture(@prepared_fixture)
                             };
-                            |foreign_fixture|::prepared_fixture_close(move legacy_fixture);
+                            |foreign_fixture|::prepared_fixture_close(move prepared_fixture);
                             blocks? harvest_single_slot(
                                 wait_outcome,
                                 fixture_unchanged,
@@ -6792,7 +6794,7 @@ public machine run_sample_gate_cli(
                     fixture.retained_native_image = meta.retained_native_image;
                     |byte_buffer|::buffer_append_bytes(@mutable fixture.host_binary, |text_list|::text_list_at(@worker_strings, 13u64));
                     |byte_buffer|::buffer_append_bytes(@mutable fixture.host_sha256, |text_list|::text_list_at(@worker_strings, 14u64));
-                    let legacy_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_legacy(@fixture);
+                    let prepared_fixture: |foreign_fixture|::PreparedFixture = shared_fixture_to_prepared(@fixture);
                     shared_fixture_spec_release(move fixture);
                     let sample_outcome: |application|::SharedSampleOutcome = blocks? |application|::verify_single_sample_shared(
                         |text_list|::text_list_at(@worker_strings, 0u64),
@@ -6808,12 +6810,12 @@ public machine run_sample_gate_cli(
                         meta.has_build,
                         meta.has_manifest,
                         meta.fixture_active,
-                        @legacy_fixture,
+                        @prepared_fixture,
                         |text_list|::text_list_at(@worker_strings, 9u64),
                         parse_gate_mode_name(|text_list|::text_list_at(@worker_strings, 10u64)),
                         |text_list|::text_list_at(@worker_strings, 11u64)
                     );
-                    |foreign_fixture|::prepared_fixture_close(move legacy_fixture);
+                    |foreign_fixture|::prepared_fixture_close(move prepared_fixture);
                     blocks? write_worker_outcome_json(|text_list|::text_list_at(@worker_strings, 12u64), move sample_outcome)
                 }
             };

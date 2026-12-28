@@ -1,5 +1,4 @@
 use darwin_bindings.omg;
-use foundation/tests.omg as foundation_tests;
 use tests.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
@@ -44,10 +43,6 @@ machine build(
     |darwin_bindings|::configure_darwin_exit(builder);
 
     _ = builder.tests.group::<|tests|::SampleGateTests::run>();
-    _ = builder.tests.group::<|foundation_tests|::PureFoundationTests::run>();
-    let foundation_host_group: TestGroup = builder.tests.group::<|foundation_tests|::FoundationTests::run>();
-    foundation_host_group.inputs.private_filesystem = true;
-    TestGroup::tag(foundation_host_group, "host");
     let discovery_host_group: TestGroup = builder.tests.group::<|tests|::SampleDiscoveryHostTests::run>();
     discovery_host_group.inputs.private_filesystem = true;
     TestGroup::tag(discovery_host_group, "host");

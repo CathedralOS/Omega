@@ -10,11 +10,7 @@ use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg as legacy_byte_text;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_samples}/foundation/repository.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/process.omg;
@@ -92,56 +88,6 @@ machine close_manifest_lists(
     let ManifestLists { paths, hashes } = move lists;
     |text_list|::text_list_release(move paths);
     |text_list|::text_list_release(move hashes);
-}
-
-machine copy_legacy_arena_and_close(
-    legacy_arena: |page_arena|::PageArena
-) -> |byte_buffer|::ByteBuffer
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@legacy_arena.run);
-    let used_count: u64 = |byte_buffer|::min_u64(legacy_arena.used_bytes, backing_bytes.length);
-    let copied: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@backing_bytes[0..used_count]);
-    |page_arena|::arena_close(move legacy_arena);
-    move copied
-}
-
-machine convert_legacy_text_list(
-    legacy_list: @|page_arena|::TextList
-) -> |text_list|::TextList
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    let total_entries: u64 = |page_arena|::text_list_count(legacy_list);
-    let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@legacy_list.payload.run);
-    copy_legacy_entry(legacy_list, backing_bytes, 0u64, total_entries, |text_list|::text_list_create())
-
-    machine copy_legacy_entry(
-        source_list: @|page_arena|::TextList,
-        backing_bytes: @[u8],
-        entry_index: u64,
-        total_entries: u64,
-        accumulated: |text_list|::TextList
-    ) -> |text_list|::TextList
-        requires entry_index <= total_entries
-        terminates by total_entries - entry_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let outcome: |text_list|::TextList = match entry_index >= total_entries {
-            true -> move accumulated,
-            false -> {
-                let item_span: |legacy_byte_text|::ByteSpan = |page_arena|::text_list_item_span(source_list, entry_index, backing_bytes.length);
-                let clamped_end: u64 = |byte_buffer|::min_u64(item_span.end, backing_bytes.length);
-                let clamped_start: u64 = |byte_buffer|::min_u64(item_span.start, clamped_end);
-                let updated: |text_list|::TextList = |text_list|::text_list_push(move accumulated, @backing_bytes[clamped_start..clamped_end]);
-                copy_legacy_entry(source_list, backing_bytes, entry_index + 1u64, total_entries, move updated)
-            }
-        };
-        move outcome
-    }
 }
 
 public machine validate_release_version(
@@ -395,7 +341,7 @@ public machine preflight_cli_args(
 }
 
 public machine run_cli(
-    arguments: @|page_arena|::TextList
+    arguments: @|text_list|::TextList
 ) -> u8
     blocks?
     terminates?
@@ -407,7 +353,7 @@ public machine run_cli(
 }
 
 public machine run_subcommand_args(
-    arguments: @|page_arena|::TextList,
+    arguments: @|text_list|::TextList,
     start_position: u64
 ) -> u8
     blocks?
@@ -416,10 +362,7 @@ public machine run_subcommand_args(
     crashes? Trap
     crashes? Abort
 {
-    let shared_arguments: |text_list|::TextList = convert_legacy_text_list(arguments);
-    let exit_code: u8 = blocks? run_subcommand_text_list(@shared_arguments, start_position);
-    |text_list|::text_list_release(move shared_arguments);
-    exit_code
+    blocks? run_subcommand_text_list(arguments, start_position)
 }
 
 machine run_subcommand_text_list(
@@ -743,17 +686,17 @@ machine verify_core_library_directory(
 }
 
 machine target_triple_from_host(
-    host_kind: |repository|::HostTarget
+    host_kind: |process|::HostTarget
 ) -> @[u8]
     reaches none
 {
     transition host_kind {
-        |repository|::HostTarget::WindowsX86_64 -> "x86_64-pc-windows-msvc",
-        |repository|::HostTarget::WindowsArm64 -> "aarch64-pc-windows-msvc",
-        |repository|::HostTarget::LinuxX86_64 -> "x86_64-unknown-linux-gnu",
-        |repository|::HostTarget::LinuxArm64 -> "aarch64-unknown-linux-gnu",
-        |repository|::HostTarget::MacOsArm64 -> "aarch64-apple-darwin",
-        |repository|::HostTarget::MacOsX86_64 -> "x86_64-apple-darwin"
+        |process|::HostTarget::WindowsX86_64 -> "x86_64-pc-windows-msvc",
+        |process|::HostTarget::WindowsArm64 -> "aarch64-pc-windows-msvc",
+        |process|::HostTarget::LinuxX86_64 -> "x86_64-unknown-linux-gnu",
+        |process|::HostTarget::LinuxArm64 -> "aarch64-unknown-linux-gnu",
+        |process|::HostTarget::MacOsArm64 -> "aarch64-apple-darwin",
+        |process|::HostTarget::MacOsX86_64 -> "x86_64-apple-darwin"
     }
 }
 
@@ -765,10 +708,9 @@ machine resolve_default_triple(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |byte_buffer|::ByteBuffer = match blocks? |repository|::detect_host_target_exact() {
-        |page_arena|::ArenaOpenOutcome::Failed -> |byte_buffer|::buffer_from_bytes(target_triple_from_host(|repository|::detect_host_target())),
-        |page_arena|::ArenaOpenOutcome::Ready { arena as host_name_arena } -> {
-            let host_name_buffer: |byte_buffer|::ByteBuffer = copy_legacy_arena_and_close(move host_name_arena);
+    let outcome: |byte_buffer|::ByteBuffer = match blocks? |process|::detect_host_target_exact() {
+        |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_from_bytes(target_triple_from_host(|process|::detect_host_target())),
+        |host_io|::BufferLookup::Found { value as host_name_buffer } -> {
             let host_name: @[u8] = |byte_buffer|::buffer_as_bytes(@host_name_buffer);
             let triple_slice: @[u8] = match {
                 |byte_buffer|::bytes_equal(host_name, "windows_x86_64") -> "x86_64-pc-windows-msvc",
@@ -777,7 +719,7 @@ machine resolve_default_triple(
                 |byte_buffer|::bytes_equal(host_name, "linux_arm64") -> "aarch64-unknown-linux-gnu",
                 |byte_buffer|::bytes_equal(host_name, "macos_arm64") -> "aarch64-apple-darwin",
                 |byte_buffer|::bytes_equal(host_name, "macos_x86_64") -> "x86_64-apple-darwin",
-                _ -> target_triple_from_host(|repository|::detect_host_target())
+                _ -> target_triple_from_host(|process|::detect_host_target())
             };
             let triple_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(triple_slice);
             |byte_buffer|::buffer_release(move host_name_buffer);
@@ -1010,7 +952,7 @@ machine spawn_with_environment_list<'env>(
 ) -> |process|::CommandResult
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -1082,7 +1024,7 @@ machine run_clean_env_command(
 ) -> |process|::CommandResult
     blocks?
     terminates?
-    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -1107,9 +1049,9 @@ machine resolve_tool_executable(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |byte_buffer|::ByteBuffer = match blocks? |repository|::discover_tool_path(tool_name) {
-        |page_arena|::ArenaOpenOutcome::Failed -> |byte_buffer|::buffer_from_bytes(tool_name),
-        |page_arena|::ArenaOpenOutcome::Ready { arena as discovered_arena } -> copy_legacy_arena_and_close(move discovered_arena)
+    let outcome: |byte_buffer|::ByteBuffer = match blocks? |process|::discover_tool_path(tool_name) {
+        |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_from_bytes(tool_name),
+        |host_io|::BufferLookup::Found { value } -> move value
     };
     move outcome
 }
@@ -1254,13 +1196,12 @@ machine execute_release_bundle(
             ReleaseStepOutcome::Failed
         },
         true ->
-            match blocks? |repository|::find_repo_root() {
-                |repository|::RepoRootOutcome::NotFound -> {
+            match blocks? |process|::find_repo_root() {
+                |process|::RepoRootOutcome::NotFound -> {
                     |stderr|::ErrorConsole::write_line("release-bundle: unable to locate repository root");
                     ReleaseStepOutcome::Failed
                 },
-                |repository|::RepoRootOutcome::Found { root_path as discovered_repo_root } -> {
-                    let raw_root_buffer: |byte_buffer|::ByteBuffer = copy_legacy_arena_and_close(move discovered_repo_root);
+                |process|::RepoRootOutcome::Ok { root_path as raw_root_buffer } -> {
                     let repo_root_buffer: |byte_buffer|::ByteBuffer = strip_windows_verbatim_path(|byte_buffer|::buffer_as_bytes(@raw_root_buffer));
                     |byte_buffer|::buffer_release(move raw_root_buffer);
                     let step_outcome: ReleaseStepOutcome = blocks? run_with_repo_root(version, |byte_buffer|::buffer_as_bytes(@repo_root_buffer));
@@ -2728,7 +2669,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -2765,7 +2706,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -2948,7 +2889,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -2982,7 +2923,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -3041,7 +2982,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -3133,7 +3074,7 @@ machine run_smoke_and_tamper_refusal(
     ) -> ReleaseStepOutcome
         blocks?
         terminates?
-        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {

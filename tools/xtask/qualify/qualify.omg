@@ -10,12 +10,11 @@ use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/discovery.omg;
-use {xtask_samples}/foundation/page_arena.omg;
-use {xtask_samples}/foundation/repository.omg;
 use {xtask_samples}/wasm.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg as shared_host_io;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg as shared_process;
 use {xtask_shared}/text_list.omg;
 
 // Top-level CLI entry for `./target/release/xtask qualify` matching `tools/xtask/src/qualification.rs`:
@@ -38,7 +37,7 @@ data QualifyFlagParse [copy] {
 
 data HostTargetParse [copy] {
     case Invalid;
-    case Valid(target: |repository|::HostTarget);
+    case Valid(target: |shared_process|::HostTarget);
 }
 
 data ExecutionOutcome [linear] {
@@ -88,7 +87,7 @@ machine execution_outcome_release(
 }
 
 public machine run_qualify_cli(
-    command_arguments: @|page_arena|::TextList
+    command_arguments: @|text_list|::TextList
 ) -> i32
     blocks?
     terminates?
@@ -96,10 +95,7 @@ public machine run_qualify_cli(
     crashes? Trap
     crashes? Abort
 {
-    let shared_arguments: |text_list|::TextList = |arithmetic|::legacy_text_list_to_shared(command_arguments);
-    let exit_code: i32 = blocks? run_qualify_cli_shared(@shared_arguments);
-    |text_list|::text_list_release(move shared_arguments);
-    exit_code
+    blocks? run_qualify_cli_shared(command_arguments)
 }
 
 machine run_qualify_cli_shared(
@@ -684,7 +680,7 @@ machine run_qualify_cli_shared(
                 let wasmtime_ok: bool8 = match !wasm_target {
                     true -> true,
                     false -> {
-                        let wasmtime_result: |arithmetic|::OptionalBuffer = |arithmetic|::page_arena_open_to_optional(blocks? |wasm|::discover_wasmtime(is_windows_host));
+                        let wasmtime_result: |arithmetic|::OptionalBuffer = |arithmetic|::buffer_lookup_to_optional(blocks? |wasm|::discover_wasmtime(is_windows_host));
                         let found: bool8 = wasmtime_result.valid;
                         |arithmetic|::optional_buffer_release(move wasmtime_result);
                         found
@@ -829,21 +825,21 @@ machine run_qualify_cli_shared(
             crashes? Trap
             crashes? Abort
         {
-            let empty_filters: |page_arena|::TextList = |arithmetic|::open_page_text_list_or_abort();
-            let discovery_outcome: |discovery|::SampleDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory(
+            let empty_filters: |text_list|::TextList = |text_list|::text_list_create();
+            let discovery_outcome: |discovery|::SharedDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory_shared(
                 sample_directory,
                 repository_root,
                 @empty_filters,
                 false
             );
-            |page_arena|::text_list_close(move empty_filters);
+            |text_list|::text_list_release(move empty_filters);
             let outcome: bool8 = match move discovery_outcome {
-                |discovery|::SampleDiscoveryOutcome::Failed -> false,
-                |discovery|::SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
-                    |page_arena|::arena_close(move unmatched_paths);
+                |discovery|::SharedDiscoveryOutcome::Failed -> false,
+                |discovery|::SharedDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
+                    |byte_buffer|::buffer_release(move unmatched_paths);
                     false
                 },
-                |discovery|::SampleDiscoveryOutcome::Ready { inventory } -> {
+                |discovery|::SharedDiscoveryOutcome::Ready { inventory } -> {
                     let valid_sample: bool8 = match inventory.sample_count == 1u64 {
                         false -> {
                             |stderr|::ErrorConsole::write("qualify: ");
@@ -851,22 +847,16 @@ machine run_qualify_cli_shared(
                             |stderr|::ErrorConsole::write_line(": missing unambiguous sample");
                             false
                         },
-                        true -> {
-                            let role_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::legacy_text_list_item_copy(@inventory.roles, 0u64);
-                            let entry_buffer: |byte_buffer|::ByteBuffer = |arithmetic|::legacy_text_list_item_copy(@inventory.entries, 0u64);
-                            let checked: bool8 = blocks? check_role_and_oracle(
+                        true ->
+                            blocks? check_role_and_oracle(
                                 sample_directory,
                                 sample_relative_path,
-                                |byte_buffer|::buffer_as_bytes(@role_buffer),
-                                |byte_buffer|::buffer_as_bytes(@entry_buffer),
+                                |text_list|::text_list_at(@inventory.roles, 0u64),
+                                |text_list|::text_list_at(@inventory.entries, 0u64),
                                 requested_target
-                            );
-                            |byte_buffer|::buffer_release(move role_buffer);
-                            |byte_buffer|::buffer_release(move entry_buffer);
-                            checked
-                        }
+                            )
                     };
-                    |discovery|::sample_inventory_close(move inventory);
+                    |discovery|::shared_sample_inventory_release(move inventory);
                     valid_sample
                 }
             };
@@ -1622,18 +1612,11 @@ public machine parse_and_validate_samples(
 }
 
 public machine host_target_name_slice(
-    target_kind: |repository|::HostTarget
+    target_kind: |shared_process|::HostTarget
 ) -> @[u8]
     reaches none
 {
-    transition target_kind {
-        |repository|::HostTarget::WindowsX86_64 -> "windows_x86_64",
-        |repository|::HostTarget::WindowsArm64 -> "windows_arm64",
-        |repository|::HostTarget::LinuxX86_64 -> "linux_x86_64",
-        |repository|::HostTarget::LinuxArm64 -> "linux_arm64",
-        |repository|::HostTarget::MacOsArm64 -> "macos_arm64",
-        |repository|::HostTarget::MacOsX86_64 -> "macos_x86_64"
-    }
+    |shared_process|::host_target_name(target_kind)
 }
 
 machine parse_host_target(
@@ -1642,12 +1625,12 @@ machine parse_host_target(
     reaches none
 {
     let outcome: HostTargetParse = match {
-        |byte_buffer|::bytes_equal(target_name, "linux_x86_64") -> HostTargetParse::Valid { target: |repository|::HostTarget::LinuxX86_64 },
-        |byte_buffer|::bytes_equal(target_name, "linux_arm64") -> HostTargetParse::Valid { target: |repository|::HostTarget::LinuxArm64 },
-        |byte_buffer|::bytes_equal(target_name, "macos_x86_64") -> HostTargetParse::Valid { target: |repository|::HostTarget::MacOsX86_64 },
-        |byte_buffer|::bytes_equal(target_name, "macos_arm64") -> HostTargetParse::Valid { target: |repository|::HostTarget::MacOsArm64 },
-        |byte_buffer|::bytes_equal(target_name, "windows_x86_64") -> HostTargetParse::Valid { target: |repository|::HostTarget::WindowsX86_64 },
-        |byte_buffer|::bytes_equal(target_name, "windows_arm64") -> HostTargetParse::Valid { target: |repository|::HostTarget::WindowsArm64 },
+        |byte_buffer|::bytes_equal(target_name, "linux_x86_64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::LinuxX86_64 },
+        |byte_buffer|::bytes_equal(target_name, "linux_arm64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::LinuxArm64 },
+        |byte_buffer|::bytes_equal(target_name, "macos_x86_64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::MacOsX86_64 },
+        |byte_buffer|::bytes_equal(target_name, "macos_arm64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::MacOsArm64 },
+        |byte_buffer|::bytes_equal(target_name, "windows_x86_64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::WindowsX86_64 },
+        |byte_buffer|::bytes_equal(target_name, "windows_arm64") -> HostTargetParse::Valid { target: |shared_process|::HostTarget::WindowsArm64 },
         _ -> HostTargetParse::Invalid
     };
     outcome

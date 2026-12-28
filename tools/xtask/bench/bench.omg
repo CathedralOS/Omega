@@ -8,10 +8,7 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {xtask_samples}/foundation/byte_text.omg as legacy_byte_text;
-use {xtask_samples}/foundation/page_arena.omg as legacy_page_arena;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
@@ -1690,50 +1687,6 @@ public machine validate_benchmarks_js(
 }
 
 public machine run_bench_cli(
-    args: @|legacy_page_arena|::TextList
-) -> i32
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    let total_arguments: u64 = |legacy_page_arena|::text_list_count(args);
-    mutable converted_arguments: |text_list|::TextList = |text_list|::text_list_create();
-    copy_legacy_arguments(args, 0u64, total_arguments, @mutable converted_arguments);
-    let exit_code: i32 = blocks? run_bench_cli_shared(@converted_arguments);
-    |text_list|::text_list_release(move converted_arguments);
-    exit_code
-
-    machine copy_legacy_arguments(
-        legacy_list: @|legacy_page_arena|::TextList,
-        item_index: u64,
-        total_items: u64,
-        destination: @mutable |text_list|::TextList
-    )
-        requires item_index <= total_items
-        terminates by total_items - item_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        match item_index >= total_items {
-            true -> {},
-            false -> {
-                let backing: @[u8] = |pages|::as_slice::<u8>(@legacy_list.payload.run);
-                let span: |legacy_byte_text|::ByteSpan = |legacy_page_arena|::text_list_item_span(legacy_list, item_index, backing.length);
-                let bounded_end: u64 = |byte_buffer|::min_u64(span.end, backing.length);
-                let bounded_start: u64 = |byte_buffer|::min_u64(span.start, bounded_end);
-                |text_list|::text_list_append(destination, @backing[bounded_start..bounded_end]);
-            }
-        };
-        transition item_index >= total_items {
-            true -> {},
-            false -> copy_legacy_arguments(legacy_list, item_index + 1u64, total_items, destination)
-        }
-    }
-}
-
-machine run_bench_cli_shared(
     args: @|text_list|::TextList
 ) -> i32
     blocks?
@@ -2551,7 +2504,7 @@ machine run_bench_cli_shared(
             requires run_number >= 1u64
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort
         {
@@ -3159,7 +3112,7 @@ machine run_bench_cli_shared(
         ) -> bool8
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort
         {
@@ -3683,7 +3636,7 @@ machine run_bench_cli_shared(
         ) -> |support|::PathFindOutcome
             blocks?
             terminates?
-            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+            reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort
         {
