@@ -277,13 +277,12 @@ impl BoundaryByteBufferBinding {
                     if length != buffer.bytes().len() {
                         return Err(malformed());
                     }
-                    let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
-                        execution.provider_storage.allocations.get_mut(allocation)
-                    else {
-                        return Err(malformed());
-                    };
-                    let mut guard = allocation
+                    let mut guard = execution
+                        .provider_storage
+                        .allocations
+                        .get_mut(allocation)
                         .bytes_mut()
+                        .ok_or_else(malformed)?
                         .write()
                         .map_err(TerminalInterpretError::ResidentStorage)?;
                     let range = checked_writeback_range(offset, length, guard.len())?;
@@ -332,6 +331,69 @@ mod tests {
             checked_writeback_range(4, 3, 6),
             Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
+    }
+
+    #[test]
+    fn commit_page_backed_view_updates_only_the_borrowed_window() {
+        use crate::boundary::values::TerminalStructuralValue;
+        use crate::engine::calls::frames::tests::empty_program;
+        use crate::storage::element_views::{ElementView, representation::RepresentationView};
+        use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, PlaceId, ScalarType, StructuralTypeId,
+        };
+        use std::sync::Arc;
+        use terminal_semantics::{RepresentationElementLayout, RepresentationScalarLeaf};
+
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(b"012345".to_vec()),
+                });
+        let layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                ),
+            }],
+        };
+        let view = ElementView::representation(
+            RepresentationView::of_provider_bytes(allocation, 1, 4, layout).unwrap(),
+            TerminalStructuralValue::minted(17, StructuralTypeId::new(1).unwrap(), Vec::new()),
+            StructuralAccess::MutableBorrow,
+            PlaceId::new(1).unwrap(),
+        );
+        let binding = BoundaryByteBufferBinding {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::View,
+            source: ByteSequenceBinding::Representation(Arc::new(view)),
+        };
+        let mut buffer = TerminalBoundaryByteBuffer {
+            argument_index: 0,
+            capacity: 4,
+            scope: BoundaryByteWriteScope::View,
+            bytes: ByteSequenceStorage::copy(b"page", None).unwrap(),
+        };
+        assert!(buffer.replace(b"larger").is_err());
+        binding.commit(&mut execution, buffer).unwrap();
+        let slot = execution.provider_storage.allocations.get(allocation);
+        let bytes = slot.bytes().unwrap().read().unwrap();
+        assert_eq!(&bytes[..], b"0page5");
     }
 
     #[test]
