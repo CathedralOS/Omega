@@ -34,9 +34,13 @@ fn is_body_call_with_clobbers(instruction: &SelectedInstruction) -> bool {
             ))
 }
 
-/// A conditional block can be bypassed on the way to the latch. Use a structural
-/// heuristic because selected successors carry no execution frequencies.
-fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) -> Vec<bool> {
+/// Identify cold call blocks combining structural conditional-loop analysis
+/// with optional empirical `PgoProfile` block execution frequencies.
+fn conditional_loop_blocks(
+    body: &SelectedFunction,
+    dominance: &BlockDominance,
+    pgo_profile: &optimization_core::PgoProfile,
+) -> Vec<bool> {
     let block_count = body.blocks.len();
     let mut cold = vec![false; block_count];
     if block_count < 2 {
@@ -66,91 +70,112 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
             latches.push(source_index);
         }
     }
-    if backedges.is_empty() {
-        return cold;
-    }
-
-    // Build flat CSR predecessor list using `arena::CsrBuilder`.
-    let mut pred_fill = pred_builder
-        .start_fill::<u32>()
-        .expect("predecessor CSR offsets fit in u32");
-    for (source_index, block) in body.blocks.iter().enumerate() {
-        seen.clear();
-        for succ in terminator_successors(&block.terminator) {
-            if let Some(dst_idx) = body.block_index(succ.block)
-                && seen.mark(dst_idx as u32)
-            {
-                pred_fill
-                    .push(dst_idx as u32, source_index as u32)
-                    .expect("predecessor CSR scatter matches count pass");
-            }
-        }
-    }
-    let predecessors = pred_fill
-        .finish()
-        .expect("predecessor CSR fill matches count pass");
-
-    if backedges.len() > 1 && !backedges.is_sorted() {
-        backedges.sort_unstable();
-    }
-
-    let mut in_natural_loop = vec![false; block_count];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut edge_cursor = 0usize;
-    while edge_cursor < backedges.len() {
-        let header = backedges[edge_cursor].0;
-        seen.clear();
-        seen.mark(header as u32);
-        in_natural_loop[header] = true;
-        while edge_cursor < backedges.len() && backedges[edge_cursor].0 == header {
-            let latch = backedges[edge_cursor].1;
-            edge_cursor += 1;
-            if seen.mark(latch as u32) {
-                in_natural_loop[latch] = true;
-                stack.push(latch);
-            }
-        }
-        while let Some(node) = stack.pop() {
-            for &pred in predecessors.row(node as u32) {
-                if seen.mark(pred) {
-                    in_natural_loop[pred as usize] = true;
-                    stack.push(pred as usize);
+    if !backedges.is_empty() {
+        // Build flat CSR predecessor list using `arena::CsrBuilder`.
+        let mut pred_fill = pred_builder
+            .start_fill::<u32>()
+            .expect("predecessor CSR offsets fit in u32");
+        for (source_index, block) in body.blocks.iter().enumerate() {
+            seen.clear();
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(dst_idx) = body.block_index(succ.block)
+                    && seen.mark(dst_idx as u32)
+                {
+                    pred_fill
+                        .push(dst_idx as u32, source_index as u32)
+                        .expect("predecessor CSR scatter matches count pass");
                 }
             }
         }
+        let predecessors = pred_fill
+            .finish()
+            .expect("predecessor CSR fill matches count pass");
+
+        if backedges.len() > 1 && !backedges.is_sorted() {
+            backedges.sort_unstable();
+        }
+
+        let mut in_natural_loop = vec![false; block_count];
+        let mut stack: Vec<usize> = Vec::new();
+        let mut edge_cursor = 0usize;
+        while edge_cursor < backedges.len() {
+            let header = backedges[edge_cursor].0;
+            seen.clear();
+            seen.mark(header as u32);
+            in_natural_loop[header] = true;
+            while edge_cursor < backedges.len() && backedges[edge_cursor].0 == header {
+                let latch = backedges[edge_cursor].1;
+                edge_cursor += 1;
+                if seen.mark(latch as u32) {
+                    in_natural_loop[latch] = true;
+                    stack.push(latch);
+                }
+            }
+            while let Some(node) = stack.pop() {
+                for &pred in predecessors.row(node as u32) {
+                    if seen.mark(pred) {
+                        in_natural_loop[pred as usize] = true;
+                        stack.push(pred as usize);
+                    }
+                }
+            }
+        }
+
+        for (block_position, block) in body.blocks.iter().enumerate() {
+            if block.instructions.is_empty() {
+                continue;
+            }
+            // A conditional error exit can consume loop values after a call
+            // without reaching the latch. Require a private exit directly from
+            // the loop so a shared continuation cannot be mistaken for cold code.
+            let private_exit = || {
+                let &[predecessor] = predecessors.row(block_position as u32) else {
+                    return false;
+                };
+                let predecessor = predecessor as usize;
+                in_natural_loop[predecessor]
+                    && terminator_successors(&block.terminator).is_empty()
+                    && terminator_successors(&body.blocks[predecessor].terminator)
+                        .into_iter()
+                        .any(|edge| {
+                            body.block_index(edge.block)
+                                .is_some_and(|index| in_natural_loop[index])
+                        })
+            };
+            if !in_natural_loop[block_position] && !private_exit() {
+                continue;
+            }
+            if latches
+                .iter()
+                .any(|&latch| dominance.dominates(block_position, latch))
+            {
+                continue;
+            }
+            cold[block_position] = true;
+        }
     }
 
-    for (block_position, block) in body.blocks.iter().enumerate() {
-        if block.instructions.is_empty() {
-            continue;
-        }
-        // A conditional error exit can consume loop values after a call
-        // without reaching the latch. Require a private exit directly from
-        // the loop so a shared continuation cannot be mistaken for cold code.
-        let private_exit = || {
-            let &[predecessor] = predecessors.row(block_position as u32) else {
-                return false;
+    // Empirical PGO overrides structural guesses when edge counts cover this function.
+    let machine_id = body.machine.get();
+    if let Some(machine_max) = pgo_profile
+        .machine_max_count(machine_id)
+        .filter(|&count| count > 0)
+    {
+        let entry_index = body.block_index(body.entry_block).unwrap_or(0);
+        for (block_position, block) in body.blocks.iter().enumerate() {
+            if block_position == entry_index || block.instructions.is_empty() {
+                continue;
+            }
+            let Some(sample_count) = pgo_profile.block_execution_count(machine_id, block.id.0)
+            else {
+                continue;
             };
-            let predecessor = predecessor as usize;
-            in_natural_loop[predecessor]
-                && terminator_successors(&block.terminator).is_empty()
-                && terminator_successors(&body.blocks[predecessor].terminator)
-                    .into_iter()
-                    .any(|edge| {
-                        body.block_index(edge.block)
-                            .is_some_and(|index| in_natural_loop[index])
-                    })
-        };
-        if !in_natural_loop[block_position] && !private_exit() {
-            continue;
+            if sample_count == 0 || sample_count.saturating_mul(20) < machine_max {
+                cold[block_position] = true;
+            } else if sample_count >= 16 && sample_count.saturating_mul(5) >= machine_max {
+                cold[block_position] = false;
+            }
         }
-        if latches
-            .iter()
-            .any(|&latch| dominance.dominates(block_position, latch))
-        {
-            continue;
-        }
-        cold[block_position] = true;
     }
     cold
 }
@@ -826,7 +851,8 @@ fn plan_cold_call_split<'env>(
     let function = function_arc.as_ref();
     let ranges = ranges_arc.as_ref();
     if state.cold_blocks.is_none() {
-        let cold_blocks = conditional_loop_blocks(function, dominance);
+        let cold_blocks =
+            conditional_loop_blocks(function, dominance, plan.contracts.pgo_profile());
         state.has_cold_blocks = cold_blocks.iter().any(|&is_cold| is_cold);
         state.cold_blocks = Some(cold_blocks);
     }
@@ -2134,10 +2160,18 @@ mod tests {
         let mut program = build_loop(target, &environment, 8, LoopPath::Exit);
         let function = &mut Arc::make_mut(&mut program.plan).functions[0];
         let dominance = BlockDominance::of_function(0, function).unwrap();
+        let empty_pgo = optimization_core::PgoProfile::empty();
         assert_eq!(
-            conditional_loop_blocks(function, &dominance),
+            conditional_loop_blocks(function, &dominance, &empty_pgo),
             [false, false, true, false, false]
         );
+        // Empirical PGO promoting block 2 to hot overrides the structural guess.
+        let machine_id = function.machine.get();
+        let hot_pgo = optimization_core::PgoProfile::parse(&format!(
+            "{machine_id} 1 2 10000\n{machine_id} 1 3 100\n"
+        ))
+        .unwrap();
+        assert!(!conditional_loop_blocks(function, &dominance, &hot_pgo)[2]);
         let SelectedTerminator::ConditionalBranchZero { when_zero, .. } =
             &mut function.blocks[3].terminator
         else {
@@ -2145,11 +2179,18 @@ mod tests {
         };
         when_zero.block = SelectedBlockId(2);
         let dominance = BlockDominance::of_function(0, function).unwrap();
-        assert!(!conditional_loop_blocks(function, &dominance)[2]);
+        assert!(!conditional_loop_blocks(function, &dominance, &empty_pgo)[2]);
+        // Empirical PGO demoting shared block 2 to cold enables cold-call splitting.
+        let cold_pgo = optimization_core::PgoProfile::parse(&format!(
+            "{machine_id} 1 3 10000\n{machine_id} 3 2 1\n"
+        ))
+        .unwrap();
+        assert!(conditional_loop_blocks(function, &dominance, &cold_pgo)[2]);
     }
 
     #[test]
     fn unconditional_call_dominating_latch_is_not_cold_split_on_arm64_and_x86_64() {
+        let empty_pgo = optimization_core::PgoProfile::empty();
         for (target, live_count) in [
             (NativeTarget::macos_arm64(), 12u32),
             (NativeTarget::linux_x64(), 8u32),
@@ -2157,7 +2198,7 @@ mod tests {
             let env = baseline_target_register_environment(target).unwrap();
             let program = build_loop(target, &env, live_count, LoopPath::Unconditional);
             let dom = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
-            let cold = conditional_loop_blocks(&program.plan.functions[0], &dom);
+            let cold = conditional_loop_blocks(&program.plan.functions[0], &dom, &empty_pgo);
             assert!(
                 cold.iter().all(|&is_cold| !is_cold),
                 "{target:?}: unconditional call block dominating loop latch must NOT be classified as cold"

@@ -24,7 +24,8 @@ pub(crate) mod branch_flip;
 pub(crate) mod profile;
 
 pub(crate) use branch_flip::ResolvedControls;
-pub(crate) use profile::{FunctionBranchWeights, PgoProfile};
+#[allow(unused_imports)]
+pub(crate) use profile::{FunctionBranchWeights, PgoProfile, PgoProfileExt};
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
 use branch_flip::{family_for_predicate, invert_control_alternatives, invert_predicate};

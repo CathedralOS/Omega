@@ -197,6 +197,7 @@ pub(crate) struct BatchFunctionIndex {
 /// rather than all virtual registers in the function.
 struct LoopUseIndex {
     topology: std::sync::Arc<LoopTopology>, // Shared natural + SCC loop depths; empty `depths` when acyclic.
+    empirical: Option<(u64, u64, optimization_core::PgoProfile)>, // `(machine_id, machine_max_count, profile)` when empirically profiled.
     domains_sorted: bool, // True when `block_domains` are monotonic in `(start, end)` for cursor/binary search.
     domain_min: LiveRangePoint, // Lowest point covered by `block_domains` (fast-path guard).
     domain_max: LiveRangePoint, // Exclusive upper bound of `block_domains`.
@@ -206,13 +207,41 @@ struct LoopUseIndex {
 impl LoopUseIndex {
     const UNCOMPUTED: u64 = u64::MAX;
 
+    #[inline]
+    fn has_weights(&self) -> bool {
+        !self.topology.depths.is_empty() || self.empirical.is_some()
+    }
+
+    #[inline]
+    fn block_weight_for(
+        depths: &[u32],
+        empirical: Option<&(u64, u64, optimization_core::PgoProfile)>,
+        block: SelectedBlockId,
+    ) -> u64 {
+        if let Some(&(machine_id, machine_max, ref profile)) = empirical
+            && let Some(sample_count) = profile.block_execution_count(machine_id, block.0)
+        {
+            if sample_count == 0 || sample_count.saturating_mul(20) < machine_max {
+                return 0;
+            }
+            return sample_count.clamp(1, optimization_core::MAX_EMPIRICAL_BLOCK_WEIGHT);
+        }
+        let depth = depths.get(block.0 as usize).copied().unwrap_or(0);
+        if depth > 0 {
+            loop_depth_weight(depth)
+        } else {
+            0
+        }
+    }
+
     fn rebuild(
         mut self,
         ranges: &FunctionLiveRanges,
         topology: std::sync::Arc<LoopTopology>,
     ) -> Self {
         let depths = &topology.depths;
-        if depths.is_empty() {
+        let empirical = self.empirical.as_ref();
+        if depths.is_empty() && empirical.is_none() {
             self.topology = topology;
             self.domains_sorted = false;
             self.buffers.loop_domains.clear();
@@ -229,13 +258,11 @@ impl LoopUseIndex {
         self.buffers.loop_domains.clear();
         let (domain_min, domain_max) = if domains_sorted {
             for domain in block_domains {
-                let depth = depths.get(domain.block.0 as usize).copied().unwrap_or(0);
-                if depth > 0 {
-                    self.buffers.loop_domains.push((
-                        domain.start,
-                        domain.end,
-                        loop_depth_weight(depth),
-                    ));
+                let weight = Self::block_weight_for(depths, empirical, domain.block);
+                if weight > 0 {
+                    self.buffers
+                        .loop_domains
+                        .push((domain.start, domain.end, weight));
                 }
             }
             (
@@ -246,21 +273,17 @@ impl LoopUseIndex {
             (LiveRangePoint(0), LiveRangePoint(0))
         };
         for transfer in &ranges.edge_transfers {
-            let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);
-            if src_depth > 0
+            let source_weight = Self::block_weight_for(depths, empirical, transfer.source);
+            if source_weight > 0
                 && let Some(slot) = self.buffers.slots.get_mut(transfer.argument.0 as usize)
             {
-                slot.transfer_loop_uses = slot
-                    .transfer_loop_uses
-                    .saturating_add(loop_depth_weight(src_depth));
+                slot.transfer_loop_uses = slot.transfer_loop_uses.saturating_add(source_weight);
             }
-            let tgt_depth = depths.get(transfer.target.0 as usize).copied().unwrap_or(0);
-            if tgt_depth > 0
+            let target_weight = Self::block_weight_for(depths, empirical, transfer.target);
+            if target_weight > 0
                 && let Some(slot) = self.buffers.slots.get_mut(transfer.parameter.0 as usize)
             {
-                slot.transfer_loop_uses = slot
-                    .transfer_loop_uses
-                    .saturating_add(loop_depth_weight(tgt_depth));
+                slot.transfer_loop_uses = slot.transfer_loop_uses.saturating_add(target_weight);
             }
         }
         self.topology = topology;
@@ -272,7 +295,7 @@ impl LoopUseIndex {
 
     #[inline]
     fn get(&self, ranges: &FunctionLiveRanges, register: VirtualRegisterId) -> u64 {
-        if self.topology.depths.is_empty() {
+        if !self.has_weights() {
             return 0;
         }
         let register_index = register.0 as usize;
@@ -334,11 +357,13 @@ impl LoopUseIndex {
                                 .fragments(range)
                                 .iter()
                                 .find(|fragment| fragment.start <= point && point < fragment.end)
-                                .and_then(|fragment| {
-                                    self.topology.depths.get(fragment.block.0 as usize).copied()
+                                .map_or(0, |fragment| {
+                                    Self::block_weight_for(
+                                        &self.topology.depths,
+                                        self.empirical.as_ref(),
+                                        fragment.block,
+                                    )
                                 })
-                                .filter(|&depth| depth > 0)
-                                .map_or(0, loop_depth_weight)
                         } else {
                             0
                         };
@@ -368,20 +393,17 @@ impl LoopUseIndex {
                                 .map(|fragment| fragment.block)
                         });
                     if let Some(block) = block {
-                        let depth = self
-                            .topology
-                            .depths
-                            .get(block.0 as usize)
-                            .copied()
-                            .unwrap_or(0);
-                        if depth > 0 {
+                        let weight = Self::block_weight_for(
+                            &self.topology.depths,
+                            self.empirical.as_ref(),
+                            block,
+                        );
+                        if weight > 0 {
                             let access_cost = match occ.access {
                                 RegisterOperandAccess::UseDef => 2,
                                 RegisterOperandAccess::Use | RegisterOperandAccess::Def => 1,
                             };
-                            total = total.saturating_add(
-                                loop_depth_weight(depth).saturating_mul(access_cost),
-                            );
+                            total = total.saturating_add(weight.saturating_mul(access_cost));
                         }
                     }
                 }
@@ -1261,6 +1283,7 @@ impl BatchFunctionIndex {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn with_function_legality_and_pressure(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
@@ -1269,18 +1292,40 @@ impl BatchFunctionIndex {
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
         pressure_count: usize,
     ) -> Self {
-        let mut scratch = BatchFunctionIndexScratch::default();
-        Self::build_reusing(
+        Self::with_function_legality_pressure_and_pgo(
             ranges,
             body,
             legality,
             physical,
             cached_topology,
             pressure_count,
+            None,
+        )
+    }
+
+    pub(crate) fn with_function_legality_pressure_and_pgo(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+        legality: Option<&register_homes::FunctionAllocationLegality>,
+        physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
+        pressure_count: usize,
+        pgo_profile: Option<&optimization_core::PgoProfile>,
+    ) -> Self {
+        let mut scratch = BatchFunctionIndexScratch::default();
+        Self::build_reusing_with_pgo(
+            ranges,
+            body,
+            legality,
+            physical,
+            cached_topology,
+            pressure_count,
+            pgo_profile,
             &mut scratch,
         )
     }
 
+    #[cfg(test)]
     pub(super) fn build_reusing(
         ranges: &FunctionLiveRanges,
         body: Option<&SelectedFunction>,
@@ -1288,6 +1333,29 @@ impl BatchFunctionIndex {
         physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
         pressure_count: usize,
+        scratch: &mut BatchFunctionIndexScratch,
+    ) -> Self {
+        Self::build_reusing_with_pgo(
+            ranges,
+            body,
+            legality,
+            physical,
+            cached_topology,
+            pressure_count,
+            None,
+            scratch,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn build_reusing_with_pgo(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+        legality: Option<&register_homes::FunctionAllocationLegality>,
+        physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
+        pressure_count: usize,
+        pgo_profile: Option<&optimization_core::PgoProfile>,
         scratch: &mut BatchFunctionIndexScratch,
     ) -> Self {
         let components =
@@ -1364,14 +1432,22 @@ impl BatchFunctionIndex {
         let topology = cached_topology
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(compute_loop_topology(ranges, body)));
+        let machine_id = body.map_or(ranges.machine.get(), |function| function.machine.get());
+        let empirical = pgo_profile
+            .filter(|candidate| candidate.has_machine(machine_id))
+            .and_then(|profile| {
+                let max_count = profile.machine_max_count(machine_id)?;
+                (max_count > 0).then(|| (machine_id, max_count, profile.clone()))
+            });
         let depths = &topology.depths;
+        let has_weights = !depths.is_empty() || empirical.is_some();
         for transfer in &ranges.edge_transfers {
             graph.registers[transfer.argument.0 as usize].in_edge_transfer = true;
             graph.registers[transfer.parameter.0 as usize].in_edge_transfer = true;
         }
         let mut loop_use = std::mem::take(&mut scratch.loop_use);
         loop_use.slots.clear();
-        if !depths.is_empty() {
+        if has_weights {
             loop_use
                 .slots
                 .resize_with(max_reg_id + 1, LoopUseSlot::empty);
@@ -1402,6 +1478,7 @@ impl BatchFunctionIndex {
         }
         let loop_use_index = LoopUseIndex {
             topology: std::sync::Arc::clone(&topology),
+            empirical,
             domains_sorted: false,
             domain_min: LiveRangePoint(0),
             domain_max: LiveRangePoint(0),

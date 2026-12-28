@@ -186,7 +186,9 @@ pub(super) fn emit_functions(
     };
     let run_ipra =
         selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
-    let pgo_profile = if run_pgo_layout
+    let pgo_profile = if !program.context.contracts.pgo_profile().is_empty() {
+        program.context.contracts.pgo_profile().clone()
+    } else if run_pgo_layout
         || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
     {
         crate::pgo_layout::PgoProfile::from_env()

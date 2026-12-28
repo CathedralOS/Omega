@@ -45,6 +45,7 @@ mod macros;
 pub mod access_footprint;
 mod admission;
 pub mod auto_vectorize;
+pub mod block_hotness;
 mod dataflow;
 pub mod feature_availability;
 pub mod function_machine_context;
@@ -60,6 +61,9 @@ pub use access_footprint::{
     footprints_disjoint_across_iterations, footprints_disjoint_same_iteration,
 };
 pub use admission::{allocation_legality, allocator_availability};
+pub use block_hotness::{
+    BlockHotness, BlockHotnessTier, STATIC_WEIGHT_COLD, STATIC_WEIGHT_HOT, STATIC_WEIGHT_WARM,
+};
 pub use dataflow::{live_ranges, liveness, machine_effects, register_writes};
 pub use feature_availability::{
     AvailableFeatures, FeatureAvailability, analyze_feature_availability,

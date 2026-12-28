@@ -29,6 +29,7 @@ mod budget;
 pub mod emission;
 pub mod function_ranges;
 mod identities;
+pub mod pgo;
 
 pub use budget::{InvalidOptimizationWorkBudget, OptimizationWorkBudget, OptimizationWorkUsage};
 pub use identities::{
@@ -41,4 +42,8 @@ pub use optimization_selections::{
     OptimizationPhaseMismatch, OptimizationPhaseSelections, OptimizationSelectionIdentity,
     OptimizationSelections, PostTerminalOptimizationSelectionProjection,
     PostTerminalOptimizationSelections, PsiOptimizationSelectionProjection,
+};
+pub use pgo::{
+    MAX_EMPIRICAL_BLOCK_WEIGHT, PGO_PROFILE_ENV_VAR, PgoBlockProfile, PgoEdgeCount, PgoEdgeKey,
+    PgoProfile, PgoProfileParseError,
 };

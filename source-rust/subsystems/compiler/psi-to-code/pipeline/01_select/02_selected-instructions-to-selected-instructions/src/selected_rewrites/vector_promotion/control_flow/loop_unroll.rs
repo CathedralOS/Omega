@@ -13,6 +13,7 @@ use selected_instructions::{
 
 const MIN_UNROLL_TRIP_COUNT: usize = 2;
 const UNROLL_INSTRUCTION_BUDGET: usize = 192;
+const HOT_PGO_UNROLL_BUDGET_CAP: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundComparison {
@@ -558,6 +559,7 @@ fn expansion_fits(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr_class: RegisterClassId,
+    instruction_budget: usize,
 ) -> bool {
     let (general_limit, vector_limit) =
         crate::pressure_order::scheduling_limits(environment.target());
@@ -611,7 +613,7 @@ fn expansion_fits(
                 .all(|register| !live.contains_key(register.0));
         if !dead_add {
             cost += 1;
-            if cost > UNROLL_INSTRUCTION_BUDGET {
+            if cost > instruction_budget {
                 return false;
             }
         }
@@ -658,12 +660,25 @@ pub(super) fn unroll_tiny_constant_loops(
     unroll_with_ranges(function, environment, keys, gpr64_class, &mut None)
 }
 
+#[cfg(test)]
 pub(super) fn unroll_with_ranges(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
     ranges: &mut Option<Arc<SelectedValueRanges>>,
+) -> bool {
+    unroll_with_hotness(function, environment, keys, gpr64_class, ranges, None, None)
+}
+
+pub(super) fn unroll_with_hotness(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
+    hotness: Option<&selected_instruction_analyses::BlockHotness>,
+    microarch: Option<&selected_instruction_analyses::simd_cost::SimdProfile>,
 ) -> bool {
     if function.blocks.len() < 2 {
         return false;
@@ -848,6 +863,21 @@ pub(super) fn unroll_with_ranges(
             if removed_blocks[header_idx] {
                 continue;
             }
+            if hotness.is_some_and(|profile| {
+                profile.has_empirical_profile() && profile.is_cold(header_idx)
+            }) {
+                continue;
+            }
+            let effective_budget = if hotness.is_some_and(|profile| {
+                profile.has_empirical_profile() && profile.is_hot(header_idx)
+            }) {
+                microarch.map_or(UNROLL_INSTRUCTION_BUDGET, |model| {
+                    (model.frontend.hot_loop_op_limit as usize)
+                        .clamp(UNROLL_INSTRUCTION_BUDGET, HOT_PGO_UNROLL_BUDGET_CAP)
+                })
+            } else {
+                UNROLL_INSTRUCTION_BUDGET
+            };
             let header_id = function.blocks[header_idx].id;
             if header_id == function.entry_block || predecessors[header_idx].len() != 2 {
                 continue;
@@ -893,7 +923,7 @@ pub(super) fn unroll_with_ranges(
                 }
                 let cur_block = &function.blocks[current_block_index];
                 body_instruction_count += cur_block.instructions.len();
-                if body_instruction_count > UNROLL_INSTRUCTION_BUDGET / MIN_UNROLL_TRIP_COUNT {
+                if body_instruction_count > effective_budget / MIN_UNROLL_TRIP_COUNT {
                     continue 'header_loop;
                 }
                 if function
@@ -1051,8 +1081,7 @@ pub(super) fn unroll_with_ranges(
             // Include every cloned row (even copies) in the expansion bound
             // before allocating or iterating. Check any additional induction
             // materializations against the same budget after remapping.
-            if body_instruction_count == 0
-                || body_instruction_count > UNROLL_INSTRUCTION_BUDGET / trip_count
+            if body_instruction_count == 0 || body_instruction_count > effective_budget / trip_count
             {
                 continue;
             }
@@ -1702,7 +1731,14 @@ pub(super) fn unroll_with_ranges(
                     function.virtual_registers[position].class,
                 ));
             }
-            if !expansion_fits(&unrolled_insts, &live_out, environment, keys, gpr64_class) {
+            if !expansion_fits(
+                &unrolled_insts,
+                &live_out,
+                environment,
+                keys,
+                gpr64_class,
+                effective_budget,
+            ) {
                 continue 'header_loop;
             }
 

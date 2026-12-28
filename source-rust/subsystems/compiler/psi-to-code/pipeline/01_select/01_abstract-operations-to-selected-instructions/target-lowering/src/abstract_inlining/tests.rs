@@ -2485,3 +2485,67 @@ fn compute_reachable_from_roots_retains_live_provider_candidates_and_prunes_dead
         .expect("provider reachability resolves");
     assert_eq!(keep, vec![true, true, true, false]);
 }
+
+#[test]
+fn hotness_scales_inlining_budget_for_cold_warm_and_hot_sites() {
+    let layouts = StructuralLayoutResolver::new(&[]).unwrap();
+    let make_ops_callee = |count: usize| {
+        let mut ops = Vec::with_capacity(count);
+        for index in 1..count {
+            ops.push(AbstractOperation::IntegerConstant {
+                psi_operation: test_support::op(index as u64),
+                result: ValueId::new(index as u64).unwrap(),
+                scalar_type: ScalarType::Integer(test_support::u32_type()),
+                value: semantic_vocabulary::IntegerValue::Unsigned(index as u128),
+                observed: None,
+            });
+        }
+        ops.push(AbstractOperation::ReturnUnit {
+            psi_edge: test_support::edge(1),
+            cleanup_actions: Vec::new(),
+        });
+        test_support::function_with_body(Vec::new(), vec![test_support::entry(1, ops)])
+    };
+
+    // Medium non-tiny callee (40 ops): rejected at Cold sites, accepted at Warm and Hot sites.
+    let medium = make_ops_callee(40);
+    assert!(!CalleeInlineFacts::default().within_budget_at_hotness(
+        &medium,
+        &layouts,
+        2,
+        InlineMode::FullAcyclic,
+        CallSiteHotness::Cold,
+        10,
+        0,
+    ));
+    assert!(CalleeInlineFacts::default().within_budget_at_hotness(
+        &medium,
+        &layouts,
+        2,
+        InlineMode::FullAcyclic,
+        CallSiteHotness::Warm,
+        10,
+        0,
+    ));
+
+    // Larger multi-site callee (220 ops): rejected at Warm sites (>180), accepted at Hot sites (<=280).
+    let hot_only = make_ops_callee(220);
+    assert!(!CalleeInlineFacts::default().within_budget_at_hotness(
+        &hot_only,
+        &layouts,
+        2,
+        InlineMode::FullAcyclic,
+        CallSiteHotness::Warm,
+        10,
+        0,
+    ));
+    assert!(CalleeInlineFacts::default().within_budget_at_hotness(
+        &hot_only,
+        &layouts,
+        2,
+        InlineMode::FullAcyclic,
+        CallSiteHotness::Hot,
+        10,
+        0,
+    ));
+}

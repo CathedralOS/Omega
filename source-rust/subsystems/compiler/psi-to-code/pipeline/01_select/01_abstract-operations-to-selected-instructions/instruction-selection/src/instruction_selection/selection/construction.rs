@@ -138,6 +138,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(legalized.x86_deployment_features)
         .with_optional_microarch_profile(legalized.microarch_profile)
+        .with_pgo_profile(legalized.pgo_profile.cloned().unwrap_or_default())
         .with_auto_vectorization(legalized.allow_auto_vectorize)
         .with_proved_value_ranges(target.proved_value_ranges.clone())
         .with_inlined_origins(std::sync::Arc::clone(&target.inlined_origins))

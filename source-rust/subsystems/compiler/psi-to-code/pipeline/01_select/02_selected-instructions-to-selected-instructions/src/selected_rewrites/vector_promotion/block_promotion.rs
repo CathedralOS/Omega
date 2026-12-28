@@ -872,7 +872,7 @@ pub(super) fn promote_function(
     let has_foreign_call = (op_mask & OP_FOREIGN_CALL) != 0;
     let mut has_packed_op = (op_mask & OP_PACKED) != 0;
     if has_foreign_call && !has_packed_op {
-        let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+        let model = crate::aegraph::dp_extract::TargetCostModel::for_machine(machine);
         let changed = aegraph_scratch.optimize_function(
             function,
             crate::aegraph::AeGraphTarget {
@@ -1690,13 +1690,25 @@ pub(super) fn promote_function(
     // Fully unroll tiny constant-bound counted loops (`N = 2..8`) before
     // if-conversion and addressing-mode folding so constant induction indices
     // expose immediate-offset loads/stores and load/store pairing.
+    let unroll_hotness = (!cfg_is_acyclic)
+        .then(|| {
+            program
+                .map(|contracts| contracts.pgo_profile())
+                .filter(|profile| profile.has_machine(function.machine.get()))
+                .map(|profile| {
+                    selected_instruction_analyses::BlockHotness::analyze(function, Some(profile))
+                })
+        })
+        .flatten();
     if !cfg_is_acyclic
-        && loop_unroll::unroll_with_ranges(
+        && loop_unroll::unroll_with_hotness(
             function,
             environment,
             keys,
             gpr64_class,
             selected_value_ranges,
+            unroll_hotness.as_ref(),
+            Some(machine.microarch_model()),
         )
     {
         machine_fresh = false;
