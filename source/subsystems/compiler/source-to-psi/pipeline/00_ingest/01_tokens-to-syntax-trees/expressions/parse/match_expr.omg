@@ -207,7 +207,7 @@ public machine match_arms(
                             let base: u64 = table.pattern_count as u64;
                             let count: u64 = frame.subjects.count as u64;
                             // Reserve one row before a component descends into a nested match.
-                            match base < 4294967295 && base + count <= table.patterns.length && base + count <= 4294967295 {
+                            match base < 4294967294 && count <= 4294967294 - base && |values|::ensure_pattern_len(table, base + count) && base + count <= table.patterns.length {
                                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                                 true -> {
                                     next.row_start = (base + 1) as u32;

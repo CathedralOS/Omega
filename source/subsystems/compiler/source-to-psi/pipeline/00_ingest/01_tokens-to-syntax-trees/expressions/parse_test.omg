@@ -1925,3 +1925,69 @@ machine test_match_arms_clears_stale_decomposition_on_reused_stack()
         }
     };
 }
+
+public machine test_expression_pattern_and_arm_tables_grow_past_initial_capacity()
+    satisfies MatchDecompositionResetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+            // Grow match_fields, subjects, and patterns past their initial capacities.
+            let target_fields: u64 = |values|::MATCH_FIELD_CAPACITY + 64u64;
+            let target_subjects: u64 = |values|::SUBJECT_CAPTURE_CAPACITY + 64u64;
+            let target_patterns: u64 = |values|::MATCH_ARM_CAPACITY + 64u64;
+            check(|values|::ensure_match_field_len(@mutable table, target_fields));
+            check(table.match_fields.length >= target_fields);
+            check(|values|::ensure_subject_len(@mutable table, target_subjects));
+            check(table.subjects.length >= target_subjects);
+            check(|values|::ensure_pattern_len(@mutable table, target_patterns));
+            check(table.patterns.length >= target_patterns);
+
+            // Seed committed + pending arms right at capacity and verify ensure_arm_room
+            // grows table.arms while shifting pending arms to the new tail intact.
+            let old_len: u64 = table.arms.length;
+            match old_len >= 4u64 && old_len <= 4294967294u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    table.arm_count = (old_len - 2u64) as u32;
+                    table.pending_arms = 2u64;
+                    |values|::expr_arms_set(
+                        @mutable table,
+                        old_len - 1u64,
+                        |values|::TableMatchArm {
+                            value: |relocation|::PageHandle { arena_index: 101u32, generation: 1u32 },
+                            ..
+                        }
+                    );
+                    |values|::expr_arms_set(
+                        @mutable table,
+                        old_len - 2u64,
+                        |values|::TableMatchArm {
+                            value: |relocation|::PageHandle { arena_index: 202u32, generation: 1u32 },
+                            ..
+                        }
+                    );
+                    check(|values|::ensure_arm_room(@mutable table));
+                    let new_len: u64 = table.arms.length;
+                    match new_len > old_len {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            check(|values|::expr_arms_get(@table, new_len - 1u64).value.arena_index == 101u32);
+                            check(|values|::expr_arms_get(@table, new_len - 2u64).value.arena_index == 202u32);
+                        }
+                    };
+                }
+            };
+            |values|::expression_table_release(move table);
+        }
+    };
+}

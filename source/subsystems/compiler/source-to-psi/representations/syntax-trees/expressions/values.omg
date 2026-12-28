@@ -578,6 +578,119 @@ public machine ensure_qualifier_slot(
     outcome
 }
 
+public machine ensure_match_field_len(
+    table: @mutable ExpressionTable,
+    needed: u64
+) -> bool8
+    ensures !result || needed <= table.match_fields.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= table.match_fields.length -> true,
+        table.match_fields.length > 4294967294u64 || needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<TableMatchField>(@mutable table.match_fields, needed)
+    };
+    outcome
+}
+
+public machine ensure_subject_len(
+    table: @mutable ExpressionTable,
+    needed: u64
+) -> bool8
+    ensures !result || needed <= table.subjects.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= table.subjects.length -> true,
+        table.subjects.length > 4294967294u64 || needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<MatchSubjectCapture>(@mutable table.subjects, needed)
+    };
+    outcome
+}
+
+public machine ensure_pattern_len(
+    table: @mutable ExpressionTable,
+    needed: u64
+) -> bool8
+    ensures !result || needed <= table.patterns.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= table.patterns.length -> true,
+        table.patterns.length > 4294967294u64 || needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<MatchPattern>(@mutable table.patterns, needed)
+    };
+    outcome
+}
+
+machine shift_pending_arms_right(
+    arms: @mutable [TableMatchArm],
+    old_len: u64,
+    new_len: u64,
+    remaining: u64
+)
+    requires remaining <= old_len && old_len < new_len && new_len <= arms.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> shift_pending_arms_step(arms, old_len, new_len, remaining)
+    }
+}
+
+machine shift_pending_arms_step(
+    arms: @mutable [TableMatchArm],
+    old_len: u64,
+    new_len: u64,
+    remaining: u64
+)
+    requires remaining > 0u64 && remaining <= old_len && old_len < new_len && new_len <= arms.length
+    terminates by remaining
+{
+    let src_idx: u64 = old_len - remaining;
+    let dst_idx: u64 = new_len - remaining;
+    arms[dst_idx] = arms[src_idx];
+    shift_pending_arms_right(arms, old_len, new_len, remaining - 1u64)
+}
+
+public machine ensure_arm_room(
+    table: @mutable ExpressionTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let old_len: u64 = table.arms.length;
+    let pending: u64 = table.pending_arms;
+    let used: u64 = table.arm_count as u64;
+    let outcome: bool8 = match {
+        pending < old_len && used < old_len - pending -> true,
+        pending > old_len || used > old_len - pending || old_len >= 4294967294u64 -> false,
+        _ -> {
+            let grown_target: u64 = match old_len >= 2147483647u64 {
+                true -> 4294967294u64,
+                false ->
+                    match old_len == 0u64 {
+                        true -> 1024u64,
+                        false -> old_len * 2u64
+                    }
+            };
+            match |page_growth|::ensure_len::<TableMatchArm>(@mutable table.arms, grown_target) {
+                false -> false,
+                true -> {
+                    let new_len: u64 = table.arms.length;
+                    match new_len > old_len && pending <= old_len && used <= old_len - pending {
+                        false -> false,
+                        true -> {
+                            shift_pending_arms_right(expr_arms_mut_slice(table), old_len, new_len, pending);
+                            pending < new_len && used < new_len - pending
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine record_qualifier(
     table: @mutable ExpressionTable,
     qualifier: |identifiers|::Identifier,

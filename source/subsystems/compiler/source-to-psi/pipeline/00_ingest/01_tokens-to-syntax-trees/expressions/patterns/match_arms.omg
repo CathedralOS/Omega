@@ -277,7 +277,9 @@ public machine rewrite_name(
 public machine capture(
     table: @mutable |values|::ExpressionTable,
     subject: |relocation|::PageHandle
-) -> |relocation|::PageHandleSpan {
+) -> |relocation|::PageHandleSpan
+    reaches |virtual_memory|::OsPageMemory
+{
     let single: [|relocation|::PageHandle; 1] = [subject];
     capture_subjects(table, subject.generation, @single[..])
 }
@@ -286,9 +288,14 @@ public machine capture_subjects(
     table: @mutable |values|::ExpressionTable,
     generation: u32,
     subjects: @[|relocation|::PageHandle]
-) -> |relocation|::PageHandleSpan {
+) -> |relocation|::PageHandleSpan
+    reaches |virtual_memory|::OsPageMemory
+{
     let used: u64 = table.subject_count as u64;
-    let outcome: |relocation|::PageHandleSpan = match used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
+    let outcome: |relocation|::PageHandleSpan = match used <= 4294967294u64 && subjects.length <= 4294967294u64 - used && |values|::ensure_subject_len(
+            table,
+            used + subjects.length
+        ) && used <= table.subjects.length && subjects.length <= table.subjects.length - used {
         false -> |relocation|::PageHandleSpan { .. },
         true -> {
             let subject_count: u32 = table.subject_count;
@@ -316,14 +323,18 @@ public machine push(
     decomposition: @|values|::TableDestructurePattern,
     value: |relocation|::PageHandle,
     rest: |input|::ParserCursor
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let next: u64 = table.pending_arms;
     let slot: u32 = table.pattern_count;
     let destructure: bool8 = decomposition.subject_binding.arena_index != 0 || decomposition.head.arena_index != 0;
     let has_pattern: bool8 = destructure || frame.pattern.arena_index != 0u32;
+    let arms_ready: bool8 = |values|::ensure_arm_room(table);
+    let patterns_ready: bool8 = !has_pattern || (slot < 4294967294u32 && |values|::ensure_pattern_len(table, (slot as u64) + 1u64));
     let outcome: bool8 = match {
-        next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
-        has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
+        !arms_ready || next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
+        !patterns_ready || (has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32)) -> false,
         _ -> {
             mutable patterns: |relocation|::PageHandleSpan = match frame.row_start > 0 {
                 true ->
