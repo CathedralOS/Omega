@@ -1291,8 +1291,19 @@ machine ordered_relation_holds(
                                 program,
                                 value
                             ) == |branches|::stable_local(program, mid_value)))) || ordered_values(program, pool, value as u64, mid_value as u64, verdict)
-                                || ordered_from_source_record(program, pool, owner, value, mid_value, bound.offsets[0] as u64, root_raw - 1u64, 0u64, false)
-                                || ordered_branch_proves(program, workspace, block_local_slot, value, mid_value, 0u32, 0u64, false, 0u64) || |guards|::immutable_arguments_ordered(
+                                || ordered_from_source_record(
+                                program,
+                                pool,
+                                workspace,
+                                machine_idx,
+                                owner,
+                                value,
+                                mid_value,
+                                bound.offsets[0] as u64,
+                                root_raw - 1u64,
+                                0u64,
+                                false
+                            ) || ordered_branch_proves(program, workspace, block_local_slot, value, mid_value, 0u32, 0u64, false, 0u64) || |guards|::immutable_arguments_ordered(
                                 program,
                                 facts,
                                 machine_idx,
@@ -1343,6 +1354,8 @@ machine ordered_relation_holds(
                             zero_le_unsigned || via_init || ordered_from_source_record(
                                 program,
                                 pool,
+                                workspace,
+                                machine_idx,
                                 owner,
                                 value,
                                 mid_value,
@@ -1364,6 +1377,8 @@ machine ordered_relation_holds(
 machine ordered_from_source_record(
     program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
     owner: u32,
     value: u32,
     mid_val: u32,
@@ -1384,13 +1399,142 @@ machine ordered_from_source_record(
                     let direct: u32 = match_source_field(program, pool, owner, lrow.arg_a, mid_val, rhs_off);
                     match direct != 0u32 {
                         true -> true,
-                        false -> use_nested && match_via_preserving_call(program, pool, owner, lrow.arg_a, mid_val, rhs_off, child_off)
+                        false ->
+                            use_nested && (match_via_preserving_call(program, pool, owner, lrow.arg_a, mid_val, rhs_off, child_off) || match_via_preserving_join(
+                                program,
+                                pool,
+                                workspace,
+                                machine_idx,
+                                owner,
+                                lrow.arg_a,
+                                mid_val,
+                                rhs_off,
+                                child_off
+                            ))
                     }
                 }
             }
         }
     };
     outcome
+
+    machine match_via_preserving_join(
+        program: @|lowered_program|::LoweredProgram,
+        pool: @|types|::TypePool,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        owner: u32,
+        src_base: u32,
+        mid_val: u32,
+        rhs_off: u64,
+        child_off: u64
+    ) -> bool8 {
+        let mid_init: u32 = |branches|::unique_immutable_init(program, mid_val);
+        let eff_val: u32 = match mid_init != 0u32 {
+            true -> mid_init,
+            false -> mid_val
+        };
+        let eff_slot: u64 = (eff_val as u64) -| 1u64;
+        let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+        let outcome: bool8 = match machine_idx == 0u32 || machine_slot >= program.machines.length || eff_val == 0u32 || eff_slot >= program.insts.length
+                || eff_slot >= (program.inst_count as u64) || !|flow|::inst_slot_in_window(workspace, eff_slot) {
+            true -> false,
+            false -> {
+                let phi_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, eff_slot);
+                let def_one: u64 = |flow|::val_def_block_at(workspace, eff_slot) as u64;
+                match phi_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > workspace.dominators.length || def_one > |flow|::MAX_MACHINE_BLOCKS {
+                    true -> false,
+                    false -> {
+                        let join_slot: u64 = def_one - 1u64;
+                        let pred_begin: u64 = |flow|::pred_offsets_at(workspace, join_slot);
+                        let pred_end: u64 = |flow|::pred_offsets_at(workspace, join_slot + 1u64);
+                        let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+                        let block_start: u64 = owner_row.block_start as u64;
+                        pred_begin < pred_end && pred_end <= |flow|::MAX_MACHINE_EDGES && check_all_preds(
+                            program,
+                            pool,
+                            workspace,
+                            block_start,
+                            def_one,
+                            phi_inst.type_id,
+                            owner,
+                            src_base,
+                            rhs_off,
+                            child_off,
+                            pred_begin,
+                            pred_end
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine check_all_preds(
+            program: @|lowered_program|::LoweredProgram,
+            pool: @|types|::TypePool,
+            workspace: @|flow|::MachineCheckWorkspace,
+            block_start: u64,
+            def_one: u64,
+            phi_type: u32,
+            owner: u32,
+            src_base: u32,
+            rhs_off: u64,
+            child_off: u64,
+            edge_index: u64,
+            edge_end: u64
+        ) -> bool8
+            requires edge_index <= edge_end && edge_end <= |flow|::MAX_MACHINE_EDGES
+            terminates by edge_end - edge_index
+        {
+            let outcome: bool8 = match edge_index >= edge_end {
+                true -> true,
+                false -> {
+                    let pred_slot: u64 = |flow|::pred_sources_at(workspace, edge_index);
+                    let pred_global: u64 = block_start +| pred_slot;
+                    let expected_target: u64 = block_start +| def_one;
+                    match pred_global >= program.blocks.length {
+                        true -> false,
+                        false -> {
+                            let pred_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_global);
+                            let arg_id: u32 = pred_block.term_val_a;
+                            let arg_slot: u64 = (arg_id as u64) -| 1u64;
+                            let valid_edge: bool8 = pred_block.terminator_kind == |lowered_program|::TERM_JUMP && (pred_block.term_target_true as u64) == expected_target
+                                && arg_id != 0u32 && arg_slot < program.insts.length && |lowered_program|::insts_at(program, arg_slot).type_id == phi_type;
+                            let edge_ok: bool8 = valid_edge && (match_source_field(program, pool, owner, src_base, arg_id, rhs_off) != 0u32 || match_via_preserving_call(
+                                program,
+                                pool,
+                                owner,
+                                src_base,
+                                arg_id,
+                                rhs_off,
+                                child_off
+                            ));
+                            match edge_ok {
+                                false -> false,
+                                true ->
+                                    check_all_preds(
+                                        program,
+                                        pool,
+                                        workspace,
+                                        block_start,
+                                        def_one,
+                                        phi_type,
+                                        owner,
+                                        src_base,
+                                        rhs_off,
+                                        child_off,
+                                        edge_index + 1u64,
+                                        edge_end
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
 
     machine same_src(
         program: @|lowered_program|::LoweredProgram,
@@ -1601,6 +1745,20 @@ machine ordered_pair(
             // The entry domain supplies old_lower <= upper. Decreasing
             // old_lower keeps this order only while both fields still have
             // their entry values. A paired replacement needs its own proof.
+            let recv_local: u32 = |branches|::loaded_local(program, store.arg_a);
+            let recv_slot: u64 = (recv_local as u64) -| 1u64;
+            let upper_preserved_local_copy: bool8 = child_raw == 0u64 && recv_local != 0u32 && recv_slot < program.locals.length && !|lowered_program|::locals_at(
+                program,
+                recv_slot
+            ).is_param && |lowered_program|::locals_at(program, recv_slot).is_mutable && |field_bounds|::mutable_copy_of_param_unmodified(
+                program,
+                facts,
+                site.block,
+                site.instruction,
+                recv_local,
+                |lowered_program|::locals_at(program, recv_slot).type_id as u32,
+                root_raw
+            ) != 0u32;
             let decreases_lower: bool8 = partner == 0u64 && store.imm_u64 == first && first != second && first < 4294967295u64 && |guards|::parameter_le_preserved_field(
                 program,
                 facts,
@@ -1611,16 +1769,16 @@ machine ordered_pair(
                 store.arg_b,
                 (first + 1u64) as u32,
                 0u32
-            ) && |field_bounds|::ref_param_path_unmodified(
+            ) && (|field_bounds|::ref_param_path_unmodified(
                 program,
                 facts,
                 site.machine_idx,
                 site.block,
                 site.instruction,
-                |branches|::loaded_local(program, store.arg_a),
+                recv_local,
                 root_raw,
                 child_raw as u32
-            );
+            ) || upper_preserved_local_copy);
             // The right hand field must survive the complete pair. Check the
             // final write separately because the history stops just before it.
             match zero_d1 || zero_d2 || branch_d1_single || branch_d2_single || decreases_lower || (store.imm_u64 == first && first != second

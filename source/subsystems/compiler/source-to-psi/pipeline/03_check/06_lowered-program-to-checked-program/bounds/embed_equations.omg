@@ -8011,20 +8011,19 @@ public machine proves_subject_le(
     upper_field_one_based: u32,
     upper_is_length: bool8
 ) -> bool8 {
-    let outcome: bool8 = match program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 {
-        true -> false,
-        false -> {
-            let lower_poly: ValPoly = subject_poly(program, facts, verdict, machine_idx, lower_val, lower_field_one_based, lower_is_length);
-            let upper_poly: ValPoly = subject_poly(program, facts, verdict, machine_idx, upper_val, upper_field_one_based, upper_is_length);
-            let diff: ValPoly = val_poly_combine(lower_poly, upper_poly, -1i128);
-            match !diff.valid {
-                true -> false,
-                false -> {
-                    mutable active: ActivePolySet;
-                    collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
-                    proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active)
-                }
-            }
+    let lower_poly: ValPoly = subject_poly(program, facts, verdict, machine_idx, lower_val, lower_field_one_based, lower_is_length);
+    let upper_poly: ValPoly = subject_poly(program, facts, verdict, machine_idx, upper_val, upper_field_one_based, upper_is_length);
+    let diff: ValPoly = val_poly_combine(lower_poly, upper_poly, -1i128);
+    let is_const_diff: bool8 = diff.valid && (diff.term_count == 0u8 || (diff.term_count == 1u8 && diff.terms[0].first.kind == |flow|::VAL_ATOM_NONE
+        && diff.terms[0].second.kind == |flow|::VAL_ATOM_NONE));
+    let outcome: bool8 = match {
+        !diff.valid -> false,
+        is_const_diff -> diff.term_count == 0u8 || diff.terms[0].coeff <= 0i128,
+        program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 -> false,
+        _ -> {
+            mutable active: ActivePolySet;
+            collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
+            proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active)
         }
     };
     outcome
@@ -8068,8 +8067,7 @@ machine value_or_field_poly(
     transition {
         value == 0u32 -> ValPoly { valid: false, .. },
         field_one_based == 0u32 -> value_to_poly(program, facts, verdict, machine_idx, value, 5u64),
-        field_one_based <= |lowered_program|::EMBED_FIELD_STEP_MASK -> value_field_to_poly(program, facts, verdict, machine_idx, value, field_one_based, 4u64),
-        _ -> ValPoly { valid: false, .. }
+        _ -> value_field_to_poly(program, facts, verdict, machine_idx, value, field_one_based, 4u64)
     }
 }
 

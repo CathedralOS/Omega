@@ -721,7 +721,7 @@ machine ref_param_path_unmodified(
 // immutable value parameter `param: T` earlier in the same block with no intervening
 // modification to `next.<protected_field>`, return `param` so `ParameterFieldBound`
 // facts on `param.<protected_field>` transfer to `next.<protected_field>`.
-machine mutable_copy_of_param_unmodified(
+public machine mutable_copy_of_param_unmodified(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,

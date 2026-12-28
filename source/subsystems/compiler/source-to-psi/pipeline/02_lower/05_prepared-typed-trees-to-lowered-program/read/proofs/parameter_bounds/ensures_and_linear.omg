@@ -1091,7 +1091,7 @@ public machine compound(
             match target {
                 |pb_root|::Target::Machine { postcondition,.. } if postcondition && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Name ->
                     retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, false, true, program),
-                |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Name -> {
+                |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length -> {
                     let lower: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
                     let endpoint: |pb_root|::ParameterPath = |pb_root|::parameter_path(tables, resolved, typed, prepared, program, row, upper_slot);
@@ -2605,10 +2605,44 @@ public machine retain_ensures_param_field_add_const(
                 mutable lhs_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
                 let lhs_ok: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, field_slot, row, program, false, @mutable lhs_bound)
                     && lhs_bound.param_local != 0u32 && lhs_bound.prefix_depth == 1u64 && !lhs_bound.has_index && lhs_bound.suffix_depth == 0u64;
+                // Form 0: plain `p.f == old(p.f)` (delta 0, same path preserved)
+                let plain_old_inner: u64 = match lhs_ok && is_eq {
+                    true -> unwrap_old_expr(tables, resolved, generation, add_slot),
+                    false -> 0u64
+                };
+                mutable plain_old_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: machine_index, .. };
+                let is_plain_old_same: bool8 = plain_old_inner > 0u64 && extract_ensures_field_path(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    plain_old_inner - 1u64,
+                    row,
+                    program,
+                    false,
+                    @mutable plain_old_bound
+                ) && plain_old_bound.param_local == lhs_bound.param_local && plain_old_bound.prefix_depth == 1u64 && plain_old_bound.prefix_offsets[0] == lhs_bound.prefix_offsets[0]
+                    && !plain_old_bound.has_index && plain_old_bound.suffix_depth == 0u64;
                 let add_pair: Pair = binary_pair(tables, typed, add_slot);
-                match !lhs_ok || !add_pair.valid || add_pair.suffix != 0u64 || !(add_pair.operator in |exprs|::BinaryOperator::Add) {
-                    true -> false,
-                    false -> {
+                match {
+                    is_plain_old_same -> {
+                        lhs_bound.value_param = lhs_bound.param_local;
+                        lhs_bound.value_param_same_path = true;
+                        lhs_bound.lower = false;
+                        lhs_bound.upper = false;
+                        lhs_bound.strict = false;
+                        lhs_bound.endpoint = 0u64;
+                        let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
+                        match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                            true -> {
+                                _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
+                            },
+                            false -> {}
+                        };
+                        appended
+                    },
+                    !lhs_ok || !add_pair.valid || add_pair.suffix != 0u64 || !(add_pair.operator in |exprs|::BinaryOperator::Add) -> false,
+                    _ -> {
                         let lc: i128 = natural(prepared, add_pair.left);
                         let rc: i128 = natural(prepared, add_pair.right);
                         let base_slot: u64 = match {

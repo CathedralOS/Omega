@@ -83,6 +83,14 @@ The 59 controls should exit 0 with 26 acceptances and 33 matching refusals. Chec
 | `swap_buffer_missing_guard.omg` | Postcondition when the entry lower-bound guard on the replacement record is missing |
 | `swap_buffer_clobbered.omg` | Postcondition when a later call clobbers the mutable parameter after `swap_buf` |
 | `bool_guarded_wrong_uncond.omg` | Postcondition when an unconditional callee ensures a different parameter than required |
+| `shrink_local_copy.omg` | Accept shrinking a mutable local copied from an entry parameter |
+| `shrink_local_copy_clobbered.omg` | Domain restoration refusal when shrinking a local copy without an entry bound |
+| `clear_dirty_join_preserve.omg` | Accept record construction whose nested field comes from a join of preserving calls |
+| `clear_dirty_join_unproved.omg` | Domain restoration refusal when one arm of a join does not preserve the nested field |
+| `commit_growth_field_order.omg` | Accept record construction ordered by an entry bound between a field and a nested field |
+| `commit_growth_missing_req.omg` | Domain restoration refusal when the field-to-nested-field entry requirement is missing |
+| `column_set_preserves_length.omg` | Accept `old(param.field)` preservation across slice element writes from a preserving call |
+| `column_set_mutates_length.omg` | Postcondition when a later write mutates the promised `old(param.field)` scalar |
 
 To check the [allocator regression cases](../../fixtures/contracts/pass/slab_merge), run
 

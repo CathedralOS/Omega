@@ -1,0 +1,98 @@
+data PageBuf {
+    count: u64;
+}
+
+data DynBuf [linear]
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: PageBuf;
+    length: u64;
+    high_water: u64;
+}
+
+data GrowOut {
+    case Ok(buffer: DynBuf);
+    case Failed(buffer: DynBuf);
+}
+
+machine drop_buf(
+    b: DynBuf
+) {
+    let { run as _, length as _, high_water as _ } = move b;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a, result <= b
+{
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result >= a, result >= b
+{
+    transition a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine zero_subrange(
+    run: PageBuf,
+    start: u64,
+    end: u64
+) -> PageBuf
+    requires start <= end, end <= run.count
+    ensures result.count == run.count
+{
+    move run
+}
+
+machine clear_dirty_range(
+    grown: DynBuf,
+    new_length: u64
+) -> GrowOut {
+    let {
+        run as grown_run,
+        length as old_length,
+        high_water as old_high_water
+    } = move grown;
+    let dirty_end: u64 = min_u64(new_length, old_high_water);
+    let cleaned_run: PageBuf = match old_length < dirty_end {
+        true -> zero_subrange(move grown_run, old_length, dirty_end),
+        false -> move grown_run
+    };
+    let next_high_water: u64 = max_u64(old_high_water, new_length);
+    transition new_length <= next_high_water && next_high_water <= cleaned_run.count {
+        false -> GrowOut::Failed {
+                buffer: DynBuf {
+                    run: move cleaned_run,
+                    length: old_length,
+                    high_water: old_high_water
+                }
+            },
+        true -> GrowOut::Ok {
+                buffer: DynBuf {
+                    run: move cleaned_run,
+                    length: new_length,
+                    high_water: next_high_water
+                }
+            }
+    }
+}
+
+machine main() {
+    let b: DynBuf = DynBuf { run: PageBuf { count: 8u64 }, length: 2u64, high_water: 6u64 };
+    match clear_dirty_range(move b, 5u64) {
+        GrowOut::Ok { buffer } -> drop_buf(move buffer),
+        GrowOut::Failed { buffer } -> drop_buf(move buffer)
+    };
+}
