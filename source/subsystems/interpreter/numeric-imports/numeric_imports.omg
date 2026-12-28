@@ -133,17 +133,7 @@ public machine scalar_bool(
 ) -> NumericScalar
     reaches none
 {
-    NumericScalar {
-        kind: SCALAR_BOOL,
-        bool_val: value,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
-        int_unsigned: 0u64,
-        int_carrier: 0u8,
-        wide_hi: 0u64,
-        wide_signed: false
-    }
+    NumericScalar { kind: SCALAR_BOOL, bool_val: value, .. }
 }
 
 public machine scalar_f32(
@@ -151,17 +141,7 @@ public machine scalar_f32(
 ) -> NumericScalar
     reaches none
 {
-    NumericScalar {
-        kind: SCALAR_F32,
-        bool_val: false,
-        f32_bits: bits,
-        f64_bits: 0u64,
-        int_signed: 0i64,
-        int_unsigned: 0u64,
-        int_carrier: 0u8,
-        wide_hi: 0u64,
-        wide_signed: false
-    }
+    NumericScalar { kind: SCALAR_F32, f32_bits: bits, .. }
 }
 
 public machine scalar_f64(
@@ -169,17 +149,7 @@ public machine scalar_f64(
 ) -> NumericScalar
     reaches none
 {
-    NumericScalar {
-        kind: SCALAR_F64,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: bits,
-        int_signed: 0i64,
-        int_unsigned: 0u64,
-        int_carrier: 0u8,
-        wide_hi: 0u64,
-        wide_signed: false
-    }
+    NumericScalar { kind: SCALAR_F64, f64_bits: bits, .. }
 }
 
 public machine scalar_undetermined_nan(
@@ -187,21 +157,11 @@ public machine scalar_undetermined_nan(
 ) -> NumericScalar
     reaches none
 {
-    let key: u8 = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
+    let scalar_kind: u8 = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
         true -> SCALAR_UNDETERMINED_NAN_F32,
-        _ -> SCALAR_UNDETERMINED_NAN_F64
+        false -> SCALAR_UNDETERMINED_NAN_F64
     };
-    NumericScalar {
-        kind: key,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
-        int_unsigned: 0u64,
-        int_carrier: 0u8,
-        wide_hi: 0u64,
-        wide_signed: false
-    }
+    NumericScalar { kind: scalar_kind, .. }
 }
 
 public machine scalar_signed(
@@ -212,14 +172,9 @@ public machine scalar_signed(
 {
     NumericScalar {
         kind: SCALAR_SIGNED_INT,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
         int_signed: value,
-        int_unsigned: 0u64,
         int_carrier: carrier,
-        wide_hi: 0u64,
-        wide_signed: false
+        ..
     }
 }
 
@@ -231,14 +186,9 @@ public machine scalar_unsigned(
 {
     NumericScalar {
         kind: SCALAR_UNSIGNED_INT,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
         int_unsigned: value,
         int_carrier: carrier,
-        wide_hi: 0u64,
-        wide_signed: false
+        ..
     }
 }
 
@@ -252,21 +202,16 @@ public machine scalar_wide_int(
 {
     let signed_low: i64 = match lo <= 9223372036854775807u64 {
         true -> lo as i64,
-        false -> {
-            let neg_mag: u64 = (18446744073709551615u64 - lo) + 1u64;
-            signed_from_neg_mag(neg_mag)
-        }
+        false -> signed_from_negative_magnitude((18446744073709551615u64 - lo) + 1u64)
     };
     NumericScalar {
         kind: SCALAR_WIDE_INT,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
         int_signed: signed_low,
         int_unsigned: lo,
         int_carrier: carrier,
         wide_hi: hi,
-        wide_signed: signed
+        wide_signed: signed,
+        ..
     }
 }
 
@@ -278,14 +223,9 @@ public machine scalar_host_address(
 {
     NumericScalar {
         kind: SCALAR_HOST_ADDRESS,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
         int_unsigned: address,
         int_carrier: carrier,
-        wide_hi: 0u64,
-        wide_signed: false
+        ..
     }
 }
 
@@ -297,14 +237,10 @@ public machine scalar_callable(
 {
     NumericScalar {
         kind: SCALAR_CALLABLE,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
         int_unsigned: descriptor_id,
         int_carrier: 255u8,
         wide_hi: contract_id,
-        wide_signed: false
+        ..
     }
 }
 
@@ -312,17 +248,7 @@ public machine scalar_rejected(
 ) -> NumericScalar
     reaches none
 {
-    NumericScalar {
-        kind: SCALAR_REJECTED,
-        bool_val: false,
-        f32_bits: 0u32,
-        f64_bits: 0u64,
-        int_signed: 0i64,
-        int_unsigned: 0u64,
-        int_carrier: 255u8,
-        wide_hi: 0u64,
-        wide_signed: false
-    }
+    NumericScalar { kind: SCALAR_REJECTED, int_carrier: 255u8, .. }
 }
 
 machine signed_value_fits_carrier(
@@ -331,11 +257,11 @@ machine signed_value_fits_carrier(
 ) -> bool8
     reaches none
 {
-    transition carrier {
-        0u8 -> value >= -128i64 && value <= 127i64,
-        1u8 -> value >= -32768i64 && value <= 32767i64,
-        2u8 -> value >= -2147483648i64 && value <= 2147483647i64,
-        3u8 -> true,
+    transition {
+        carrier == INT_CARRIER_I8 -> value >= -128i64 && value <= 127i64,
+        carrier == INT_CARRIER_I16 -> value >= -32768i64 && value <= 32767i64,
+        carrier == INT_CARRIER_I32 -> value >= -2147483648i64 && value <= 2147483647i64,
+        carrier == INT_CARRIER_I64 -> true,
         _ -> false
     }
 }
@@ -346,11 +272,11 @@ machine unsigned_value_fits_carrier(
 ) -> bool8
     reaches none
 {
-    transition carrier {
-        4u8 -> value <= 255u64,
-        5u8 -> value <= 65535u64,
-        6u8 -> value <= 4294967295u64,
-        7u8 -> true,
+    transition {
+        carrier == INT_CARRIER_U8 -> value <= 255u64,
+        carrier == INT_CARRIER_U16 -> value <= 65535u64,
+        carrier == INT_CARRIER_U32 -> value <= 4294967295u64,
+        carrier == INT_CARRIER_U64 -> true,
         _ -> false
     }
 }
@@ -365,131 +291,104 @@ public machine scalar_argument_admitted(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match value.kind {
-        0u8 -> expected_kind == SCALAR_BOOL,
-        1u8 -> expected_kind == SCALAR_F32,
-        2u8 -> expected_kind == SCALAR_F64,
-        3u8 -> expected_kind == SCALAR_UNDETERMINED_NAN_F32 || expected_kind == SCALAR_F32,
-        4u8 -> expected_kind == SCALAR_UNDETERMINED_NAN_F64 || expected_kind == SCALAR_F64,
-        5u8 -> expected_kind == SCALAR_SIGNED_INT && value.int_carrier == expected_carrier && signed_value_fits_carrier(expected_carrier, value.int_signed),
-        6u8 ->
+    let outcome: bool8 = match {
+        value.kind == SCALAR_BOOL -> expected_kind == SCALAR_BOOL,
+        value.kind == SCALAR_F32 -> expected_kind == SCALAR_F32,
+        value.kind == SCALAR_F64 -> expected_kind == SCALAR_F64,
+        value.kind == SCALAR_UNDETERMINED_NAN_F32 -> expected_kind == SCALAR_UNDETERMINED_NAN_F32 || expected_kind == SCALAR_F32,
+        value.kind == SCALAR_UNDETERMINED_NAN_F64 -> expected_kind == SCALAR_UNDETERMINED_NAN_F64 || expected_kind == SCALAR_F64,
+        value.kind == SCALAR_SIGNED_INT ->
+            expected_kind == SCALAR_SIGNED_INT && value.int_carrier == expected_carrier && signed_value_fits_carrier(expected_carrier, value.int_signed),
+        value.kind == SCALAR_UNSIGNED_INT ->
             expected_kind == SCALAR_UNSIGNED_INT && value.int_carrier == expected_carrier && unsigned_value_fits_carrier(expected_carrier, value.int_unsigned),
-        7u8 ->
-            match expected_kind {
-                5u8 -> {
-                    let expected_high: u64 = match (value.int_unsigned >> 63u64) != 0u64 {
+        value.kind == SCALAR_WIDE_INT ->
+            match {
+                expected_kind == SCALAR_SIGNED_INT -> {
+                    let expected_high_word: u64 = match (value.int_unsigned >> 63u64) != 0u64 {
                         true -> 18446744073709551615u64,
                         false -> 0u64
                     };
-                    value.int_carrier == expected_carrier && value.wide_signed && value.wide_hi == expected_high && signed_value_fits_carrier(
+                    value.int_carrier == expected_carrier && value.wide_signed && value.wide_hi == expected_high_word && signed_value_fits_carrier(
                         expected_carrier,
                         value.int_signed
                     )
                 },
-                6u8 ->
+                expected_kind == SCALAR_UNSIGNED_INT ->
                     value.int_carrier == expected_carrier && !value.wide_signed && value.wide_hi == 0u64 && unsigned_value_fits_carrier(
                         expected_carrier,
                         value.int_unsigned
                     ),
                 _ -> false
             },
-        8u8 -> false,
-        9u8 -> false,
-        10u8 -> false,
+        value.kind == SCALAR_HOST_ADDRESS || value.kind == SCALAR_CALLABLE || value.kind == SCALAR_REJECTED -> false,
         _ -> false
     };
     outcome
 }
 
-machine empty_classify(
-) -> FloatClassification
-    reaches none
-{
-    FloatClassification {
-        class_ordinal: FLOAT_CLASS_NAN,
-        has_sign: false,
-        negative: false
-    }
-}
-
 machine ok_scalar(
-    slice: NumericScalar
+    scalar: NumericScalar
 ) -> NumericImportResult
     reaches none
 {
-    NumericImportResult {
-        status: EFFECT_OK_SCALAR,
-        scalar: slice,
-        classification: empty_classify()
-    }
+    NumericImportResult { status: EFFECT_OK_SCALAR, scalar: scalar, .. }
 }
 
 machine err_rejected(
 ) -> NumericImportResult
     reaches none
 {
-    NumericImportResult {
-        status: EFFECT_ERR_REJECTED,
-        scalar: scalar_bool(false),
-        classification: empty_classify()
-    }
+    NumericImportResult { status: EFFECT_ERR_REJECTED, .. }
 }
 
 machine crash_trap(
 ) -> NumericImportResult
     reaches none
 {
-    NumericImportResult {
-        status: EFFECT_CRASH_TRAP,
-        scalar: scalar_bool(false),
-        classification: empty_classify()
-    }
+    NumericImportResult { status: EFFECT_CRASH_TRAP, .. }
 }
 
 // --- IEEE 754 bit-exact classification & comparisons ------------------------
+
+machine classify_ieee_parts(
+    negative: bool8,
+    exponent: u64,
+    max_exponent: u64,
+    fraction: u64
+) -> FloatClassification
+    reaches none
+{
+    transition {
+        exponent == max_exponent && fraction != 0u64 -> FloatClassification { .. },
+        exponent == max_exponent -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_INFINITY,
+                has_sign: true,
+                negative: negative
+            },
+        exponent == 0u64 && fraction == 0u64 -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_ZERO,
+                has_sign: true,
+                negative: negative
+            },
+        exponent == 0u64 -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_SUBNORMAL,
+                has_sign: true,
+                negative: negative
+            },
+        _ -> FloatClassification {
+                class_ordinal: FLOAT_CLASS_NORMAL,
+                has_sign: true,
+                negative: negative
+            }
+    }
+}
 
 public machine classify_f32_bits(
     bits: u32
 ) -> FloatClassification
     reaches none
 {
-    let neg: bool8 = (bits >> 31u32) != 0u32;
-    let exp: u32 = (bits >> 23u32) & 0xffu32;
-    let frac: u32 = bits & 0x7fffffu32;
-    let outcome: FloatClassification = match exp {
-        0xffu32 ->
-            match frac != 0u32 {
-                true -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_NAN,
-                        has_sign: false,
-                        negative: false
-                    },
-                false -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_INFINITY,
-                        has_sign: true,
-                        negative: neg
-                    }
-            },
-        0u32 ->
-            match frac == 0u32 {
-                true -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_ZERO,
-                        has_sign: true,
-                        negative: neg
-                    },
-                false -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_SUBNORMAL,
-                        has_sign: true,
-                        negative: neg
-                    }
-            },
-        _ -> FloatClassification {
-                class_ordinal: FLOAT_CLASS_NORMAL,
-                has_sign: true,
-                negative: neg
-            }
-    };
-    outcome
+    classify_ieee_parts((bits >> 31u32) != 0u32, ((bits >> 23u32) & 0xffu32) as u64, 0xffu64, (bits & 0x7fffffu32) as u64)
 }
 
 public machine classify_f64_bits(
@@ -497,43 +396,7 @@ public machine classify_f64_bits(
 ) -> FloatClassification
     reaches none
 {
-    let neg: bool8 = (bits >> 63u64) != 0u64;
-    let exp: u64 = (bits >> 52u64) & 0x7ffu64;
-    let frac: u64 = bits & 0xfffffffffffffu64;
-    let outcome: FloatClassification = match exp {
-        0x7ffu64 ->
-            match frac != 0u64 {
-                true -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_NAN,
-                        has_sign: false,
-                        negative: false
-                    },
-                false -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_INFINITY,
-                        has_sign: true,
-                        negative: neg
-                    }
-            },
-        0u64 ->
-            match frac == 0u64 {
-                true -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_ZERO,
-                        has_sign: true,
-                        negative: neg
-                    },
-                false -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_SUBNORMAL,
-                        has_sign: true,
-                        negative: neg
-                    }
-            },
-        _ -> FloatClassification {
-                class_ordinal: FLOAT_CLASS_NORMAL,
-                has_sign: true,
-                negative: neg
-            }
-    };
-    outcome
+    classify_ieee_parts((bits >> 63u64) != 0u64, (bits >> 52u64) & 0x7ffu64, 0x7ffu64, bits & 0xfffffffffffffu64)
 }
 
 public machine classify_scalar(
@@ -542,86 +405,48 @@ public machine classify_scalar(
 ) -> FloatClassification
     reaches none
 {
-    let outcome: FloatClassification = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-        true ->
-            match slice.kind {
-                1u8 -> classify_f32_bits(slice.f32_bits),
-                _ -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_NAN,
-                        has_sign: false,
-                        negative: false
-                    }
-            },
-        false ->
-            match slice.kind {
-                2u8 -> classify_f64_bits(slice.f64_bits),
-                _ -> FloatClassification {
-                        class_ordinal: FLOAT_CLASS_NAN,
-                        has_sign: false,
-                        negative: false
-                    }
-            }
+    let outcome: FloatClassification = match {
+        format == |numeric_intrinsics|::FLOAT_FORMAT_F32 && slice.kind == SCALAR_F32 -> classify_f32_bits(slice.f32_bits),
+        format != |numeric_intrinsics|::FLOAT_FORMAT_F32 && slice.kind == SCALAR_F64 -> classify_f64_bits(slice.f64_bits),
+        _ -> FloatClassification { .. }
     };
     outcome
 }
 
 machine is_float_scalar_for_format(
-    slice: NumericScalar,
+    scalar: NumericScalar,
     format: u8
 ) -> bool8
     reaches none
 {
     transition format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-        true -> slice.kind == SCALAR_F32 || slice.kind == SCALAR_UNDETERMINED_NAN_F32,
-        false -> slice.kind == SCALAR_F64 || slice.kind == SCALAR_UNDETERMINED_NAN_F64
+        true -> scalar.kind == SCALAR_F32 || scalar.kind == SCALAR_UNDETERMINED_NAN_F32,
+        false -> scalar.kind == SCALAR_F64 || scalar.kind == SCALAR_UNDETERMINED_NAN_F64
     }
 }
 
 // IEEE 754 ordered comparison on non-NaN magnitudes encoded as sign-magnitude u64.
-// Returns 0u8 if equal (+0 == -0), 1u8 if a < b, 2u8 if a > b.
-machine cmp_non_nan_bits(
-    a_bits: u64,
-    b_bits: u64,
+// Returns 0u8 if equal (+0 == -0), 1u8 if left < right, 2u8 if left > right.
+machine compare_non_nan_bits(
+    left_bits: u64,
+    right_bits: u64,
     sign_mask: u64
 ) -> u8
     requires sign_mask >= 1u64
     reaches none
 {
-    let a_mag: u64 = a_bits & (sign_mask - 1u64);
-    let b_mag: u64 = b_bits & (sign_mask - 1u64);
-    let a_neg: bool8 = (a_bits & sign_mask) != 0u64;
-    let b_neg: bool8 = (b_bits & sign_mask) != 0u64;
-    let outcome: u8 = match a_mag == 0u64 && b_mag == 0u64 {
-        true -> 0u8,
-        false ->
-            match a_neg != b_neg {
-                true ->
-                    match a_neg {
-                        true -> 1u8,
-                        false -> 2u8
-                    },
-                false ->
-                    match a_mag == b_mag {
-                        true -> 0u8,
-                        false -> {
-                            let mag_lt: bool8 = a_mag < b_mag;
-                            match a_neg {
-                                true ->
-                                    match mag_lt {
-                                        true -> 2u8,
-                                        false -> 1u8
-                                    },
-                                false ->
-                                    match mag_lt {
-                                        true -> 1u8,
-                                        false -> 2u8
-                                    }
-                            }
-                        }
-                    }
-            }
-    };
-    outcome
+    let left_magnitude: u64 = left_bits & (sign_mask - 1u64);
+    let right_magnitude: u64 = right_bits & (sign_mask - 1u64);
+    let left_negative: bool8 = (left_bits & sign_mask) != 0u64;
+    let right_negative: bool8 = (right_bits & sign_mask) != 0u64;
+    transition {
+        left_magnitude == 0u64 && right_magnitude == 0u64 -> 0u8,
+        left_negative != right_negative && left_negative -> 1u8,
+        left_negative != right_negative -> 2u8,
+        left_magnitude == right_magnitude -> 0u8,
+        left_negative == (left_magnitude < right_magnitude) -> 2u8,
+        _ -> 1u8
+    }
 }
 
 public machine compare_floats(
@@ -632,22 +457,22 @@ public machine compare_floats(
 ) -> bool8
     reaches none
 {
-    let ca: FloatClassification = classify_scalar(left, format);
-    let cb: FloatClassification = classify_scalar(right, format);
-    let outcome: bool8 = match ca.class_ordinal == FLOAT_CLASS_NAN || cb.class_ordinal == FLOAT_CLASS_NAN {
+    let left_class: FloatClassification = classify_scalar(left, format);
+    let right_class: FloatClassification = classify_scalar(right, format);
+    let outcome: bool8 = match left_class.class_ordinal == FLOAT_CLASS_NAN || right_class.class_ordinal == FLOAT_CLASS_NAN {
         true -> operation == CMP_NOT_EQUAL,
         false -> {
-            let ord: u8 = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-                true -> cmp_non_nan_bits(left.f32_bits as u64, right.f32_bits as u64, 0x80000000u64),
-                false -> cmp_non_nan_bits(left.f64_bits, right.f64_bits, 0x8000000000000000u64)
+            let order: u8 = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
+                true -> compare_non_nan_bits(left.f32_bits as u64, right.f32_bits as u64, 0x80000000u64),
+                false -> compare_non_nan_bits(left.f64_bits, right.f64_bits, 0x8000000000000000u64)
             };
-            match operation {
-                0u8 -> ord == 0u8,
-                1u8 -> ord != 0u8,
-                2u8 -> ord == 1u8,
-                3u8 -> ord == 0u8 || ord == 1u8,
-                4u8 -> ord == 2u8,
-                5u8 -> ord == 0u8 || ord == 2u8,
+            match {
+                operation == CMP_EQUAL -> order == 0u8,
+                operation == CMP_NOT_EQUAL -> order != 0u8,
+                operation == CMP_LESS -> order == 1u8,
+                operation == CMP_LESS_OR_EQUAL -> order == 0u8 || order == 1u8,
+                operation == CMP_GREATER -> order == 2u8,
+                operation == CMP_GREATER_OR_EQUAL -> order == 0u8 || order == 2u8,
                 _ -> false
             }
         }
@@ -665,16 +490,16 @@ machine carrier_is_signed(
     carrier <= INT_CARRIER_I64
 }
 
-machine signed_carrier_min_mag(
+machine signed_carrier_min_magnitude(
     carrier: u8
 ) -> u64
     ensures result <= 9223372036854775808u64
     reaches none
 {
-    transition carrier {
-        0u8 -> 128u64,
-        1u8 -> 32768u64,
-        2u8 -> 2147483648u64,
+    transition {
+        carrier == INT_CARRIER_I8 -> 128u64,
+        carrier == INT_CARRIER_I16 -> 32768u64,
+        carrier == INT_CARRIER_I32 -> 2147483648u64,
         _ -> 9223372036854775808u64
     }
 }
@@ -685,10 +510,10 @@ machine signed_carrier_max(
     ensures result <= 9223372036854775807u64
     reaches none
 {
-    transition carrier {
-        0u8 -> 127u64,
-        1u8 -> 32767u64,
-        2u8 -> 2147483647u64,
+    transition {
+        carrier == INT_CARRIER_I8 -> 127u64,
+        carrier == INT_CARRIER_I16 -> 32767u64,
+        carrier == INT_CARRIER_I32 -> 2147483647u64,
         _ -> 9223372036854775807u64
     }
 }
@@ -698,58 +523,34 @@ machine unsigned_carrier_max(
 ) -> u64
     reaches none
 {
-    transition carrier {
-        4u8 -> 255u64,
-        5u8 -> 65535u64,
-        6u8 -> 4294967295u64,
+    transition {
+        carrier == INT_CARRIER_U8 -> 255u64,
+        carrier == INT_CARRIER_U16 -> 65535u64,
+        carrier == INT_CARRIER_U32 -> 4294967295u64,
         _ -> 18446744073709551615u64
     }
 }
 
-machine signed_from_neg_mag(
-    mag: u64
+machine signed_from_negative_magnitude(
+    magnitude: u64
 ) -> i64
-    requires mag <= 9223372036854775808u64
+    requires magnitude <= 9223372036854775808u64
     reaches none
 {
-    let outcome: i64 = match mag == 9223372036854775808u64 {
+    transition magnitude == 9223372036854775808u64 {
         true -> -9223372036854775807i64 - 1i64,
-        false -> {
-            let position: i64 = mag as i64;
-            0i64 - position
-        }
-    };
-    outcome
+        false -> 0i64 - (magnitude as i64)
+    }
 }
 
-machine saturate_signed(
-    carrier: u8,
-    is_nan: bool8,
-    is_negative: bool8
+machine zero_integer_result(
+    carrier: u8
 ) -> NumericImportResult
     reaches none
 {
-    let outcome: NumericImportResult = match is_nan {
+    let outcome: NumericImportResult = match carrier_is_signed(carrier) {
         true -> ok_scalar(scalar_signed(carrier, 0i64)),
-        false ->
-            match is_negative {
-                true -> ok_scalar(scalar_signed(carrier, signed_from_neg_mag(signed_carrier_min_mag(carrier)))),
-                false -> ok_scalar(scalar_signed(carrier, signed_carrier_max(carrier) as i64))
-            }
-    };
-    outcome
-}
-
-machine saturate_unsigned(
-    carrier: u8,
-    is_nan: bool8,
-    is_negative: bool8
-) -> NumericImportResult
-    reaches none
-{
-    let outcome: NumericImportResult = match is_nan || is_negative {
-        true -> ok_scalar(scalar_unsigned(carrier, 0u64)),
-        false -> ok_scalar(scalar_unsigned(carrier, unsigned_carrier_max(carrier)))
+        false -> ok_scalar(scalar_unsigned(carrier, 0u64))
     };
     outcome
 }
@@ -758,75 +559,56 @@ machine out_of_range_to_int(
     carrier: u8,
     domain: u8,
     is_nan: bool8,
-    is_negative: bool8
+    negative: bool8
 ) -> NumericImportResult
     reaches none
 {
-    let outcome: NumericImportResult = match domain {
-        0u8 ->
-            match carrier_is_signed(carrier) {
-                true -> saturate_signed(carrier, is_nan, is_negative),
-                false -> saturate_unsigned(carrier, is_nan, is_negative)
+    let outcome: NumericImportResult = match {
+        domain == TO_INT_SATURATING && carrier_is_signed(carrier) ->
+            match {
+                is_nan -> ok_scalar(scalar_signed(carrier, 0i64)),
+                negative -> ok_scalar(scalar_signed(carrier, signed_from_negative_magnitude(signed_carrier_min_magnitude(carrier)))),
+                _ -> ok_scalar(scalar_signed(carrier, signed_carrier_max(carrier) as i64))
             },
-        2u8 -> crash_trap(),
+        domain == TO_INT_SATURATING ->
+            match is_nan || negative {
+                true -> ok_scalar(scalar_unsigned(carrier, 0u64)),
+                false -> ok_scalar(scalar_unsigned(carrier, unsigned_carrier_max(carrier)))
+            },
+        domain == TO_INT_TRAPPING -> crash_trap(),
         _ -> err_rejected()
     };
     outcome
 }
 
-// Truncates a finite normal IEEE binary64 value (sign + biased exponent + 52-bit frac)
-// or binary32 value (widened to binary64 exponent/mantissa) toward zero.
+// Truncates a finite normal IEEE binary64 value (or widened binary32 value) toward zero.
 machine truncate_finite_normal(
-    neg: bool8,
-    unbiased_exp: i64,
-    sig53: u64,
+    negative: bool8,
+    unbiased_exponent: i64,
+    significand53: u64,
     carrier: u8,
     domain: u8
 ) -> NumericImportResult
-    requires sig53 >= 0x10000000000000u64 && sig53 < 0x20000000000000u64
+    requires significand53 >= 0x10000000000000u64 && significand53 < 0x20000000000000u64
     reaches none
 {
-    let outcome: NumericImportResult = match unbiased_exp < 0i64 {
-        true ->
-            match carrier_is_signed(carrier) {
-                true -> ok_scalar(scalar_signed(carrier, 0i64)),
-                false -> ok_scalar(scalar_unsigned(carrier, 0u64))
-            },
-        false ->
-            match unbiased_exp >= 64i64 {
-                true -> out_of_range_to_int(carrier, domain, false, neg),
-                false -> {
-                    let entry: u64 = unbiased_exp as u64;
-                    let mag: u64 = match entry >= 52u64 {
-                        true -> sig53 << (entry - 52u64),
-                        false -> sig53 >>(52u64 - entry)
-                    };
-                    match carrier_is_signed(carrier) {
-                        true ->
-                            match neg {
-                                true ->
-                                    match mag <= signed_carrier_min_mag(carrier) {
-                                        true -> ok_scalar(scalar_signed(carrier, signed_from_neg_mag(mag))),
-                                        false -> out_of_range_to_int(carrier, domain, false, true)
-                                    },
-                                false ->
-                                    match mag <= signed_carrier_max(carrier) {
-                                        true -> ok_scalar(scalar_signed(carrier, mag as i64)),
-                                        false -> out_of_range_to_int(carrier, domain, false, false)
-                                    }
-                            },
-                        false ->
-                            match neg {
-                                true -> out_of_range_to_int(carrier, domain, false, true),
-                                false ->
-                                    match mag <= unsigned_carrier_max(carrier) {
-                                        true -> ok_scalar(scalar_unsigned(carrier, mag)),
-                                        false -> out_of_range_to_int(carrier, domain, false, false)
-                                    }
-                            }
-                    }
-                }
+    let outcome: NumericImportResult = match {
+        unbiased_exponent < 0i64 -> zero_integer_result(carrier),
+        unbiased_exponent >= 64i64 -> out_of_range_to_int(carrier, domain, false, negative),
+        _ -> {
+            let exponent_shift: u64 = unbiased_exponent as u64;
+            let magnitude: u64 = match exponent_shift >= 52u64 {
+                true -> significand53 << (exponent_shift - 52u64),
+                false -> significand53 >>(52u64 - exponent_shift)
+            };
+            match {
+                carrier_is_signed(carrier) && negative && magnitude <= signed_carrier_min_magnitude(carrier) ->
+                    ok_scalar(scalar_signed(carrier, signed_from_negative_magnitude(magnitude))),
+                carrier_is_signed(carrier) && !negative && magnitude <= signed_carrier_max(carrier) -> ok_scalar(scalar_signed(carrier, magnitude as i64)),
+                !carrier_is_signed(carrier) && !negative && magnitude <= unsigned_carrier_max(carrier) -> ok_scalar(scalar_unsigned(carrier, magnitude)),
+                _ -> out_of_range_to_int(carrier, domain, false, negative)
             }
+        }
     };
     outcome
 }
@@ -839,176 +621,197 @@ public machine truncate_float_to_integer(
 ) -> NumericImportResult
     reaches none
 {
-    let format_matches: bool8 = (format == |numeric_intrinsics|::FLOAT_FORMAT_F32 && (arg.kind == SCALAR_F32 || arg.kind == SCALAR_UNDETERMINED_NAN_F32))
-        || (format == |numeric_intrinsics|::FLOAT_FORMAT_F64 && (arg.kind == SCALAR_F64 || arg.kind == SCALAR_UNDETERMINED_NAN_F64));
-    let outcome: NumericImportResult = match !format_matches || carrier > INT_CARRIER_U64 || domain > TO_INT_TRAPPING {
+    let format_known: bool8 = format == |numeric_intrinsics|::FLOAT_FORMAT_F32 || format == |numeric_intrinsics|::FLOAT_FORMAT_F64;
+    let outcome: NumericImportResult = match !format_known || !is_float_scalar_for_format(arg, format) || carrier > INT_CARRIER_U64 || domain > TO_INT_TRAPPING {
         true -> err_rejected(),
         false -> {
-            let cls: FloatClassification = classify_scalar(arg, format);
-            match cls.class_ordinal {
-                0u8 -> out_of_range_to_int(carrier, domain, true, false),
-                1u8 -> out_of_range_to_int(carrier, domain, false, cls.negative),
-                3u8 ->
-                    match carrier_is_signed(carrier) {
-                        true -> ok_scalar(scalar_signed(carrier, 0i64)),
-                        false -> ok_scalar(scalar_unsigned(carrier, 0u64))
-                    },
-                4u8 ->
-                    match carrier_is_signed(carrier) {
-                        true -> ok_scalar(scalar_signed(carrier, 0i64)),
-                        false -> ok_scalar(scalar_unsigned(carrier, 0u64))
-                    },
-                _ ->
-                    match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-                        true -> {
-                            let exp_u: i64 = (((arg.f32_bits >> 23u32) & 0xffu32) as i64) - 127i64;
-                            let sig53: u64 = (((arg.f32_bits & 0x7fffffu32) as u64) | 0x800000u64) << 29u64;
-                            truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
-                        },
-                        false -> {
-                            let exp_u: i64 = (((arg.f64_bits >> 52u64) & 0x7ffu64) as i64) - 1023i64;
-                            let sig53: u64 = (arg.f64_bits & 0xfffffffffffffu64) | 0x10000000000000u64;
-                            truncate_finite_normal(cls.negative, exp_u, sig53, carrier, domain)
-                        }
-                    }
+            let classification: FloatClassification = classify_scalar(arg, format);
+            match {
+                classification.class_ordinal == FLOAT_CLASS_NAN -> out_of_range_to_int(carrier, domain, true, false),
+                classification.class_ordinal == FLOAT_CLASS_INFINITY -> out_of_range_to_int(carrier, domain, false, classification.negative),
+                classification.class_ordinal == FLOAT_CLASS_SUBNORMAL || classification.class_ordinal == FLOAT_CLASS_ZERO -> zero_integer_result(carrier),
+                format == |numeric_intrinsics|::FLOAT_FORMAT_F32 -> {
+                    let unbiased_exponent: i64 = (((arg.f32_bits >> 23u32) & 0xffu32) as i64) - 127i64;
+                    let significand53: u64 = (((arg.f32_bits & 0x7fffffu32) as u64) | 0x800000u64) << 29u64;
+                    truncate_finite_normal(classification.negative, unbiased_exponent, significand53, carrier, domain)
+                },
+                _ -> {
+                    let unbiased_exponent: i64 = (((arg.f64_bits >> 52u64) & 0x7ffu64) as i64) - 1023i64;
+                    let significand53: u64 = (arg.f64_bits & 0xfffffffffffffu64) | 0x10000000000000u64;
+                    truncate_finite_normal(classification.negative, unbiased_exponent, significand53, carrier, domain)
+                }
             }
         }
     };
     outcome
 }
 
-// --- Float bit extraction and arithmetic NaN policy -------------------------
+// --- Float format parameters and arithmetic NaN policy ----------------------
 
 const CANONICAL_QNAN_F32: u32 = 0x7fc00000u32;
 const CANONICAL_QNAN_F64: u64 = 0x7ff8000000000000u64;
+const ROUND_NEAREST_EVEN: u8 = 3u8;
 
-machine decode_f32_bits(
-    slice: NumericScalar
-) -> u32
+data FloatFormatSpec [copy] {
+    fraction_bits: u64;
+    exponent_bits: u64;
+    exponent_bias: i64;
+    sign_mask: u64;
+    infinity_magnitude: u64;
+    canonical_qnan: u64;
+}
+
+machine float_format_spec(
+    format: u8
+) -> FloatFormatSpec
+    ensures result.fraction_bits == 23u64 || result.fraction_bits == 52u64
+    ensures result.exponent_bits == 8u64 || result.exponent_bits == 11u64
+    ensures result.exponent_bias == 127i64 || result.exponent_bias == 1023i64
     reaches none
 {
-    transition slice.kind == SCALAR_F32 {
-        true -> slice.f32_bits,
-        false -> CANONICAL_QNAN_F32
+    transition format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
+        true ->
+            FloatFormatSpec {
+                fraction_bits: 23u64,
+                exponent_bits: 8u64,
+                exponent_bias: 127i64,
+                sign_mask: 0x80000000u64,
+                infinity_magnitude: 0x7f800000u64,
+                canonical_qnan: CANONICAL_QNAN_F32 as u64
+            },
+        false ->
+            FloatFormatSpec {
+                fraction_bits: 52u64,
+                exponent_bits: 11u64,
+                exponent_bias: 1023i64,
+                sign_mask: 0x8000000000000000u64,
+                infinity_magnitude: 0x7ff0000000000000u64,
+                canonical_qnan: CANONICAL_QNAN_F64
+            }
     }
 }
 
-machine decode_f64_bits(
-    slice: NumericScalar
+machine decode_float_bits(
+    scalar: NumericScalar,
+    format: u8
 ) -> u64
     reaches none
 {
-    transition slice.kind == SCALAR_F64 {
-        true -> slice.f64_bits,
-        false -> CANONICAL_QNAN_F64
+    transition {
+        format == |numeric_intrinsics|::FLOAT_FORMAT_F32 && scalar.kind == SCALAR_F32 -> scalar.f32_bits as u64,
+        format == |numeric_intrinsics|::FLOAT_FORMAT_F32 -> CANONICAL_QNAN_F32 as u64,
+        scalar.kind == SCALAR_F64 -> scalar.f64_bits,
+        _ -> CANONICAL_QNAN_F64
     }
 }
 
 // Mirrors `FloatEvaluation::arithmetic_result` in Rust: compile-time NaN yields
 // `UndeterminedNaN(format)`, while runtime NaN yields canonical quiet NaN bits.
-machine finish_f32_bits(
+machine finish_float_bits(
     evaluation: u8,
-    bits: u32
-) -> NumericImportResult
-    reaches none
-{
-    let outcome: NumericImportResult = match classify_f32_bits(bits).class_ordinal == FLOAT_CLASS_NAN {
-        true ->
-            match evaluation == FLOAT_EVAL_COMPILE_TIME {
-                true -> ok_scalar(scalar_undetermined_nan(|numeric_intrinsics|::FLOAT_FORMAT_F32)),
-                false -> ok_scalar(scalar_f32(CANONICAL_QNAN_F32))
-            },
-        false -> ok_scalar(scalar_f32(bits))
-    };
-    outcome
-}
-
-machine finish_f64_bits(
-    evaluation: u8,
+    format: u8,
     bits: u64
 ) -> NumericImportResult
     reaches none
 {
-    let outcome: NumericImportResult = match classify_f64_bits(bits).class_ordinal == FLOAT_CLASS_NAN {
-        true ->
-            match evaluation == FLOAT_EVAL_COMPILE_TIME {
-                true -> ok_scalar(scalar_undetermined_nan(|numeric_intrinsics|::FLOAT_FORMAT_F64)),
-                false -> ok_scalar(scalar_f64(CANONICAL_QNAN_F64))
-            },
-        false -> ok_scalar(scalar_f64(bits))
+    let is_f32: bool8 = format == |numeric_intrinsics|::FLOAT_FORMAT_F32;
+    let bits32: u32 = (bits & 0xffffffffu64) as u32;
+    let is_nan: bool8 = match is_f32 {
+        true -> classify_f32_bits(bits32).class_ordinal == FLOAT_CLASS_NAN,
+        false -> classify_f64_bits(bits).class_ordinal == FLOAT_CLASS_NAN
+    };
+    let outcome: NumericImportResult = match {
+        is_nan && evaluation == FLOAT_EVAL_COMPILE_TIME -> ok_scalar(scalar_undetermined_nan(format)),
+        is_nan && is_f32 -> ok_scalar(scalar_f32(CANONICAL_QNAN_F32)),
+        is_nan -> ok_scalar(scalar_f64(CANONICAL_QNAN_F64)),
+        is_f32 -> ok_scalar(scalar_f32(bits32)),
+        _ -> ok_scalar(scalar_f64(bits))
     };
     outcome
 }
 
-// --- Bit-exact portable IEEE-754 FMA (192-bit exact accumulator) ------------
-
-const ROUND_NEAREST_EVEN: u8 = 3u8;
-
-data U192 [copy] {
-    hi: u64;
-    mid: u64;
-    lo: u64;
+machine signed_infinity_bits(
+    spec: FloatFormatSpec,
+    negative: bool8
+) -> u64
+    reaches none
+{
+    transition negative {
+        true -> spec.sign_mask | spec.infinity_magnitude,
+        false -> spec.infinity_magnitude
+    }
 }
 
-data SigRound [copy] {
-    sig: u64;
+machine signed_zero_bits(
+    spec: FloatFormatSpec,
+    negative: bool8
+) -> u64
+    reaches none
+{
+    transition negative {
+        true -> spec.sign_mask,
+        false -> 0u64
+    }
+}
+
+// --- Bit-exact portable IEEE-754 arithmetic (192-bit exact accumulator) -----
+
+data U192 [copy] {
+    high: u64;
+    middle: u64;
+    low: u64;
+}
+
+data SignificandRounding [copy] {
+    significand: u64;
     round_bit: bool8;
     sticky: bool8;
 }
 
 data UnpackedFloat [copy] {
-    neg: bool8;
-    sig: u64;
-    exp: i64;
+    negative: bool8;
+    significand: u64;
+    exponent: i64;
 }
 
-machine u192_zero(
+data SoftDivOutcome [copy] {
+    quotient: u64;
+    remainder: u64;
+}
+
+machine u192_from_low(
+    low_word: u64
 ) -> U192
     reaches none
 {
-    U192 { hi: 0u64, mid: 0u64, lo: 0u64 }
+    U192 { low: low_word, .. }
 }
 
 machine u192_is_zero(
-    first_value: U192
+    accumulator: U192
 ) -> bool8
     reaches none
 {
-    first_value.hi == 0u64 && first_value.mid == 0u64 && first_value.lo == 0u64
+    accumulator.high == 0u64 && accumulator.middle == 0u64 && accumulator.low == 0u64
 }
 
-machine u192_cmp(
+machine u192_compare(
     left: U192,
     right: U192
 ) -> u8
     reaches none
 {
-    // 0: eq, 1: lt, 2: gt
-    let outcome: u8 = match left.hi != right.hi {
-        true ->
-            match left.hi < right.hi {
-                true -> 1u8,
-                false -> 2u8
-            },
-        false ->
-            match left.mid != right.mid {
-                true ->
-                    match left.mid < right.mid {
-                        true -> 1u8,
-                        false -> 2u8
-                    },
-                false ->
-                    match left.lo != right.lo {
-                        true ->
-                            match left.lo < right.lo {
-                                true -> 1u8,
-                                false -> 2u8
-                            },
-                        false -> 0u8
-                    }
-            }
-    };
-    outcome
+    // 0: equal, 1: less, 2: greater
+    let ordering_equal: u8 = 0u8;
+    transition {
+        left.high < right.high -> 1u8,
+        left.high > right.high -> 2u8,
+        left.middle < right.middle -> 1u8,
+        left.middle > right.middle -> 2u8,
+        left.low < right.low -> 1u8,
+        left.low > right.low -> 2u8,
+        _ -> ordering_equal
+    }
 }
 
 machine u192_add(
@@ -1017,24 +820,23 @@ machine u192_add(
 ) -> U192
     reaches none
 {
-    let low: u64 = left.lo +% right.lo;
-    let carry_from_low_word: u64 = match low < left.lo {
+    let low_sum: u64 = left.low +% right.low;
+    let carry_from_low: u64 = match low_sum < left.low {
         true -> 1u64,
         false -> 0u64
     };
-    let middle_sum_before_carry: u64 = left.mid +% right.mid;
-    let carry_from_middle_sum: u64 = match middle_sum_before_carry < left.mid {
+    let middle_base: u64 = left.middle +% right.middle;
+    let carry_from_middle: u64 = match middle_base < left.middle {
         true -> 1u64,
         false -> 0u64
     };
-    let midpoint: u64 = middle_sum_before_carry +% carry_from_low_word;
-    let carry_from_carry_in: u64 = match midpoint < middle_sum_before_carry {
+    let middle_sum: u64 = middle_base +% carry_from_low;
+    let carry_from_carry_in: u64 = match middle_sum < middle_base {
         true -> 1u64,
         false -> 0u64
     };
-    let high_sum_before_carry: u64 = left.hi +% right.hi;
-    let high: u64 = high_sum_before_carry +% (carry_from_middle_sum +% carry_from_carry_in);
-    U192 { hi: high, mid: midpoint, lo: low }
+    let high_sum: u64 = (left.high +% right.high) +% (carry_from_middle +% carry_from_carry_in);
+    U192 { high: high_sum, middle: middle_sum, low: low_sum }
 }
 
 machine u192_sub(
@@ -1043,127 +845,121 @@ machine u192_sub(
 ) -> U192
     reaches none
 {
-    let low: u64 = left.lo -% right.lo;
-    let borrow_from_low_word: u64 = match left.lo < right.lo {
+    let low_diff: u64 = left.low -% right.low;
+    let borrow_from_low: u64 = match left.low < right.low {
         true -> 1u64,
         false -> 0u64
     };
-    let middle_difference_before_borrow: u64 = left.mid -% right.mid;
-    let borrow_from_middle_difference: u64 = match left.mid < right.mid {
+    let middle_base: u64 = left.middle -% right.middle;
+    let borrow_from_middle: u64 = match left.middle < right.middle {
         true -> 1u64,
         false -> 0u64
     };
-    let midpoint: u64 = middle_difference_before_borrow -% borrow_from_low_word;
-    let borrow_from_borrow_in: u64 = match middle_difference_before_borrow < borrow_from_low_word {
+    let middle_diff: u64 = middle_base -% borrow_from_low;
+    let borrow_from_borrow_in: u64 = match middle_base < borrow_from_low {
         true -> 1u64,
         false -> 0u64
     };
-    let high_difference_before_borrow: u64 = left.hi -% right.hi;
-    let high: u64 = high_difference_before_borrow -% (borrow_from_middle_difference +% borrow_from_borrow_in);
-    U192 { hi: high, mid: midpoint, lo: low }
+    let high_diff: u64 = (left.high -% right.high) -% (borrow_from_middle +% borrow_from_borrow_in);
+    U192 { high: high_diff, middle: middle_diff, low: low_diff }
 }
 
 machine u192_shl(
-    first_value: U192,
+    accumulator: U192,
     shift: u64
 ) -> U192
     requires shift <= 192u64
     reaches none
 {
     let outcome: U192 = match {
-        shift == 0u64 -> first_value,
-        shift == 64u64 -> U192 { hi: first_value.mid, mid: first_value.lo, lo: 0u64 },
-        shift == 128u64 -> U192 { hi: first_value.lo, mid: 0u64, lo: 0u64 },
-        shift == 192u64 -> u192_zero(),
+        shift == 0u64 -> accumulator,
+        shift == 64u64 -> U192 { high: accumulator.middle, middle: accumulator.low, low: 0u64 },
+        shift == 128u64 -> U192 { high: accumulator.low, .. },
+        shift == 192u64 -> U192 { .. },
         shift < 64u64 -> {
-            let inv: u64 = 64u64 - shift;
+            let complement_shift: u64 = 64u64 - shift;
             U192 {
-                hi: (first_value.hi <<% shift) | (first_value.mid >>% inv),
-                mid: (first_value.mid <<% shift) | (first_value.lo >>% inv),
-                lo: first_value.lo <<% shift
+                high: (accumulator.high <<% shift) | (accumulator.middle >>% complement_shift),
+                middle: (accumulator.middle <<% shift) | (accumulator.low >>% complement_shift),
+                low: accumulator.low <<% shift
             }
         },
         shift < 128u64 -> {
-            let slice: u64 = shift - 64u64;
-            let inv: u64 = 64u64 - slice;
+            let word_shift: u64 = shift - 64u64;
+            let complement_shift: u64 = 64u64 - word_shift;
             U192 {
-                hi: (first_value.mid <<% slice) | (first_value.lo >>% inv),
-                mid: first_value.lo <<% slice,
-                lo: 0u64
+                high: (accumulator.middle <<% word_shift) | (accumulator.low >>% complement_shift),
+                middle: accumulator.low <<% word_shift,
+                low: 0u64
             }
         },
-        _ -> {
-            let size: u64 = shift - 128u64;
-            U192 { hi: first_value.lo <<% size, mid: 0u64, lo: 0u64 }
-        }
+        _ -> U192 { high: accumulator.low <<% (shift - 128u64), .. }
     };
     outcome
 }
 
 machine u192_shr(
-    first_value: U192,
+    accumulator: U192,
     shift: u64
 ) -> U192
     requires shift <= 192u64
     reaches none
 {
     let outcome: U192 = match {
-        shift == 0u64 -> first_value,
-        shift == 64u64 -> U192 { hi: 0u64, mid: first_value.hi, lo: first_value.mid },
-        shift == 128u64 -> U192 { hi: 0u64, mid: 0u64, lo: first_value.hi },
-        shift == 192u64 -> u192_zero(),
+        shift == 0u64 -> accumulator,
+        shift == 64u64 -> U192 {
+                high: 0u64,
+                middle: accumulator.high,
+                low: accumulator.middle
+            },
+        shift == 128u64 -> U192 { low: accumulator.high, .. },
+        shift == 192u64 -> U192 { .. },
         shift < 64u64 -> {
-            let inv: u64 = 64u64 - shift;
+            let complement_shift: u64 = 64u64 - shift;
             U192 {
-                hi: first_value.hi >>% shift,
-                mid: (first_value.mid >>% shift) | (first_value.hi <<% inv),
-                lo: (first_value.lo >>% shift) | (first_value.mid <<% inv)
+                high: accumulator.high >>% shift,
+                middle: (accumulator.middle >>% shift) | (accumulator.high <<% complement_shift),
+                low: (accumulator.low >>% shift) | (accumulator.middle <<% complement_shift)
             }
         },
         shift < 128u64 -> {
-            let slice: u64 = shift - 64u64;
-            let inv: u64 = 64u64 - slice;
+            let word_shift: u64 = shift - 64u64;
+            let complement_shift: u64 = 64u64 - word_shift;
             U192 {
-                hi: 0u64,
-                mid: first_value.hi >>% slice,
-                lo: (first_value.mid >>% slice) | (first_value.hi <<% inv)
+                high: 0u64,
+                middle: accumulator.high >>% word_shift,
+                low: (accumulator.middle >>% word_shift) | (accumulator.high <<% complement_shift)
             }
         },
-        _ -> {
-            let size: u64 = shift - 128u64;
-            U192 { hi: 0u64, mid: 0u64, lo: first_value.hi >>% size }
-        }
+        _ -> U192 { low: accumulator.high >>% (shift - 128u64), .. }
     };
     outcome
 }
 
 machine u192_bit(
-    first_value: U192,
-    position: u64
+    accumulator: U192,
+    bit_position: u64
 ) -> bool8
     reaches none
 {
     transition {
-        position < 64u64 -> ((first_value.lo >>% position) & 1u64) != 0u64,
-        position < 128u64 -> ((first_value.mid >>(position - 64u64)) & 1u64) != 0u64,
-        position < 192u64 -> ((first_value.hi >>(position - 128u64)) & 1u64) != 0u64,
+        bit_position < 64u64 -> ((accumulator.low >>% bit_position) & 1u64) != 0u64,
+        bit_position < 128u64 -> ((accumulator.middle >>(bit_position - 64u64)) & 1u64) != 0u64,
+        bit_position < 192u64 -> ((accumulator.high >>(bit_position - 128u64)) & 1u64) != 0u64,
         _ -> false
     }
 }
 
 machine u192_any_low_bits(
-    first_value: U192,
-    count: u64
+    accumulator: U192,
+    bit_count: u64
 ) -> bool8
     reaches none
 {
     let outcome: bool8 = match {
-        count == 0u64 -> false,
-        count >= 192u64 -> !u192_is_zero(first_value),
-        _ -> {
-            let kept: U192 = u192_shl(first_value, 192u64 - count);
-            !u192_is_zero(kept)
-        }
+        bit_count == 0u64 -> false,
+        bit_count >= 192u64 -> !u192_is_zero(accumulator),
+        _ -> !u192_is_zero(u192_shl(accumulator, 192u64 - bit_count))
     };
     outcome
 }
@@ -1175,95 +971,94 @@ machine u64_msb(
     ensures result < 64u64
     reaches none
 {
-    scan(value, 63u64)
+    scan_msb(value, 63u64)
 
-    machine scan(
-        value: u64,
-        bit: u64
+    machine scan_msb(
+        word: u64,
+        bit_index: u64
     ) -> u64
-        requires bit < 64u64
+        requires bit_index < 64u64
         ensures result < 64u64
-        terminates by bit
+        terminates by bit_index
         reaches none
     {
         transition {
-            ((value >>% bit) & 1u64) != 0u64 -> bit,
-            bit == 0u64 -> 0u64,
-            _ -> scan(value, bit - 1u64)
+            ((word >>% bit_index) & 1u64) != 0u64 -> bit_index,
+            bit_index == 0u64 -> 0u64,
+            _ -> scan_msb(word, bit_index - 1u64)
         }
     }
 }
 
 machine u192_msb(
-    first_value: U192
+    accumulator: U192
 ) -> u64
     ensures result < 192u64
     reaches none
 {
     let outcome: u64 = match {
-        first_value.hi != 0u64 -> 128u64 + u64_msb(first_value.hi),
-        first_value.mid != 0u64 -> 64u64 + u64_msb(first_value.mid),
-        first_value.lo != 0u64 -> u64_msb(first_value.lo),
+        accumulator.high != 0u64 -> 128u64 + u64_msb(accumulator.high),
+        accumulator.middle != 0u64 -> 64u64 + u64_msb(accumulator.middle),
+        accumulator.low != 0u64 -> u64_msb(accumulator.low),
         _ -> 0u64
     };
     outcome
 }
 
-// Exact 64x64 -> 128-bit unsigned product in (hi=0, mid, lo).
-machine mul_u64_to_u192(
+// Exact 64x64 -> 128-bit unsigned product in (high=0, middle, low).
+machine multiply_u64_to_u192(
     left: u64,
     right: u64
 ) -> U192
     reaches none
 {
-    let left_low_word: u64 = left & 0xffffffffu64;
-    let left_high_word: u64 = left >>% 32u64;
-    let right_low_word: u64 = right & 0xffffffffu64;
-    let right_high_word: u64 = right >>% 32u64;
-    let p00: u64 = left_low_word *% right_low_word;
-    let p01: u64 = left_low_word *% right_high_word;
-    let p10: u64 = left_high_word *% right_low_word;
-    let p11: u64 = left_high_word *% right_high_word;
-    let mid_sum: u64 = (p00 >>% 32u64) +% (p01 & 0xffffffffu64) +% (p10 & 0xffffffffu64);
-    let low_word: u64 = (p00 & 0xffffffffu64) | ((mid_sum & 0xffffffffu64) <<% 32u64);
-    let middle_word_sum: u64 = p11 +% (p01 >>% 32u64) +% (p10 >>% 32u64) +% (mid_sum >>% 32u64);
-    U192 { hi: 0u64, mid: middle_word_sum, lo: low_word }
+    let left_low: u64 = left & 0xffffffffu64;
+    let left_high: u64 = left >>% 32u64;
+    let right_low: u64 = right & 0xffffffffu64;
+    let right_high: u64 = right >>% 32u64;
+    let product_ll: u64 = left_low *% right_low;
+    let product_lh: u64 = left_low *% right_high;
+    let product_hl: u64 = left_high *% right_low;
+    let product_hh: u64 = left_high *% right_high;
+    let middle_carry: u64 = (product_ll >>% 32u64) +% (product_lh & 0xffffffffu64) +% (product_hl & 0xffffffffu64);
+    let low_word: u64 = (product_ll & 0xffffffffu64) | ((middle_carry & 0xffffffffu64) <<% 32u64);
+    let middle_word: u64 = product_hh +% (product_lh >>% 32u64) +% (product_hl >>% 32u64) +% (middle_carry >>% 32u64);
+    U192 { high: 0u64, middle: middle_word, low: low_word }
 }
 
 machine unpack_finite_nonzero(
     bits: u64,
-    fbits: u64,
-    ebits: u64,
-    bias: i64
+    spec: FloatFormatSpec
 ) -> UnpackedFloat
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
-    ensures result.exp >= -2000i64 && result.exp <= 2000i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
+    ensures result.exponent >= -2000i64 && result.exponent <= 2000i64
     reaches none
 {
-    let neg: bool8 = ((bits >>(fbits + ebits)) & 1u64) != 0u64;
-    let exp_mask: u64 = (1u64 <<% ebits) -% 1u64;
-    let frac_mask: u64 = (1u64 <<% fbits) -% 1u64;
-    let raw_exp: u64 = (bits >>% fbits) & exp_mask;
-    let frac: u64 = bits & frac_mask;
+    let negative: bool8 = ((bits >>(spec.fraction_bits + spec.exponent_bits)) & 1u64) != 0u64;
+    let exponent_mask: u64 = (1u64 <<% spec.exponent_bits) -% 1u64;
+    let fraction_mask: u64 = (1u64 <<% spec.fraction_bits) -% 1u64;
+    let raw_exponent: u64 = (bits >>% spec.fraction_bits) & exponent_mask;
+    let fraction: u64 = bits & fraction_mask;
     let outcome: UnpackedFloat = match {
-        raw_exp > 0u64 && raw_exp < 2048u64 -> UnpackedFloat {
-                neg: neg,
-                sig: (1u64 <<% fbits) | frac,
-                exp: (raw_exp as i64) - bias - (fbits as i64)
+        raw_exponent > 0u64 && raw_exponent < 2048u64 ->
+            UnpackedFloat {
+                negative: negative,
+                significand: (1u64 <<% spec.fraction_bits) | fraction,
+                exponent: (raw_exponent as i64) - spec.exponent_bias - (spec.fraction_bits as i64)
             },
-        frac == 0u64 -> UnpackedFloat { neg: neg, sig: 0u64, exp: 0i64 },
+        fraction == 0u64 -> UnpackedFloat { negative: negative, .. },
         _ -> {
-            let top: u64 = u64_msb(frac);
-            let lsh: u64 = match top < fbits {
-                true -> fbits - top,
+            let leading_bit: u64 = u64_msb(fraction);
+            let left_shift: u64 = match leading_bit < spec.fraction_bits {
+                true -> spec.fraction_bits - leading_bit,
                 false -> 0u64
             };
             UnpackedFloat {
-                neg: neg,
-                sig: frac <<% lsh,
-                exp: 1i64 - bias - (fbits as i64) - (lsh as i64)
+                negative: negative,
+                significand: fraction <<% left_shift,
+                exponent: 1i64 - spec.exponent_bias - (spec.fraction_bits as i64) - (left_shift as i64)
             }
         }
     };
@@ -1271,191 +1066,184 @@ machine unpack_finite_nonzero(
 }
 
 machine pack_overflow(
-    neg: bool8,
-    fbits: u64,
-    ebits: u64,
+    negative: bool8,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let to_inf: bool8 = match rounding {
-        3u8 -> true,
-        0u8 -> false,
-        1u8 -> !neg,
-        _ -> neg
+    let to_infinity: bool8 = match {
+        rounding == ROUND_NEAREST_EVEN -> true,
+        rounding == ROUND_TOWARD_ZERO -> false,
+        rounding == ROUND_TOWARD_POSITIVE -> !negative,
+        _ -> negative
     };
-    let sign_bit: u64 = match neg {
-        true -> 1u64 <<% (fbits + ebits),
-        false -> 0u64
-    };
-    let maximum_exp: u64 = (1u64 <<% ebits) -% 1u64;
-    let frac_mask: u64 = (1u64 <<% fbits) -% 1u64;
-    transition to_inf {
-        true -> sign_bit | (maximum_exp <<% fbits),
-        false -> sign_bit | ((maximum_exp -% 1u64) <<% fbits) | frac_mask
+    let sign_bit: u64 = signed_zero_bits(spec, negative);
+    let max_exponent: u64 = (1u64 <<% spec.exponent_bits) -% 1u64;
+    let fraction_mask: u64 = (1u64 <<% spec.fraction_bits) -% 1u64;
+    transition to_infinity {
+        true -> sign_bit | (max_exponent <<% spec.fraction_bits),
+        false -> sign_bit | ((max_exponent -% 1u64) <<% spec.fraction_bits) | fraction_mask
     }
 }
 
 machine round_u192_to_ieee(
-    r_sign: bool8,
-    mag: U192,
-    base_exp: i64,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
+    result_negative: bool8,
+    magnitude: U192,
+    base_exponent: i64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
-    requires base_exp >= -10000i64 && base_exp <= 10000i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
+    requires base_exponent >= -10000i64 && base_exponent <= 10000i64
     reaches none
 {
-    let msb: u64 = u192_msb(mag);
-    let unbiased_e: i64 = base_exp + (msb as i64);
-    let minimum_norm_e: i64 = 1i64 - bias;
-    let is_sub: bool8 = unbiased_e < minimum_norm_e;
-    let lsb_e: i64 = match is_sub {
-        true -> minimum_norm_e - (fbits as i64),
-        false -> unbiased_e - (fbits as i64)
+    let exponent_bias: i64 = spec.exponent_bias;
+    let fraction_bits: u64 = spec.fraction_bits;
+    let msb_index: u64 = u192_msb(magnitude);
+    let unbiased_exponent: i64 = base_exponent + (msb_index as i64);
+    let min_normal_exponent: i64 = 1i64 - exponent_bias;
+    let is_subnormal: bool8 = unbiased_exponent < min_normal_exponent;
+    let lsb_exponent: i64 = match is_subnormal {
+        true -> min_normal_exponent - (fraction_bits as i64),
+        false -> unbiased_exponent - (fraction_bits as i64)
     };
-    let rshift_i: i64 = lsb_e - base_exp;
-    let sig_and_bits: SigRound = extract_sig(mag, rshift_i);
-    let inc: bool8 = match rounding {
-        3u8 -> sig_and_bits.round_bit && (sig_and_bits.sticky || ((sig_and_bits.sig & 1u64) != 0u64)),
-        0u8 -> false,
-        1u8 -> !r_sign && (sig_and_bits.round_bit || sig_and_bits.sticky),
-        _ -> r_sign && (sig_and_bits.round_bit || sig_and_bits.sticky)
+    let extracted: SignificandRounding = extract_significand(magnitude, lsb_exponent - base_exponent);
+    let increment: bool8 = match {
+        rounding == ROUND_NEAREST_EVEN -> extracted.round_bit && (extracted.sticky || ((extracted.significand & 1u64) != 0u64)),
+        rounding == ROUND_TOWARD_ZERO -> false,
+        rounding == ROUND_TOWARD_POSITIVE -> !result_negative && (extracted.round_bit || extracted.sticky),
+        _ -> result_negative && (extracted.round_bit || extracted.sticky)
     };
-    let sig: u64 = match inc {
-        true -> sig_and_bits.sig +% 1u64,
-        false -> sig_and_bits.sig
+    let rounded_significand: u64 = match increment {
+        true -> extracted.significand +% 1u64,
+        false -> extracted.significand
     };
-    let sign_bit: u64 = match r_sign {
-        true -> 1u64 <<% (fbits + ebits),
-        false -> 0u64
-    };
-    let one_shifted: u64 = 1u64 <<% fbits;
-    let two_shifted: u64 = 2u64 <<% fbits;
-    let frac_mask: u64 = one_shifted -% 1u64;
-    let maximum_exp_i: i64 = match ebits == 8u64 {
+    let sign_bit: u64 = signed_zero_bits(spec, result_negative);
+    let one_shifted: u64 = 1u64 <<% fraction_bits;
+    let two_shifted: u64 = 2u64 <<% fraction_bits;
+    let fraction_mask: u64 = one_shifted -% 1u64;
+    let max_exponent_limit: i64 = match spec.exponent_bits == 8u64 {
         true -> 255i64,
         false -> 2047i64
     };
-    let outcome: u64 = match is_sub {
+    let outcome: u64 = match is_subnormal {
         true ->
-            match sig == one_shifted {
-                true -> sign_bit | (1u64 <<% fbits),
-                false -> sign_bit | (sig & frac_mask)
+            match rounded_significand == one_shifted {
+                true -> sign_bit | one_shifted,
+                false -> sign_bit | (rounded_significand & fraction_mask)
             },
         false -> {
-            let carried: bool8 = sig == two_shifted;
-            let final_sig: u64 = match carried {
-                true -> sig >>% 1u64,
-                false -> sig
+            let carried: bool8 = rounded_significand == two_shifted;
+            let final_significand: u64 = match carried {
+                true -> rounded_significand >>% 1u64,
+                false -> rounded_significand
             };
-            let biased_i: i64 = unbiased_e + bias + match carried {
+            let biased_exponent: i64 = unbiased_exponent + exponent_bias + match carried {
                 true -> 1i64,
                 false -> 0i64
             };
-            match biased_i >= maximum_exp_i {
-                true -> pack_overflow(r_sign, fbits, ebits, rounding),
-                false -> sign_bit | ((biased_i as u64) <<% fbits) | (final_sig & frac_mask)
+            match {
+                biased_exponent >= max_exponent_limit -> pack_overflow(result_negative, spec, rounding),
+                biased_exponent < 0i64 -> sign_bit,
+                _ -> sign_bit | ((biased_exponent as u64) <<% fraction_bits) | (final_significand & fraction_mask)
             }
         }
     };
     outcome
 
-    machine extract_sig(
-        mask: U192,
-        rshift_i: i64
-    ) -> SigRound
-        requires rshift_i >= -25000i64 && rshift_i <= 25000i64
+    machine extract_significand(
+        accumulator: U192,
+        right_shift_signed: i64
+    ) -> SignificandRounding
+        requires right_shift_signed >= -25000i64 && right_shift_signed <= 25000i64
         reaches none
     {
-        let outcome: SigRound = match {
-            rshift_i < 0i64 -> {
-                let lsh_i: i64 = 0i64 - rshift_i;
-                match lsh_i < 64i64 {
-                    true -> SigRound {
-                            sig: mask.lo <<% (lsh_i as u64),
-                            round_bit: false,
-                            sticky: false
+        let outcome: SignificandRounding = match {
+            right_shift_signed < 0i64 -> {
+                let left_shift_signed: i64 = 0i64 - right_shift_signed;
+                match left_shift_signed < 64i64 {
+                    true -> SignificandRounding {
+                            significand: accumulator.low <<% (left_shift_signed as u64),
+                            ..
                         },
-                    false -> SigRound { sig: 0u64, round_bit: false, sticky: false }
+                    false -> SignificandRounding { .. }
                 }
             },
-            rshift_i == 0i64 -> SigRound { sig: mask.lo, round_bit: false, sticky: false },
-            rshift_i >= 192i64 -> {
-                let rb: bool8 = match rshift_i == 192i64 {
-                    true -> u192_bit(mask, 191u64),
-                    false -> false
-                };
-                let st: bool8 = match rshift_i == 192i64 {
-                    true -> u192_any_low_bits(mask, 191u64),
-                    false -> !u192_is_zero(mask)
-                };
-                SigRound { sig: 0u64, round_bit: rb, sticky: st }
+            right_shift_signed == 0i64 -> SignificandRounding { significand: accumulator.low, .. },
+            right_shift_signed >= 192i64 -> {
+                let exact_192: bool8 = right_shift_signed == 192i64;
+                SignificandRounding {
+                    significand: 0u64,
+                    round_bit: match exact_192 {
+                        true -> u192_bit(accumulator, 191u64),
+                        false -> false
+                    },
+                    sticky: match exact_192 {
+                        true -> u192_any_low_bits(accumulator, 191u64),
+                        false -> !u192_is_zero(accumulator)
+                    }
+                }
             },
             _ -> {
-                let rs: u64 = rshift_i as u64;
-                let shifted: U192 = u192_shr(mask, rs);
-                let rb: bool8 = u192_bit(mask, rs - 1u64);
-                let st: bool8 = u192_any_low_bits(mask, rs - 1u64);
-                SigRound { sig: shifted.lo, round_bit: rb, sticky: st }
+                let right_shift: u64 = right_shift_signed as u64;
+                let shifted: U192 = u192_shr(accumulator, right_shift);
+                SignificandRounding {
+                    significand: shifted.low,
+                    round_bit: u192_bit(accumulator, right_shift - 1u64),
+                    sticky: u192_any_low_bits(accumulator, right_shift - 1u64)
+                }
             }
         };
         outcome
     }
 }
 
-data SoftDivOutcome [copy] {
-    quotient: u64;
-    remainder: u64;
-}
-
-machine combine_u192_and_round(
-    product_sign: bool8,
-    product_mag: U192,
-    product_exp: i64,
-    addend_sign: bool8,
-    addend_sig: u64,
-    addend_exp: i64,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
+machine finish_u192_sum(
+    first_negative: bool8,
+    first_magnitude: U192,
+    second_negative: bool8,
+    second_magnitude: U192,
+    base_exponent: i64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
-    requires product_exp >= -5000i64 && product_exp <= 5000i64
-    requires addend_exp >= -5000i64 && addend_exp <= 5000i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
+    requires base_exponent >= -10000i64 && base_exponent <= 10000i64
     reaches none
 {
-    let addend_value: U192 = U192 { hi: 0u64, mid: 0u64, lo: addend_sig };
-    let outcome: u64 = match addend_exp >= product_exp {
+    let outcome: u64 = match first_negative == second_negative {
         true -> {
-            let exp_diff: i64 = addend_exp - product_exp;
-            match exp_diff <= 120i64 {
-                true ->
-                    finish_u192_sum(product_sign, product_mag, addend_sign, u192_shl(addend_value, exp_diff as u64), product_exp, fbits, ebits, bias, rounding),
-                false -> {
-                    let product_sticky: U192 = U192 { hi: 0u64, mid: 0u64, lo: 1u64 };
-                    finish_u192_sum(product_sign, product_sticky, addend_sign, u192_shl(addend_value, 64u64), addend_exp - 64i64, fbits, ebits, bias, rounding)
-                }
+            let sum_magnitude: U192 = u192_add(first_magnitude, second_magnitude);
+            match u192_is_zero(sum_magnitude) {
+                true -> 0u64,
+                false -> round_u192_to_ieee(first_negative, sum_magnitude, base_exponent, spec, rounding)
             }
         },
         false -> {
-            let exp_diff: i64 = product_exp - addend_exp;
-            match exp_diff <= 80i64 {
-                true ->
-                    finish_u192_sum(product_sign, u192_shl(product_mag, exp_diff as u64), addend_sign, addend_value, addend_exp, fbits, ebits, bias, rounding),
-                false -> {
-                    let addend_sticky: U192 = U192 { hi: 0u64, mid: 0u64, lo: 1u64 };
-                    finish_u192_sum(product_sign, u192_shl(product_mag, 64u64), addend_sign, addend_sticky, product_exp - 64i64, fbits, ebits, bias, rounding)
+            let order: u8 = u192_compare(first_magnitude, second_magnitude);
+            match {
+                order == 0u8 -> signed_zero_bits(spec, rounding == ROUND_TOWARD_NEGATIVE),
+                order == 2u8 -> {
+                    let difference: U192 = u192_sub(first_magnitude, second_magnitude);
+                    match u192_is_zero(difference) {
+                        true -> 0u64,
+                        false -> round_u192_to_ieee(first_negative, difference, base_exponent, spec, rounding)
+                    }
+                },
+                _ -> {
+                    let difference: U192 = u192_sub(second_magnitude, first_magnitude);
+                    match u192_is_zero(difference) {
+                        true -> 0u64,
+                        false -> round_u192_to_ieee(second_negative, difference, base_exponent, spec, rounding)
+                    }
                 }
             }
         }
@@ -1463,54 +1251,73 @@ machine combine_u192_and_round(
     outcome
 }
 
-machine finish_u192_sum(
-    first_sign: bool8,
-    first_mag: U192,
-    second_sign: bool8,
-    second_mag: U192,
-    base_exp: i64,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
+machine combine_u192_and_round(
+    product_negative: bool8,
+    product_magnitude: U192,
+    product_exponent: i64,
+    addend_negative: bool8,
+    addend_significand: u64,
+    addend_exponent: i64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
-    requires base_exp >= -10000i64 && base_exp <= 10000i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
+    requires product_exponent >= -5000i64 && product_exponent <= 5000i64
+    requires addend_exponent >= -5000i64 && addend_exponent <= 5000i64
     reaches none
 {
-    let sign_shift: u64 = fbits + ebits;
-    let outcome: u64 = match first_sign == second_sign {
+    let addend_value: U192 = u192_from_low(addend_significand);
+    let outcome: u64 = match addend_exponent >= product_exponent {
         true -> {
-            let sum_mag: U192 = u192_add(first_mag, second_mag);
-            match u192_is_zero(sum_mag) {
-                true -> 0u64,
-                false -> round_u192_to_ieee(first_sign, sum_mag, base_exp, fbits, ebits, bias, rounding)
+            let exponent_delta: i64 = addend_exponent - product_exponent;
+            match exponent_delta <= 120i64 {
+                true ->
+                    finish_u192_sum(
+                        product_negative,
+                        product_magnitude,
+                        addend_negative,
+                        u192_shl(addend_value, exponent_delta as u64),
+                        product_exponent,
+                        spec,
+                        rounding
+                    ),
+                false ->
+                    finish_u192_sum(
+                        product_negative,
+                        u192_from_low(1u64),
+                        addend_negative,
+                        u192_shl(addend_value, 64u64),
+                        addend_exponent - 64i64,
+                        spec,
+                        rounding
+                    )
             }
         },
         false -> {
-            let comparison_order: u8 = u192_cmp(first_mag, second_mag);
-            match {
-                comparison_order == 0u8 ->
-                    match rounding == ROUND_TOWARD_NEGATIVE {
-                        true -> 1u64 <<% sign_shift,
-                        false -> 0u64
-                    },
-                comparison_order == 2u8 -> {
-                    let diff_mag: U192 = u192_sub(first_mag, second_mag);
-                    match u192_is_zero(diff_mag) {
-                        true -> 0u64,
-                        false -> round_u192_to_ieee(first_sign, diff_mag, base_exp, fbits, ebits, bias, rounding)
-                    }
-                },
-                _ -> {
-                    let diff_mag: U192 = u192_sub(second_mag, first_mag);
-                    match u192_is_zero(diff_mag) {
-                        true -> 0u64,
-                        false -> round_u192_to_ieee(second_sign, diff_mag, base_exp, fbits, ebits, bias, rounding)
-                    }
-                }
+            let exponent_delta: i64 = product_exponent - addend_exponent;
+            match exponent_delta <= 80i64 {
+                true ->
+                    finish_u192_sum(
+                        product_negative,
+                        u192_shl(product_magnitude, exponent_delta as u64),
+                        addend_negative,
+                        addend_value,
+                        addend_exponent,
+                        spec,
+                        rounding
+                    ),
+                false ->
+                    finish_u192_sum(
+                        product_negative,
+                        u192_shl(product_magnitude, 64u64),
+                        addend_negative,
+                        u192_from_low(1u64),
+                        product_exponent - 64i64,
+                        spec,
+                        rounding
+                    )
             }
         }
     };
@@ -1520,69 +1327,40 @@ machine finish_u192_sum(
 machine soft_from_integer_bits(
     negative: bool8,
     magnitude: u64,
-    fbits: u64,
-    ebits: u64,
-    bias: i64
+    spec: FloatFormatSpec
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
     transition magnitude == 0u64 {
         true -> 0u64,
-        false -> round_u192_to_ieee(negative, U192 { hi: 0u64, mid: 0u64, lo: magnitude }, 0i64, fbits, ebits, bias, ROUND_NEAREST_EVEN)
+        false -> round_u192_to_ieee(negative, U192 { low: magnitude,.. }, 0i64, spec, ROUND_NEAREST_EVEN)
     }
 }
 
-machine soft_convert_f64_to_f32_bits(
-    source_bits: u64
-) -> u32
-    reaches none
-{
-    let source_class: FloatClassification = classify_f64_bits(source_bits);
-    let sign_bit: u32 = match source_class.negative {
-        true -> 0x80000000u32,
-        false -> 0u32
-    };
-    let outcome: u32 = match source_class.class_ordinal {
-        0u8 -> CANONICAL_QNAN_F32,
-        1u8 -> sign_bit | 0x7f800000u32,
-        4u8 -> sign_bit,
-        _ -> {
-            let unpacked: UnpackedFloat = unpack_finite_nonzero(source_bits, 52u64, 11u64, 1023i64);
-            let narrowed: u64 = round_u192_to_ieee(
-                unpacked.neg,
-                U192 { hi: 0u64, mid: 0u64, lo: unpacked.sig },
-                unpacked.exp,
-                23u64,
-                8u64,
-                127i64,
-                ROUND_NEAREST_EVEN
-            );
-            (narrowed & 0xffffffffu64) as u32
-        }
-    };
-    outcome
-}
-
-machine soft_convert_f32_to_f64_bits(
-    source_bits: u32
+machine soft_convert_format_bits(
+    source_bits: u64,
+    source_class: FloatClassification,
+    source_spec: FloatFormatSpec,
+    target_spec: FloatFormatSpec
 ) -> u64
+    requires source_spec.fraction_bits == 23u64 || source_spec.fraction_bits == 52u64
+    requires source_spec.exponent_bits == 8u64 || source_spec.exponent_bits == 11u64
+    requires source_spec.exponent_bias == 127i64 || source_spec.exponent_bias == 1023i64
+    requires target_spec.fraction_bits == 23u64 || target_spec.fraction_bits == 52u64
+    requires target_spec.exponent_bits == 8u64 || target_spec.exponent_bits == 11u64
+    requires target_spec.exponent_bias == 127i64 || target_spec.exponent_bias == 1023i64
     reaches none
 {
-    let source_class: FloatClassification = classify_f32_bits(source_bits);
-    let sign_bit: u64 = match source_class.negative {
-        true -> 0x8000000000000000u64,
-        false -> 0u64
-    };
-    let outcome: u64 = match source_class.class_ordinal {
-        0u8 -> CANONICAL_QNAN_F64,
-        1u8 -> sign_bit | 0x7ff0000000000000u64,
-        4u8 -> sign_bit,
+    let outcome: u64 = match {
+        source_class.class_ordinal == FLOAT_CLASS_NAN -> target_spec.canonical_qnan,
+        source_class.class_ordinal == FLOAT_CLASS_INFINITY -> signed_infinity_bits(target_spec, source_class.negative),
+        source_class.class_ordinal == FLOAT_CLASS_ZERO -> signed_zero_bits(target_spec, source_class.negative),
         _ -> {
-            let unpacked: UnpackedFloat = unpack_finite_nonzero(source_bits as u64, 23u64, 8u64, 127i64);
-            round_u192_to_ieee(unpacked.neg, U192 { hi: 0u64, mid: 0u64, lo: unpacked.sig }, unpacked.exp, 52u64, 11u64, 1023i64, ROUND_NEAREST_EVEN)
+            let unpacked: UnpackedFloat = unpack_finite_nonzero(source_bits, source_spec);
+            round_u192_to_ieee(unpacked.negative, u192_from_low(unpacked.significand), unpacked.exponent, target_spec, ROUND_NEAREST_EVEN)
         }
     };
     outcome
@@ -1594,81 +1372,50 @@ machine soft_add_sub_bits(
     left_class: FloatClassification,
     right_class: FloatClassification,
     subtract: bool8,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
-    qnan_bits: u64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let sign_shift: u64 = fbits + ebits;
-    let sign_mask: u64 = 1u64 <<% sign_shift;
-    let inf_mag: u64 = ((1u64 <<% ebits) -% 1u64) <<% fbits;
     let left_nan: bool8 = left_class.class_ordinal == FLOAT_CLASS_NAN;
     let right_nan: bool8 = right_class.class_ordinal == FLOAT_CLASS_NAN;
     let left_inf: bool8 = left_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let right_inf: bool8 = right_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let left_zero: bool8 = left_class.class_ordinal == FLOAT_CLASS_ZERO;
     let right_zero: bool8 = right_class.class_ordinal == FLOAT_CLASS_ZERO;
-    let eff_right_neg: bool8 = match subtract {
-        true -> !right_class.negative,
-        false -> right_class.negative
-    };
-    let eff_right_bits: u64 = match subtract {
-        true -> right_bits ^ sign_mask,
+    let effective_right_negative: bool8 = right_class.negative != subtract;
+    let effective_right_bits: u64 = match subtract {
+        true -> right_bits ^ spec.sign_mask,
         false -> right_bits
     };
     let outcome: u64 = match {
-        left_nan || right_nan -> qnan_bits,
-        left_inf && right_inf ->
-            match left_class.negative != eff_right_neg {
-                true -> qnan_bits,
-                false ->
-                    match left_class.negative {
-                        true -> sign_mask | inf_mag,
-                        false -> inf_mag
-                    }
-            },
-        left_inf ->
-            match left_class.negative {
-                true -> sign_mask | inf_mag,
-                false -> inf_mag
-            },
-        right_inf ->
-            match eff_right_neg {
-                true -> sign_mask | inf_mag,
-                false -> inf_mag
-            },
+        left_nan || right_nan -> spec.canonical_qnan,
+        left_inf && right_inf && left_class.negative != effective_right_negative -> spec.canonical_qnan,
+        left_inf -> signed_infinity_bits(spec, left_class.negative),
+        right_inf -> signed_infinity_bits(spec, effective_right_negative),
         left_zero && right_zero -> {
-            let zero_neg: bool8 = match left_class.negative == eff_right_neg {
+            let zero_negative: bool8 = match left_class.negative == effective_right_negative {
                 true -> left_class.negative,
                 false -> rounding == ROUND_TOWARD_NEGATIVE
             };
-            match zero_neg {
-                true -> sign_mask,
-                false -> 0u64
-            }
+            signed_zero_bits(spec, zero_negative)
         },
-        left_zero -> eff_right_bits,
+        left_zero -> effective_right_bits,
         right_zero -> left_bits,
         _ -> {
-            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, fbits, ebits, bias);
-            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(eff_right_bits, fbits, ebits, bias);
-            let left_mag: U192 = U192 { hi: 0u64, mid: 0u64, lo: left_unpacked.sig };
+            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, spec);
+            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(effective_right_bits, spec);
             combine_u192_and_round(
-                left_unpacked.neg,
-                left_mag,
-                left_unpacked.exp,
-                right_unpacked.neg,
-                right_unpacked.sig,
-                right_unpacked.exp,
-                fbits,
-                ebits,
-                bias,
+                left_unpacked.negative,
+                u192_from_low(left_unpacked.significand),
+                left_unpacked.exponent,
+                right_unpacked.negative,
+                right_unpacked.significand,
+                right_unpacked.exponent,
+                spec,
                 rounding
             )
         }
@@ -1681,51 +1428,32 @@ machine soft_mul_bits(
     right_bits: u64,
     left_class: FloatClassification,
     right_class: FloatClassification,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
-    qnan_bits: u64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let sign_shift: u64 = fbits + ebits;
-    let sign_mask: u64 = 1u64 <<% sign_shift;
-    let inf_mag: u64 = ((1u64 <<% ebits) -% 1u64) <<% fbits;
     let left_nan: bool8 = left_class.class_ordinal == FLOAT_CLASS_NAN;
     let right_nan: bool8 = right_class.class_ordinal == FLOAT_CLASS_NAN;
     let left_inf: bool8 = left_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let right_inf: bool8 = right_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let left_zero: bool8 = left_class.class_ordinal == FLOAT_CLASS_ZERO;
     let right_zero: bool8 = right_class.class_ordinal == FLOAT_CLASS_ZERO;
-    let product_neg: bool8 = left_class.negative != right_class.negative;
+    let product_negative: bool8 = left_class.negative != right_class.negative;
     let outcome: u64 = match {
-        left_nan || right_nan || (left_inf && right_zero) || (left_zero && right_inf) -> qnan_bits,
-        left_inf || right_inf ->
-            match product_neg {
-                true -> sign_mask | inf_mag,
-                false -> inf_mag
-            },
-        left_zero || right_zero ->
-            match product_neg {
-                true -> sign_mask,
-                false -> 0u64
-            },
+        left_nan || right_nan || (left_inf && right_zero) || (left_zero && right_inf) -> spec.canonical_qnan,
+        left_inf || right_inf -> signed_infinity_bits(spec, product_negative),
+        left_zero || right_zero -> signed_zero_bits(spec, product_negative),
         _ -> {
-            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, fbits, ebits, bias);
-            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(right_bits, fbits, ebits, bias);
-            let product_mag: U192 = mul_u64_to_u192(left_unpacked.sig, right_unpacked.sig);
-            let product_exp: i64 = left_unpacked.exp + right_unpacked.exp;
-            match u192_is_zero(product_mag) {
-                true ->
-                    match product_neg {
-                        true -> sign_mask,
-                        false -> 0u64
-                    },
-                false -> round_u192_to_ieee(product_neg, product_mag, product_exp, fbits, ebits, bias, rounding)
+            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, spec);
+            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(right_bits, spec);
+            let product_magnitude: U192 = multiply_u64_to_u192(left_unpacked.significand, right_unpacked.significand);
+            match u192_is_zero(product_magnitude) {
+                true -> signed_zero_bits(spec, product_negative),
+                false -> round_u192_to_ieee(product_negative, product_magnitude, left_unpacked.exponent + right_unpacked.exponent, spec, rounding)
             }
         }
     };
@@ -1736,29 +1464,29 @@ machine soft_div_loop(
     remainder: u64,
     denominator: u64,
     quotient: u64,
-    steps: u64
+    remaining_steps: u64
 ) -> SoftDivOutcome
-    terminates by steps
+    terminates by remaining_steps
     reaches none
 {
-    let outcome: SoftDivOutcome = match steps == 0u64 {
+    let outcome: SoftDivOutcome = match remaining_steps == 0u64 {
         true -> SoftDivOutcome { quotient: quotient, remainder: remainder },
         false -> {
             let fits: bool8 = remainder >= denominator;
-            let reduced_remaining: u64 = match fits {
+            let reduced_remainder: u64 = match fits {
                 true -> remainder - denominator,
                 false -> remainder
             };
-            let next_quot: u64 = (quotient <<% 1u64) | match fits {
+            let next_quotient: u64 = (quotient <<% 1u64) | match fits {
                 true -> 1u64,
                 false -> 0u64
             };
-            let next_steps: u64 = steps - 1u64;
-            let next_remaining: u64 = match next_steps == 0u64 {
-                true -> reduced_remaining,
-                false -> reduced_remaining <<% 1u64
+            let next_steps: u64 = remaining_steps - 1u64;
+            let next_remainder: u64 = match next_steps == 0u64 {
+                true -> reduced_remainder,
+                false -> reduced_remainder <<% 1u64
             };
-            soft_div_loop(next_remaining, denominator, next_quot, next_steps)
+            soft_div_loop(next_remainder, denominator, next_quotient, next_steps)
         }
     };
     outcome
@@ -1769,64 +1497,44 @@ machine soft_div_bits(
     right_bits: u64,
     left_class: FloatClassification,
     right_class: FloatClassification,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
-    qnan_bits: u64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let sign_shift: u64 = fbits + ebits;
-    let sign_mask: u64 = 1u64 <<% sign_shift;
-    let inf_mag: u64 = ((1u64 <<% ebits) -% 1u64) <<% fbits;
     let left_nan: bool8 = left_class.class_ordinal == FLOAT_CLASS_NAN;
     let right_nan: bool8 = right_class.class_ordinal == FLOAT_CLASS_NAN;
     let left_inf: bool8 = left_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let right_inf: bool8 = right_class.class_ordinal == FLOAT_CLASS_INFINITY;
     let left_zero: bool8 = left_class.class_ordinal == FLOAT_CLASS_ZERO;
     let right_zero: bool8 = right_class.class_ordinal == FLOAT_CLASS_ZERO;
-    let quot_neg: bool8 = left_class.negative != right_class.negative;
+    let quotient_negative: bool8 = left_class.negative != right_class.negative;
     let outcome: u64 = match {
-        left_nan || right_nan || (left_inf && right_inf) || (left_zero && right_zero) -> qnan_bits,
-        left_inf || right_zero ->
-            match quot_neg {
-                true -> sign_mask | inf_mag,
-                false -> inf_mag
-            },
-        left_zero || right_inf ->
-            match quot_neg {
-                true -> sign_mask,
-                false -> 0u64
-            },
+        left_nan || right_nan || (left_inf && right_inf) || (left_zero && right_zero) -> spec.canonical_qnan,
+        left_inf || right_zero -> signed_infinity_bits(spec, quotient_negative),
+        left_zero || right_inf -> signed_zero_bits(spec, quotient_negative),
         _ -> {
-            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, fbits, ebits, bias);
-            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(right_bits, fbits, ebits, bias);
-            let raw_exp: i64 = left_unpacked.exp - right_unpacked.exp;
-            let shift_num: bool8 = left_unpacked.sig < right_unpacked.sig;
-            let numerator: u64 = match shift_num {
-                true -> left_unpacked.sig <<% 1u64,
-                false -> left_unpacked.sig
+            let left_unpacked: UnpackedFloat = unpack_finite_nonzero(left_bits, spec);
+            let right_unpacked: UnpackedFloat = unpack_finite_nonzero(right_bits, spec);
+            let shift_numerator: bool8 = left_unpacked.significand < right_unpacked.significand;
+            let numerator: u64 = match shift_numerator {
+                true -> left_unpacked.significand <<% 1u64,
+                false -> left_unpacked.significand
             };
-            let quot_exp: i64 = match shift_num {
-                true -> raw_exp - 1i64,
-                false -> raw_exp
+            let quotient_exponent: i64 = (left_unpacked.exponent - right_unpacked.exponent) - match shift_numerator {
+                true -> 1i64,
+                false -> 0i64
             };
-            let div_output: SoftDivOutcome = soft_div_loop(numerator, right_unpacked.sig, 0u64, fbits + 2u64);
-            let sticky_bit: u64 = match div_output.remainder != 0u64 {
+            let division: SoftDivOutcome = soft_div_loop(numerator, right_unpacked.significand, 0u64, spec.fraction_bits + 2u64);
+            let sticky_bit: u64 = match division.remainder != 0u64 {
                 true -> 1u64,
                 false -> 0u64
             };
-            let scaled_mag: U192 = U192 {
-                hi: 0u64,
-                mid: 0u64,
-                lo: (div_output.quotient <<% 1u64) | sticky_bit
-            };
-            let base_exp: i64 = quot_exp - (fbits as i64) - 2i64;
-            round_u192_to_ieee(quot_neg, scaled_mag, base_exp, fbits, ebits, bias, rounding)
+            let scaled_magnitude: U192 = u192_from_low((division.quotient <<% 1u64) | sticky_bit);
+            round_u192_to_ieee(quotient_negative, scaled_magnitude, quotient_exponent - (spec.fraction_bits as i64) - 2i64, spec, rounding)
         }
     };
     outcome
@@ -1834,18 +1542,17 @@ machine soft_div_bits(
 
 machine isqrt_u192_loop(
     radicand: U192,
-    root_acc: u64,
+    root_accumulator: u64,
     bit_index: u64
 ) -> u64
     requires bit_index < 64u64
     terminates by bit_index
     reaches none
 {
-    let candidate: u64 = root_acc | (1u64 <<% bit_index);
-    let cand_sq: U192 = mul_u64_to_u192(candidate, candidate);
-    let next_root: u64 = match u192_cmp(cand_sq, radicand) != 2u8 {
+    let candidate: u64 = root_accumulator | (1u64 <<% bit_index);
+    let next_root: u64 = match u192_compare(multiply_u64_to_u192(candidate, candidate), radicand) != 2u8 {
         true -> candidate,
-        false -> root_acc
+        false -> root_accumulator
     };
     transition bit_index == 0u64 {
         true -> next_root,
@@ -1856,190 +1563,104 @@ machine isqrt_u192_loop(
 machine soft_sqrt_bits(
     source_bits: u64,
     source_class: FloatClassification,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
-    qnan_bits: u64,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let inf_mag: u64 = ((1u64 <<% ebits) -% 1u64) <<% fbits;
     let outcome: u64 = match {
-        source_class.class_ordinal == FLOAT_CLASS_NAN -> qnan_bits,
+        source_class.class_ordinal == FLOAT_CLASS_NAN -> spec.canonical_qnan,
         source_class.class_ordinal == FLOAT_CLASS_ZERO -> source_bits,
-        source_class.negative -> qnan_bits,
-        source_class.class_ordinal == FLOAT_CLASS_INFINITY -> inf_mag,
+        source_class.negative -> spec.canonical_qnan,
+        source_class.class_ordinal == FLOAT_CLASS_INFINITY -> spec.infinity_magnitude,
         _ -> {
-            let unpacked: UnpackedFloat = unpack_finite_nonzero(source_bits, fbits, ebits, bias);
-            let unbiased_exp: i64 = unpacked.exp + (fbits as i64);
-            let exp_is_odd: bool8 = (unbiased_exp % 2i64) != 0i64;
-            let adjusted_sig: u64 = match exp_is_odd {
-                true -> unpacked.sig <<% 1u64,
-                false -> unpacked.sig
+            let unpacked: UnpackedFloat = unpack_finite_nonzero(source_bits, spec);
+            let unbiased_exponent: i64 = unpacked.exponent + (spec.fraction_bits as i64);
+            let exponent_is_odd: bool8 = (unbiased_exponent % 2i64) != 0i64;
+            let adjusted_significand: u64 = match exponent_is_odd {
+                true -> unpacked.significand <<% 1u64,
+                false -> unpacked.significand
             };
-            let root_exp: i64 = match exp_is_odd {
-                true -> (unbiased_exp - 1i64) / 2i64,
-                false -> unbiased_exp / 2i64
+            let root_exponent: i64 = match exponent_is_odd {
+                true -> (unbiased_exponent - 1i64) / 2i64,
+                false -> unbiased_exponent / 2i64
             };
-            let radicand: U192 = u192_shl(U192 { hi: 0u64, mid: 0u64, lo: adjusted_sig }, fbits + 2u64);
-            let root_q: u64 = isqrt_u192_loop(radicand, 0u64, fbits + 1u64);
-            let exact_sq: U192 = mul_u64_to_u192(root_q, root_q);
-            let sticky_bit: u64 = match u192_cmp(exact_sq, radicand) != 0u8 {
+            let radicand: U192 = u192_shl(u192_from_low(adjusted_significand), spec.fraction_bits + 2u64);
+            let root_quotient: u64 = isqrt_u192_loop(radicand, 0u64, spec.fraction_bits + 1u64);
+            let sticky_bit: u64 = match u192_compare(multiply_u64_to_u192(root_quotient, root_quotient), radicand) != 0u8 {
                 true -> 1u64,
                 false -> 0u64
             };
-            let scaled_mag: U192 = U192 { hi: 0u64, mid: 0u64, lo: (root_q <<% 1u64) | sticky_bit };
-            let base_exp: i64 = root_exp - (fbits as i64) - 2i64;
-            round_u192_to_ieee(false, scaled_mag, base_exp, fbits, ebits, bias, rounding)
+            let scaled_magnitude: U192 = u192_from_low((root_quotient <<% 1u64) | sticky_bit);
+            round_u192_to_ieee(false, scaled_magnitude, root_exponent - (spec.fraction_bits as i64) - 2i64, spec, rounding)
         }
     };
     outcome
 }
 
 machine soft_fma_bits(
-    a_bits: u64,
-    b_bits: u64,
-    c_bits: u64,
-    ca: FloatClassification,
-    cb: FloatClassification,
-    cc: FloatClassification,
-    fbits: u64,
-    ebits: u64,
-    bias: i64,
-    qnan_bits: u64,
+    first_bits: u64,
+    second_bits: u64,
+    addend_bits: u64,
+    first_class: FloatClassification,
+    second_class: FloatClassification,
+    addend_class: FloatClassification,
+    spec: FloatFormatSpec,
     rounding: u8
 ) -> u64
-    requires fbits == 23u64 || fbits == 52u64
-    requires ebits == 8u64 || ebits == 11u64
-    requires bias == 127i64 || bias == 1023i64
+    requires spec.fraction_bits == 23u64 || spec.fraction_bits == 52u64
+    requires spec.exponent_bits == 8u64 || spec.exponent_bits == 11u64
+    requires spec.exponent_bias == 127i64 || spec.exponent_bias == 1023i64
     reaches none
 {
-    let any_nan: bool8 = ca.class_ordinal == FLOAT_CLASS_NAN || cb.class_ordinal == FLOAT_CLASS_NAN || cc.class_ordinal == FLOAT_CLASS_NAN;
-    let a_inf: bool8 = ca.class_ordinal == FLOAT_CLASS_INFINITY;
-    let b_inf: bool8 = cb.class_ordinal == FLOAT_CLASS_INFINITY;
-    let c_inf: bool8 = cc.class_ordinal == FLOAT_CLASS_INFINITY;
-    let a_zero: bool8 = ca.class_ordinal == FLOAT_CLASS_ZERO;
-    let b_zero: bool8 = cb.class_ordinal == FLOAT_CLASS_ZERO;
-    let c_zero: bool8 = cc.class_ordinal == FLOAT_CLASS_ZERO;
-    let p_sign: bool8 = ca.negative != cb.negative;
-    let inf_mag: u64 = ((1u64 <<% ebits) -% 1u64) <<% fbits;
-    let sign_shift: u64 = fbits + ebits;
-
+    let any_nan: bool8 = first_class.class_ordinal == FLOAT_CLASS_NAN || second_class.class_ordinal == FLOAT_CLASS_NAN || addend_class.class_ordinal == FLOAT_CLASS_NAN;
+    let first_inf: bool8 = first_class.class_ordinal == FLOAT_CLASS_INFINITY;
+    let second_inf: bool8 = second_class.class_ordinal == FLOAT_CLASS_INFINITY;
+    let addend_inf: bool8 = addend_class.class_ordinal == FLOAT_CLASS_INFINITY;
+    let first_zero: bool8 = first_class.class_ordinal == FLOAT_CLASS_ZERO;
+    let second_zero: bool8 = second_class.class_ordinal == FLOAT_CLASS_ZERO;
+    let addend_zero: bool8 = addend_class.class_ordinal == FLOAT_CLASS_ZERO;
+    let product_negative: bool8 = first_class.negative != second_class.negative;
     let outcome: u64 = match {
-        any_nan || (a_inf && b_zero) || (a_zero && b_inf) -> qnan_bits,
-        a_inf || b_inf ->
-            match c_inf && cc.negative != p_sign {
-                true -> qnan_bits,
-                false ->
-                    match p_sign {
-                        true -> (1u64 <<% sign_shift) | inf_mag,
-                        false -> inf_mag
-                    }
-            },
-        c_inf ->
-            match cc.negative {
-                true -> (1u64 <<% sign_shift) | inf_mag,
-                false -> inf_mag
-            },
-        a_zero || b_zero ->
-            match c_zero {
-                true -> {
-                    let z_neg: bool8 = match p_sign == cc.negative {
-                        true -> p_sign,
-                        false -> rounding == ROUND_TOWARD_NEGATIVE
-                    };
-                    match z_neg {
-                        true -> 1u64 <<% sign_shift,
-                        false -> 0u64
-                    }
-                },
-                false -> c_bits
-            },
-        _ -> {
-            let ua: UnpackedFloat = unpack_finite_nonzero(a_bits, fbits, ebits, bias);
-            let ub: UnpackedFloat = unpack_finite_nonzero(b_bits, fbits, ebits, bias);
-            let product: U192 = mul_u64_to_u192(ua.sig, ub.sig);
-            let p_exp: i64 = ua.exp + ub.exp;
-            match c_zero {
-                true -> {
-                    match u192_is_zero(product) {
-                        true -> 0u64,
-                        false -> round_u192_to_ieee(p_sign, product, p_exp, fbits, ebits, bias, rounding)
-                    }
-                },
-                false -> {
-                    let uc: UnpackedFloat = unpack_finite_nonzero(c_bits, fbits, ebits, bias);
-                    combine_u192_and_round(p_sign, product, p_exp, uc.neg, uc.sig, uc.exp, fbits, ebits, bias, rounding)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine eval_soft_fma(
-    evaluation: u8,
-    format: u8,
-    rounding: u8,
-    left: NumericScalar,
-    right: NumericScalar,
-    count: NumericScalar
-) -> NumericImportResult
-    reaches none
-{
-    let ca: FloatClassification = classify_scalar(left, format);
-    let cb: FloatClassification = classify_scalar(right, format);
-    let cc: FloatClassification = classify_scalar(count, format);
-    let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-        true -> {
-            let ab: u64 = match left.kind == SCALAR_F32 {
-                true -> left.f32_bits as u64,
-                false -> CANONICAL_QNAN_F32 as u64
+        any_nan || (first_inf && second_zero) || (first_zero && second_inf) -> spec.canonical_qnan,
+        (first_inf || second_inf) && addend_inf && addend_class.negative != product_negative -> spec.canonical_qnan,
+        first_inf || second_inf -> signed_infinity_bits(spec, product_negative),
+        addend_inf -> signed_infinity_bits(spec, addend_class.negative),
+        (first_zero || second_zero) && addend_zero -> {
+            let zero_negative: bool8 = match product_negative == addend_class.negative {
+                true -> product_negative,
+                false -> rounding == ROUND_TOWARD_NEGATIVE
             };
-            let bb: u64 = match right.kind == SCALAR_F32 {
-                true -> right.f32_bits as u64,
-                false -> CANONICAL_QNAN_F32 as u64
-            };
-            let cb_bits: u64 = match count.kind == SCALAR_F32 {
-                true -> count.f32_bits as u64,
-                false -> CANONICAL_QNAN_F32 as u64
-            };
-            let output: u64 = soft_fma_bits(ab, bb, cb_bits, ca, cb, cc, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding);
-            let out32: u32 = (output & 0xffffffffu64) as u32;
-            match classify_f32_bits(out32).class_ordinal == FLOAT_CLASS_NAN {
-                true ->
-                    match evaluation == FLOAT_EVAL_COMPILE_TIME {
-                        true -> ok_scalar(scalar_undetermined_nan(|numeric_intrinsics|::FLOAT_FORMAT_F32)),
-                        false -> ok_scalar(scalar_f32(CANONICAL_QNAN_F32))
-                    },
-                false -> ok_scalar(scalar_f32(out32))
-            }
+            signed_zero_bits(spec, zero_negative)
         },
-        false -> {
-            let ab: u64 = match left.kind == SCALAR_F64 {
-                true -> left.f64_bits,
-                false -> CANONICAL_QNAN_F64
-            };
-            let bb: u64 = match right.kind == SCALAR_F64 {
-                true -> right.f64_bits,
-                false -> CANONICAL_QNAN_F64
-            };
-            let cb_bits: u64 = match count.kind == SCALAR_F64 {
-                true -> count.f64_bits,
-                false -> CANONICAL_QNAN_F64
-            };
-            let output: u64 = soft_fma_bits(ab, bb, cb_bits, ca, cb, cc, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding);
-            match classify_f64_bits(output).class_ordinal == FLOAT_CLASS_NAN {
+        first_zero || second_zero -> addend_bits,
+        _ -> {
+            let first_unpacked: UnpackedFloat = unpack_finite_nonzero(first_bits, spec);
+            let second_unpacked: UnpackedFloat = unpack_finite_nonzero(second_bits, spec);
+            let product_magnitude: U192 = multiply_u64_to_u192(first_unpacked.significand, second_unpacked.significand);
+            let product_exponent: i64 = first_unpacked.exponent + second_unpacked.exponent;
+            match addend_zero {
                 true ->
-                    match evaluation == FLOAT_EVAL_COMPILE_TIME {
-                        true -> ok_scalar(scalar_undetermined_nan(|numeric_intrinsics|::FLOAT_FORMAT_F64)),
-                        false -> ok_scalar(scalar_f64(CANONICAL_QNAN_F64))
+                    match u192_is_zero(product_magnitude) {
+                        true -> 0u64,
+                        false -> round_u192_to_ieee(product_negative, product_magnitude, product_exponent, spec, rounding)
                     },
-                false -> ok_scalar(scalar_f64(output))
+                false -> {
+                    let addend_unpacked: UnpackedFloat = unpack_finite_nonzero(addend_bits, spec);
+                    combine_u192_and_round(
+                        product_negative,
+                        product_magnitude,
+                        product_exponent,
+                        addend_unpacked.negative,
+                        addend_unpacked.significand,
+                        addend_unpacked.exponent,
+                        spec,
+                        rounding
+                    )
+                }
             }
         }
     };
@@ -2055,37 +1676,20 @@ public machine evaluate_numeric_import(
 ) -> NumericImportResult
     reaches none
 {
-    let eval_ok: bool8 = evaluation == FLOAT_EVAL_COMPILE_TIME || evaluation == FLOAT_EVAL_RUNTIME;
-    let format_ok: bool8 = realization.format == |numeric_intrinsics|::FLOAT_FORMAT_F32 || realization.format == |numeric_intrinsics|::FLOAT_FORMAT_F64;
-    let outcome: NumericImportResult = match eval_ok && format_ok {
-        false -> err_rejected(),
-        true ->
-            match realization.operation {
-                11u8 -> eval_from_integer(evaluation, realization.format, realization.int_carrier, arguments),
-                12u8 -> eval_convert_format(evaluation, realization.format, arguments),
-                0u8 -> eval_unary_float(evaluation, realization, arguments),
-                3u8 -> eval_unary_float(evaluation, realization, arguments),
-                4u8 -> eval_unary_float(evaluation, realization, arguments),
-                5u8 -> eval_unary_float(evaluation, realization, arguments),
-                6u8 -> eval_unary_float(evaluation, realization, arguments),
-                7u8 -> eval_unary_float(evaluation, realization, arguments),
-                8u8 -> eval_unary_float(evaluation, realization, arguments),
-                9u8 -> eval_unary_float(evaluation, realization, arguments),
-                17u8 -> eval_unary_float(evaluation, realization, arguments),
-                18u8 -> eval_unary_float(evaluation, realization, arguments),
-                1u8 -> eval_binary_float(evaluation, realization, arguments),
-                2u8 -> eval_binary_float(evaluation, realization, arguments),
-                10u8 -> eval_binary_float(evaluation, realization, arguments),
-                13u8 -> eval_binary_float(evaluation, realization, arguments),
-                14u8 -> eval_binary_float(evaluation, realization, arguments),
-                15u8 -> eval_binary_float(evaluation, realization, arguments),
-                16u8 -> eval_binary_float(evaluation, realization, arguments),
-                22u8 -> eval_binary_float(evaluation, realization, arguments),
-                19u8 -> eval_ternary_float(evaluation, realization, arguments),
-                20u8 -> eval_ternary_float(evaluation, realization, arguments),
-                21u8 -> eval_ternary_float(evaluation, realization, arguments),
-                _ -> err_rejected()
-            }
+    let evaluation_valid: bool8 = evaluation == FLOAT_EVAL_COMPILE_TIME || evaluation == FLOAT_EVAL_RUNTIME;
+    let format_valid: bool8 = realization.format == |numeric_intrinsics|::FLOAT_FORMAT_F32 || realization.format == |numeric_intrinsics|::FLOAT_FORMAT_F64;
+    let operation: u8 = realization.operation;
+    let outcome: NumericImportResult = match {
+        !evaluation_valid || !format_valid -> err_rejected(),
+        operation == OP_FROM_INTEGER -> eval_from_integer(evaluation, realization.format, realization.int_carrier, arguments),
+        operation == OP_CONVERT_FORMAT -> eval_convert_format(evaluation, realization.format, arguments),
+        operation == OP_NEGATE || operation == OP_CLASSIFY || operation == OP_IS_NAN || operation == OP_IS_FINITE || operation == OP_IS_NORMAL || operation == OP_IS_SUBNORMAL || operation == OP_IS_INFINITE || operation == OP_TRUNCATE_TO_INTEGER || operation == OP_SQUARE_ROOT || operation == OP_DIRECTED_SQUARE_ROOT ->
+            eval_unary_float(evaluation, realization, arguments),
+        operation == OP_MINIMUM || operation == OP_MAXIMUM || operation == OP_COMPARE || operation == OP_ADD || operation == OP_SUBTRACT || operation == OP_MULTIPLY || operation == OP_DIVIDE || operation == OP_DIRECTED_BINARY ->
+            eval_binary_float(evaluation, realization, arguments),
+        operation == OP_MULTIPLY_THEN_ADD || operation == OP_FUSED_MULTIPLY_ADD || operation == OP_DIRECTED_FUSED_MULTIPLY_ADD ->
+            eval_ternary_float(evaluation, realization, arguments),
+        _ -> err_rejected()
     };
     outcome
 
@@ -2100,166 +1704,27 @@ public machine evaluate_numeric_import(
         let outcome: NumericImportResult = match args.length == 1u64 {
             false -> err_rejected(),
             true -> {
-                let first_argument: NumericScalar = args[0];
-                match first_argument.int_carrier == carrier {
-                    false -> err_rejected(),
-                    true ->
-                        match carrier {
-                            0u8 -> eval_from_i8(evaluation, format, first_argument),
-                            1u8 -> eval_from_i16(evaluation, format, first_argument),
-                            2u8 -> eval_from_i32(evaluation, format, first_argument),
-                            3u8 -> eval_from_i64(evaluation, format, first_argument),
-                            4u8 -> eval_from_u8(evaluation, format, first_argument),
-                            5u8 -> eval_from_u16(evaluation, format, first_argument),
-                            6u8 -> eval_from_u32(evaluation, format, first_argument),
-                            7u8 -> eval_from_u64(evaluation, format, first_argument),
-                            _ -> err_rejected()
-                        }
+                let first_arg: NumericScalar = args[0];
+                let spec: FloatFormatSpec = float_format_spec(format);
+                match {
+                    first_arg.int_carrier != carrier -> err_rejected(),
+                    first_arg.kind == SCALAR_SIGNED_INT && signed_value_fits_carrier(carrier, first_arg.int_signed) -> {
+                        let signed_value: i64 = first_arg.int_signed;
+                        let negative: bool8 = signed_value < 0i64;
+                        let magnitude: u64 = match {
+                            !negative -> signed_value as u64,
+                            signed_value == (-9223372036854775807i64 - 1i64) -> 9223372036854775808u64,
+                            _ -> (0i64 - signed_value) as u64
+                        };
+                        finish_float_bits(evaluation, format, soft_from_integer_bits(negative, magnitude, spec))
+                    },
+                    first_arg.kind == SCALAR_UNSIGNED_INT && unsigned_value_fits_carrier(carrier, first_arg.int_unsigned) ->
+                        finish_float_bits(evaluation, format, soft_from_integer_bits(false, first_arg.int_unsigned, spec)),
+                    _ -> err_rejected()
                 }
             }
         };
         outcome
-    }
-
-    machine eval_from_signed_value(
-        evaluation: u8,
-        format: u8,
-        signed_value: i64
-    ) -> NumericImportResult
-        reaches none
-    {
-        let negative: bool8 = signed_value < 0i64;
-        let magnitude: u64 = match signed_value < 0i64 {
-            true ->
-                match signed_value == (-9223372036854775807i64 - 1i64) {
-                    true -> 9223372036854775808u64,
-                    false -> (0i64 - signed_value) as u64
-                },
-            false -> signed_value as u64
-        };
-        let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-            true -> finish_f32_bits(evaluation, (soft_from_integer_bits(negative, magnitude, 23u64, 8u64, 127i64) & 0xffffffffu64) as u32),
-            false -> finish_f64_bits(evaluation, soft_from_integer_bits(negative, magnitude, 52u64, 11u64, 1023i64))
-        };
-        outcome
-    }
-
-    machine eval_from_unsigned_value(
-        evaluation: u8,
-        format: u8,
-        unsigned_value: u64
-    ) -> NumericImportResult
-        reaches none
-    {
-        let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-            true -> finish_f32_bits(evaluation, (soft_from_integer_bits(false, unsigned_value, 23u64, 8u64, 127i64) & 0xffffffffu64) as u32),
-            false -> finish_f64_bits(evaluation, soft_from_integer_bits(false, unsigned_value, 52u64, 11u64, 1023i64))
-        };
-        outcome
-    }
-
-    machine eval_from_i8(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_SIGNED_INT && first_argument.int_signed >= -128i64 && first_argument.int_signed <= 127i64 {
-            false -> err_rejected(),
-            true -> eval_from_signed_value(evaluation, format, first_argument.int_signed)
-        }
-    }
-
-    machine eval_from_i16(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_SIGNED_INT && first_argument.int_signed >= -32768i64 && first_argument.int_signed <= 32767i64 {
-            false -> err_rejected(),
-            true -> eval_from_signed_value(evaluation, format, first_argument.int_signed)
-        }
-    }
-
-    machine eval_from_i32(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_SIGNED_INT && first_argument.int_signed >= -2147483648i64 && first_argument.int_signed <= 2147483647i64 {
-            false -> err_rejected(),
-            true -> eval_from_signed_value(evaluation, format, first_argument.int_signed)
-        }
-    }
-
-    machine eval_from_i64(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_SIGNED_INT {
-            false -> err_rejected(),
-            true -> eval_from_signed_value(evaluation, format, first_argument.int_signed)
-        }
-    }
-
-    machine eval_from_u8(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_UNSIGNED_INT && first_argument.int_unsigned <= 255u64 {
-            false -> err_rejected(),
-            true -> eval_from_unsigned_value(evaluation, format, first_argument.int_unsigned)
-        }
-    }
-
-    machine eval_from_u16(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_UNSIGNED_INT && first_argument.int_unsigned <= 65535u64 {
-            false -> err_rejected(),
-            true -> eval_from_unsigned_value(evaluation, format, first_argument.int_unsigned)
-        }
-    }
-
-    machine eval_from_u32(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_UNSIGNED_INT && first_argument.int_unsigned <= 4294967295u64 {
-            false -> err_rejected(),
-            true -> eval_from_unsigned_value(evaluation, format, first_argument.int_unsigned)
-        }
-    }
-
-    machine eval_from_u64(
-        evaluation: u8,
-        format: u8,
-        first_argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition first_argument.kind == SCALAR_UNSIGNED_INT {
-            false -> err_rejected(),
-            true -> eval_from_unsigned_value(evaluation, format, first_argument.int_unsigned)
-        }
     }
 
     machine eval_convert_format(
@@ -2269,21 +1734,25 @@ public machine evaluate_numeric_import(
     ) -> NumericImportResult
         reaches none
     {
+        let source_format: u8 = match target_format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
+            true -> |numeric_intrinsics|::FLOAT_FORMAT_F64,
+            false -> |numeric_intrinsics|::FLOAT_FORMAT_F32
+        };
         let outcome: NumericImportResult = match args.length == 1u64 {
             false -> err_rejected(),
             true -> {
-                let first_argument: NumericScalar = args[0];
-                match target_format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-                    true ->
-                        match is_float_scalar_for_format(first_argument, |numeric_intrinsics|::FLOAT_FORMAT_F64) {
-                            false -> err_rejected(),
-                            true -> finish_f32_bits(evaluation, soft_convert_f64_to_f32_bits(decode_f64_bits(first_argument)))
-                        },
-                    false ->
-                        match is_float_scalar_for_format(first_argument, |numeric_intrinsics|::FLOAT_FORMAT_F32) {
-                            false -> err_rejected(),
-                            true -> finish_f64_bits(evaluation, soft_convert_f32_to_f64_bits(decode_f32_bits(first_argument)))
-                        }
+                let first_arg: NumericScalar = args[0];
+                match is_float_scalar_for_format(first_arg, source_format) {
+                    false -> err_rejected(),
+                    true -> {
+                        let converted_bits: u64 = soft_convert_format_bits(
+                            decode_float_bits(first_arg, source_format),
+                            classify_scalar(first_arg, source_format),
+                            float_format_spec(source_format),
+                            float_format_spec(target_format)
+                        );
+                        finish_float_bits(evaluation, target_format, converted_bits)
+                    }
                 }
             }
         };
@@ -2300,35 +1769,43 @@ public machine evaluate_numeric_import(
         let outcome: NumericImportResult = match args.length == 1u64 {
             false -> err_rejected(),
             true -> {
-                let first_argument: NumericScalar = args[0];
-                match is_float_scalar_for_format(first_argument, realization.format) {
+                let operand: NumericScalar = args[0];
+                let format: u8 = realization.format;
+                let operation: u8 = realization.operation;
+                match is_float_scalar_for_format(operand, format) {
                     false -> err_rejected(),
-                    true ->
-                        match realization.operation {
-                            0u8 -> eval_negate(evaluation, realization.format, first_argument),
-                            3u8 ->
-                                NumericImportResult {
+                    true -> {
+                        let classification: FloatClassification = classify_scalar(operand, format);
+                        let class_ordinal: u8 = classification.class_ordinal;
+                        match {
+                            operation == OP_NEGATE -> eval_negate(evaluation, format, operand, class_ordinal),
+                            operation == OP_CLASSIFY -> NumericImportResult {
                                     status: EFFECT_OK_CLASSIFY,
-                                    scalar: scalar_bool(false),
-                                    classification: classify_scalar(first_argument, realization.format)
+                                    classification: classification,
+                                    ..
                                 },
-                            4u8 -> ok_scalar(scalar_bool(classify_scalar(first_argument, realization.format).class_ordinal == FLOAT_CLASS_NAN)),
-                            5u8 -> {
-                                let byte: u8 = classify_scalar(first_argument, realization.format).class_ordinal;
-                                ok_scalar(scalar_bool(byte != FLOAT_CLASS_NAN && byte != FLOAT_CLASS_INFINITY))
-                            },
-                            6u8 -> ok_scalar(scalar_bool(classify_scalar(first_argument, realization.format).class_ordinal == FLOAT_CLASS_NORMAL)),
-                            7u8 -> ok_scalar(scalar_bool(classify_scalar(first_argument, realization.format).class_ordinal == FLOAT_CLASS_SUBNORMAL)),
-                            8u8 -> ok_scalar(scalar_bool(classify_scalar(first_argument, realization.format).class_ordinal == FLOAT_CLASS_INFINITY)),
-                            9u8 ->
-                                match realization.int_carrier <= INT_CARRIER_U64 && realization.int_domain <= TO_INT_TRAPPING {
-                                    true -> truncate_float_to_integer(first_argument, realization.format, realization.int_carrier, realization.int_domain),
-                                    false -> err_rejected()
-                                },
-                            17u8 -> eval_sqrt(evaluation, realization.format, first_argument),
-                            18u8 -> eval_directed_sqrt(evaluation, realization.format, realization.rounding, first_argument),
+                            operation == OP_IS_NAN -> ok_scalar(scalar_bool(class_ordinal == FLOAT_CLASS_NAN)),
+                            operation == OP_IS_FINITE -> ok_scalar(scalar_bool(class_ordinal != FLOAT_CLASS_NAN && class_ordinal != FLOAT_CLASS_INFINITY)),
+                            operation == OP_IS_NORMAL -> ok_scalar(scalar_bool(class_ordinal == FLOAT_CLASS_NORMAL)),
+                            operation == OP_IS_SUBNORMAL -> ok_scalar(scalar_bool(class_ordinal == FLOAT_CLASS_SUBNORMAL)),
+                            operation == OP_IS_INFINITE -> ok_scalar(scalar_bool(class_ordinal == FLOAT_CLASS_INFINITY)),
+                            operation == OP_TRUNCATE_TO_INTEGER && realization.int_carrier <= INT_CARRIER_U64 && realization.int_domain <= TO_INT_TRAPPING ->
+                                truncate_float_to_integer(operand, format, realization.int_carrier, realization.int_domain),
+                            operation == OP_SQUARE_ROOT ->
+                                finish_float_bits(
+                                    evaluation,
+                                    format,
+                                    soft_sqrt_bits(decode_float_bits(operand, format), classification, float_format_spec(format), ROUND_NEAREST_EVEN)
+                                ),
+                            operation == OP_DIRECTED_SQUARE_ROOT && realization.rounding <= ROUND_TOWARD_NEGATIVE ->
+                                finish_float_bits(
+                                    evaluation,
+                                    format,
+                                    soft_sqrt_bits(decode_float_bits(operand, format), classification, float_format_spec(format), realization.rounding)
+                                ),
                             _ -> err_rejected()
                         }
+                    }
                 }
             }
         };
@@ -2347,22 +1824,22 @@ public machine evaluate_numeric_import(
             true -> {
                 let left: NumericScalar = args[0];
                 let right: NumericScalar = args[1];
-                match is_float_scalar_for_format(left, realization.format) && is_float_scalar_for_format(right, realization.format) {
+                let format: u8 = realization.format;
+                let operation: u8 = realization.operation;
+                match is_float_scalar_for_format(left, format) && is_float_scalar_for_format(right, format) {
                     false -> err_rejected(),
                     true ->
-                        match realization.operation {
-                            1u8 -> eval_min_max_pair(true, realization.format, left, right),
-                            2u8 -> eval_min_max_pair(false, realization.format, left, right),
-                            10u8 ->
-                                match realization.comparison <= CMP_GREATER_OR_EQUAL {
-                                    true -> ok_scalar(scalar_bool(compare_floats(left, right, realization.format, realization.comparison))),
-                                    false -> err_rejected()
-                                },
-                            13u8 -> eval_arith_binary(evaluation, realization.format, BINOP_ADD, left, right),
-                            14u8 -> eval_arith_binary(evaluation, realization.format, BINOP_SUBTRACT, left, right),
-                            15u8 -> eval_arith_binary(evaluation, realization.format, BINOP_MULTIPLY, left, right),
-                            16u8 -> eval_arith_binary(evaluation, realization.format, BINOP_DIVIDE, left, right),
-                            22u8 -> eval_directed_binary(evaluation, realization.format, realization.binary_op, realization.rounding, left, right),
+                        match {
+                            operation == OP_MINIMUM -> eval_min_max_pair(CMP_LESS, format, left, right),
+                            operation == OP_MAXIMUM -> eval_min_max_pair(CMP_GREATER, format, left, right),
+                            operation == OP_COMPARE && realization.comparison <= CMP_GREATER_OR_EQUAL ->
+                                ok_scalar(scalar_bool(compare_floats(left, right, format, realization.comparison))),
+                            operation == OP_ADD -> eval_binary_rounded(evaluation, format, BINOP_ADD, ROUND_NEAREST_EVEN, left, right),
+                            operation == OP_SUBTRACT -> eval_binary_rounded(evaluation, format, BINOP_SUBTRACT, ROUND_NEAREST_EVEN, left, right),
+                            operation == OP_MULTIPLY -> eval_binary_rounded(evaluation, format, BINOP_MULTIPLY, ROUND_NEAREST_EVEN, left, right),
+                            operation == OP_DIVIDE -> eval_binary_rounded(evaluation, format, BINOP_DIVIDE, ROUND_NEAREST_EVEN, left, right),
+                            operation == OP_DIRECTED_BINARY && realization.rounding <= ROUND_TOWARD_NEGATIVE ->
+                                eval_binary_rounded(evaluation, format, realization.binary_op, realization.rounding, left, right),
                             _ -> err_rejected()
                         }
                 }
@@ -2381,19 +1858,19 @@ public machine evaluate_numeric_import(
         let outcome: NumericImportResult = match args.length == 3u64 {
             false -> err_rejected(),
             true -> {
-                let left: NumericScalar = args[0];
-                let right: NumericScalar = args[1];
-                let count: NumericScalar = args[2];
-                match is_float_scalar_for_format(left, realization.format) && is_float_scalar_for_format(right, realization.format) && is_float_scalar_for_format(
-                        count,
-                        realization.format
-                    ) {
+                let first: NumericScalar = args[0];
+                let second: NumericScalar = args[1];
+                let addend: NumericScalar = args[2];
+                let format: u8 = realization.format;
+                let operation: u8 = realization.operation;
+                match is_float_scalar_for_format(first, format) && is_float_scalar_for_format(second, format) && is_float_scalar_for_format(addend, format) {
                     false -> err_rejected(),
                     true ->
-                        match realization.operation {
-                            19u8 -> eval_mul_then_add(evaluation, realization.format, left, right, count),
-                            20u8 -> eval_fma(evaluation, realization.format, left, right, count),
-                            21u8 -> eval_directed_fma(evaluation, realization.format, realization.rounding, left, right, count),
+                        match {
+                            operation == OP_MULTIPLY_THEN_ADD -> eval_mul_then_add(evaluation, format, first, second, addend),
+                            operation == OP_FUSED_MULTIPLY_ADD -> eval_fma_rounded(evaluation, format, ROUND_NEAREST_EVEN, first, second, addend),
+                            operation == OP_DIRECTED_FUSED_MULTIPLY_ADD && realization.rounding <= ROUND_TOWARD_NEGATIVE ->
+                                eval_fma_rounded(evaluation, format, realization.rounding, first, second, addend),
                             _ -> err_rejected()
                         }
                 }
@@ -2402,56 +1879,10 @@ public machine evaluate_numeric_import(
         outcome
     }
 
-    machine eval_sqrt_rounded(
-        evaluation: u8,
-        format: u8,
-        rounding: u8,
-        operand: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        let operand_class: FloatClassification = classify_scalar(operand, format);
-        let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-            true -> {
-                let result_bits: u64 = soft_sqrt_bits(decode_f32_bits(operand) as u64, operand_class, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding);
-                finish_f32_bits(evaluation, (result_bits & 0xffffffffu64) as u32)
-            },
-            false -> {
-                let result_bits: u64 = soft_sqrt_bits(decode_f64_bits(operand), operand_class, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding);
-                finish_f64_bits(evaluation, result_bits)
-            }
-        };
-        outcome
-    }
-
-    machine eval_sqrt(
-        evaluation: u8,
-        format: u8,
-        left: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        eval_sqrt_rounded(evaluation, format, ROUND_NEAREST_EVEN, left)
-    }
-
-    machine eval_directed_sqrt(
-        evaluation: u8,
-        format: u8,
-        rounding: u8,
-        left: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition rounding <= ROUND_TOWARD_NEGATIVE {
-            true -> eval_sqrt_rounded(evaluation, format, rounding, left),
-            false -> err_rejected()
-        }
-    }
-
     machine eval_binary_rounded(
         evaluation: u8,
         format: u8,
-        binop: u8,
+        binary_op: u8,
         rounding: u8,
         left: NumericScalar,
         right: NumericScalar
@@ -2460,91 +1891,19 @@ public machine evaluate_numeric_import(
     {
         let left_class: FloatClassification = classify_scalar(left, format);
         let right_class: FloatClassification = classify_scalar(right, format);
-        let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-            true -> {
-                let left_bits: u64 = decode_f32_bits(left) as u64;
-                let right_bits: u64 = decode_f32_bits(right) as u64;
-                match binop {
-                    0u8 ->
-                        finish_f32_bits(
-                            evaluation,
-                            (soft_add_sub_bits(left_bits, right_bits, left_class, right_class, false, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding) & 0xffffffffu64) as u32
-                        ),
-                    1u8 ->
-                        finish_f32_bits(
-                            evaluation,
-                            (soft_add_sub_bits(left_bits, right_bits, left_class, right_class, true, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding) & 0xffffffffu64) as u32
-                        ),
-                    2u8 ->
-                        finish_f32_bits(
-                            evaluation,
-                            (soft_mul_bits(left_bits, right_bits, left_class, right_class, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding) & 0xffffffffu64) as u32
-                        ),
-                    3u8 ->
-                        finish_f32_bits(
-                            evaluation,
-                            (soft_div_bits(left_bits, right_bits, left_class, right_class, 23u64, 8u64, 127i64, CANONICAL_QNAN_F32 as u64, rounding) & 0xffffffffu64) as u32
-                        ),
-                    _ -> err_rejected()
-                }
-            },
-            false -> {
-                let left_bits: u64 = decode_f64_bits(left);
-                let right_bits: u64 = decode_f64_bits(right);
-                match binop {
-                    0u8 ->
-                        finish_f64_bits(
-                            evaluation,
-                            soft_add_sub_bits(left_bits, right_bits, left_class, right_class, false, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding)
-                        ),
-                    1u8 ->
-                        finish_f64_bits(
-                            evaluation,
-                            soft_add_sub_bits(left_bits, right_bits, left_class, right_class, true, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding)
-                        ),
-                    2u8 ->
-                        finish_f64_bits(
-                            evaluation,
-                            soft_mul_bits(left_bits, right_bits, left_class, right_class, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding)
-                        ),
-                    3u8 ->
-                        finish_f64_bits(
-                            evaluation,
-                            soft_div_bits(left_bits, right_bits, left_class, right_class, 52u64, 11u64, 1023i64, CANONICAL_QNAN_F64, rounding)
-                        ),
-                    _ -> err_rejected()
-                }
-            }
+        let left_bits: u64 = decode_float_bits(left, format);
+        let right_bits: u64 = decode_float_bits(right, format);
+        let spec: FloatFormatSpec = float_format_spec(format);
+        let outcome: NumericImportResult = match {
+            binary_op == BINOP_ADD ->
+                finish_float_bits(evaluation, format, soft_add_sub_bits(left_bits, right_bits, left_class, right_class, false, spec, rounding)),
+            binary_op == BINOP_SUBTRACT ->
+                finish_float_bits(evaluation, format, soft_add_sub_bits(left_bits, right_bits, left_class, right_class, true, spec, rounding)),
+            binary_op == BINOP_MULTIPLY -> finish_float_bits(evaluation, format, soft_mul_bits(left_bits, right_bits, left_class, right_class, spec, rounding)),
+            binary_op == BINOP_DIVIDE -> finish_float_bits(evaluation, format, soft_div_bits(left_bits, right_bits, left_class, right_class, spec, rounding)),
+            _ -> err_rejected()
         };
         outcome
-    }
-
-    machine eval_arith_binary(
-        evaluation: u8,
-        format: u8,
-        binop: u8,
-        left: NumericScalar,
-        right: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        eval_binary_rounded(evaluation, format, binop, ROUND_NEAREST_EVEN, left, right)
-    }
-
-    machine eval_directed_binary(
-        evaluation: u8,
-        format: u8,
-        binop: u8,
-        rounding: u8,
-        left: NumericScalar,
-        right: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        transition rounding <= ROUND_TOWARD_NEGATIVE {
-            true -> eval_binary_rounded(evaluation, format, binop, rounding, left, right),
-            false -> err_rejected()
-        }
     }
 
     machine eval_mul_then_add(
@@ -2556,143 +1915,81 @@ public machine evaluate_numeric_import(
     ) -> NumericImportResult
         reaches none
     {
-        let left_class: FloatClassification = classify_scalar(left, format);
-        let right_class: FloatClassification = classify_scalar(right, format);
-        let addend_class: FloatClassification = classify_scalar(addend, format);
-        let outcome: NumericImportResult = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
-            true -> {
-                let product_bits: u64 = soft_mul_bits(
-                    decode_f32_bits(left) as u64,
-                    decode_f32_bits(right) as u64,
-                    left_class,
-                    right_class,
-                    23u64,
-                    8u64,
-                    127i64,
-                    CANONICAL_QNAN_F32 as u64,
-                    ROUND_NEAREST_EVEN
-                );
-                let product_bits32: u32 = (product_bits & 0xffffffffu64) as u32;
-                let product_class: FloatClassification = classify_f32_bits(product_bits32);
-                let sum_bits: u64 = soft_add_sub_bits(
-                    product_bits32 as u64,
-                    decode_f32_bits(addend) as u64,
-                    product_class,
-                    addend_class,
-                    false,
-                    23u64,
-                    8u64,
-                    127i64,
-                    CANONICAL_QNAN_F32 as u64,
-                    ROUND_NEAREST_EVEN
-                );
-                finish_f32_bits(evaluation, (sum_bits & 0xffffffffu64) as u32)
-            },
-            false -> {
-                let product_bits: u64 = soft_mul_bits(
-                    decode_f64_bits(left),
-                    decode_f64_bits(right),
-                    left_class,
-                    right_class,
-                    52u64,
-                    11u64,
-                    1023i64,
-                    CANONICAL_QNAN_F64,
-                    ROUND_NEAREST_EVEN
-                );
-                let product_class: FloatClassification = classify_f64_bits(product_bits);
-                let sum_bits: u64 = soft_add_sub_bits(
-                    product_bits,
-                    decode_f64_bits(addend),
-                    product_class,
-                    addend_class,
-                    false,
-                    52u64,
-                    11u64,
-                    1023i64,
-                    CANONICAL_QNAN_F64,
-                    ROUND_NEAREST_EVEN
-                );
-                finish_f64_bits(evaluation, sum_bits)
-            }
+        let spec: FloatFormatSpec = float_format_spec(format);
+        let product_bits: u64 = soft_mul_bits(
+            decode_float_bits(left, format),
+            decode_float_bits(right, format),
+            classify_scalar(left, format),
+            classify_scalar(right, format),
+            spec,
+            ROUND_NEAREST_EVEN
+        );
+        let product_class: FloatClassification = match format == |numeric_intrinsics|::FLOAT_FORMAT_F32 {
+            true -> classify_f32_bits((product_bits & 0xffffffffu64) as u32),
+            false -> classify_f64_bits(product_bits)
         };
-        outcome
+        let sum_bits: u64 = soft_add_sub_bits(
+            product_bits,
+            decode_float_bits(addend, format),
+            product_class,
+            classify_scalar(addend, format),
+            false,
+            spec,
+            ROUND_NEAREST_EVEN
+        );
+        finish_float_bits(evaluation, format, sum_bits)
     }
 
-    machine eval_fma(
-        evaluation: u8,
-        format: u8,
-        left: NumericScalar,
-        right: NumericScalar,
-        count: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        eval_soft_fma(evaluation, format, ROUND_NEAREST_EVEN, left, right, count)
-    }
-
-    machine eval_directed_fma(
+    machine eval_fma_rounded(
         evaluation: u8,
         format: u8,
         rounding: u8,
-        left: NumericScalar,
-        right: NumericScalar,
-        count: NumericScalar
+        first: NumericScalar,
+        second: NumericScalar,
+        addend: NumericScalar
     ) -> NumericImportResult
         reaches none
     {
-        transition rounding <= ROUND_TOWARD_NEGATIVE {
-            true -> eval_soft_fma(evaluation, format, rounding, left, right, count),
-            false -> err_rejected()
-        }
+        let result_bits: u64 = soft_fma_bits(
+            decode_float_bits(first, format),
+            decode_float_bits(second, format),
+            decode_float_bits(addend, format),
+            classify_scalar(first, format),
+            classify_scalar(second, format),
+            classify_scalar(addend, format),
+            float_format_spec(format),
+            rounding
+        );
+        finish_float_bits(evaluation, format, result_bits)
     }
 
     machine eval_negate(
         evaluation: u8,
         format: u8,
-        argument: NumericScalar
+        operand: NumericScalar,
+        class_ordinal: u8
     ) -> NumericImportResult
         reaches none
     {
-        let outcome: NumericImportResult = match evaluation == FLOAT_EVAL_COMPILE_TIME {
-            true ->
-                match classify_scalar(argument, format).class_ordinal == FLOAT_CLASS_NAN {
-                    true -> ok_scalar(scalar_undetermined_nan(format)),
-                    false -> flip_sign(argument)
-                },
-            false -> flip_sign(argument)
-        };
-        outcome
-    }
-
-    machine flip_sign(
-        argument: NumericScalar
-    ) -> NumericImportResult
-        reaches none
-    {
-        let outcome: NumericImportResult = match argument.kind {
-            1u8 -> ok_scalar(scalar_f32(argument.f32_bits ^ 0x80000000u32)),
-            2u8 -> ok_scalar(scalar_f64(argument.f64_bits ^ 0x8000000000000000u64)),
-            3u8 -> ok_scalar(argument),
-            4u8 -> ok_scalar(argument),
+        let outcome: NumericImportResult = match {
+            evaluation == FLOAT_EVAL_COMPILE_TIME && class_ordinal == FLOAT_CLASS_NAN -> ok_scalar(scalar_undetermined_nan(format)),
+            operand.kind == SCALAR_F32 -> ok_scalar(scalar_f32(operand.f32_bits ^ 0x80000000u32)),
+            operand.kind == SCALAR_F64 -> ok_scalar(scalar_f64(operand.f64_bits ^ 0x8000000000000000u64)),
+            operand.kind == SCALAR_UNDETERMINED_NAN_F32 || operand.kind == SCALAR_UNDETERMINED_NAN_F64 -> ok_scalar(operand),
             _ -> err_rejected()
         };
         outcome
     }
 
     machine eval_min_max_pair(
-        is_minimum: bool8,
+        comparison: u8,
         format: u8,
         left: NumericScalar,
         right: NumericScalar
     ) -> NumericImportResult
         reaches none
     {
-        let operation: u8 = match is_minimum {
-            true -> CMP_LESS,
-            false -> CMP_GREATER
-        };
-        let outcome: NumericImportResult = match compare_floats(left, right, format, operation) {
+        let outcome: NumericImportResult = match compare_floats(left, right, format, comparison) {
             true -> ok_scalar(left),
             false -> ok_scalar(right)
         };
