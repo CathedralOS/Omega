@@ -78,6 +78,7 @@ machine call_param_field_bound_extra(
             let root_local: u32 = root_local_of_arg(program, arg_val);
             let unmodified: bool8 = !init_ok && root_local != 0u32 && block < workspace.dominators.length && (local_unmodified_in_machine(
                 program,
+                facts,
                 caller_machine_idx,
                 root_local
             ) || ((bound.depth == 1u64 || bound.depth == 2u64) && !bound.has_index && pfb_field_untouched_in_machine(
@@ -363,28 +364,55 @@ machine call_param_field_bound_extra(
     ) -> u32 {
         let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, value);
         let instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
-        transition instruction.op {
-            |lowered_program|::OP_BORROW -> |cp_shared|::cp_root_loc(program, instruction.arg_a, 8u8),
-            |lowered_program|::OP_LOAD_LOCAL -> instruction.arg_a,
+        let from_initializer: u32 = match instruction.op {
+            |lowered_program|::OP_BORROW -> {
+                let borrowed_stable: u32 = |branch_bounds|::stable_local(program, instruction.arg_a);
+                match borrowed_stable != 0u32 {
+                    true -> borrowed_stable,
+                    false -> |cp_shared|::cp_root_loc(program, instruction.arg_a, 8u8)
+                }
+            },
+            |lowered_program|::OP_LOAD_LOCAL -> {
+                let loaded_stable: u32 = |branch_bounds|::stable_local(program, immutable_initializer);
+                match loaded_stable != 0u32 {
+                    true -> loaded_stable,
+                    false -> instruction.arg_a
+                }
+            },
             |lowered_program|::OP_PARAM -> instruction.arg_a,
             _ -> |branch_bounds|::stable_local(program, immutable_initializer)
+        };
+        transition from_initializer != 0u32 {
+            true -> from_initializer,
+            false -> |branch_bounds|::stable_local(program, value)
         }
     }
 
-    // Fail-closed check: root_loc must have NO OP_STORE_LOCAL, OP_FIELD_WRITE, or mutable OP_BORROW in caller!
+    // Fail-closed check: parameters, mutable locals, and reference locals must
+    // have zero OP_STORE_LOCAL writes; immutable non-parameter value locals may
+    // have at most their single initializing OP_STORE_LOCAL. All roots forbid
+    // field/index writes and exclusive borrows anywhere in the caller machine.
     machine local_unmodified_in_machine(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         caller_machine_idx: u32,
         root_loc: u32
     ) -> bool8 {
         let machine_index: u64 = (caller_machine_idx as u64) -| 1u64;
-        let outcome: bool8 = match caller_machine_idx == 0u32 || machine_index >= program.machines.length || root_loc == 0u32 {
+        let local_slot: u64 = (root_loc as u64) -| 1u64;
+        let outcome: bool8 = match caller_machine_idx == 0u32 || machine_index >= program.machines.length || root_loc == 0u32 || local_slot >= program.locals.length {
             true -> false,
             false -> {
+                let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                let allow_single_init: bool8 = !local_row.is_param && !local_row.is_mutable && |lowered_types|::type_kind(@facts.pool, local_row.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE;
+                let max_stores: u64 = match allow_single_init {
+                    true -> 1u64,
+                    false -> 0u64
+                };
                 let machine_entry: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
                 let bstart: u64 = machine_entry.block_start as u64;
                 let bend: u64 = bstart +| (machine_entry.block_count as u64);
-                bstart <= bend && bend <= program.blocks.length && scan_blocks(program, bstart, bend, root_loc)
+                bstart <= bend && bend <= program.blocks.length && scan_blocks(program, facts, bstart, bend, root_loc, 0u64, max_stores) <= max_stores
             }
         };
         outcome
@@ -392,23 +420,32 @@ machine call_param_field_bound_extra(
 
     machine scan_blocks(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         right: u64,
         bend: u64,
-        root_loc: u32
-    ) -> bool8
+        root_loc: u32,
+        stores_seen: u64,
+        max_stores: u64
+    ) -> u64
         requires right <= bend && bend <= program.
-        blocks.length
+        blocks.length && stores_seen <= max_stores && max_stores <= 1u64
         terminates by bend - right
     {
-        let outcome: bool8 = match right == bend {
-            true -> true,
+        let outcome: u64 = match right == bend {
+            true -> stores_seen,
             false -> {
                 let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, right);
                 let istart: u64 = block.inst_start as u64;
                 let instruction_end: u64 = istart +| (block.inst_count as u64);
-                match istart <= instruction_end && instruction_end <= program.insts.length && scan_insts(program, istart, instruction_end, root_loc) {
-                    false -> false,
-                    true -> scan_blocks(program, right + 1u64, bend, root_loc)
+                match istart <= instruction_end && instruction_end <= program.insts.length {
+                    false -> max_stores + 1u64,
+                    true -> {
+                        let next_stores: u64 = scan_insts(program, facts, istart, instruction_end, root_loc, stores_seen, max_stores);
+                        match next_stores > max_stores {
+                            true -> max_stores + 1u64,
+                            false -> scan_blocks(program, facts, right + 1u64, bend, root_loc, next_stores, max_stores)
+                        }
+                    }
                 }
             }
         };
@@ -417,23 +454,38 @@ machine call_param_field_bound_extra(
 
     machine scan_insts(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         index: u64,
         iend: u64,
-        root_loc: u32
-    ) -> bool8
-        requires index <= iend && iend <= program.insts.length
+        root_loc: u32,
+        stores_seen: u64,
+        max_stores: u64
+    ) -> u64
+        requires index <= iend && iend <= program.insts.length && stores_seen <= max_stores && max_stores <= 1u64
         terminates by iend - index
     {
-        let outcome: bool8 = match index == iend {
-            true -> true,
+        let outcome: u64 = match index == iend {
+            true -> stores_seen,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
-                let mutates: bool8 = (instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == root_loc) || ((instruction.op == |lowered_program|::OP_FIELD_WRITE
-                    || instruction.op == |lowered_program|::OP_INDEX_WRITE) && root_local_of_arg(program, instruction.arg_a) == root_loc) || (instruction.op == |lowered_program|::OP_BORROW
-                    && root_local_of_arg(program, instruction.arg_a) == root_loc && (instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64));
+                let is_store: bool8 = instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == root_loc;
+                let targets_root: bool8 = root_local_of_arg(program, instruction.arg_a) == root_loc || |cp_shared|::cp_root_loc(program, instruction.arg_a, 8u8) == root_loc;
+                let mutates: bool8 = ((instruction.op == |lowered_program|::OP_FIELD_WRITE || instruction.op == |lowered_program|::OP_INDEX_WRITE)
+                    && targets_root) || (instruction.op == |lowered_program|::OP_BORROW && targets_root && (instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64))
+                    || ((instruction.op == |lowered_program|::OP_BORROW_AT || instruction.op == |lowered_program|::OP_COLLECTION_WINDOW) && targets_root
+                    && |lowered_types|::type_data_b(@facts.pool, instruction.type_id as u32) != |lowered_types|::REF_ACCESS_SHARED);
                 match mutates {
-                    true -> false,
-                    false -> scan_insts(program, index + 1u64, iend, root_loc)
+                    true -> max_stores + 1u64,
+                    false -> {
+                        let next_stores: u64 = match is_store {
+                            true -> stores_seen + 1u64,
+                            false -> stores_seen
+                        };
+                        match next_stores > max_stores {
+                            true -> max_stores + 1u64,
+                            false -> scan_insts(program, facts, index + 1u64, iend, root_loc, next_stores, max_stores)
+                        }
+                    }
                 }
             }
         };
@@ -477,10 +529,10 @@ machine call_param_field_bound_extra(
         requires index <= bound.depth && bound.depth <= bound.offsets.length
         terminates by bound.depth - index
     {
-        let ep: u32 = |cp_shared|::cp_peel_widening(program, facts, expr_id);
         let outcome: bool8 = match index == bound.depth {
-            true -> root_local_of_arg(program, ep) == root_loc,
+            true -> root_local_of_arg(program, expr_id) == root_loc,
             false -> {
+                let ep: u32 = |cp_shared|::cp_peel_widening(program, facts, expr_id);
                 let instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, ep);
                 match instruction.op == |lowered_program|::OP_FIELD_READ && instruction.imm_u64 == 0u64 && instruction.arg_b == bound.offsets[index] {
                     false -> false,

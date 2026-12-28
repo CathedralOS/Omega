@@ -927,3 +927,302 @@ public machine test_call_returned_mut_slice_write_preserves_disjoint_param_twins
 
     |lpir|::lowered_program_release(move program);
 }
+
+// ============================================================================
+// 5. Call-initialized immutable local `let st = parse(); if st.f <= K { small(st) }`
+//    proves callee ParameterFieldBound, failing closed on mutable/re-stored/out-of-range.
+// ============================================================================
+machine build_immutable_local_pfb_branch_program(
+    program: @mutable |lpir|::LoweredProgram,
+    guard_limit: u64,
+    mutable_local: bool8,
+    second_store: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let req_struct_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U32,.. });
+    program.field_count = 2u64;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, req_struct_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10u64, |lowered_types|::TYPE_U32);
+
+    // Machine 1 (spec 1101): `parse() -> Req`
+    let m1_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, m1_block);
+    let f0_init: u32 = |lpir|::append_inst(program, m1_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 8u64);
+    let f1_init: u32 = |lpir|::append_inst(program, m1_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 4u64);
+    let init_base: u32 = program.arg_count as u32;
+    _ = |lpir|::append_arg(program, f0_init);
+    _ = |lpir|::append_arg(program, f1_init);
+    let m1_ret: u32 = |lpir|::append_inst(program, m1_block, |lpir|::OP_STRUCT_INIT, req_struct_type, init_base, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, m1_block, |lpir|::TERM_RETURN, m1_ret, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(1101u32, req_struct_type, |fixture|::frame(0u32, 0u32, 0u32), |fixture|::block_range(0u32, m1_block, 1u32))
+    );
+
+    // Machine 2 (spec 1102): `small(st: Req) -> u64 requires (st.f1 as u64) <= 16`
+    let m2_local_start: u32 = program.local_count as u32;
+    let m2_st: u32 = |lpir|::append_local(program, 20u32, req_struct_type, true, false);
+    let m2_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, m2_block);
+    let m2_st_val: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, req_struct_type, m2_st, 0u32, 0u64);
+    let m2_f1: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U32, m2_st_val, 1u32, 0u64);
+    let m2_ret: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_CAST, |lowered_types|::TYPE_U64, m2_f1, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, m2_block, |lpir|::TERM_RETURN, m2_ret, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(1102u32, |lowered_types|::TYPE_U64, |fixture|::frame(m2_local_start, 1u32, 1u32), |fixture|::block_range(1u32, m2_block, 1u32))
+    );
+
+    // Machine 3 (spec 1103): `caller() -> u64`
+    let m3_local_start: u32 = program.local_count as u32;
+    let st_local: u32 = |lpir|::append_local(program, 30u32, req_struct_type, false, mutable_local);
+    let count_local: u32 = |lpir|::append_local(program, 31u32, |lowered_types|::TYPE_U64, false, false);
+
+    let entry_block: u32 = |lpir|::append_block(program);
+    let call_block: u32 = |lpir|::append_block(program);
+    let exit_block: u32 = |lpir|::append_block(program);
+
+    |lpir|::begin_block_insts(program, entry_block);
+    let parsed: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CALL, req_struct_type, 1101u32, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STORE_LOCAL, req_struct_type, st_local, parsed, 0u64);
+    let st_for_read: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, req_struct_type, st_local, 0u32, 0u64);
+    let raw_count: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U32, st_for_read, 1u32, 0u64);
+    let wide_count: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CAST, |lowered_types|::TYPE_U64, raw_count, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, count_local, wide_count, 0u64);
+    let count_loaded: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, count_local, 0u32, 0u64);
+    let limit_val: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, guard_limit);
+    let in_small: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, count_loaded, limit_val, 0u64);
+    |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_BRANCH, in_small, 0u32, call_block, exit_block);
+
+    |lpir|::begin_block_insts(program, call_block);
+    match second_store {
+        true -> {
+            let parsed2: u32 = |lpir|::append_inst(program, call_block, |lpir|::OP_CALL, req_struct_type, 1101u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, call_block, |lpir|::OP_STORE_LOCAL, req_struct_type, st_local, parsed2, 0u64);
+        },
+        false -> {}
+    };
+    let st_arg: u32 = |lpir|::append_inst(program, call_block, |lpir|::OP_LOAD_LOCAL, req_struct_type, st_local, 0u32, 0u64);
+    let call_args: u32 = program.arg_count as u32;
+    _ = |lpir|::append_arg(program, st_arg);
+    let small_res: u32 = |lpir|::append_inst(program, call_block, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1102u32, call_args, 1u64);
+    |lpir|::set_block_terminator(program, call_block, |lpir|::TERM_RETURN, small_res, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, exit_block);
+    let exit_zero: u32 = |lpir|::append_inst(program, exit_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, exit_block, |lpir|::TERM_RETURN, exit_zero, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(1103u32, |lowered_types|::TYPE_U64, |fixture|::frame(m3_local_start, 0u32, 2u32), |fixture|::block_range(2u32, entry_block, 3u32))
+    );
+
+    mutable offsets: [u32; 16];
+    offsets[0] = 1u32;
+    _ = |lpir|::append_param_field_bound(
+        program,
+        |lpir|::ParameterFieldBound {
+            is_length: false,
+            owner: 1u64,
+            param_local: m2_st,
+            has_index: false,
+            index_param: 0u32,
+            index_const: 0u64,
+            offsets: offsets,
+            depth: 1u64,
+            lower: false,
+            upper: true,
+            strict: false,
+            endpoint: 16u64
+        }
+    );
+}
+
+public machine test_immutable_local_field_bound_branch_twins()
+    satisfies TransitiveFieldOrderTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // Positive: immutable call-initialized local with branch `count <= 16` -> ADMITTED.
+    build_immutable_local_pfb_branch_program(@mutable program, 16u64, false, false);
+    expect_admitted(@program);
+
+    // Negative twin 1: branch checks `count <= 17`, callee needs `<= 16` -> REFUSED.
+    build_immutable_local_pfb_branch_program(@mutable program, 17u64, false, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: local is `mutable` -> fail-closed PRECONDITION refusal.
+    build_immutable_local_pfb_branch_program(@mutable program, 16u64, true, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 3: second `OP_STORE_LOCAL` on immutable local -> REFUSED.
+    build_immutable_local_pfb_branch_program(@mutable program, 16u64, false, true);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+
+    |lpir|::lowered_program_release(move program);
+}
+
+// ============================================================================
+// 6. Caller ParameterFieldBound `(st.f as u64) <= K` proves callee LengthBound
+//    `(st.f as u64) <= ids.length` for a fixed-size array slice of length >= K.
+// ============================================================================
+machine build_pfb_proves_length_bound_program(
+    program: @mutable |lpir|::LoweredProgram,
+    caller_limit: u64,
+    caller_strict: bool8,
+    require_strict: bool8,
+    signed_field: bool8,
+    mutate_field: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let field_type: u32 = match signed_field {
+        true -> |lowered_types|::TYPE_I32,
+        false -> |lowered_types|::TYPE_U32
+    };
+    let req_struct_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: field_type,.. });
+    program.field_count = 2u64;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, req_struct_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10u64, field_type);
+
+    let u64_slice_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
+    let mut_u64_slice_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_slice_type);
+    let arr16_type: u32 = |fixture_types|::intern_array(
+        @mutable program.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::Literal { value: 16u64 }
+    );
+    let mut_arr16_ref_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, arr16_type);
+    let mut_req_ref_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, req_struct_type);
+
+    // Machine 1 (spec 1201): `with_ids(st: Req, ids: @mutable [u64]) -> u64 requires st.f1 <= ids.length` (or `<`)
+    let m1_st: u32 = |lpir|::append_local(program, 1u32, req_struct_type, true, false);
+    let m1_ids: u32 = |lpir|::append_local(program, 2u32, mut_u64_slice_type, true, false);
+    let m1_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, m1_block);
+    _ = |lpir|::append_inst(program, m1_block, |lpir|::OP_PARAM, req_struct_type, m1_st, 0u32, 0u64);
+    let m1_ids_val: u32 = |lpir|::append_inst(program, m1_block, |lpir|::OP_PARAM, mut_u64_slice_type, m1_ids, 0u32, 0u64);
+    let m1_len: u32 = |lpir|::append_inst(program, m1_block, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, m1_ids_val, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, m1_block, |lpir|::TERM_RETURN, m1_len, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(1201u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 2u32, 2u32), |fixture|::block_range(0u32, m1_block, 1u32))
+    );
+
+    // Machine 2 (spec 1202): `dispatch_small(st: Req, arr: @mutable [u64; 16]) -> u64 requires st.f1 <= caller_limit`
+    let m2_local_start: u32 = program.local_count as u32;
+    let m2_st: u32 = |lpir|::append_local(program, 10u32, req_struct_type, true, mutate_field);
+    let m2_arr: u32 = |lpir|::append_local(program, 11u32, mut_arr16_ref_type, true, false);
+    let m2_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, m2_block);
+    _ = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, req_struct_type, m2_st, 0u32, 0u64);
+    let arr_val: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, mut_arr16_ref_type, m2_arr, 0u32, 0u64);
+    match mutate_field {
+        true -> {
+            let st_mld: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_LOAD_LOCAL, req_struct_type, m2_st, 0u32, 0u64);
+            let st_ref: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_BORROW, mut_req_ref_type, st_mld, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+            let bad_val: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 99u64);
+            _ = |lpir|::append_inst(program, m2_block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U32, st_ref, bad_val, 1u64);
+        },
+        false -> {}
+    };
+    let slice_view: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_COLLECTION_WINDOW, mut_u64_slice_type, arr_val, 0u32, 0u64);
+    let st_arg: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_LOAD_LOCAL, req_struct_type, m2_st, 0u32, 0u64);
+    let call_args: u32 = program.arg_count as u32;
+    _ = |lpir|::append_arg(program, st_arg);
+    _ = |lpir|::append_arg(program, slice_view);
+    let m2_res: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1201u32, call_args, 2u64);
+    |lpir|::set_block_terminator(program, m2_block, |lpir|::TERM_RETURN, m2_res, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(1202u32, |lowered_types|::TYPE_U64, |fixture|::frame(m2_local_start, 2u32, 2u32), |fixture|::block_range(1u32, m2_block, 1u32))
+    );
+
+    mutable offsets: [u32; 16];
+    offsets[0] = 1u32;
+    _ = |lpir|::append_param_field_bound(
+        program,
+        |lpir|::ParameterFieldBound {
+            is_length: false,
+            owner: 1u64,
+            param_local: m2_st,
+            has_index: false,
+            index_param: 0u32,
+            index_const: 0u64,
+            offsets: offsets,
+            depth: 1u64,
+            lower: false,
+            upper: true,
+            strict: caller_strict,
+            endpoint: caller_limit
+        }
+    );
+
+    _ = |lpir|::set_guards_at(
+        program,
+        0u64,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::LengthBound {
+                value: |lpir|::GuardSubject { local: m1_st, field: 2u32, is_length: false },
+                collection: |lpir|::GuardSubject { local: m1_ids, field: 0u32, is_length: false },
+                strict: require_strict
+            }
+        }
+    );
+    program.guard_count = 1u64;
+}
+
+public machine test_param_field_bound_proves_length_bound_twins()
+    satisfies TransitiveFieldOrderTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // Positive 1: caller `st.f1 <= 16` proves callee `st.f1 <= ids.length` (`ids: [u64; 16]`).
+    build_pfb_proves_length_bound_program(@mutable program, 16u64, false, false, false, false);
+    expect_admitted(@program);
+
+    // Positive 2: caller `st.f1 < 16` proves callee `st.f1 < ids.length` (`ids: [u64; 16]`).
+    build_pfb_proves_length_bound_program(@mutable program, 16u64, true, true, false, false);
+    expect_admitted(@program);
+
+    // Negative twin 1: caller `st.f1 <= 17` does NOT prove `<= 16` -> REFUSED.
+    build_pfb_proves_length_bound_program(@mutable program, 17u64, false, false, false, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: caller `st.f1 <= 16` does NOT prove strict `< 16` -> REFUSED.
+    build_pfb_proves_length_bound_program(@mutable program, 16u64, false, true, false, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 3: signed `i32` field could be negative -> fail-closed REFUSED.
+    build_pfb_proves_length_bound_program(@mutable program, 16u64, false, false, true, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 4: mutating `st.f1` invalidates entry bound before call -> REFUSED.
+    build_pfb_proves_length_bound_program(@mutable program, 16u64, false, false, false, true);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    |lpir|::lowered_program_release(move program);
+}
