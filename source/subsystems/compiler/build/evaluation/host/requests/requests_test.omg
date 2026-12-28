@@ -234,6 +234,23 @@ public machine test_activation_handles_and_log()
         true -> {},
         false -> fail()
     };
+
+    // Exact-fit fill up to caller buffer capacity succeeds, then one more byte fails closed.
+    let fill_chunk: [u8; 11] = [
+        97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8, 106u8, 107u8
+    ];
+    match |activation_handles|::write_build_stream(@mutable log_state, @mutable log_buf[..], @fill_chunk[..], 13u64) == |activation_handles|::LOG_OK {
+        true -> {},
+        false -> fail()
+    };
+    match log_state.byte_len == 16u64 && log_state.stream_bytes == 13u64 {
+        true -> {},
+        false -> fail()
+    };
+    match |activation_handles|::append_build_log(@mutable log_state, @mutable log_buf[..], @hi[0u64..1u64], false) == |activation_handles|::LOG_ERR_CAPACITY {
+        true -> {},
+        false -> fail()
+    };
 }
 
 public machine test_workspace_catalogs_and_dependency_options()

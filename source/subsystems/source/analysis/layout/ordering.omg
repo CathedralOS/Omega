@@ -5,7 +5,6 @@
 use timings.omg;
 
 public const MAX_EXACT_FIELDS: u64 = 12u64;
-public const MAX_SUBSET_STATES: u64 = 4096u64;
 
 public data Placement [copy] {
     field_id: u64;

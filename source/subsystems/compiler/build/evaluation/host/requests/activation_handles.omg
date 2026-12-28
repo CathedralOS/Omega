@@ -20,8 +20,6 @@ public const LOG_ERR_LIMIT: u8 = 1u8;
 public const LOG_ERR_CAPACITY: u8 = 2u8;
 public const LOG_ERR_OVERFLOW: u8 = 3u8;
 
-public const MAX_LOG_CHUNK: u64 = 1048576u64;
-
 public data ActivationHandles [copy] {
     activation_id: u64;
 }
@@ -314,43 +312,39 @@ public machine append_build_log(
     let current_length: u64 = state.byte_len;
     let chunk_length: u64 = chunk.length;
     let buffer_length: u64 = buffer.length;
-    let outcome: u8 = match chunk_length > MAX_LOG_CHUNK {
-        true -> LOG_ERR_OVERFLOW,
-        false ->
-            match current_length > buffer_length {
+    let outcome: u8 = match current_length > buffer_length {
+        true -> LOG_ERR_CAPACITY,
+        false -> {
+            let remaining: u64 = buffer_length - current_length;
+            match chunk_length > remaining {
                 true -> LOG_ERR_CAPACITY,
                 false -> {
-                    let remaining: u64 = buffer_length - current_length;
-                    match chunk_length > remaining {
-                        true -> LOG_ERR_CAPACITY,
+                    let after_chunk: u64 = current_length + chunk_length;
+                    match newline {
+                        true ->
+                            match after_chunk < buffer_length {
+                                true -> {
+                                    copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
+                                    buffer[after_chunk] = 10u8;
+                                    state.byte_len = after_chunk + 1u64;
+                                    LOG_OK
+                                },
+                                false -> LOG_ERR_CAPACITY
+                            },
                         false -> {
-                            let after_chunk: u64 = current_length + chunk_length;
-                            match newline {
-                                true ->
-                                    match after_chunk < buffer_length {
-                                        true -> {
-                                            copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
-                                            buffer[after_chunk] = 10u8;
-                                            state.byte_len = after_chunk + 1u64;
-                                            LOG_OK
-                                        },
-                                        false -> LOG_ERR_CAPACITY
-                                    },
-                                false -> {
-                                    match chunk_length > 0u64 {
-                                        true -> {
-                                            copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
-                                            state.byte_len = after_chunk;
-                                            LOG_OK
-                                        },
-                                        false -> LOG_OK
-                                    }
-                                }
+                            match chunk_length > 0u64 {
+                                true -> {
+                                    copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
+                                    state.byte_len = after_chunk;
+                                    LOG_OK
+                                },
+                                false -> LOG_OK
                             }
                         }
                     }
                 }
             }
+        }
     };
     outcome
 }
@@ -363,28 +357,24 @@ public machine write_build_stream(
 ) -> u8 {
     let chunk_length: u64 = chunk.length;
     let current_stream: u64 = state.stream_bytes;
-    let outcome: u8 = match chunk_length > MAX_LOG_CHUNK {
-        true -> LOG_ERR_OVERFLOW,
-        false ->
-            match current_stream > limit {
+    let outcome: u8 = match current_stream > limit {
+        true -> LOG_ERR_LIMIT,
+        false -> {
+            let remaining: u64 = limit - current_stream;
+            match chunk_length > remaining {
                 true -> LOG_ERR_LIMIT,
                 false -> {
-                    let remaining: u64 = limit - current_stream;
-                    match chunk_length > remaining {
-                        true -> LOG_ERR_LIMIT,
-                        false -> {
-                            let status: u8 = append_build_log(state, buffer, chunk, false);
-                            match status == LOG_OK {
-                                true -> {
-                                    state.stream_bytes = current_stream + chunk_length;
-                                    LOG_OK
-                                },
-                                false -> status
-                            }
-                        }
+                    let status: u8 = append_build_log(state, buffer, chunk, false);
+                    match status == LOG_OK {
+                        true -> {
+                            state.stream_bytes = current_stream + chunk_length;
+                            LOG_OK
+                        },
+                        false -> status
                     }
                 }
             }
+        }
     };
     outcome
 }

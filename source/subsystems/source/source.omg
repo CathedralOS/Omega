@@ -27,6 +27,7 @@ use {source_rewrite}/transaction.omg as rewrite_transaction;
 use {source_complexity}/inputs_and_estimate.omg as complexity_estimate;
 use {source_complexity}/lengths_and_summaries.omg as complexity_summaries;
 use {source_complexity}/paths.omg as complexity_paths;
+use {source_complexity}/pooled_paths.omg as complexity_pooled_paths;
 use {source_complexity}/helper_selection.omg as helpers;
 use {source_complexity}/report.omg as complexity_report;
 use {source_complexity}/work_algebra.omg as complexity_work;
@@ -465,6 +466,9 @@ public machine check_complexity_header_lengths(
 
 public machine cache_complexity_summary(
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|complexity_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|complexity_summaries|::SummaryLength],
+    summary_pool_state: @mutable |complexity_summaries|::SummaryPoolState,
     context: |complexity_summaries|::SummaryContext,
     arguments: @[|complexity_summaries|::SummaryArg],
     argument_count: u64,
@@ -476,11 +480,25 @@ public machine cache_complexity_summary(
     requires argument_count <= arguments.length
     requires length_count <= lengths.length
 {
-    |complexity_summaries|::summary_remember(summary_table, context, arguments, argument_count, lengths, length_count, channels, traversed)
+    |complexity_summaries|::summary_remember(
+        summary_table,
+        summary_args_pool,
+        summary_lengths_pool,
+        summary_pool_state,
+        context,
+        arguments,
+        argument_count,
+        lengths,
+        length_count,
+        channels,
+        traversed
+    )
 }
 
 public machine lookup_complexity_summary(
     summary_table: @[|complexity_summaries|::SummaryRecord],
+    summary_args_pool: @[|complexity_summaries|::SummaryArg],
+    summary_lengths_pool: @[|complexity_summaries|::SummaryLength],
     context: |complexity_summaries|::SummaryContext,
     arguments: @[|complexity_summaries|::SummaryArg],
     argument_count: u64,
@@ -490,7 +508,7 @@ public machine lookup_complexity_summary(
     requires argument_count <= arguments.length
     requires length_count <= lengths.length
 {
-    |complexity_summaries|::summary_get(summary_table, context, arguments, argument_count, lengths, length_count)
+    |complexity_summaries|::summary_get(summary_table, summary_args_pool, summary_lengths_pool, context, arguments, argument_count, lengths, length_count)
 }
 
 public machine extract_complexity_maximum(
@@ -626,6 +644,92 @@ public machine analyze_complexity_paths(
     outcome
 }
 
+public machine analyze_complexity_paths_pooled(
+    machines: @[|complexity_paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|complexity_paths|::PathBlock],
+    header_parameters: @[|complexity_estimate|::HeaderParam],
+    structural_parameters: @[|complexity_paths|::StructuralParam],
+    operations: @[|complexity_paths|::PathOperation],
+    edges: @[|complexity_paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|complexity_paths|::StructuralViewArg],
+    cleanup_actions: @[|complexity_paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    initial_arguments: @[|complexity_summaries|::SummaryArg],
+    initial_argument_count: u64,
+    initial_lengths: @[|complexity_summaries|::SummaryLength],
+    initial_length_count: u64,
+    summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|complexity_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|complexity_summaries|::SummaryLength],
+    summary_pool_state: @mutable |complexity_summaries|::SummaryPoolState,
+    config: |complexity_paths|::WalkConfig,
+    pool_config: |complexity_pooled_paths|::WalkPoolConfig,
+    initial_fuel: |complexity_work|::FuelState,
+    call_frames: @mutable [|complexity_pooled_paths|::PooledCallFrame],
+    walk_frames: @mutable [|complexity_pooled_paths|::PooledWalkFrame],
+    walk_facts: @mutable [|complexity_estimate|::NumberFact],
+    walk_lengths: @mutable [|complexity_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|complexity_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|complexity_paths|::SuffixSlot],
+    call_summary_args: @mutable [|complexity_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|complexity_summaries|::SummaryLength],
+    active_loops: @mutable [|complexity_paths|::LoopEntry]
+) -> |complexity_paths|::WalkOutcome
+    requires machine_count <= machines.length
+    requires initial_argument_count <= initial_arguments.length
+    requires initial_length_count <= initial_lengths.length
+{
+    let outcome: |complexity_paths|::WalkOutcome = match config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::MAX_DEPTH || config.max_steps == 0u64 {
+        true ->
+            |complexity_paths|::WalkOutcome {
+                status: |complexity_work|::STATUS_LIMIT,
+                channels: |complexity_work|::channels_empty(),
+                fuel: initial_fuel,
+                serial: 0u64,
+                cleanup_call_notes: 0u64
+            },
+        false ->
+            |complexity_pooled_paths|::analyze_machine_paths_pooled(
+                machines,
+                machine_count,
+                blocks,
+                header_parameters,
+                structural_parameters,
+                operations,
+                edges,
+                scalar_arguments,
+                view_arguments,
+                cleanup_actions,
+                cycle_blocks,
+                entry_machine_id,
+                initial_arguments,
+                initial_argument_count,
+                initial_lengths,
+                initial_length_count,
+                summary_table,
+                summary_args_pool,
+                summary_lengths_pool,
+                summary_pool_state,
+                config,
+                pool_config,
+                initial_fuel,
+                call_frames,
+                walk_frames,
+                walk_facts,
+                walk_lengths,
+                call_header_lengths,
+                call_suffixes,
+                call_summary_args,
+                call_summary_lengths,
+                active_loops
+            )
+    };
+    outcome
+}
+
 public machine select_complexity_helper(
     name_bytes: @[u8],
     machine_ids: @[u64],
@@ -728,6 +832,80 @@ public machine analyze_complexity_report(
         summary_table,
         call_frames,
         walk_frames,
+        active_loops,
+        partial_helpers_out
+    )
+}
+
+public machine analyze_complexity_report_pooled(
+    machines: @[|complexity_paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|complexity_paths|::PathBlock],
+    header_parameters: @[|complexity_estimate|::HeaderParam],
+    structural_parameters: @[|complexity_paths|::StructuralParam],
+    operations: @[|complexity_paths|::PathOperation],
+    edges: @[|complexity_paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|complexity_paths|::StructuralViewArg],
+    cleanup_actions: @[|complexity_paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool8,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool8,
+    budget: u64,
+    has_analysis_limit: bool8,
+    analysis_limit: u64,
+    config: |complexity_paths|::WalkConfig,
+    pool_config: |complexity_pooled_paths|::WalkPoolConfig,
+    summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|complexity_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|complexity_summaries|::SummaryLength],
+    call_frames: @mutable [|complexity_pooled_paths|::PooledCallFrame],
+    walk_frames: @mutable [|complexity_pooled_paths|::PooledWalkFrame],
+    walk_facts: @mutable [|complexity_estimate|::NumberFact],
+    walk_lengths: @mutable [|complexity_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|complexity_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|complexity_paths|::SuffixSlot],
+    call_summary_args: @mutable [|complexity_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|complexity_summaries|::SummaryLength],
+    active_loops: @mutable [|complexity_paths|::LoopEntry],
+    partial_helpers_out: @mutable [|complexity_report|::PartialHelperEntry]
+) -> |complexity_report|::ComplexityReport
+    requires machine_count <= machines.length
+{
+    |complexity_report|::analyze_complexity_program_pooled(
+        machines,
+        machine_count,
+        blocks,
+        header_parameters,
+        structural_parameters,
+        operations,
+        edges,
+        scalar_arguments,
+        view_arguments,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        pool_config,
+        summary_table,
+        summary_args_pool,
+        summary_lengths_pool,
+        call_frames,
+        walk_frames,
+        walk_facts,
+        walk_lengths,
+        call_header_lengths,
+        call_suffixes,
+        call_summary_args,
+        call_summary_lengths,
         active_loops,
         partial_helpers_out
     )

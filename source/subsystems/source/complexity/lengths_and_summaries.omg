@@ -1,8 +1,8 @@
 // 1:1 Omega port of
 // `source-rust/subsystems/source/complexity/{views.rs, summaries.rs}`:
 // fuel-metered sorted `(slot_id, length)` view-length table (`SlotLengths`,
-// mirroring `views.rs::Lengths`) and bounded 1024-slot direct-mapped call
-// summary table (`SummaryTable`, mirroring `summaries.rs::Summaries`).
+// mirroring `views.rs::Lengths`) and direct-mapped call summary table
+// (`SummaryRecord` over caller-owned flat argument/length pools).
 
 use work_algebra.omg;
 
@@ -10,9 +10,7 @@ public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
 
-public const SUMMARY_MAX_PARAMS: u64 = 8u64;
 public const SUMMARY_MAX_STORAGE_STEPS: u64 = 8u64;
-public const SUMMARY_SLOT_MODULUS: u64 = 1024u64;
 
 public const TABLE_ERR_CAPACITY: u8 = 6u8;
 
@@ -54,12 +52,17 @@ public data SummaryLength [copy] {
     length: u64;
 }
 
+public data SummaryPoolState [copy] {
+    args_used: u64;
+    lengths_used: u64;
+}
+
 public data SummaryRecord [copy] {
     context: SummaryContext;
+    args_start: u64;
     arg_count: u64;
-    args: [SummaryArg; 8];
+    lengths_start: u64;
     len_count: u64;
-    lengths: [SummaryLength; 8];
     channels: |work_algebra|::WorkChannels;
     occupied: bool8;
     traversed: bool8;
@@ -283,12 +286,9 @@ public machine summary_context_slot(
     table_length: u64
 ) -> u64
     requires table_length > 0u64
+    ensures result < table_length
 {
-    let mod_length: u64 = match table_length < SUMMARY_SLOT_MODULUS {
-        true -> table_length,
-        _ -> SUMMARY_SLOT_MODULUS
-    };
-    context.machine_id % mod_length
+    context.machine_id % table_length
 }
 
 machine context_equal(
@@ -393,13 +393,15 @@ machine args_fit_storage_budget(
     outcome
 }
 
-machine copy_summary_args(
-    destination: @mutable [SummaryArg; 8],
+machine copy_summary_args_range(
+    destination: @mutable [SummaryArg],
+    dest_start: u64,
     source: @[SummaryArg],
     index: u64,
     count: u64
 )
-    requires count <= 8u64
+    requires dest_start <= destination.length
+    requires count <= destination.length - dest_start
     requires count <= source.length
     requires index <= count
     terminates by count - index
@@ -407,19 +409,21 @@ machine copy_summary_args(
     match index == count {
         true -> {},
         false -> {
-            destination[index] = source[index];
-            copy_summary_args(destination, source, index + 1u64, count)
+            destination[dest_start + index] = source[index];
+            copy_summary_args_range(destination, dest_start, source, index + 1u64, count)
         }
     };
 }
 
-machine copy_summary_lengths(
-    destination: @mutable [SummaryLength; 8],
+machine copy_summary_lengths_range(
+    destination: @mutable [SummaryLength],
+    dest_start: u64,
     source: @[SummaryLength],
     index: u64,
     count: u64
 )
-    requires count <= 8u64
+    requires dest_start <= destination.length
+    requires count <= destination.length - dest_start
     requires count <= source.length
     requires index <= count
     terminates by count - index
@@ -427,15 +431,19 @@ machine copy_summary_lengths(
     match index == count {
         true -> {},
         false -> {
-            destination[index] = source[index];
-            copy_summary_lengths(destination, source, index + 1u64, count)
+            destination[dest_start + index] = source[index];
+            copy_summary_lengths_range(destination, dest_start, source, index + 1u64, count)
         }
     };
 }
 
-// Mirrors `summaries.rs::Summaries::remember`.
+// Mirrors `summaries.rs::Summaries::remember` over unbounded caller-owned
+// flat `args_pool` and `lengths_pool` slices.
 public machine summary_remember(
     table: @mutable [SummaryRecord],
+    args_pool: @mutable [SummaryArg],
+    lengths_pool: @mutable [SummaryLength],
+    pool_state: @mutable SummaryPoolState,
     context: SummaryContext,
     args: @[SummaryArg],
     arg_count: u64,
@@ -447,43 +455,40 @@ public machine summary_remember(
     requires arg_count <= args.length
     requires len_count <= lengths.length
 {
-    let outcome: bool8 = match table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {
-        true -> false,
-        false -> {
-            match !args_fit_storage_budget(args, 0u64, arg_count) {
-                true -> false,
-                false -> {
-                    let slot: u64 = summary_context_slot(context, table.length);
-                    mutable stored_args: [SummaryArg; 8];
-                    mutable stored_lens: [SummaryLength; 8];
-                    copy_summary_args(@mutable stored_args, args, 0u64, arg_count);
-                    copy_summary_lengths(@mutable stored_lens, lengths, 0u64, len_count);
-                    match slot < table.length {
-                        true -> {
-                            table[slot] = SummaryRecord {
-                                occupied: true,
-                                context: context,
-                                arg_count: arg_count,
-                                args: stored_args,
-                                len_count: len_count,
-                                lengths: stored_lens,
-                                channels: channels,
-                                traversed: traversed
-                            };
-                            true
-                        },
-                        false -> false
-                    }
-                }
-            }
+    let outcome: bool8 = match {
+        table.length == 0u64 -> false,
+        !args_fit_storage_budget(args, 0u64, arg_count) -> false,
+        pool_state.args_used > args_pool.length || arg_count > args_pool.length - pool_state.args_used -> false,
+        pool_state.lengths_used > lengths_pool.length || len_count > lengths_pool.length - pool_state.lengths_used -> false,
+        _ -> {
+            let slot: u64 = summary_context_slot(context, table.length);
+            let args_start: u64 = pool_state.args_used;
+            let lengths_start: u64 = pool_state.lengths_used;
+            copy_summary_args_range(args_pool, args_start, args, 0u64, arg_count);
+            copy_summary_lengths_range(lengths_pool, lengths_start, lengths, 0u64, len_count);
+            pool_state.args_used = args_start + arg_count;
+            pool_state.lengths_used = lengths_start + len_count;
+            table[slot] = SummaryRecord {
+                occupied: true,
+                context: context,
+                args_start: args_start,
+                arg_count: arg_count,
+                lengths_start: lengths_start,
+                len_count: len_count,
+                channels: channels,
+                traversed: traversed
+            };
+            true
         }
     };
     outcome
 }
 
-// Mirrors `summaries.rs::Summaries::get`.
+// Mirrors `summaries.rs::Summaries::get` over caller-owned flat pools.
 public machine summary_get(
     table: @[SummaryRecord],
+    args_pool: @[SummaryArg],
+    lengths_pool: @[SummaryLength],
     context: SummaryContext,
     arguments: @[SummaryArg],
     argument_count: u64,
@@ -493,7 +498,7 @@ public machine summary_get(
     requires argument_count <= arguments.length
     requires length_count <= lengths.length
 {
-    let outcome: SummaryLookup = match table.length == 0u64 || argument_count > SUMMARY_MAX_PARAMS || length_count > SUMMARY_MAX_PARAMS {
+    let outcome: SummaryLookup = match table.length == 0u64 {
         true -> SummaryLookup {
                 hit: false,
                 channels: |work_algebra|::channels_empty(),
@@ -501,43 +506,56 @@ public machine summary_get(
             },
         false -> {
             let slot: u64 = summary_context_slot(context, table.length);
-            match slot >= table.length {
+            let record: SummaryRecord = table[slot];
+            let rec_args_start: u64 = record.args_start;
+            let rec_arg_count: u64 = record.arg_count;
+            let rec_lengths_start: u64 = record.lengths_start;
+            let rec_len_count: u64 = record.len_count;
+            match !record.occupied || !context_equal(record.context, context) || rec_arg_count != argument_count || rec_len_count != length_count {
                 true -> SummaryLookup {
                         hit: false,
                         channels: |work_algebra|::channels_empty(),
                         traversed: false
                     },
-                false -> {
-                    let record: SummaryRecord = table[slot];
-                    match !record.occupied || !context_equal(record.context, context) || record.arg_count != argument_count || record.len_count != length_count {
-                        true -> SummaryLookup {
+                false ->
+                    match rec_args_start <= args_pool.length && rec_arg_count <= args_pool.length - rec_args_start {
+                        false -> SummaryLookup {
                                 hit: false,
                                 channels: |work_algebra|::channels_empty(),
                                 traversed: false
                             },
-                        false -> {
-                            let rec_arguments: [SummaryArg; 8] = record.args;
-                            let rec_lens: [SummaryLength; 8] = record.lengths;
-                            match args_equal_step(@rec_arguments[..], arguments, 0u64, argument_count) && summary_lengths_equal_step(
-                                    @rec_lens[..],
-                                    lengths,
-                                    0u64,
-                                    length_count
-                                ) {
-                                true -> SummaryLookup {
-                                        hit: true,
-                                        channels: record.channels,
-                                        traversed: record.traversed
-                                    },
+                        true ->
+                            match rec_lengths_start <= lengths_pool.length && rec_len_count <= lengths_pool.length - rec_lengths_start {
                                 false -> SummaryLookup {
                                         hit: false,
                                         channels: |work_algebra|::channels_empty(),
                                         traversed: false
+                                    },
+                                true -> {
+                                    let args_end: u64 = rec_args_start + rec_arg_count;
+                                    let lengths_end: u64 = rec_lengths_start + rec_len_count;
+                                    let stored_args: @[SummaryArg] = @args_pool[rec_args_start..args_end];
+                                    let stored_lengths: @[SummaryLength] = @lengths_pool[rec_lengths_start..lengths_end];
+                                    match argument_count <= stored_args.length && length_count <= stored_lengths.length && args_equal_step(
+                                            stored_args,
+                                            arguments,
+                                            0u64,
+                                            argument_count
+                                        ) && summary_lengths_equal_step(stored_lengths, lengths, 0u64, length_count) {
+                                        true -> SummaryLookup {
+                                                hit: true,
+                                                channels: record.channels,
+                                                traversed: record.traversed
+                                            },
+                                        false -> SummaryLookup {
+                                                hit: false,
+                                                channels: |work_algebra|::channels_empty(),
+                                                traversed: false
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
-                }
             }
         }
     };

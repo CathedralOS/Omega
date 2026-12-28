@@ -527,8 +527,14 @@ public machine test_canonical_complexity_pipeline_twins(
     let summary_context: |complexity_summaries|::SummaryContext = |complexity_summaries|::SummaryContext { machine_id: 3u64, .. };
     mutable summary_args: [|complexity_summaries|::SummaryArg; 1];
     mutable summary_lengths: [|complexity_summaries|::SummaryLength; 1];
+    mutable summary_args_pool: [|complexity_summaries|::SummaryArg; 4];
+    mutable summary_lengths_pool: [|complexity_summaries|::SummaryLength; 4];
+    mutable summary_pool_state: |complexity_summaries|::SummaryPoolState;
     require_true(|source_facade|::cache_complexity_summary(
         @mutable workspace.summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable summary_pool_state,
         summary_context,
         @summary_args[..],
         0u64,
@@ -539,6 +545,8 @@ public machine test_canonical_complexity_pipeline_twins(
     ));
     let summary_hit: |complexity_summaries|::SummaryLookup = |source_facade|::lookup_complexity_summary(
         @workspace.summary_table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
         summary_context,
         @summary_args[..],
         0u64,
