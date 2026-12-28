@@ -1,13 +1,15 @@
 //! Explicit emission of shipped Format 330 bundled `omega::` stdlib `.psi`
 //! artifacts (`<out>/build/<pkg>.psi` and `<out>/product/<target>/<pkg>.psi`).
 //!
-//! Invoked explicitly by release/build tooling (`emit_stdlib_psi` example and
-//! `xtask release-bundle`). Always compiles fresh from `source/library`, binds
+//! Run the `emit_stdlib_psi` example to emit per-package Build and Product
+//! artifacts and a target-specific core Product. Each emission reads live
+//! sources from `source/library`, binds
 //! every artifact with `compiler_identity::compiler_identity()` + live BLAKE3
 //! `source_digest` + whole-file BLAKE3, writes atomically, and self-verifies
 //! each emitted file via zero-copy `MappedPsiFile::open`.
 
-use package_compilation::stdlib_bundle;
+use package_compilation::stdlib_bundle::{self, StdlibProduct};
+use source_compiler::compile_product::compile_product_via_side_tables_with_proof_session;
 use std::path::{Path, PathBuf};
 use target::TargetProfile;
 use terminal_codec::{CanonicalTerminalArtifact, MappedPsiFile, TerminalPublication};
@@ -68,6 +70,13 @@ fn emit_stdlib_bundle_inner(
 ) -> Result<EmittedStdlibBundle, String> {
     let library_root = package_compilation::toolchain_library::root()?;
     let catalog = stdlib_bundle::bundled_package_entries(&library_root)?;
+    if catalog.iter().any(|(name, _)| {
+        [StdlibProduct::Core, StdlibProduct::Buffers]
+            .iter()
+            .any(|product| product.name().eq_ignore_ascii_case(name))
+    }) {
+        return Err("bundled package name collides with a standard library inventory".into());
+    }
     let compiler_id = compiler_identity::compiler_identity();
 
     let mut build_artifacts = Vec::new();
@@ -182,83 +191,134 @@ fn emit_stdlib_bundle_inner(
         Default::default(),
     )?;
     let core_tree = core_captured.tree();
-
     for &target in targets {
         let target_name = target.target_name();
-        for (package_name, directory) in &catalog {
-            package_manager::project::clear_in_process_bundled_records();
-            let package_dir = library_root.join(directory);
-            let build_omg = package_dir.join("build.omg");
-            if !build_omg.is_file() {
-                continue;
-            }
-            let pkg_captured = package_compilation::toolchain_library::capture_member(
-                &library_root,
-                directory,
-                Default::default(),
-            )?;
-            let source_digest = stdlib_bundle::bundled_product_source_digest(
-                package_name,
-                target_name,
-                pkg_captured.tree(),
-                core_tree,
-            );
-            let planned = package_manager::project::open_bundled_package_whole_product(
-                package_name,
-                target,
-                scratch.path(),
-            )
-            .map_err(|rows| diagnostics::join_messages(&rows))?;
-
-            let stage = planned
-                .product_stage(&[target])
+        let products = std::iter::once(("core", None)).chain(
+            catalog
+                .iter()
+                .map(|(name, directory)| (name.as_str(), Some(directory))),
+        );
+        for (owner, directory) in products {
+            let package_tree = if let Some(directory) = directory {
+                if !library_root.join(directory).join("build.omg").is_file() {
+                    continue;
+                }
+                let captured = package_compilation::toolchain_library::capture_member(
+                    &library_root,
+                    directory,
+                    Default::default(),
+                )?;
+                std::sync::Arc::clone(captured.tree())
+            } else {
+                std::sync::Arc::clone(core_tree)
+            };
+            for product in stdlib_bundle::bundled_products(owner) {
+                package_manager::project::clear_in_process_bundled_records();
+                let package_name = product.name();
+                let planned = match product {
+                    StdlibProduct::Package(name) => std::rc::Rc::new(
+                        package_manager::project::open_bundled_package_whole_product(
+                            name,
+                            target,
+                            scratch.path(),
+                        )
+                        .map_err(|rows| diagnostics::join_messages(&rows))?,
+                    ),
+                    StdlibProduct::Core => open_inventory(
+                        scratch.path(),
+                        target,
+                        package_name,
+                        "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"stdlib_core\" }; }\n",
+                        include_str!("stdlib_bundle/core.omg"),
+                    )?,
+                    StdlibProduct::Buffers => open_inventory(
+                        scratch.path(),
+                        target,
+                        package_name,
+                        include_str!("stdlib_bundle/buffers/build.omg"),
+                        include_str!("stdlib_bundle/buffers/main.omg"),
+                    )?,
+                };
+                let source_digest = stdlib_bundle::bundled_product_source_digest(
+                    package_name,
+                    target_name,
+                    &package_tree,
+                    core_tree,
+                );
+                let stage = planned
+                    .product_stage(&[target])
+                    .map_err(|rows| diagnostics::join_messages(&rows))?;
+                let session = source_compiler::ProofSession::new(compiler_id, None)
+                    .with_source_digest(source_digest);
+                let mut source = stage.source();
+                source.product.policy.include_core_runtime = directory.is_none();
+                let targets_slice = [target_name];
+                source.product.calling_targets = &targets_slice;
+                source.product.realization_targets = &targets_slice;
+                let mut timings = source_compiler::CompileTimings::default();
+                let compiled = compile_product_via_side_tables_with_proof_session(
+                    &source,
+                    Some(&session),
+                    None,
+                    &mut timings,
+                )
                 .map_err(|rows| diagnostics::join_messages(&rows))?;
-            let session = source_compiler::ProofSession::new(compiler_id, None)
-                .with_source_digest(source_digest);
-            let mut source = stage.source();
-            let targets_slice = [target_name];
-            source.product.calling_targets = &targets_slice;
-            source.product.realization_targets = &targets_slice;
-            let mut timings = source_compiler::CompileTimings::default();
-            let compiled = source_compiler::compile_product::compile_product_via_side_tables_with_proof_session(
-                &source,
-                Some(&session),
-                None,
-                &mut timings,
-            )
-            .map_err(|rows| diagnostics::join_messages(&rows))?;
-            let bytes = compiled.psi.to_bytes();
-            let destination =
-                stdlib_bundle::stdlib_product_psi_path(output_dir, target_name, package_name);
-            write_atomic(&destination, &bytes)?;
+                let bytes = compiled.psi.to_bytes();
+                let destination =
+                    stdlib_bundle::stdlib_product_psi_path(output_dir, target_name, package_name);
+                write_atomic(&destination, &bytes)?;
 
-            // Self-verify zero-copy `mmap` ledger open + BLAKE3 + compiler + source digest.
-            let mapped = MappedPsiFile::open(&destination).map_err(|error| {
-                format!("cannot mmap emitted {}: {error}", destination.display())
-            })?;
-            if CanonicalTerminalArtifact::open_verified_stdlib_ledger(
-                std::sync::Arc::new(mapped),
-                compiler_id,
-                source_digest,
-            )
-            .is_none()
-            {
-                return Err(format!(
-                    "self-verification failed for emitted Product stdlib artifact {}",
-                    destination.display()
+                // Self-verify zero-copy `mmap` ledger open + BLAKE3 + compiler + source digest.
+                let mapped = MappedPsiFile::open(&destination).map_err(|error| {
+                    format!("cannot mmap emitted {}: {error}", destination.display())
+                })?;
+                if CanonicalTerminalArtifact::open_verified_stdlib_ledger(
+                    std::sync::Arc::new(mapped),
+                    compiler_id,
+                    source_digest,
+                )
+                .is_none()
+                {
+                    return Err(format!(
+                        "self-verification failed for emitted Product stdlib artifact {}",
+                        destination.display()
+                    ));
+                }
+                product_artifacts.push((
+                    target_name.to_owned(),
+                    package_name.to_owned(),
+                    destination,
+                    bytes.len(),
                 ));
             }
-            product_artifacts.push((
-                target_name.to_owned(),
-                package_name.clone(),
-                destination,
-                bytes.len(),
-            ));
         }
     }
-
     Ok(EmittedStdlibBundle {
         build_artifacts,
         product_artifacts,
     })
+}
+
+// Ordinary consumer roots give generic machines concrete types. Only release
+// emission opens these packages. They never enter a consumer's source graph.
+fn open_inventory(
+    scratch: &Path,
+    target: TargetProfile,
+    name: &str,
+    build: &str,
+    roots: &str,
+) -> Result<std::rc::Rc<project_build::PlannedProduct>, String> {
+    let package = scratch.join(format!("{name}-{}", target.target_name()));
+    let build_file = package.join("build.omg");
+    std::fs::create_dir(&package).map_err(|error| error.to_string())?;
+    std::fs::write(&build_file, build).map_err(|error| error.to_string())?;
+    std::fs::write(package.join("main.omg"), roots).map_err(|error| error.to_string())?;
+    package_manager::project::open_product(
+        &build_file,
+        target,
+        true,
+        &scratch.join(format!("{name}-{}-session", target.target_name())),
+        None,
+    )
+    .map_err(|rows| diagnostics::join_messages(&rows))
 }

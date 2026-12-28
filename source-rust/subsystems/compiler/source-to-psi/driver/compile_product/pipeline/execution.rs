@@ -1778,7 +1778,11 @@ pub(in super::super) fn compile_product_for_extent_target(
         SideTableLoweringRequest {
             sources: Some(&source.parsed.files),
             target: product_target,
-            entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+            entry_scope: if declaration_only && source.product.policy.include_core_runtime {
+                SideTableEntryScope::StdlibInventory
+            } else {
+                SideTableEntryScope::ProductOrPrimaryFile
+            },
             extra_root_symbols: &extra_root_symbols,
             provider_conformance_symbols: &provider_conformance_symbols,
             calling_policy_specs: &calling_policy_specs,

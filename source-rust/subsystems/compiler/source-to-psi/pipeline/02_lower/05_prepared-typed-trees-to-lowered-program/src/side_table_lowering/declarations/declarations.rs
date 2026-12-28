@@ -150,6 +150,7 @@ pub(crate) struct DeclarationLoweringOptions<'a> {
     pub(crate) calling_policy_specs: &'a [super::SideTableCallingPolicySpec],
     pub(crate) closed_native_specializations: &'a [super::ClosedNativeSpecialization],
     pub(crate) seed_primary_file: bool,
+    pub(crate) seed_core_runtime: bool,
     pub(crate) prelude_snapshot: Option<&'a super::prelude_declarations::BuildPreludeDeclarations>,
     pub(crate) allow_frozen_tail: bool,
 }
@@ -163,6 +164,7 @@ impl Default for DeclarationLoweringOptions<'_> {
             calling_policy_specs: &[],
             closed_native_specializations: &[],
             seed_primary_file: true,
+            seed_core_runtime: false,
             prelude_snapshot: None,
             allow_frozen_tail: false,
         }
@@ -183,6 +185,7 @@ pub(crate) fn lower_declarations_and_signatures(
         calling_policy_specs,
         closed_native_specializations,
         seed_primary_file,
+        seed_core_runtime,
         prelude_snapshot,
         allow_frozen_tail,
     } = options;
@@ -386,7 +389,8 @@ pub(crate) fn lower_declarations_and_signatures(
     // Do not promote a coincidental main or entry from its source capture, and never
     // fall back to seeding `build.omg` into a Product module.
     let declaration_roots = entry_specialization.is_none()
-        && (!extra_root_symbols.is_empty()
+        && (seed_core_runtime
+            || !extra_root_symbols.is_empty()
             || !provider_conformance_symbols.is_empty()
             || (context.publication == terminal_codec::TerminalPublication::Portable
                 && product_has_user_sources
@@ -652,6 +656,41 @@ pub(crate) fn lower_declarations_and_signatures(
             }
         }
     }
+    // Distribution inventories include core runtime declarations even when
+    // no bundled package calls them. Keep imported laws and recursive proof
+    // data out of the runtime roots. Ordinary calls still close transitively.
+    let mut inventory_roots = Vec::new();
+    let runtime_roots = if seed_core_runtime {
+        inventory_roots.extend_from_slice(extra_root_symbols);
+        for &handle in context.syntax.root_item_handles() {
+            if let Item::Machine(machine) = context.syntax.root_item(handle)
+                && !machine.boundary
+                && !machine.bodyless
+                && machine.satisfies.is_empty()
+                && machine.type_parameters.is_empty()
+                && context
+                    .sources
+                    .filter(|files| files.source_is_selected(machine.name.source_span().source_id))
+                    .and_then(|files| files.get(machine.name.source_span().source_id))
+                    .is_some_and(|file| {
+                        file.origin == source_admission::SourceOrigin::Toolchain
+                            && file.dependency_scope == source_provenance::DependencyScope::Product
+                    })
+                && let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle)
+                && !context.resolved.deferred_body_symbols.contains(&symbol)
+                && !machine_references_skipped_data(context, machine, &skipped_data_symbols)
+                && !is_mathematical_proof_only_machine(context, machine)
+                && !super::structural_laws::has_mathematical_obligation(context, machine)
+                && !super::indexed::is_theorem(context, machine)
+                && !needs_static_arguments(context, machine)
+            {
+                inventory_roots.push(symbol.raw());
+            }
+        }
+        inventory_roots.as_slice()
+    } else {
+        extra_root_symbols
+    };
     let reachable_info = if declaration_roots
         || effective_entry.is_some()
         || (has_multiple_sources && primary_source_id.is_some())
@@ -662,7 +701,7 @@ pub(crate) fn lower_declarations_and_signatures(
             ReachabilitySeeds {
                 entry_spec: effective_entry,
                 primary_source_id,
-                extra_root_symbols,
+                extra_root_symbols: runtime_roots,
                 provider_conformance_symbols,
                 calling_policy_specs,
                 seed_primary_file: seed_primary_file && !declaration_roots,

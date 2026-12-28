@@ -596,30 +596,23 @@ impl<'a> ProductStage<'a> {
                 }
             }
         }
-        // Standalone programs that import only `core` can still benefit from
-        // `system`'s verified stdlib ledger if present (contains proved `core`
-        // machines), verified against the live `source/library/system` tree.
-        if selected_bundled.is_empty()
-            && let Some((pkg_name, dir_name)) = catalog.iter().find(|(name, _)| name == "system")
-            && let Ok(captured) = package_compilation::toolchain_library::capture_member(
-                &library_root,
-                dir_name,
-                Default::default(),
-            )
-        {
-            selected_bundled.push((pkg_name.clone(), Arc::clone(captured.tree())));
-        }
-
-        let mut ledgers = Vec::with_capacity(selected_bundled.len());
-        for (pkg_name, pkg_tree) in selected_bundled {
-            if let Some(ledger) =
-                package_compilation::stdlib_bundle::load_verified_stdlib_product_ledger(
-                    &pkg_name,
-                    target_name,
-                    &pkg_tree,
-                    &core_capture,
-                )
-            {
+        // Core has its own distribution product. Verify it against the same
+        // captured core used for every selected package. Reject the set if
+        // any of its required products fails admission.
+        selected_bundled.push(("core".into(), Arc::clone(&core_capture)));
+        let mut ledgers = Vec::new();
+        for (package_name, tree) in selected_bundled {
+            for product in package_compilation::stdlib_bundle::bundled_products(&package_name) {
+                let Some(ledger) =
+                    package_compilation::stdlib_bundle::load_verified_stdlib_product_ledger(
+                        product.name(),
+                        target_name,
+                        &tree,
+                        &core_capture,
+                    )
+                else {
+                    return Vec::new();
+                };
                 ledgers.push(ledger);
             }
         }
@@ -969,6 +962,7 @@ impl<'a> ProductStage<'a> {
                     }),
                 root_binding_requests: &self.entries,
                 policy: ProductPolicyInputs {
+                    include_core_runtime: false,
                     activation_owner: source.build_owner(),
                     activation_scope: self.build_scope.as_ref(),
                     activation: build.selected_build_declaration(),

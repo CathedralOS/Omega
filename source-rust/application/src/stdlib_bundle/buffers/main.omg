@@ -1,0 +1,132 @@
+// Release roots for typed page allocation, copy, growth and retirement.
+// The ordinary checker supplies certificates for primitive widths and for
+// word-aligned records up to one 64-byte cache line. Other layouts can use
+// the same certificates only when the live goals and premises match.
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine append_and_release<Element [copy]>(
+    count: u64,
+    item: Element
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let allocation: |buffers|::CreateOutcome<Element> = |buffers|::allocate_zeroed::<Element>(count);
+    let outcome: bool8 = match move allocation {
+        |buffers|::CreateOutcome::Failed -> false,
+        |buffers|::CreateOutcome::Ok { buffer } -> {
+            let added: bool8 = |buffers|::push_in_place::<Element>(@mutable buffer, item);
+            |buffers|::release::<Element>(move buffer);
+            added
+        }
+    };
+    outcome
+}
+
+public machine append_u8(
+    count: u64,
+    item: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<u8>(count, item)
+}
+
+public machine append_u16(
+    count: u64,
+    item: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<u16>(count, item)
+}
+
+public machine append_u32(
+    count: u64,
+    item: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<u32>(count, item)
+}
+
+public machine append_u64(
+    count: u64,
+    item: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<u64>(count, item)
+}
+
+public machine append_u128(
+    count: u64,
+    item: u128
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<u128>(count, item)
+}
+
+public machine append_words_2(
+    count: u64,
+    item: [u64; 2]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 2]>(count, item)
+}
+
+public machine append_words_3(
+    count: u64,
+    item: [u64; 3]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 3]>(count, item)
+}
+
+public machine append_words_4(
+    count: u64,
+    item: [u64; 4]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 4]>(count, item)
+}
+
+public machine append_words_5(
+    count: u64,
+    item: [u64; 5]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 5]>(count, item)
+}
+
+public machine append_words_6(
+    count: u64,
+    item: [u64; 6]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 6]>(count, item)
+}
+
+public machine append_words_7(
+    count: u64,
+    item: [u64; 7]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 7]>(count, item)
+}
+
+public machine append_words_8(
+    count: u64,
+    item: [u64; 8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_and_release::<[u64; 8]>(count, item)
+}

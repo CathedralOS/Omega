@@ -210,6 +210,12 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
             .any(|(t, name, _, _)| t == target_name && name == "system"),
         "expected product/{target_name}/system.psi in emitted bundle"
     );
+    assert!(
+        emitted
+            .product_artifacts
+            .iter()
+            .any(|(partition, name, _, _)| partition == target_name && name == "system.buffers")
+    );
     let stdlib_snapshot_before = collect_relative_files(&stdlib_dir);
 
     let system_product_psi = package_compilation::stdlib_bundle::stdlib_product_psi_path(
@@ -297,6 +303,89 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         "Pass 2 reused + rechecked must equal total: {warm_pass2}"
     );
 
+    // Use two absent destinations. An existing --emit-psi output would supply
+    // a same-program prior and hide failures in the shipped bundle path.
+    let emit = |source: &str, label: &str, bundle: &std::ffi::OsStr| {
+        let path = scratch.path().join(format!("{label}.psi"));
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(&root)
+            .env("OMEGA_STDLIB_PSI_DIR", bundle)
+            .args(["--timings", "--emit-psi"])
+            .arg(&path)
+            .arg(root.join(source))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+        let pass = find_tier6a_pass(&report, 1);
+        if label.ends_with("-bundled") {
+            let metrics = report
+                .lines()
+                .rev()
+                .find(|row| row.contains("[stdlib] pass=1 "))
+                .unwrap_or_else(|| panic!("{report}"));
+            assert_eq!(
+                parse_metric(metrics, "required_search"),
+                0,
+                "{label}: {metrics}"
+            );
+            assert_eq!(
+                parse_metric(metrics, "with_verified_certificates"),
+                parse_metric(pass, "reused"),
+                "{label}: {metrics}"
+            );
+        }
+        let bytes = fs::read(path).unwrap();
+        assert!(CanonicalTerminalArtifact::decode_proof_ledger(&bytes).is_some());
+        (bytes, parse_metric(pass, "reused"))
+    };
+    let core_only = "source-rust/application/tests/fixtures/stdlib_bundle/run/core_only/build.omg";
+    for (name, source) in [
+        (
+            "bubble",
+            "samples/programs/algorithms/bubble_sort/build.omg",
+        ),
+        ("standalone", core_only),
+        (
+            "records",
+            "source-rust/application/tests/fixtures/stdlib_bundle/run/records/build.omg",
+        ),
+    ] {
+        let (cold_bytes, cold_reused) =
+            emit(source, &format!("{name}-cold"), std::ffi::OsStr::new("off"));
+        let (bundled_bytes, bundled_reused) =
+            emit(source, &format!("{name}-bundled"), stdlib_dir.as_os_str());
+        assert_eq!(cold_reused, 0);
+        assert!(bundled_reused > 0, "{name} did not reuse any proofs");
+        assert!(
+            cold_bytes == bundled_bytes,
+            "bundled proof selection changed the published Psi bytes for {name}"
+        );
+    }
+
+    // The core-only consumer uses no catalog package. Its only available
+    // proofs must come from the target's core ledger.
+    let broken_core = scratch.path().join("broken-core");
+    let core_path = package_compilation::stdlib_bundle::stdlib_product_psi_path(
+        &stdlib_dir,
+        target_name,
+        "core",
+    );
+    let copy = package_compilation::stdlib_bundle::stdlib_product_psi_path(
+        &broken_core,
+        target_name,
+        "core",
+    );
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let mut bytes = fs::read(&core_path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(copy, bytes).unwrap();
+    let (after_tamper, reused) = emit(core_only, "broken", broken_core.as_os_str());
+    assert_eq!(reused, 0);
+    assert!(after_tamper == fs::read(scratch.path().join("standalone-cold.psi")).unwrap());
+
     // Zero implicit caches: TEMP stays empty and shipped stdlib dir is untouched.
     assert!(
         collect_relative_files(&temp_dir).is_empty(),
@@ -337,6 +426,25 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         "omega --check should load shipped Build .psi for system"
     );
     assert_eq!(collect_relative_files(&stdlib_dir), stdlib_snapshot_before);
+
+    // The supplemental ledger is independently bound to its name, target
+    // and owner's source tree. Substituting the whole package's valid ledger
+    // must reject the entire selected Product set, including pristine core.
+    let substituted = scratch.path().join("substituted-inventory");
+    copy_directory_tree(&stdlib_dir, &substituted);
+    let inventory_path = package_compilation::stdlib_bundle::stdlib_product_psi_path(
+        &substituted,
+        target_name,
+        "system.buffers",
+    );
+    fs::copy(&system_product_psi, &inventory_path).unwrap();
+    let (after_substitution, reused) = emit(
+        "source-rust/application/tests/fixtures/stdlib_bundle/run/records/build.omg",
+        "wrong-inventory",
+        substituted.as_os_str(),
+    );
+    assert_eq!(reused, 0);
+    assert!(after_substitution == fs::read(scratch.path().join("records-cold.psi")).unwrap());
 
     // 4. Tampering shipped Build `.psi` and Product `.psi` fails closed to cold compilation.
     let tampered_dir = scratch.path().join("tampered-stdlib");
@@ -420,6 +528,25 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         find_work_counters(&edited.stderr).contains("compile_time_judgments=2 "),
         "live source/library edit must invalidate shipped Build .psi"
     );
+
+    // Restore system before changing only a core runtime module. Both
+    // products and Build artifacts commit to that core capture.
+    fs::copy(library_root.join("system/build.omg"), &edited_build_omg).unwrap();
+    let edited_core = edited_library.join("core/collections/slice.omg");
+    let mut core_text = fs::read_to_string(&edited_core).unwrap();
+    core_text.push_str("\n// invalidate only core\n");
+    fs::write(&edited_core, core_text).unwrap();
+    let core_edit = run_bubble_sort_build(
+        &scratch.path().join("out-edited-core"),
+        &temp_dir,
+        stdlib_dir.to_str().unwrap(),
+        Some(&edited_library),
+    );
+    assert_eq!(
+        parse_metric(find_tier6a_pass(&core_edit.stderr, 1), "reused"),
+        0
+    );
+    assert!(find_work_counters(&core_edit.stderr).contains("compile_time_judgments=2 "));
 
     // 7. `--verify` and `--floor-only` never consult shipped stdlib `.psi`.
     for (mode_flag, expect_success) in [("--verify", true), ("--floor-only", false)] {
