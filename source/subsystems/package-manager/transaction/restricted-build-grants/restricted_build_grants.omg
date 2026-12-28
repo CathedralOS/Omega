@@ -33,7 +33,7 @@ public data UpsertResult [copy] {
     new_len: u64;
 }
 
-// Lexicographic comparison: -1 (a < b), 0 (a == b), 1 (a > b).
+// Lexicographic comparison: -1 (left < right), 0 (left == right), 1 (left > right).
 machine cmp_key32_loop(
     left_slice: @[u8; 32],
     bytes: @[u8; 32],
@@ -43,20 +43,16 @@ machine cmp_key32_loop(
     terminates by 32u64 - index
 {
     let outcome: i8 = match index < 32u64 {
+        false -> 0i8,
         true -> {
-            let first_value: u8 = left_slice[index];
-            let second_value: u8 = bytes[index];
-            match first_value < second_value {
-                true -> -1i8,
-                false -> {
-                    match first_value > second_value {
-                        true -> 1i8,
-                        false -> cmp_key32_loop(left_slice, bytes, index + 1u64)
-                    }
-                }
+            let left_byte: u8 = left_slice[index];
+            let right_byte: u8 = bytes[index];
+            match {
+                left_byte < right_byte -> -1i8,
+                left_byte > right_byte -> 1i8,
+                _ -> cmp_key32_loop(left_slice, bytes, index + 1u64)
             }
-        },
-        false -> 0i8
+        }
     };
     outcome
 }
@@ -70,19 +66,19 @@ public machine cmp_key32(
 
 machine rows_strictly_ascending_loop(
     rows: @[RequestRow],
-    byte_length: u64,
-    index: u64
+    row_count: u64,
+    row_index: u64
 ) -> bool8
-    requires byte_length <= rows.length, index <= byte_length
-    terminates by byte_length - index
+    requires row_count <= rows.length, row_index <= row_count
+    terminates by row_count - row_index
 {
-    let outcome: bool8 = match byte_length > 1u64 && index < byte_length - 1u64 {
+    let outcome: bool8 = match row_count > 1u64 && row_index < row_count - 1u64 {
         false -> true,
         true -> {
-            let left_slice: [u8; 32] = rows[index].key;
-            let bytes: [u8; 32] = rows[index + 1u64].key;
-            match cmp_key32(@left_slice, @bytes) < 0i8 {
-                true -> rows_strictly_ascending_loop(rows, byte_length, index + 1u64),
+            let current_key: [u8; 32] = rows[row_index].key;
+            let next_key: [u8; 32] = rows[row_index + 1u64].key;
+            match cmp_key32(@current_key, @next_key) < 0i8 {
+                true -> rows_strictly_ascending_loop(rows, row_count, row_index + 1u64),
                 false -> false
             }
         }
@@ -90,48 +86,36 @@ machine rows_strictly_ascending_loop(
     outcome
 }
 
-machine find_key_pos_bsearch(
+machine find_key_position_bsearch(
     rows: @[RequestRow],
-    byte_length: u64,
-    lo: u64,
+    row_count: u64,
+    low: u64,
     span: u64,
     key: @[u8; 32]
 ) -> u64
-    requires byte_length <= rows.length && lo <= byte_length && span <= byte_length - lo
-    ensures result <= byte_length
+    requires row_count <= rows.length && low <= row_count && span <= row_count - low
+    ensures result <= row_count
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
+        false -> low,
         true -> {
             let half: u64 = span / 2u64;
             let remaining: u64 = span - half;
-            match half < span && half <= byte_length - lo && remaining >= 1u64 {
+            match half < span && half <= row_count - low && remaining >= 1u64 {
+                false -> low,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: [u8; 32] = rows[mid].key;
-                    match cmp_key32(@current, key) < 0i8 {
-                        true -> find_key_pos_bsearch(rows, byte_length, mid + 1u64, remaining - 1u64, key),
-                        false -> find_key_pos_bsearch(rows, byte_length, lo, half, key)
+                    let midpoint: u64 = low + half;
+                    let current_key: [u8; 32] = rows[midpoint].key;
+                    match cmp_key32(@current_key, key) < 0i8 {
+                        true -> find_key_position_bsearch(rows, row_count, midpoint + 1u64, remaining - 1u64, key),
+                        false -> find_key_position_bsearch(rows, row_count, low, half, key)
                     }
-                },
-                false -> lo
+                }
             }
-        },
-        false -> lo
+        }
     };
     outcome
-}
-
-machine find_key_pos_loop(
-    rows: @[RequestRow],
-    byte_length: u64,
-    key: @[u8; 32],
-    _idx: u64
-) -> u64
-    requires byte_length <= rows.length
-    ensures result <= byte_length
-{
-    find_key_pos_bsearch(rows, byte_length, 0u64, byte_length, key)
 }
 
 machine shift_rows_right(
@@ -153,42 +137,37 @@ machine shift_rows_right(
 
 machine upsert_general(
     rows: @mutable [RequestRow],
-    byte_length: u64,
+    row_count: u64,
     key: [u8; 32],
     text_hash: u64
 ) -> UpsertResult
-    requires byte_length <= rows.length
+    requires row_count <= rows.length
 {
-    let position: u64 = find_key_pos_loop(@rows[..], byte_length, @key, 0u64);
-    let outcome: UpsertResult = match position < byte_length {
+    let position: u64 = find_key_position_bsearch(@rows[..], row_count, 0u64, row_count, @key);
+    let outcome: UpsertResult = match position < row_count {
         true -> {
-            let existing: [u8; 32] = rows[position].key;
-            match cmp_key32(@existing, @key) == 0i8 {
-                true -> {
+            let existing_key: [u8; 32] = rows[position].key;
+            match {
+                cmp_key32(@existing_key, @key) == 0i8 -> {
                     rows[position].text_hash = text_hash;
-                    UpsertResult { err: GRANT_OK, new_len: byte_length }
+                    UpsertResult { err: GRANT_OK, new_len: row_count }
                 },
-                false -> {
-                    match byte_length < rows.length {
-                        true -> {
-                            shift_rows_right(rows, position, byte_length);
-                            rows[position] = RequestRow { key: key, text_hash: text_hash };
-                            UpsertResult { err: GRANT_OK, new_len: byte_length + 1u64 }
-                        },
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
-                    }
-                }
+                row_count < rows.length -> {
+                    shift_rows_right(rows, position, row_count);
+                    rows[position] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: row_count + 1u64 }
+                },
+                _ -> UpsertResult { err: ERR_CAPACITY, new_len: row_count }
             }
         },
-        false -> {
-            match byte_length < rows.length {
+        false ->
+            match row_count < rows.length {
                 true -> {
-                    rows[byte_length] = RequestRow { key: key, text_hash: text_hash };
-                    UpsertResult { err: GRANT_OK, new_len: byte_length + 1u64 }
+                    rows[row_count] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: row_count + 1u64 }
                 },
-                false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: row_count }
             }
-        }
     };
     outcome
 }
@@ -204,12 +183,21 @@ public machine upsert_request_slice(
 {
     let outcome: UpsertResult = match rows_strictly_ascending_loop(@rows[..], byte_length, 0u64) {
         false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: byte_length },
-        true -> {
+        true ->
             match byte_length > 0u64 {
+                false ->
+                    match rows.length > 0u64 {
+                        true -> {
+                            rows[0u64] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: 1u64 }
+                        },
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 }
+                    },
                 true -> {
                     let last_key: [u8; 32] = rows[byte_length - 1u64].key;
                     match cmp_key32(@last_key, @key) < 0i8 {
-                        true -> {
+                        false -> upsert_general(rows, byte_length, key, text_hash),
+                        true ->
                             match byte_length < rows.length {
                                 true -> {
                                     rows[byte_length] = RequestRow { key: key, text_hash: text_hash };
@@ -217,102 +205,14 @@ public machine upsert_request_slice(
                                 },
                                 false -> UpsertResult { err: ERR_CAPACITY, new_len: byte_length }
                             }
-                        },
-                        false -> upsert_general(rows, byte_length, key, text_hash)
-                    }
-                },
-                false -> {
-                    match rows.length > 0u64 {
-                        true -> {
-                            rows[0u64] = RequestRow { key: key, text_hash: text_hash };
-                            UpsertResult { err: GRANT_OK, new_len: 1u64 }
-                        },
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 }
                     }
                 }
             }
-        }
     };
     outcome
 }
 
-machine count_merged_requests_loop(
-    existing: @[RequestRow],
-    existing_count: u64,
-    existing_index: u64,
-    incoming: @[RequestRow],
-    incoming_count: u64,
-    incoming_index: u64,
-    merged_count: u64,
-    capacity: u64
-) -> bool8
-    requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
-    requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
-    requires existing_index <= existing_count
-    requires incoming_index <= incoming_count
-    requires merged_count <= capacity
-    terminates by existing_count - existing_index + incoming_count - incoming_index
-{
-    let outcome: bool8 = match existing_index < existing_count && incoming_index < incoming_count {
-        true -> {
-            match merged_count < capacity {
-                false -> false,
-                true -> {
-                    let left_key: [u8; 32] = existing[existing_index].key;
-                    let right_key: [u8; 32] = incoming[incoming_index].key;
-                    let order: i8 = cmp_key32(@left_key, @right_key);
-                    match order < 0i8 {
-                        true ->
-                            count_merged_requests_loop(
-                                existing,
-                                existing_count,
-                                existing_index + 1u64,
-                                incoming,
-                                incoming_count,
-                                incoming_index,
-                                merged_count + 1u64,
-                                capacity
-                            ),
-                        false -> {
-                            match order > 0i8 {
-                                true ->
-                                    count_merged_requests_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index,
-                                        incoming,
-                                        incoming_count,
-                                        incoming_index + 1u64,
-                                        merged_count + 1u64,
-                                        capacity
-                                    ),
-                                false ->
-                                    count_merged_requests_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index + 1u64,
-                                        incoming,
-                                        incoming_count,
-                                        incoming_index + 1u64,
-                                        merged_count + 1u64,
-                                        capacity
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            let remaining_existing: u64 = existing_count - existing_index;
-            let remaining_incoming: u64 = incoming_count - incoming_index;
-            remaining_existing <= capacity - merged_count && remaining_incoming <= capacity - merged_count - remaining_existing
-        }
-    };
-    outcome
-}
-
-machine merge_sorted_requests_loop(
+machine merge_sorted_requests_pass(
     existing: @[RequestRow],
     existing_count: u64,
     existing_index: u64,
@@ -320,7 +220,8 @@ machine merge_sorted_requests_loop(
     incoming_count: u64,
     incoming_index: u64,
     merged: @mutable [RequestRow],
-    merged_count: u64
+    merged_count: u64,
+    dry_run: bool8
 ) -> UpsertResult
     requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
     requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
@@ -330,7 +231,7 @@ machine merge_sorted_requests_loop(
     terminates by existing_count - existing_index + incoming_count - incoming_index
 {
     let outcome: UpsertResult = match existing_index < existing_count && incoming_index < incoming_count {
-        true -> {
+        true ->
             match merged_count < merged.length {
                 false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                 true -> {
@@ -339,10 +240,19 @@ machine merge_sorted_requests_loop(
                     let left_key: [u8; 32] = left_row.key;
                     let right_key: [u8; 32] = right_row.key;
                     let order: i8 = cmp_key32(@left_key, @right_key);
-                    match order < 0i8 {
+                    let chosen_row: RequestRow = match order < 0i8 {
+                        true -> left_row,
+                        false -> right_row
+                    };
+                    match !dry_run {
                         true -> {
-                            merged[merged_count] = left_row;
-                            merge_sorted_requests_loop(
+                            merged[merged_count] = chosen_row;
+                        },
+                        false -> {}
+                    };
+                    match {
+                        order < 0i8 ->
+                            merge_sorted_requests_pass(
                                 existing,
                                 existing_count,
                                 existing_index + 1u64,
@@ -350,52 +260,49 @@ machine merge_sorted_requests_loop(
                                 incoming_count,
                                 incoming_index,
                                 merged,
-                                merged_count + 1u64
+                                merged_count + 1u64,
+                                dry_run
+                            ),
+                        order > 0i8 ->
+                            merge_sorted_requests_pass(
+                                existing,
+                                existing_count,
+                                existing_index,
+                                incoming,
+                                incoming_count,
+                                incoming_index + 1u64,
+                                merged,
+                                merged_count + 1u64,
+                                dry_run
+                            ),
+                        _ ->
+                            merge_sorted_requests_pass(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index + 1u64,
+                                merged,
+                                merged_count + 1u64,
+                                dry_run
                             )
-                        },
-                        false -> {
-                            match order > 0i8 {
-                                true -> {
-                                    merged[merged_count] = right_row;
-                                    merge_sorted_requests_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index,
-                                        incoming,
-                                        incoming_count,
-                                        incoming_index + 1u64,
-                                        merged,
-                                        merged_count + 1u64
-                                    )
-                                },
-                                false -> {
-                                    // Equal key: incoming entry overwrites existing entry.
-                                    merged[merged_count] = right_row;
-                                    merge_sorted_requests_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index + 1u64,
-                                        incoming,
-                                        incoming_count,
-                                        incoming_index + 1u64,
-                                        merged,
-                                        merged_count + 1u64
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
-            }
-        },
-        false -> {
-            match existing_index < existing_count {
-                true -> {
+            },
+        false ->
+            match {
+                existing_index < existing_count ->
                     match merged_count < merged.length {
                         false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                         true -> {
-                            merged[merged_count] = existing[existing_index];
-                            merge_sorted_requests_loop(
+                            match !dry_run {
+                                true -> {
+                                    merged[merged_count] = existing[existing_index];
+                                },
+                                false -> {}
+                            };
+                            merge_sorted_requests_pass(
                                 existing,
                                 existing_count,
                                 existing_index + 1u64,
@@ -403,36 +310,36 @@ machine merge_sorted_requests_loop(
                                 incoming_count,
                                 incoming_index,
                                 merged,
-                                merged_count + 1u64
+                                merged_count + 1u64,
+                                dry_run
                             )
                         }
-                    }
-                },
-                false -> {
-                    match incoming_index < incoming_count {
+                    },
+                incoming_index < incoming_count ->
+                    match merged_count < merged.length {
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                         true -> {
-                            match merged_count < merged.length {
-                                false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
+                            match !dry_run {
                                 true -> {
                                     merged[merged_count] = incoming[incoming_index];
-                                    merge_sorted_requests_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index,
-                                        incoming,
-                                        incoming_count,
-                                        incoming_index + 1u64,
-                                        merged,
-                                        merged_count + 1u64
-                                    )
-                                }
-                            }
-                        },
-                        false -> UpsertResult { err: GRANT_OK, new_len: merged_count }
-                    }
-                }
+                                },
+                                false -> {}
+                            };
+                            merge_sorted_requests_pass(
+                                existing,
+                                existing_count,
+                                existing_index,
+                                incoming,
+                                incoming_count,
+                                incoming_index + 1u64,
+                                merged,
+                                merged_count + 1u64,
+                                dry_run
+                            )
+                        }
+                    },
+                _ -> UpsertResult { err: GRANT_OK, new_len: merged_count }
             }
-        }
     };
     outcome
 }
@@ -449,17 +356,15 @@ public machine merge_sorted_requests_into(
     requires existing_count <= existing.length
     requires incoming_count <= incoming.length
 {
-    let outcome: UpsertResult = match existing_count > MAX_UNBOUNDED_REQUEST_ROWS || incoming_count > MAX_UNBOUNDED_REQUEST_ROWS {
-        true -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
-        false -> {
-            match rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64) {
-                false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: 0u64 },
-                true -> {
-                    match count_merged_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, 0u64, merged.length) {
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
-                        true -> merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
-                    }
-                }
+    let outcome: UpsertResult = match {
+        existing_count > MAX_UNBOUNDED_REQUEST_ROWS || incoming_count > MAX_UNBOUNDED_REQUEST_ROWS -> UpsertResult { err: ERR_CAPACITY, .. },
+        !(rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64)) ->
+            UpsertResult { err: ERR_INVALID_ORDER, .. },
+        _ -> {
+            let preflight: UpsertResult = merge_sorted_requests_pass(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64, true);
+            match preflight.err != GRANT_OK {
+                true -> UpsertResult { err: ERR_CAPACITY, .. },
+                false -> merge_sorted_requests_pass(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64, false)
             }
         }
     };
@@ -482,13 +387,10 @@ public machine dependency_subject_digest(
     |digest_encoder|::dde_bytes(domain_digest_encoder, "omega-dependency-build-occurrence-v1");
     |digest_encoder|::dde_raw(domain_digest_encoder, lineage_canonical);
     |digest_encoder|::dde_bytes(domain_digest_encoder, @resolution_digest[..]);
-    mutable tag_buf: [u8; 1];
-    tag_buf[0] = purpose_tag;
-    |digest_encoder|::dde_bytes(domain_digest_encoder, @tag_buf[..]);
+    let tag_bytes: [u8; 1] = [purpose_tag];
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @tag_bytes[..]);
     match has_member {
-        false -> {
-            |digest_encoder|::dde_bytes(domain_digest_encoder, "root");
-        },
+        false -> |digest_encoder|::dde_bytes(domain_digest_encoder, "root"),
         true -> {
             |digest_encoder|::dde_bytes(domain_digest_encoder, "member");
             |digest_encoder|::dde_bytes(domain_digest_encoder, member_path);
@@ -513,9 +415,7 @@ public machine build_phase_scope_context(
     |digest_encoder|::dde_bytes(domain_digest_encoder, @compiler_identity[..]);
     |digest_encoder|::dde_bytes(domain_digest_encoder, target0);
     match has_target1 {
-        true -> {
-            |digest_encoder|::dde_bytes(domain_digest_encoder, target1);
-        },
+        true -> |digest_encoder|::dde_bytes(domain_digest_encoder, target1),
         false -> {}
     };
     |digest_encoder|::dde_finish(domain_digest_encoder)
@@ -560,13 +460,13 @@ public machine build_phase_admits_target(
     let outcome: bool8 = match rows_strictly_ascending_loop(accepted, accepted_length, 0u64) {
         false -> false,
         true -> {
-            let position: u64 = find_key_pos_loop(accepted, accepted_length, key, 0u64);
+            let position: u64 = find_key_position_bsearch(accepted, accepted_length, 0u64, accepted_length, key);
             match position < accepted_length && position < accepted.length {
+                false -> false,
                 true -> {
-                    let kind: [u8; 32] = accepted[position].key;
-                    cmp_key32(@kind, key) == 0i8 && accepted[position].text_hash == desc_hash
-                },
-                false -> false
+                    let row_key: [u8; 32] = accepted[position].key;
+                    cmp_key32(@row_key, key) == 0i8 && accepted[position].text_hash == desc_hash
+                }
             }
         }
     };
@@ -587,22 +487,21 @@ public data SelectGrantsResult [copy] {
 
 machine validate_sections_loop(
     sections: @[SectionOriginMatch],
-    sec_length: u64,
-    index: u64,
+    section_count: u64,
+    section_index: u64,
     has_name: bool8,
     expected_name: u64
 ) -> bool8
-    requires sec_length <= sections.length, index <= sec_length
-    terminates by sec_length - index
+    requires section_count <= sections.length, section_index <= section_count
+    terminates by section_count - section_index
 {
-    let outcome: bool8 = match index < sec_length {
-        false -> sec_length > 0u64,
+    let outcome: bool8 = match section_index < section_count {
+        false -> section_count > 0u64,
         true -> {
-            let slice: SectionOriginMatch = sections[index];
-            let name_ok: bool8 = !has_name || slice.package_name_id == expected_name;
-            match slice.match_count == 1u64 && name_ok && slice.has_occurrence {
+            let section: SectionOriginMatch = sections[section_index];
+            match section.match_count == 1u64 && (!has_name || section.package_name_id == expected_name) && section.has_occurrence {
                 false -> false,
-                true -> validate_sections_loop(sections, sec_length, index + 1u64, true, slice.package_name_id)
+                true -> validate_sections_loop(sections, section_count, section_index + 1u64, true, section.package_name_id)
             }
         }
     };
@@ -611,18 +510,18 @@ machine validate_sections_loop(
 
 machine write_section_masks_loop(
     sections: @[SectionOriginMatch],
-    sec_length: u64,
-    index: u64,
+    section_count: u64,
+    section_index: u64,
     out_masks: @mutable [u64]
 )
-    requires sec_length <= sections.length, sec_length <= out_masks.length, index <= sec_length
-    terminates by sec_length - index
+    requires section_count <= sections.length, section_count <= out_masks.length, section_index <= section_count
+    terminates by section_count - section_index
 {
-    match index < sec_length {
+    match section_index < section_count {
         false -> {},
         true -> {
-            out_masks[index] = sections[index].accepted_row_mask;
-            write_section_masks_loop(sections, sec_length, index + 1u64, out_masks)
+            out_masks[section_index] = sections[section_index].accepted_row_mask;
+            write_section_masks_loop(sections, section_count, section_index + 1u64, out_masks)
         }
     };
 }
@@ -636,45 +535,42 @@ public machine select_occurrence_build_grants_into(
 ) -> SelectGrantsResult
     requires sec_length <= sections.length
 {
-    let outcome: SelectGrantsResult = match sec_length == 0u64 || sec_length > out_masks.length {
-        true -> SelectGrantsResult { selected: false, deployment_count: 0u64 },
-        false -> {
-            match validate_sections_loop(sections, sec_length, 0u64, false, 0u64) {
-                false -> SelectGrantsResult { selected: false, deployment_count: 0u64 },
-                true -> {
-                    write_section_masks_loop(sections, sec_length, 0u64, out_masks);
-                    SelectGrantsResult { selected: true, deployment_count: sec_length }
-                }
-            }
+    let outcome: SelectGrantsResult = match sec_length > 0u64 && sec_length <= out_masks.length && validate_sections_loop(
+            sections,
+            sec_length,
+            0u64,
+            false,
+            0u64
+        ) {
+        false -> SelectGrantsResult { .. },
+        true -> {
+            write_section_masks_loop(sections, sec_length, 0u64, out_masks);
+            SelectGrantsResult { selected: true, deployment_count: sec_length }
         }
     };
     outcome
 }
 
 machine all_deployments_admit_loop(
-    dep_masks: @[u64],
+    deployment_masks: @[u64],
     deployment_count: u64,
     request_bit: u64,
-    index: u64
+    deployment_index: u64
 ) -> bool8
-    requires deployment_count <= dep_masks.length, index <= deployment_count
-    terminates by deployment_count - index
+    requires deployment_count <= deployment_masks.length, deployment_index <= deployment_count
+    terminates by deployment_count - deployment_index
 {
     let outcome: bool8 = match request_bit == 0u64 {
         true -> false,
-        false -> {
-            match index < deployment_count {
-                false -> {
-                    deployment_count > 0u64
-                },
-                true -> {
-                    match (dep_masks[index] & request_bit) == request_bit {
-                        true -> all_deployments_admit_loop(dep_masks, deployment_count, request_bit, index + 1u64),
+        false ->
+            match deployment_index < deployment_count {
+                false -> deployment_count > 0u64,
+                true ->
+                    match (deployment_masks[deployment_index] & request_bit) == request_bit {
+                        true -> all_deployments_admit_loop(deployment_masks, deployment_count, request_bit, deployment_index + 1u64),
                         false -> false
                     }
-                }
             }
-        }
     };
     outcome
 }
@@ -687,16 +583,11 @@ public machine occurrence_build_grants_admits(
 ) -> bool8
     requires dep_length <= dep_masks.length
 {
-    let outcome: bool8 = match request_bit == 0u64 {
-        true -> false,
-        false -> {
-            match phase_admitted {
-                true -> true,
-                false -> all_deployments_admit_loop(dep_masks, dep_length, request_bit, 0u64)
-            }
-        }
-    };
-    outcome
+    transition {
+        request_bit == 0u64 -> false,
+        phase_admitted -> true,
+        _ -> all_deployments_admit_loop(dep_masks, dep_length, request_bit, 0u64)
+    }
 }
 
 // =========================================================================
@@ -711,25 +602,24 @@ public const DECISION_REJECT: u8 = 3;
 machine eq_slice_at_loop(
     buffer: @[u8],
     offset: u64,
-    lit: @[u8],
+    literal: @[u8],
     index: u64
 ) -> bool8
-    requires offset <= buffer.length, lit.length <= buffer.length - offset, index <= lit.length
-    terminates by lit.length - index
+    requires offset <= buffer.length, literal.length <= buffer.length - offset, index <= literal.length
+    terminates by literal.length - index
 {
-    let outcome: bool8 = match index < lit.length {
-        true -> {
-            match buffer[offset + index] == lit[index] {
-                true -> eq_slice_at_loop(buffer, offset, lit, index + 1u64),
+    let outcome: bool8 = match index < literal.length {
+        false -> true,
+        true ->
+            match buffer[offset + index] == literal[index] {
+                true -> eq_slice_at_loop(buffer, offset, literal, index + 1u64),
                 false -> false
             }
-        },
-        false -> true
     };
     outcome
 }
 
-machine has_cr_loop(
+machine has_carriage_return_loop(
     buffer: @[u8],
     index: u64
 ) -> bool8
@@ -737,13 +627,12 @@ machine has_cr_loop(
     terminates by buffer.length - index
 {
     let outcome: bool8 = match index < buffer.length {
-        true -> {
+        false -> false,
+        true ->
             match buffer[index] == 13u8 {
                 true -> true,
-                false -> has_cr_loop(buffer, index + 1u64)
+                false -> has_carriage_return_loop(buffer, index + 1u64)
             }
-        },
-        false -> false
     };
     outcome
 }
@@ -752,13 +641,8 @@ public machine review_doc_format_valid(
     edited: @[u8]
 ) -> bool8 {
     let outcome: bool8 = match edited.length > 0u64 {
-        true -> {
-            match edited[edited.length - 1u64] == 10u8 {
-                true -> !has_cr_loop(edited, 0u64),
-                false -> false
-            }
-        },
-        false -> false
+        false -> false,
+        true -> edited[edited.length - 1u64] == 10u8 && !has_carriage_return_loop(edited, 0u64)
     };
     outcome
 }
@@ -769,33 +653,20 @@ public machine parse_decision_line(
     expected_key: @[u8; 32]
 ) -> u8 {
     // prefix = "decision build " (15 bytes) + 64 hex + " " (1 byte) = 80 bytes
-    let outcome: u8 = match line.length > 80u64 {
+    let outcome: u8 = match line.length > 80u64 && eq_slice_at_loop(line, 0u64, "decision build ", 0u64) && line[79u64] == 32u8 {
         false -> DECISION_INVALID,
         true -> {
-            match !eq_slice_at_loop(line, 0u64, "decision build ", 0u64) {
+            mutable hex_buffer: [u8; 64];
+            let _hex_encoded: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@expected_key[..], @mutable hex_buffer[..]);
+            match !eq_slice_at_loop(line, 15u64, @hex_buffer[..], 0u64) {
                 true -> DECISION_INVALID,
                 false -> {
-                    mutable hex_buf: [u8; 64];
-                    let _res: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@expected_key[..], @mutable hex_buf[..]);
-                    match !eq_slice_at_loop(line, 15u64, @hex_buf[..], 0u64) || line[79] != 32u8 {
-                        true -> DECISION_INVALID,
-                        false -> {
-                            let remaining: u64 = line.length - 80u64;
-                            match remaining == 6u64 && eq_slice_at_loop(line, 80u64, "accept", 0u64) {
-                                true -> DECISION_ACCEPT,
-                                false -> {
-                                    match remaining == 7u64 && eq_slice_at_loop(line, 80u64, "pending", 0u64) {
-                                        true -> DECISION_PENDING,
-                                        false -> {
-                                            match remaining == 6u64 && eq_slice_at_loop(line, 80u64, "reject", 0u64) {
-                                                true -> DECISION_REJECT,
-                                                false -> DECISION_INVALID
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let remaining: u64 = line.length - 80u64;
+                    match {
+                        remaining == 6u64 && eq_slice_at_loop(line, 80u64, "accept", 0u64) -> DECISION_ACCEPT,
+                        remaining == 7u64 && eq_slice_at_loop(line, 80u64, "pending", 0u64) -> DECISION_PENDING,
+                        remaining == 6u64 && eq_slice_at_loop(line, 80u64, "reject", 0u64) -> DECISION_REJECT,
+                        _ -> DECISION_INVALID
                     }
                 }
             }
@@ -825,9 +696,16 @@ public data RecoverDecisionsOutcome [copy] {
     accepted_count: u64;
 }
 
+data WriteCursor [copy] {
+    err: u8;
+    position: u64;
+    limit: u64;
+    dry_run: bool8;
+}
+
 data LineMatchStep [copy] {
     ok: bool8;
-    next_edited_pos: u64;
+    next_edited_position: u64;
 }
 
 machine review_header_line(
@@ -846,24 +724,20 @@ machine review_rows_valid_loop(
     let outcome: bool8 = match row_index < rows.length {
         false -> true,
         true -> {
-            let desc_offset: u64 = rows[row_index].desc_offset;
-            let desc_length: u64 = rows[row_index].desc_length;
-            let span_ok: bool8 = desc_offset <= description_pool_length && desc_length <= description_pool_length - desc_offset;
-            match span_ok {
-                false -> false,
-                true -> {
-                    match row_index > 0u64 {
-                        false -> review_rows_valid_loop(rows, description_pool_length, row_index + 1u64),
-                        true -> {
-                            let previous_key: [u8; 32] = rows[row_index - 1u64].key;
-                            let current_key: [u8; 32] = rows[row_index].key;
-                            match cmp_key32(@previous_key, @current_key) < 0i8 {
-                                true -> review_rows_valid_loop(rows, description_pool_length, row_index + 1u64),
-                                false -> false
-                            }
-                        }
-                    }
+            let description_offset: u64 = rows[row_index].desc_offset;
+            let description_length: u64 = rows[row_index].desc_length;
+            let span_ok: bool8 = description_offset <= description_pool_length && description_length <= description_pool_length - description_offset;
+            let order_ok: bool8 = match row_index == 0u64 {
+                true -> true,
+                false -> {
+                    let previous_key: [u8; 32] = rows[row_index - 1u64].key;
+                    let current_key: [u8; 32] = rows[row_index].key;
+                    cmp_key32(@previous_key, @current_key) < 0i8
                 }
+            };
+            match span_ok && order_ok {
+                false -> false,
+                true -> review_rows_valid_loop(rows, description_pool_length, row_index + 1u64)
             }
         }
     };
@@ -931,40 +805,36 @@ machine copy_slice_into_loop(
     };
 }
 
-machine append_review_bytes(
+machine write_review_bytes(
     output: @mutable [u8],
-    cursor: u64,
+    cursor: @mutable WriteCursor,
     bytes: @[u8]
-) -> RenderReviewOutcome
-    requires cursor <= output.length
-    ensures result.written <= output.length
-{
-    let outcome: RenderReviewOutcome = match bytes.length <= output.length - cursor {
-        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: cursor },
-        true -> {
-            copy_slice_into_loop(bytes, output, cursor, 0u64);
-            RenderReviewOutcome { err: GRANT_OK, written: cursor + bytes.length }
-        }
+) {
+    match cursor.err != GRANT_OK || cursor.position > cursor.limit || bytes.length > cursor.limit - cursor.position {
+        true ->
+            match cursor.err == GRANT_OK {
+                true -> {
+                    cursor.err = ERR_CAPACITY;
+                },
+                false -> {}
+            },
+        false ->
+            match cursor.dry_run {
+                true -> {
+                    cursor.position = cursor.position + bytes.length;
+                },
+                false ->
+                    match cursor.position <= output.length && bytes.length <= output.length - cursor.position {
+                        false -> {
+                            cursor.err = ERR_CAPACITY;
+                        },
+                        true -> {
+                            copy_slice_into_loop(bytes, output, cursor.position, 0u64);
+                            cursor.position = cursor.position + bytes.length;
+                        }
+                    }
+            }
     };
-    outcome
-}
-
-machine append_review_byte(
-    output: @mutable [u8],
-    cursor: u64,
-    byte_value: u8
-) -> RenderReviewOutcome
-    requires cursor <= output.length
-    ensures result.written <= output.length
-{
-    let outcome: RenderReviewOutcome = match cursor < output.length {
-        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: cursor },
-        true -> {
-            output[cursor] = byte_value;
-            RenderReviewOutcome { err: GRANT_OK, written: cursor + 1u64 }
-        }
-    };
-    outcome
 }
 
 machine slice_span(
@@ -990,296 +860,118 @@ machine find_lf_loop(
 {
     let outcome: u64 = match scan_index < bytes.length {
         false -> scan_index,
-        true -> {
-            let current_byte: u8 = bytes[scan_index];
-            match current_byte == 10u8 {
+        true ->
+            match bytes[scan_index] == 10u8 {
                 true -> scan_index,
                 false -> find_lf_loop(bytes, scan_index + 1u64)
             }
-        }
     };
     outcome
 }
 
 machine description_line_end(
-    desc: @[u8],
-    lf_pos: u64
+    description: @[u8],
+    lf_position: u64
 ) -> u64
-    requires lf_pos <= desc.length
-    ensures result <= lf_pos
+    requires lf_position <= description.length
+    ensures result <= lf_position
 {
-    let outcome: u64 = match lf_pos < desc.length && lf_pos > 0u64 {
-        false -> lf_pos,
-        true -> {
-            let before_lf: u8 = desc[lf_pos - 1u64];
-            match before_lf == 13u8 {
-                true -> lf_pos - 1u64,
-                false -> lf_pos
+    let outcome: u64 = match lf_position < description.length && lf_position > 0u64 {
+        false -> lf_position,
+        true ->
+            match description[lf_position - 1u64] == 13u8 {
+                true -> lf_position - 1u64,
+                false -> lf_position
             }
-        }
     };
     outcome
 }
 
-machine accepted_key_matches(
-    accepted_keys: @[[u8; 32]],
-    accepted_index: u64,
-    row_key: @[u8; 32]
-) -> bool8
-    requires accepted_index <= accepted_keys.length
-{
-    let outcome: bool8 = match accepted_index < accepted_keys.length {
-        false -> false,
-        true -> {
-            let candidate_key: [u8; 32] = accepted_keys[accepted_index];
-            cmp_key32(@candidate_key, row_key) == 0i8
-        }
-    };
-    outcome
-}
-
-machine advance_if_accepted(
-    is_accepted: bool8,
-    accepted_index: u64,
-    accepted_length: u64
-) -> u64
-    requires accepted_index <= accepted_length
-    ensures result <= accepted_length
-{
-    transition is_accepted && accepted_index < accepted_length {
-        true -> accepted_index + 1u64,
-        false -> accepted_index
-    }
-}
-
-machine render_description_lines_loop(
-    desc: @[u8],
+machine write_description_lines_loop(
+    description: @[u8],
     output: @mutable [u8],
-    cursor: u64
-) -> RenderReviewOutcome
-    requires cursor <= output.length
-    terminates by desc.length
-    ensures result.written <= output.length
+    cursor: @mutable WriteCursor
+)
+    terminates by description.length
 {
-    let outcome: RenderReviewOutcome = match desc.length > 0u64 {
-        false -> RenderReviewOutcome { err: GRANT_OK, written: cursor },
+    match description.length > 0u64 && cursor.err == GRANT_OK {
+        false -> {},
         true -> {
-            let lf_pos: u64 = find_lf_loop(desc, 0u64);
-            let line_end: u64 = description_line_end(desc, lf_pos);
-            let indent_step: RenderReviewOutcome = append_review_bytes(output, cursor, "  ");
-            match indent_step.err == GRANT_OK {
-                false -> indent_step,
-                true -> {
-                    let line_step: RenderReviewOutcome = append_review_bytes(output, indent_step.written, @desc[0u64..line_end]);
-                    match line_step.err == GRANT_OK {
-                        false -> line_step,
-                        true -> {
-                            let lf_step: RenderReviewOutcome = append_review_byte(output, line_step.written, 10u8);
-                            match lf_step.err == GRANT_OK {
-                                false -> lf_step,
-                                true -> {
-                                    match lf_pos < desc.length {
-                                        true -> render_description_lines_loop(@desc[lf_pos + 1u64..desc.length], output, lf_step.written),
-                                        false -> lf_step
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let lf_position: u64 = find_lf_loop(description, 0u64);
+            let line_end: u64 = description_line_end(description, lf_position);
+            write_review_bytes(output, cursor, "  ");
+            write_review_bytes(output, cursor, @description[0u64..line_end]);
+            write_review_bytes(output, cursor, "\n");
+            match lf_position < description.length {
+                true -> write_description_lines_loop(@description[lf_position + 1u64..description.length], output, cursor),
+                false -> {}
             }
         }
     };
-    outcome
 }
 
-machine render_decision_line(
-    key: @[u8; 32],
-    is_accepted: bool8,
-    output: @mutable [u8],
-    cursor: u64
-) -> RenderReviewOutcome
-    requires cursor <= output.length
-    ensures result.written <= output.length
-{
-    let prefix_step: RenderReviewOutcome = append_review_bytes(output, cursor, "decision build ");
-    let outcome: RenderReviewOutcome = match prefix_step.err == GRANT_OK {
-        false -> prefix_step,
-        true -> {
-            mutable hex_buf: [u8; 64];
-            let _hex_res: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@key[..], @mutable hex_buf[..]);
-            let hex_step: RenderReviewOutcome = append_review_bytes(output, prefix_step.written, @hex_buf[..]);
-            match hex_step.err == GRANT_OK {
-                false -> hex_step,
-                true -> {
-                    let word: @[u8] = match is_accepted {
-                        true -> " accept\n",
-                        false -> " pending\n"
-                    };
-                    append_review_bytes(output, hex_step.written, word)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine render_review_rows_loop(
+machine write_review_rows_loop(
     rows: @[ReviewRequestText],
     description_pool: @[u8],
     row_index: u64,
     accepted_keys: @[[u8; 32]],
     accepted_index: u64,
     output: @mutable [u8],
-    cursor: u64
-) -> RenderReviewOutcome
-    requires row_index <= rows.length, accepted_index <= accepted_keys.length, cursor <= output.length
-    terminates by rows.length - row_index
-    ensures result.written <= output.length
-{
-    let outcome: RenderReviewOutcome = match row_index < rows.length {
-        false -> RenderReviewOutcome { err: GRANT_OK, written: cursor },
-        true -> {
-            let desc_offset: u64 = rows[row_index].desc_offset;
-            let desc_length: u64 = rows[row_index].desc_length;
-            match desc_offset <= description_pool.length {
-                false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
-                true -> {
-                    match desc_length <= description_pool.length - desc_offset {
-                        false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
-                        true -> {
-                            let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
-                            let desc_step: RenderReviewOutcome = render_description_lines_loop(desc_slice, output, cursor);
-                            match desc_step.err == GRANT_OK {
-                                false -> desc_step,
-                                true -> {
-                                    let row_key: [u8; 32] = rows[row_index].key;
-                                    let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
-                                    let is_accepted: bool8 = accepted_key_matches(accepted_keys, next_accepted, @row_key);
-                                    let after_accepted: u64 = advance_if_accepted(is_accepted, next_accepted, accepted_keys.length);
-                                    let dec_step: RenderReviewOutcome = render_decision_line(@row_key, is_accepted, output, desc_step.written);
-                                    match dec_step.err == GRANT_OK {
-                                        false -> dec_step,
-                                        true ->
-                                            render_review_rows_loop(
-                                                rows,
-                                                description_pool,
-                                                row_index + 1u64,
-                                                accepted_keys,
-                                                after_accepted,
-                                                output,
-                                                dec_step.written
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data MeasureRemaining [copy] {
-    fits: bool8;
-    remaining: u64;
-}
-
-machine consume_remaining(
-    remaining: u64,
-    need: u64
-) -> MeasureRemaining {
-    transition need <= remaining {
-        true -> MeasureRemaining { fits: true, remaining: remaining - need },
-        false -> MeasureRemaining { fits: false, remaining: 0u64 }
-    }
-}
-
-machine measure_description_lines_fits_loop(
-    desc: @[u8],
-    remaining: u64
-) -> MeasureRemaining
-    terminates by desc.length
-{
-    let outcome: MeasureRemaining = match desc.length > 0u64 {
-        false -> MeasureRemaining { fits: true, remaining: remaining },
-        true -> {
-            let lf_pos: u64 = find_lf_loop(desc, 0u64);
-            let line_end: u64 = description_line_end(desc, lf_pos);
-            let measure_remaining: MeasureRemaining = consume_remaining(remaining, 2u64);
-            match measure_remaining.fits {
-                false -> measure_remaining,
-                true -> {
-                    let measure_remaining_2: MeasureRemaining = consume_remaining(measure_remaining.remaining, line_end);
-                    match measure_remaining_2.fits {
-                        false -> measure_remaining_2,
-                        true -> {
-                            let measure_remaining_3: MeasureRemaining = consume_remaining(measure_remaining_2.remaining, 1u64);
-                            match measure_remaining_3.fits {
-                                false -> measure_remaining_3,
-                                true -> {
-                                    match lf_pos < desc.length {
-                                        true -> measure_description_lines_fits_loop(@desc[lf_pos + 1u64..desc.length], measure_remaining_3.remaining),
-                                        false -> measure_remaining_3
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_review_rows_fits_loop(
-    rows: @[ReviewRequestText],
-    description_pool: @[u8],
-    row_index: u64,
-    accepted_keys: @[[u8; 32]],
-    accepted_index: u64,
-    remaining: u64
-) -> u8
+    cursor: @mutable WriteCursor
+)
     requires row_index <= rows.length, accepted_index <= accepted_keys.length
     terminates by rows.length - row_index
 {
-    let outcome: u8 = match row_index < rows.length {
-        false -> GRANT_OK,
+    match row_index < rows.length && cursor.err == GRANT_OK {
+        false -> {},
         true -> {
-            let desc_offset: u64 = rows[row_index].desc_offset;
-            let desc_length: u64 = rows[row_index].desc_length;
-            match desc_offset <= description_pool.length && desc_length <= description_pool.length - desc_offset {
-                false -> ERR_INVALID_ORDER,
+            let description_offset: u64 = rows[row_index].desc_offset;
+            let description_length: u64 = rows[row_index].desc_length;
+            match description_offset <= description_pool.length && description_length <= description_pool.length - description_offset {
+                false -> {
+                    cursor.err = ERR_INVALID_ORDER;
+                },
                 true -> {
-                    let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
-                    let desc_fit: MeasureRemaining = measure_description_lines_fits_loop(desc_slice, remaining);
-                    match desc_fit.fits {
-                        false -> ERR_CAPACITY,
+                    write_description_lines_loop(slice_span(description_pool, description_offset, description_length), output, cursor);
+                    let row_key: [u8; 32] = rows[row_index].key;
+                    let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
+                    let is_accepted: bool8 = match next_accepted < accepted_keys.length {
+                        false -> false,
                         true -> {
-                            let row_key: [u8; 32] = rows[row_index].key;
-                            let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
-                            let is_accepted: bool8 = accepted_key_matches(accepted_keys, next_accepted, @row_key);
-                            let after_accepted: u64 = advance_if_accepted(is_accepted, next_accepted, accepted_keys.length);
-                            let decision_bytes: u64 = match is_accepted {
-                                true -> 87u64,
-                                false -> 88u64
-                            };
-                            let dec_fit: MeasureRemaining = consume_remaining(desc_fit.remaining, decision_bytes);
-                            match dec_fit.fits {
-                                false -> ERR_CAPACITY,
-                                true ->
-                                    measure_review_rows_fits_loop(rows, description_pool, row_index + 1u64, accepted_keys, after_accepted, dec_fit.remaining)
-                            }
+                            let candidate_key: [u8; 32] = accepted_keys[next_accepted];
+                            cmp_key32(@candidate_key, @row_key) == 0i8
                         }
-                    }
+                    };
+                    let after_accepted: u64 = match is_accepted && next_accepted < accepted_keys.length {
+                        true -> next_accepted + 1u64,
+                        false -> next_accepted
+                    };
+                    write_review_bytes(output, cursor, "decision build ");
+                    mutable hex_buffer: [u8; 64];
+                    let _hex_encoded: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@row_key[..], @mutable hex_buffer[..]);
+                    write_review_bytes(output, cursor, @hex_buffer[..]);
+                    let disposition_suffix: @[u8] = match is_accepted {
+                        true -> " accept\n",
+                        false -> " pending\n"
+                    };
+                    write_review_bytes(output, cursor, disposition_suffix);
+                    write_review_rows_loop(rows, description_pool, row_index + 1u64, accepted_keys, after_accepted, output, cursor)
                 }
             }
         }
     };
-    outcome
+}
+
+machine write_review_document_pass(
+    rows: @[ReviewRequestText],
+    description_pool: @[u8],
+    accepted_keys: @[[u8; 32]],
+    output: @mutable [u8],
+    cursor: @mutable WriteCursor
+) {
+    write_review_bytes(output, cursor, review_header_line());
+    write_review_bytes(output, cursor, "\n");
+    write_review_rows_loop(rows, description_pool, 0u64, accepted_keys, 0u64, output, cursor);
 }
 
 // Canonical `review-build.txt` renderer matching `transaction/restricted_build.rs::render`.
@@ -1293,51 +985,19 @@ public machine render_review_document(
 ) -> RenderReviewOutcome
     ensures result.written <= output.length
 {
-    let inputs_ok: bool8 = review_rows_valid_loop(rows, description_pool.length, 0u64) && keys_strictly_ascending_loop(accepted_keys, 0u64);
-    let outcome: RenderReviewOutcome = match inputs_ok {
-        false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
+    let outcome: RenderReviewOutcome = match review_rows_valid_loop(rows, description_pool.length, 0u64) && keys_strictly_ascending_loop(accepted_keys, 0u64) {
+        false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, .. },
         true -> {
-            let header_bytes: @[u8] = review_header_line();
-            let measure_remaining: MeasureRemaining = consume_remaining(output.length, header_bytes.length);
-            match measure_remaining.fits {
-                false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
-                true -> {
-                    let measure_remaining_2: MeasureRemaining = consume_remaining(measure_remaining.remaining, 1u64);
-                    match measure_remaining_2.fits {
-                        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
-                        true -> {
-                            let fit_err: u8 = measure_review_rows_fits_loop(rows, description_pool, 0u64, accepted_keys, 0u64, measure_remaining_2.remaining);
-                            match fit_err == GRANT_OK {
-                                false -> RenderReviewOutcome { err: fit_err, written: 0u64 },
-                                true -> {
-                                    let header_step: RenderReviewOutcome = append_review_bytes(output, 0u64, header_bytes);
-                                    match header_step.err == GRANT_OK {
-                                        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
-                                        true -> {
-                                            let nl_step: RenderReviewOutcome = append_review_byte(output, header_step.written, 10u8);
-                                            match nl_step.err == GRANT_OK {
-                                                false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
-                                                true -> {
-                                                    let rows_step: RenderReviewOutcome = render_review_rows_loop(
-                                                        rows,
-                                                        description_pool,
-                                                        0u64,
-                                                        accepted_keys,
-                                                        0u64,
-                                                        output,
-                                                        nl_step.written
-                                                    );
-                                                    match rows_step.err == GRANT_OK {
-                                                        true -> rows_step,
-                                                        false -> RenderReviewOutcome { err: rows_step.err, written: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            mutable dry_cursor: WriteCursor = WriteCursor { err: GRANT_OK, limit: output.length, dry_run: true, .. };
+            write_review_document_pass(rows, description_pool, accepted_keys, output, @mutable dry_cursor);
+            match dry_cursor.err != GRANT_OK {
+                true -> RenderReviewOutcome { err: dry_cursor.err, .. },
+                false -> {
+                    mutable write_cursor: WriteCursor = WriteCursor { err: GRANT_OK, limit: output.length, dry_run: false, .. };
+                    write_review_document_pass(rows, description_pool, accepted_keys, output, @mutable write_cursor);
+                    match write_cursor.err == GRANT_OK && write_cursor.position <= output.length {
+                        true -> RenderReviewOutcome { err: GRANT_OK, written: write_cursor.position },
+                        false -> RenderReviewOutcome { err: write_cursor.err, .. }
                     }
                 }
             }
@@ -1347,59 +1007,41 @@ public machine render_review_document(
 }
 
 machine verify_description_lines_loop(
-    desc: @[u8],
+    description: @[u8],
     edited: @[u8],
     edited_position: u64
 ) -> LineMatchStep
     requires edited_position <= edited.length
-    terminates by desc.length
-    ensures result.next_edited_pos <= edited.length
+    terminates by description.length
+    ensures result.next_edited_position <= edited.length
 {
-    let outcome: LineMatchStep = match desc.length > 0u64 {
-        false -> LineMatchStep { ok: true, next_edited_pos: edited_position },
+    let outcome: LineMatchStep = match description.length > 0u64 {
+        false -> LineMatchStep { ok: true, next_edited_position: edited_position },
         true -> {
-            let lf_pos: u64 = find_lf_loop(desc, 0u64);
-            let line_end: u64 = description_line_end(desc, lf_pos);
-            let expected_line: @[u8] = @desc[0u64..line_end];
+            let lf_position: u64 = find_lf_loop(description, 0u64);
+            let line_end: u64 = description_line_end(description, lf_position);
+            let expected_line: @[u8] = @description[0u64..line_end];
             let edited_tail: @[u8] = @edited[edited_position..edited.length];
             let edited_lf: u64 = find_lf_loop(edited_tail, 0u64);
             match edited_lf < edited_tail.length {
-                false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
+                false -> LineMatchStep { ok: false, next_edited_position: edited_position },
                 true -> {
                     let edited_line: @[u8] = @edited_tail[0u64..edited_lf];
-                    match edited_line.length >= 2u64 {
-                        false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
+                    let body_matches: bool8 = match edited_line.length >= 2u64 && edited_line[0u64] == 32u8 && edited_line[1u64] == 32u8 {
+                        false -> false,
                         true -> {
                             let edited_body: @[u8] = @edited_line[2u64..edited_line.length];
-                            match edited_body.length == expected_line.length {
-                                false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
-                                true -> {
-                                    let edited_line_byte_0: u8 = edited_line[0u64];
-                                    let edited_line_byte_1: u8 = edited_line[1u64];
-                                    match edited_line_byte_0 == 32u8 && edited_line_byte_1 == 32u8 {
-                                        false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
-                                        true -> {
-                                            let body_ok: bool8 = eq_slice_at_loop(edited_body, 0u64, expected_line, 0u64);
-                                            match body_ok {
-                                                false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
-                                                true -> {
-                                                    let step_bytes: u64 = edited_lf + 1u64;
-                                                    match step_bytes <= edited.length - edited_position {
-                                                        false -> LineMatchStep { ok: false, next_edited_pos: edited_position },
-                                                        true -> {
-                                                            let next_edited_pos: u64 = edited_position + step_bytes;
-                                                            match lf_pos < desc.length {
-                                                                true ->
-                                                                    verify_description_lines_loop(@desc[lf_pos + 1u64..desc.length], edited, next_edited_pos),
-                                                                false -> LineMatchStep { ok: true, next_edited_pos: next_edited_pos }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            edited_body.length == expected_line.length && eq_slice_at_loop(edited_body, 0u64, expected_line, 0u64)
+                        }
+                    };
+                    let step_bytes: u64 = edited_lf + 1u64;
+                    match body_matches && step_bytes <= edited.length - edited_position {
+                        false -> LineMatchStep { ok: false, next_edited_position: edited_position },
+                        true -> {
+                            let next_edited_position: u64 = edited_position + step_bytes;
+                            match lf_position < description.length {
+                                true -> verify_description_lines_loop(@description[lf_position + 1u64..description.length], edited, next_edited_position),
+                                false -> LineMatchStep { ok: true, next_edited_position: next_edited_position }
                             }
                         }
                     }
@@ -1410,173 +1052,83 @@ machine verify_description_lines_loop(
     outcome
 }
 
-machine recover_review_rows_loop(
+machine read_review_rows_pass(
     rows: @[ReviewRequestText],
     description_pool: @[u8],
     row_index: u64,
     edited: @[u8],
     edited_position: u64,
     accepted_out: @mutable [[u8; 32]],
-    accepted_count: u64
+    accepted_count: u64,
+    dry_run: bool8
 ) -> RecoverDecisionsOutcome
-    requires row_index <= rows.length, edited_position <= edited.length, accepted_count <= accepted_out.length
+    requires row_index <= rows.length, edited_position <= edited.length, accepted_count <= row_index
     terminates by rows.length - row_index
     ensures result.accepted_count <= accepted_out.length
 {
     let outcome: RecoverDecisionsOutcome = match row_index < rows.length {
-        false -> {
-            match edited_position == edited.length {
-                true -> RecoverDecisionsOutcome { err: GRANT_OK, accepted_count: accepted_count },
-                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 }
-            }
-        },
+        false ->
+            match {
+                edited_position != edited.length -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
+                accepted_count > accepted_out.length -> RecoverDecisionsOutcome { err: ERR_CAPACITY, .. },
+                _ -> RecoverDecisionsOutcome { err: GRANT_OK, accepted_count: accepted_count }
+            },
         true -> {
-            let desc_offset: u64 = rows[row_index].desc_offset;
-            let desc_length: u64 = rows[row_index].desc_length;
-            match desc_offset <= description_pool.length {
-                false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
+            let description_offset: u64 = rows[row_index].desc_offset;
+            let description_length: u64 = rows[row_index].desc_length;
+            match description_offset <= description_pool.length && description_length <= description_pool.length - description_offset {
+                false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, .. },
                 true -> {
-                    match desc_length <= description_pool.length - desc_offset {
-                        false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
+                    let line_step: LineMatchStep = verify_description_lines_loop(
+                        slice_span(description_pool, description_offset, description_length),
+                        edited,
+                        edited_position
+                    );
+                    let decision_start: u64 = line_step.next_edited_position;
+                    match line_step.ok && decision_start < edited.length {
+                        false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
                         true -> {
-                            let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
-                            let line_step: LineMatchStep = verify_description_lines_loop(desc_slice, edited, edited_position);
-                            match line_step.ok {
-                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                            let decision_lf: u64 = find_lf_loop(edited, decision_start);
+                            match decision_lf < edited.length {
+                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
                                 true -> {
-                                    let dec_start: u64 = line_step.next_edited_pos;
-                                    match dec_start < edited.length {
-                                        false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
-                                        true -> {
-                                            let dec_lf: u64 = find_lf_loop(edited, dec_start);
-                                            match dec_lf < edited.length {
-                                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
-                                                true -> {
-                                                    let row_key: [u8; 32] = rows[row_index].key;
-                                                    let decision: u8 = parse_decision_line(@edited[dec_start..dec_lf], @row_key);
-                                                    match decision == DECISION_ACCEPT {
+                                    let row_key: [u8; 32] = rows[row_index].key;
+                                    let decision: u8 = parse_decision_line(@edited[decision_start..decision_lf], @row_key);
+                                    match {
+                                        decision == DECISION_ACCEPT ->
+                                            match !dry_run && accepted_count >= accepted_out.length {
+                                                true -> RecoverDecisionsOutcome { err: ERR_CAPACITY, .. },
+                                                false -> {
+                                                    match !dry_run && accepted_count < accepted_out.length {
                                                         true -> {
-                                                            match accepted_count < accepted_out.length {
-                                                                false -> RecoverDecisionsOutcome { err: ERR_CAPACITY, accepted_count: 0u64 },
-                                                                true -> {
-                                                                    accepted_out[accepted_count] = row_key;
-                                                                    recover_review_rows_loop(
-                                                                        rows,
-                                                                        description_pool,
-                                                                        row_index + 1u64,
-                                                                        edited,
-                                                                        dec_lf + 1u64,
-                                                                        accepted_out,
-                                                                        accepted_count + 1u64
-                                                                    )
-                                                                }
-                                                            }
+                                                            accepted_out[accepted_count] = row_key;
                                                         },
-                                                        false -> {
-                                                            let keep_going: bool8 = decision == DECISION_PENDING || decision == DECISION_REJECT;
-                                                            match keep_going {
-                                                                true ->
-                                                                    recover_review_rows_loop(
-                                                                        rows,
-                                                                        description_pool,
-                                                                        row_index + 1u64,
-                                                                        edited,
-                                                                        dec_lf + 1u64,
-                                                                        accepted_out,
-                                                                        accepted_count
-                                                                    ),
-                                                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine verify_review_rows_loop(
-    rows: @[ReviewRequestText],
-    description_pool: @[u8],
-    row_index: u64,
-    edited: @[u8],
-    edited_position: u64,
-    accepted_capacity: u64,
-    accepted_count: u64
-) -> u8
-    requires row_index <= rows.length, edited_position <= edited.length, accepted_count <= row_index
-    terminates by rows.length - row_index
-{
-    let outcome: u8 = match row_index < rows.length {
-        false -> {
-            match edited_position == edited.length {
-                false -> ERR_FINDINGS_CHANGED,
-                true ->
-                    match accepted_count <= accepted_capacity {
-                        true -> GRANT_OK,
-                        false -> ERR_CAPACITY
-                    }
-            }
-        },
-        true -> {
-            let desc_offset: u64 = rows[row_index].desc_offset;
-            let desc_length: u64 = rows[row_index].desc_length;
-            match desc_offset <= description_pool.length && desc_length <= description_pool.length - desc_offset {
-                false -> ERR_INVALID_ORDER,
-                true -> {
-                    let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
-                    let line_step: LineMatchStep = verify_description_lines_loop(desc_slice, edited, edited_position);
-                    match line_step.ok {
-                        false -> ERR_FINDINGS_CHANGED,
-                        true -> {
-                            let dec_start: u64 = line_step.next_edited_pos;
-                            match dec_start < edited.length {
-                                false -> ERR_FINDINGS_CHANGED,
-                                true -> {
-                                    let dec_lf: u64 = find_lf_loop(edited, dec_start);
-                                    match dec_lf < edited.length {
-                                        false -> ERR_FINDINGS_CHANGED,
-                                        true -> {
-                                            let row_key: [u8; 32] = rows[row_index].key;
-                                            let decision: u8 = parse_decision_line(@edited[dec_start..dec_lf], @row_key);
-                                            match decision == DECISION_ACCEPT {
-                                                true ->
-                                                    verify_review_rows_loop(
+                                                        false -> {}
+                                                    };
+                                                    read_review_rows_pass(
                                                         rows,
                                                         description_pool,
                                                         row_index + 1u64,
                                                         edited,
-                                                        dec_lf + 1u64,
-                                                        accepted_capacity,
-                                                        accepted_count + 1u64
-                                                    ),
-                                                false -> {
-                                                    let keep_going: bool8 = decision == DECISION_PENDING || decision == DECISION_REJECT;
-                                                    match keep_going {
-                                                        true ->
-                                                            verify_review_rows_loop(
-                                                                rows,
-                                                                description_pool,
-                                                                row_index + 1u64,
-                                                                edited,
-                                                                dec_lf + 1u64,
-                                                                accepted_capacity,
-                                                                accepted_count
-                                                            ),
-                                                        false -> ERR_FINDINGS_CHANGED
-                                                    }
+                                                        decision_lf + 1u64,
+                                                        accepted_out,
+                                                        accepted_count + 1u64,
+                                                        dry_run
+                                                    )
                                                 }
-                                            }
-                                        }
+                                            },
+                                        decision == DECISION_PENDING || decision == DECISION_REJECT ->
+                                            read_review_rows_pass(
+                                                rows,
+                                                description_pool,
+                                                row_index + 1u64,
+                                                edited,
+                                                decision_lf + 1u64,
+                                                accepted_out,
+                                                accepted_count,
+                                                dry_run
+                                            ),
+                                        _ -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. }
                                     }
                                 }
                             }
@@ -1600,38 +1152,18 @@ public machine recover_review_decisions(
 ) -> RecoverDecisionsOutcome
     ensures result.accepted_count <= accepted_out.length
 {
-    let outcome: RecoverDecisionsOutcome = match review_rows_valid_loop(rows, description_pool.length, 0u64) {
-        false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
-        true -> {
-            match review_doc_format_valid(edited) {
-                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
-                true -> {
-                    let header: @[u8] = review_header_line();
-                    let header_lf: u64 = find_lf_loop(edited, 0u64);
-                    match header_lf < edited.length && header_lf == header.length {
-                        false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
-                        true -> {
-                            match eq_slice_at_loop(edited, 0u64, header, 0u64) {
-                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
-                                true -> {
-                                    let verify_err: u8 = verify_review_rows_loop(
-                                        rows,
-                                        description_pool,
-                                        0u64,
-                                        edited,
-                                        header_lf + 1u64,
-                                        accepted_out.length,
-                                        0u64
-                                    );
-                                    match verify_err == GRANT_OK {
-                                        false -> RecoverDecisionsOutcome { err: verify_err, accepted_count: 0u64 },
-                                        true -> recover_review_rows_loop(rows, description_pool, 0u64, edited, header_lf + 1u64, accepted_out, 0u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let header: @[u8] = review_header_line();
+    let header_lf: u64 = find_lf_loop(edited, 0u64);
+    let outcome: RecoverDecisionsOutcome = match {
+        !review_rows_valid_loop(rows, description_pool.length, 0u64) -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, .. },
+        !review_doc_format_valid(edited) -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
+        !(header_lf < edited.length) -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
+        header_lf != header.length || !eq_slice_at_loop(edited, 0u64, header, 0u64) -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, .. },
+        _ -> {
+            let verified: RecoverDecisionsOutcome = read_review_rows_pass(rows, description_pool, 0u64, edited, header_lf + 1u64, accepted_out, 0u64, true);
+            match verified.err != GRANT_OK {
+                true -> RecoverDecisionsOutcome { err: verified.err, .. },
+                false -> read_review_rows_pass(rows, description_pool, 0u64, edited, header_lf + 1u64, accepted_out, 0u64, false)
             }
         }
     };

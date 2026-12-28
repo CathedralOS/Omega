@@ -38,7 +38,6 @@ const MAXIMUM_BUILD_REQUESTS: u64 = 4096u64;
 const MAXIMUM_SOURCE_RECORD_BYTES: u64 = 67108864u64;
 const SLASH_BYTE: u8 = 47u8;
 const NEWLINE_BYTE: u8 = 10u8;
-const SPACE_BYTE: u8 = 32u8;
 const QUOTE_BYTE: u8 = 34u8;
 
 public data ProposalEncodeError [copy] {
@@ -97,6 +96,13 @@ public data ProposalEncodeOutcome [copy] {
 data PrefixCheckOutcome [copy] {
     nested: bool8;
     next_depth: u64;
+}
+
+data ProposalWriteCursor [copy] {
+    ok: bool8;
+    position: u64;
+    limit: u64;
+    dry_run: bool8;
 }
 
 public machine target_profile_identity_bytes(
@@ -254,23 +260,13 @@ machine parse_source_closure_header_target(
     source_text: @[u8]
 ) -> u64 {
     let header_prefix: @[u8] = "omega-source-closure 8\ntarget \"";
-    let outcome: u64 = match source_text.length <= header_prefix.length {
-        true -> TARGET_ID_UNKNOWN,
-        false -> {
-            match bytes_start_with_loop(source_text, header_prefix, 0u64) {
+    let outcome: u64 = match source_text.length > header_prefix.length && bytes_start_with_loop(source_text, header_prefix, 0u64) {
+        false -> TARGET_ID_UNKNOWN,
+        true -> {
+            let line_end: u64 = find_newline_loop(source_text, header_prefix.length);
+            match line_end > header_prefix.length + 1u64 && line_end < source_text.length && source_text[line_end - 1u64] == QUOTE_BYTE {
                 false -> TARGET_ID_UNKNOWN,
-                true -> {
-                    let line_end: u64 = find_newline_loop(source_text, header_prefix.length);
-                    match line_end <= header_prefix.length + 1u64 || line_end >= source_text.length {
-                        true -> TARGET_ID_UNKNOWN,
-                        false -> {
-                            match source_text[line_end - 1u64] == QUOTE_BYTE {
-                                false -> TARGET_ID_UNKNOWN,
-                                true -> parse_target_profile_id(@source_text[header_prefix.length..line_end - 1u64])
-                            }
-                        }
-                    }
-                }
+                true -> parse_target_profile_id(@source_text[header_prefix.length..line_end - 1u64])
             }
         }
     };
@@ -309,16 +305,11 @@ machine validate_refresh_keys_loop(
 {
     let outcome: ProposalEncodeError = match key_index < refresh_keys.length {
         false -> ProposalEncodeError::None,
-        true -> {
-            match key_index == 0u64 {
-                true -> validate_refresh_keys_loop(refresh_keys, key_index + 1u64),
-                false ->
-                    match digest_less_than_loop(@refresh_keys[key_index - 1u64], @refresh_keys[key_index], 0u64) {
-                        true -> validate_refresh_keys_loop(refresh_keys, key_index + 1u64),
-                        false -> ProposalEncodeError::RefreshOrder
-                    }
+        true ->
+            match key_index > 0u64 && !digest_less_than_loop(@refresh_keys[key_index - 1u64], @refresh_keys[key_index], 0u64) {
+                true -> ProposalEncodeError::RefreshOrder,
+                false -> validate_refresh_keys_loop(refresh_keys, key_index + 1u64)
             }
-        }
     };
     outcome
 }
@@ -344,6 +335,7 @@ machine unwind_input_prefix_stack_loop(
                 true -> {
                     let top_path: @[u8] = @path_pool[top_start..top_start + top_length];
                     match top_path.length < current_path.length && bytes_start_with_loop(current_path, top_path, 0u64) {
+                        false -> unwind_input_prefix_stack_loop(path_pool, prefix_stack, stack_depth - 1u64, current_path),
                         true -> {
                             let following_byte: u8 = current_path[top_path.length];
                             match {
@@ -351,8 +343,7 @@ machine unwind_input_prefix_stack_loop(
                                 following_byte < SLASH_BYTE -> PrefixCheckOutcome { nested: false, next_depth: stack_depth },
                                 _ -> unwind_input_prefix_stack_loop(path_pool, prefix_stack, stack_depth - 1u64, current_path)
                             }
-                        },
-                        false -> unwind_input_prefix_stack_loop(path_pool, prefix_stack, stack_depth - 1u64, current_path)
+                        }
                     }
                 }
             }
@@ -379,47 +370,41 @@ machine validate_build_inputs_loop(
         false -> ProposalEncodeError::None,
         true -> {
             let current_span: |views|::FieldSpan = build_inputs[entry_index].path;
-            match current_span.offset <= path_pool.length && current_span.length <= path_pool.length - current_span.offset {
-                false -> ProposalEncodeError::InvalidBuildInputPath,
-                true -> {
-                    match current_span.length <= remaining_path_bytes {
-                        false -> ProposalEncodeError::BuildInputPathLimit,
-                        true -> {
-                            let current_path: @[u8] = @path_pool[current_span.offset..current_span.offset + current_span.length];
-                            let ordered_ok: bool8 = match has_previous {
-                                false -> true,
-                                true ->
-                                    previous_span.offset <= path_pool.length && previous_span.length <= path_pool.length - previous_span.offset
-                                        && bytes_strictly_less(@path_pool[previous_span.offset..previous_span.offset + previous_span.length], current_path)
-                            };
+            match {
+                !(current_span.offset <= path_pool.length && current_span.length <= path_pool.length - current_span.offset) ->
+                    ProposalEncodeError::InvalidBuildInputPath,
+                current_span.length > remaining_path_bytes -> ProposalEncodeError::BuildInputPathLimit,
+                _ -> {
+                    let current_path: @[u8] = @path_pool[current_span.offset..current_span.offset + current_span.length];
+                    let ordered_ok: bool8 = match has_previous {
+                        false -> true,
+                        true ->
+                            previous_span.offset <= path_pool.length && previous_span.length <= path_pool.length - previous_span.offset && bytes_strictly_less(
+                                @path_pool[previous_span.offset..previous_span.offset + previous_span.length],
+                                current_path
+                            )
+                    };
+                    match {
+                        !ordered_ok -> ProposalEncodeError::BuildInputOrder,
+                        !|selection|::is_valid_utf8(current_path) -> ProposalEncodeError::InvalidUtf8,
+                        !|selection|::source_snapshot_path_is_canonical(current_path, false) -> ProposalEncodeError::InvalidBuildInputPath,
+                        _ -> {
+                            let prefix_outcome: PrefixCheckOutcome = unwind_input_prefix_stack_loop(path_pool, @prefix_stack[..], stack_depth, current_path);
                             match {
-                                !ordered_ok -> ProposalEncodeError::BuildInputOrder,
-                                !|selection|::is_valid_utf8(current_path) -> ProposalEncodeError::InvalidUtf8,
-                                !|selection|::source_snapshot_path_is_canonical(current_path, false) -> ProposalEncodeError::InvalidBuildInputPath,
+                                prefix_outcome.nested -> ProposalEncodeError::NestedBuildInputPath,
+                                prefix_outcome.next_depth >= prefix_stack.length -> ProposalEncodeError::TooManyBuildInputs,
                                 _ -> {
-                                    let prefix_outcome: PrefixCheckOutcome = unwind_input_prefix_stack_loop(
+                                    prefix_stack[prefix_outcome.next_depth] = current_span;
+                                    validate_build_inputs_loop(
+                                        build_inputs,
                                         path_pool,
-                                        @prefix_stack[..],
-                                        stack_depth,
-                                        current_path
-                                    );
-                                    match {
-                                        prefix_outcome.nested -> ProposalEncodeError::NestedBuildInputPath,
-                                        prefix_outcome.next_depth >= prefix_stack.length -> ProposalEncodeError::TooManyBuildInputs,
-                                        _ -> {
-                                            prefix_stack[prefix_outcome.next_depth] = current_span;
-                                            validate_build_inputs_loop(
-                                                build_inputs,
-                                                path_pool,
-                                                entry_index + 1u64,
-                                                remaining_path_bytes - current_span.length,
-                                                true,
-                                                current_span,
-                                                prefix_stack,
-                                                prefix_outcome.next_depth + 1u64
-                                            )
-                                        }
-                                    }
+                                        entry_index + 1u64,
+                                        remaining_path_bytes - current_span.length,
+                                        true,
+                                        current_span,
+                                        prefix_stack,
+                                        prefix_outcome.next_depth + 1u64
+                                    )
                                 }
                             }
                         }
@@ -442,16 +427,17 @@ machine validate_build_requests_loop(
     let outcome: ProposalEncodeError = match request_index < requests.length {
         false -> ProposalEncodeError::None,
         true -> {
-            let desc_span: |views|::FieldSpan = requests[request_index].description;
+            let description_span: |views|::FieldSpan = requests[request_index].description;
             let ordered_ok: bool8 = match request_index == 0u64 {
                 true -> true,
                 false -> digest_less_than_loop(@requests[request_index - 1u64].key, @requests[request_index].key, 0u64)
             };
             match {
                 !ordered_ok -> ProposalEncodeError::BuildRequestOrder,
-                !(desc_span.offset <= description_pool.length && desc_span.length <= description_pool.length - desc_span.offset) ->
+                !(description_span.offset <= description_pool.length && description_span.length <= description_pool.length - description_span.offset) ->
                     ProposalEncodeError::InvalidUtf8,
-                !|selection|::is_valid_utf8(@description_pool[desc_span.offset..desc_span.offset + desc_span.length]) -> ProposalEncodeError::InvalidUtf8,
+                !|selection|::is_valid_utf8(@description_pool[description_span.offset..description_span.offset + description_span.length]) ->
+                    ProposalEncodeError::InvalidUtf8,
                 _ -> validate_build_requests_loop(requests, description_pool, request_index + 1u64)
             }
         }
@@ -459,106 +445,221 @@ machine validate_build_requests_loop(
     outcome
 }
 
-machine write_row_str(
-    writer: @mutable |review_render|::TextWriter,
+// =========================================================================
+// Unified dry-run / emit writer
+// =========================================================================
+
+machine copy_bytes_loop(
+    destination: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires offset <= destination.length
+    requires source.length <= destination.length - offset
+    requires index <= source.length
+    terminates by source.length - index
+{
+    match index < source.length {
+        false -> {},
+        true -> {
+            destination[offset + index] = source[index];
+            copy_bytes_loop(destination, offset, source, index + 1u64)
+        }
+    };
+}
+
+machine write_slice(
+    cursor: @mutable ProposalWriteCursor,
+    output: @mutable [u8],
+    bytes: @[u8]
+) {
+    match !cursor.ok || cursor.position > cursor.limit || bytes.length > cursor.limit - cursor.position {
+        true -> {
+            cursor.ok = false;
+        },
+        false ->
+            match cursor.dry_run {
+                true -> {
+                    cursor.position = cursor.position + bytes.length;
+                },
+                false ->
+                    match cursor.position <= output.length && bytes.length <= output.length - cursor.position {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            copy_bytes_loop(output, cursor.position, bytes, 0u64);
+                            cursor.position = cursor.position + bytes.length;
+                        }
+                    }
+            }
+    };
+}
+
+machine count_decimal_digits_loop(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64 && digits <= 20u64
+    ensures result >= 1u64 && result <= 20u64
+    terminates by value
+{
+    transition value >= 10u64 && digits < 20u64 {
+        false -> digits,
+        true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
+    }
+}
+
+machine write_decimal_reverse_loop(
+    buffer: @mutable [u8; 20],
+    position: u64,
+    value: u64
+)
+    requires position < 20u64
+    terminates by position
+{
+    buffer[position] = 48u8 + ((value % 10u64) as u8);
+    match position > 0u64 {
+        false -> {},
+        true -> write_decimal_reverse_loop(buffer, position - 1u64, value / 10u64)
+    };
+}
+
+machine write_u64_decimal(
+    cursor: @mutable ProposalWriteCursor,
+    output: @mutable [u8],
+    value: u64
+) {
+    let digit_count: u64 = count_decimal_digits_loop(value, 1u64);
+    mutable decimal_buffer: [u8; 20] = zero_value::<[u8; 20]>();
+    write_decimal_reverse_loop(@mutable decimal_buffer, digit_count - 1u64, value);
+    write_slice(cursor, output, @decimal_buffer[0u64..digit_count]);
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    transition masked < 10u8 {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
+    }
+}
+
+machine encode_hex_digest_loop(
+    digest: @[u8; 32],
+    hex_buffer: @mutable [u8; 64],
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
+        false -> {},
+        true -> {
+            let value: u8 = digest[byte_index];
+            hex_buffer[byte_index * 2u64] = hex_nibble(value >> 4u8);
+            hex_buffer[byte_index * 2u64 + 1u64] = hex_nibble(value);
+            encode_hex_digest_loop(digest, hex_buffer, byte_index + 1u64)
+        }
+    };
+}
+
+machine write_row_text(
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     label: @[u8],
     value: @[u8]
-) -> bool8 {
-    |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
-        && |review_render|::writer_push(writer, output, value) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, NEWLINE_BYTE) == |review_render|::RENDER_OK
+) {
+    write_slice(cursor, output, label);
+    write_slice(cursor, output, " ");
+    write_slice(cursor, output, value);
+    write_slice(cursor, output, "\n");
 }
 
 machine write_row_u64(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     label: @[u8],
     value: u64
-) -> bool8 {
-    |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
-        && |review_render|::writer_push_u64(writer, output, value) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(
-        writer,
-        output,
-        NEWLINE_BYTE
-    ) == |review_render|::RENDER_OK
+) {
+    write_slice(cursor, output, label);
+    write_slice(cursor, output, " ");
+    write_u64_decimal(cursor, output, value);
+    write_slice(cursor, output, "\n");
 }
 
 machine write_row_hex(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     label: @[u8],
     digest: @[u8; 32]
-) -> bool8 {
-    |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
-        && |review_render|::writer_push_hex(writer, output, @digest[..]) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(
-        writer,
-        output,
-        NEWLINE_BYTE
-    ) == |review_render|::RENDER_OK
+) {
+    mutable hex_buffer: [u8; 64];
+    encode_hex_digest_loop(digest, @mutable hex_buffer, 0u64);
+    write_row_text(cursor, output, label, @hex_buffer[..]);
 }
 
 machine write_section(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     label: @[u8],
     payload: @[u8]
-) -> bool8 {
-    write_row_u64(writer, output, label, payload.length) && |review_render|::writer_push(writer, output, payload) == |review_render|::RENDER_OK
-        && |review_render|::writer_push_byte(writer, output, NEWLINE_BYTE) == |review_render|::RENDER_OK
+) {
+    write_row_u64(cursor, output, label, payload.length);
+    write_slice(cursor, output, payload);
+    write_slice(cursor, output, "\n");
 }
 
 machine write_targets_loop(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     target_ids: @[u64],
     target_index: u64
-) -> bool8
+)
     requires target_index <= target_ids.length
     terminates by target_ids.length - target_index
 {
-    let outcome: bool8 = match target_index < target_ids.length {
-        false -> true,
-        true ->
-            match write_row_str(writer, output, "target", target_profile_identity_bytes(target_ids[target_index])) {
-                true -> write_targets_loop(writer, output, target_ids, target_index + 1u64),
-                false -> false
-            }
+    match target_index < target_ids.length && cursor.ok {
+        false -> {},
+        true -> {
+            write_row_text(cursor, output, "target", target_profile_identity_bytes(target_ids[target_index]));
+            write_targets_loop(cursor, output, target_ids, target_index + 1u64)
+        }
     };
-    outcome
 }
 
 machine write_refresh_keys_loop(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     refresh_keys: @[[u8; 32]],
     key_index: u64
-) -> bool8
+)
     requires key_index <= refresh_keys.length
     terminates by refresh_keys.length - key_index
 {
-    let outcome: bool8 = match key_index < refresh_keys.length {
-        false -> true,
-        true ->
-            match write_row_hex(writer, output, "refresh-key", @refresh_keys[key_index]) {
-                true -> write_refresh_keys_loop(writer, output, refresh_keys, key_index + 1u64),
-                false -> false
-            }
+    match key_index < refresh_keys.length && cursor.ok {
+        false -> {},
+        true -> {
+            write_row_hex(cursor, output, "refresh-key", @refresh_keys[key_index]);
+            write_refresh_keys_loop(cursor, output, refresh_keys, key_index + 1u64)
+        }
     };
-    outcome
 }
 
 machine write_build_inputs_loop(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     build_inputs: @[ProposalBuildInput],
     path_pool: @[u8],
     entry_index: u64
-) -> bool8
+)
     requires entry_index <= build_inputs.length
     terminates by build_inputs.length - entry_index
 {
-    let outcome: bool8 = match entry_index < build_inputs.length {
-        false -> true,
+    match entry_index < build_inputs.length && cursor.ok {
+        false -> {},
         true -> {
             let entry: ProposalBuildInput = build_inputs[entry_index];
             let obligation: @[u8] = match entry.is_required {
@@ -566,58 +667,104 @@ machine write_build_inputs_loop(
                 false -> "optional"
             };
             match entry.path.offset <= path_pool.length && entry.path.length <= path_pool.length - entry.path.offset {
-                false -> false,
+                false -> {
+                    cursor.ok = false;
+                },
                 true -> {
-                    let path_slice: @[u8] = @path_pool[entry.path.offset..entry.path.offset + entry.path.length];
-                    match write_row_str(writer, output, "build-input", obligation) && write_section(writer, output, "build-input-path", path_slice) {
-                        true -> write_build_inputs_loop(writer, output, build_inputs, path_pool, entry_index + 1u64),
-                        false -> false
-                    }
+                    write_row_text(cursor, output, "build-input", obligation);
+                    write_section(cursor, output, "build-input-path", @path_pool[entry.path.offset..entry.path.offset + entry.path.length]);
+                    write_build_inputs_loop(cursor, output, build_inputs, path_pool, entry_index + 1u64)
                 }
             }
         }
     };
-    outcome
 }
 
 machine write_build_requests_loop(
-    writer: @mutable |review_render|::TextWriter,
+    cursor: @mutable ProposalWriteCursor,
     output: @mutable [u8],
     requests: @[ProposalBuildRequest],
     description_pool: @[u8],
     request_index: u64
-) -> bool8
+)
     requires request_index <= requests.length
     terminates by requests.length - request_index
 {
-    let outcome: bool8 = match request_index < requests.length {
-        false -> true,
+    match request_index < requests.length && cursor.ok {
+        false -> {},
         true -> {
-            let proposal_build_request: ProposalBuildRequest = requests[request_index];
-            match proposal_build_request.description.offset <= description_pool.length && proposal_build_request.description.length <= description_pool.length - proposal_build_request.description.offset {
-                false -> false,
+            let request: ProposalBuildRequest = requests[request_index];
+            match request.description.offset <= description_pool.length && request.description.length <= description_pool.length - request.description.offset {
+                false -> {
+                    cursor.ok = false;
+                },
                 true -> {
-                    let desc_slice: @[u8] = @description_pool[proposal_build_request.description.offset..proposal_build_request.description.offset + proposal_build_request.description.length];
-                    match write_row_hex(writer, output, "build-request", @proposal_build_request.key) && write_section(
-                            writer,
-                            output,
-                            "description",
-                            desc_slice
-                        ) {
-                        true -> write_build_requests_loop(writer, output, requests, description_pool, request_index + 1u64),
-                        false -> false
-                    }
+                    write_row_hex(cursor, output, "build-request", @request.key);
+                    write_section(
+                        cursor,
+                        output,
+                        "description",
+                        @description_pool[request.description.offset..request.description.offset + request.description.length]
+                    );
+                    write_build_requests_loop(cursor, output, requests, description_pool, request_index + 1u64)
                 }
             }
         }
     };
-    outcome
 }
 
-machine failed_encode(
-    error: ProposalEncodeError
-) -> ProposalEncodeOutcome {
-    ProposalEncodeOutcome { ok: false, error: error, written: 0u64 }
+machine write_proposal_pass(
+    cursor: @mutable ProposalWriteCursor,
+    output: @mutable [u8],
+    header: @ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[ProposalBuildInput],
+    build_input_pool: @[u8],
+    proposed_build: @[u8],
+    build_requests: @[ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8]
+) {
+    let command_text: @[u8] = match header.command_kind == COMMAND_INSTALL {
+        true -> "install",
+        false -> "update"
+    };
+    write_slice(cursor, output, "omega-package-proposal 3\n");
+    write_row_text(cursor, output, "kind", command_text);
+    write_row_hex(cursor, output, "before-build", @header.before_build);
+    match header.has_before_lock {
+        true -> write_row_hex(cursor, output, "before-lock", @header.before_lock),
+        false -> write_row_text(cursor, output, "before-lock", "absent")
+    };
+    write_row_hex(cursor, output, "original-content", @header.original_content);
+    write_row_u64(cursor, output, "targets", target_ids.length);
+    write_targets_loop(cursor, output, target_ids, 0u64);
+    match header.has_refresh_selection {
+        false -> write_row_text(cursor, output, "refresh", "all"),
+        true -> {
+            write_row_text(cursor, output, "refresh", "selected");
+            write_row_u64(cursor, output, "refresh-count", refresh_keys.length);
+            write_refresh_keys_loop(cursor, output, refresh_keys, 0u64);
+        }
+    };
+    match header.has_build_inputs {
+        false -> write_row_text(cursor, output, "build-inputs", "absent"),
+        true -> {
+            write_row_text(cursor, output, "build-inputs", "present");
+            write_row_u64(cursor, output, "build-input-count", build_inputs.length);
+            write_build_inputs_loop(cursor, output, build_inputs, build_input_pool, 0u64);
+        }
+    };
+    write_section(cursor, output, "proposed-build", proposed_build);
+    write_row_u64(cursor, output, "build-requests", build_requests.length);
+    write_build_requests_loop(cursor, output, build_requests, build_request_pool, 0u64);
+    let source_payload: @[u8] = match header.has_source {
+        true -> source_text,
+        false -> ""
+    };
+    write_section(cursor, output, "source", source_payload);
+    write_slice(cursor, output, "end\n");
 }
 
 machine validate_proposal_header_and_limits(
@@ -706,522 +853,6 @@ machine validate_proposal_collections(
     }
 }
 
-machine write_proposal_header_section(
-    writer: @mutable |review_render|::TextWriter,
-    output: @mutable [u8],
-    header: @ProposalEncodeHeader,
-    target_ids: @[u64]
-) -> bool8 {
-    let kind_str: @[u8] = match header.command_kind == COMMAND_INSTALL {
-        true -> "install",
-        false -> "update"
-    };
-    let outcome: bool8 = match |review_render|::writer_push(writer, output, "omega-package-proposal 3\n") == |review_render|::RENDER_OK {
-        false -> false,
-        true -> {
-            match write_row_str(writer, output, "kind", kind_str) {
-                false -> false,
-                true -> {
-                    match write_row_hex(writer, output, "before-build", @header.before_build) {
-                        false -> false,
-                        true -> {
-                            let lock_row_ok: bool8 = match header.has_before_lock {
-                                true -> write_row_hex(writer, output, "before-lock", @header.before_lock),
-                                false -> write_row_str(writer, output, "before-lock", "absent")
-                            };
-                            match lock_row_ok {
-                                false -> false,
-                                true -> {
-                                    match write_row_hex(writer, output, "original-content", @header.original_content) {
-                                        false -> false,
-                                        true -> {
-                                            match write_row_u64(writer, output, "targets", target_ids.length) {
-                                                false -> false,
-                                                true -> write_targets_loop(writer, output, target_ids, 0u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine write_proposal_refresh_and_inputs(
-    writer: @mutable |review_render|::TextWriter,
-    output: @mutable [u8],
-    header: @ProposalEncodeHeader,
-    refresh_keys: @[[u8; 32]],
-    build_inputs: @[ProposalBuildInput],
-    build_input_pool: @[u8]
-) -> bool8 {
-    let refresh_ok: bool8 = match header.has_refresh_selection {
-        false -> write_row_str(writer, output, "refresh", "all"),
-        true ->
-            match write_row_str(writer, output, "refresh", "selected") {
-                false -> false,
-                true ->
-                    match write_row_u64(writer, output, "refresh-count", refresh_keys.length) {
-                        false -> false,
-                        true -> write_refresh_keys_loop(writer, output, refresh_keys, 0u64)
-                    }
-            }
-    };
-    let outcome: bool8 = match refresh_ok {
-        false -> false,
-        true ->
-            match header.has_build_inputs {
-                false -> write_row_str(writer, output, "build-inputs", "absent"),
-                true ->
-                    match write_row_str(writer, output, "build-inputs", "present") {
-                        false -> false,
-                        true ->
-                            match write_row_u64(writer, output, "build-input-count", build_inputs.length) {
-                                false -> false,
-                                true -> write_build_inputs_loop(writer, output, build_inputs, build_input_pool, 0u64)
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-machine write_proposal_payload_section(
-    writer: @mutable |review_render|::TextWriter,
-    output: @mutable [u8],
-    header: @ProposalEncodeHeader,
-    proposed_build: @[u8],
-    build_requests: @[ProposalBuildRequest],
-    build_request_pool: @[u8],
-    source_text: @[u8]
-) -> bool8 {
-    let outcome: bool8 = match write_section(writer, output, "proposed-build", proposed_build) {
-        false -> false,
-        true -> {
-            match write_row_u64(writer, output, "build-requests", build_requests.length) {
-                false -> false,
-                true -> {
-                    match write_build_requests_loop(writer, output, build_requests, build_request_pool, 0u64) {
-                        false -> false,
-                        true -> {
-                            let source_payload: @[u8] = match header.has_source {
-                                true -> source_text,
-                                false -> ""
-                            };
-                            match write_section(writer, output, "source", source_payload) {
-                                false -> false,
-                                true -> |review_render|::writer_push(writer, output, "end\n") == |review_render|::RENDER_OK
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data ProposalBudget [copy] {
-    fits: bool8;
-    remaining: u64;
-}
-
-machine consume_proposal_budget(
-    remaining: u64,
-    need: u64
-) -> ProposalBudget {
-    transition need <= remaining {
-        true -> ProposalBudget { fits: true, remaining: remaining - need },
-        false -> ProposalBudget { fits: false, remaining: 0u64 }
-    }
-}
-
-machine decimal_digit_count(
-    value: u64
-) -> u64
-    ensures result >= 1u64 && result <= 20u64
-{
-    transition {
-        value < 10u64 -> 1u64,
-        value < 100u64 -> 2u64,
-        value < 1000u64 -> 3u64,
-        value < 10000u64 -> 4u64,
-        value < 100000u64 -> 5u64,
-        value < 1000000u64 -> 6u64,
-        value < 10000000u64 -> 7u64,
-        value < 100000000u64 -> 8u64,
-        value < 1000000000u64 -> 9u64,
-        value < 10000000000u64 -> 10u64,
-        value < 100000000000u64 -> 11u64,
-        value < 1000000000000u64 -> 12u64,
-        value < 10000000000000u64 -> 13u64,
-        value < 100000000000000u64 -> 14u64,
-        value < 1000000000000000u64 -> 15u64,
-        value < 10000000000000000u64 -> 16u64,
-        value < 100000000000000000u64 -> 17u64,
-        value < 1000000000000000000u64 -> 18u64,
-        value < 10000000000000000000u64 -> 19u64,
-        _ -> 20u64
-    }
-}
-
-machine measure_row_str(
-    remaining: u64,
-    label: @[u8],
-    value: @[u8]
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = consume_proposal_budget(remaining, label.length);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> {
-            let proposal_budget_2: ProposalBudget = consume_proposal_budget(proposal_budget.remaining, 1u64);
-            match proposal_budget_2.fits {
-                false -> proposal_budget_2,
-                true -> {
-                    let proposal_budget_3: ProposalBudget = consume_proposal_budget(proposal_budget_2.remaining, value.length);
-                    match proposal_budget_3.fits {
-                        false -> proposal_budget_3,
-                        true -> consume_proposal_budget(proposal_budget_3.remaining, 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_row_u64(
-    remaining: u64,
-    label: @[u8],
-    value: u64
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = consume_proposal_budget(remaining, label.length);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> consume_proposal_budget(proposal_budget.remaining, decimal_digit_count(value) + 2u64)
-    };
-    outcome
-}
-
-machine measure_row_hex(
-    remaining: u64,
-    label: @[u8]
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = consume_proposal_budget(remaining, label.length);
-    transition proposal_budget.fits {
-        false -> proposal_budget,
-        true -> consume_proposal_budget(proposal_budget.remaining, 66u64)
-    }
-}
-
-machine measure_section(
-    remaining: u64,
-    label: @[u8],
-    payload_length: u64
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = measure_row_u64(remaining, label, payload_length);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> {
-            let proposal_budget_2: ProposalBudget = consume_proposal_budget(proposal_budget.remaining, payload_length);
-            match proposal_budget_2.fits {
-                false -> proposal_budget_2,
-                true -> consume_proposal_budget(proposal_budget_2.remaining, 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_targets_loop(
-    remaining: u64,
-    target_ids: @[u64],
-    target_index: u64
-) -> ProposalBudget
-    requires target_index <= target_ids.length
-    terminates by target_ids.length - target_index
-{
-    let outcome: ProposalBudget = match target_index < target_ids.length {
-        false -> ProposalBudget { fits: true, remaining: remaining },
-        true -> {
-            let step: ProposalBudget = measure_row_str(remaining, "target", target_profile_identity_bytes(target_ids[target_index]));
-            match step.fits {
-                false -> step,
-                true -> measure_targets_loop(step.remaining, target_ids, target_index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_refresh_keys_loop(
-    remaining: u64,
-    refresh_count: u64,
-    key_index: u64
-) -> ProposalBudget
-    requires key_index <= refresh_count
-    terminates by refresh_count - key_index
-{
-    let outcome: ProposalBudget = match key_index < refresh_count {
-        false -> ProposalBudget { fits: true, remaining: remaining },
-        true -> {
-            let step: ProposalBudget = measure_row_hex(remaining, "refresh-key");
-            match step.fits {
-                false -> step,
-                true -> measure_refresh_keys_loop(step.remaining, refresh_count, key_index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_build_inputs_loop(
-    remaining: u64,
-    build_inputs: @[ProposalBuildInput],
-    entry_index: u64
-) -> ProposalBudget
-    requires entry_index <= build_inputs.length
-    terminates by build_inputs.length - entry_index
-{
-    let outcome: ProposalBudget = match entry_index < build_inputs.length {
-        false -> ProposalBudget { fits: true, remaining: remaining },
-        true -> {
-            let entry: ProposalBuildInput = build_inputs[entry_index];
-            let obligation: @[u8] = match entry.is_required {
-                true -> "required",
-                false -> "optional"
-            };
-            let proposal_budget: ProposalBudget = measure_row_str(remaining, "build-input", obligation);
-            match proposal_budget.fits {
-                false -> proposal_budget,
-                true -> {
-                    let proposal_budget_2: ProposalBudget = measure_section(proposal_budget.remaining, "build-input-path", entry.path.length);
-                    match proposal_budget_2.fits {
-                        false -> proposal_budget_2,
-                        true -> measure_build_inputs_loop(proposal_budget_2.remaining, build_inputs, entry_index + 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_build_requests_loop(
-    remaining: u64,
-    requests: @[ProposalBuildRequest],
-    request_index: u64
-) -> ProposalBudget
-    requires request_index <= requests.length
-    terminates by requests.length - request_index
-{
-    let outcome: ProposalBudget = match request_index < requests.length {
-        false -> ProposalBudget { fits: true, remaining: remaining },
-        true -> {
-            let proposal_budget: ProposalBudget = measure_row_hex(remaining, "build-request");
-            match proposal_budget.fits {
-                false -> proposal_budget,
-                true -> {
-                    let proposal_budget_2: ProposalBudget = measure_section(
-                        proposal_budget.remaining,
-                        "description",
-                        requests[request_index].description.length
-                    );
-                    match proposal_budget_2.fits {
-                        false -> proposal_budget_2,
-                        true -> measure_build_requests_loop(proposal_budget_2.remaining, requests, request_index + 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_proposal_header_section(
-    remaining: u64,
-    header: @ProposalEncodeHeader,
-    target_ids: @[u64]
-) -> ProposalBudget {
-    let kind_str: @[u8] = match header.command_kind == COMMAND_INSTALL {
-        true -> "install",
-        false -> "update"
-    };
-    let proposal_budget: ProposalBudget = consume_proposal_budget(remaining, "omega-package-proposal 3\n".length);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> {
-            let proposal_budget_2: ProposalBudget = measure_row_str(proposal_budget.remaining, "kind", kind_str);
-            match proposal_budget_2.fits {
-                false -> proposal_budget_2,
-                true -> {
-                    let proposal_budget_3: ProposalBudget = measure_row_hex(proposal_budget_2.remaining, "before-build");
-                    match proposal_budget_3.fits {
-                        false -> proposal_budget_3,
-                        true -> {
-                            let proposal_budget_4: ProposalBudget = match header.has_before_lock {
-                                true -> measure_row_hex(proposal_budget_3.remaining, "before-lock"),
-                                false -> measure_row_str(proposal_budget_3.remaining, "before-lock", "absent")
-                            };
-                            match proposal_budget_4.fits {
-                                false -> proposal_budget_4,
-                                true -> {
-                                    let proposal_budget_5: ProposalBudget = measure_row_hex(proposal_budget_4.remaining, "original-content");
-                                    match proposal_budget_5.fits {
-                                        false -> proposal_budget_5,
-                                        true -> {
-                                            let proposal_budget_6: ProposalBudget = measure_row_u64(proposal_budget_5.remaining, "targets", target_ids.length);
-                                            match proposal_budget_6.fits {
-                                                false -> proposal_budget_6,
-                                                true -> measure_targets_loop(proposal_budget_6.remaining, target_ids, 0u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_proposal_refresh_section(
-    remaining: u64,
-    header: @ProposalEncodeHeader,
-    refresh_keys: @[[u8; 32]]
-) -> ProposalBudget {
-    let outcome: ProposalBudget = match header.has_refresh_selection {
-        false -> measure_row_str(remaining, "refresh", "all"),
-        true -> {
-            let measure_row_string_result: ProposalBudget = measure_row_str(remaining, "refresh", "selected");
-            match measure_row_string_result.fits {
-                false -> measure_row_string_result,
-                true -> {
-                    let proposal_budget: ProposalBudget = measure_row_u64(measure_row_string_result.remaining, "refresh-count", refresh_keys.length);
-                    match proposal_budget.fits {
-                        false -> proposal_budget,
-                        true -> measure_refresh_keys_loop(proposal_budget.remaining, refresh_keys.length, 0u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_proposal_refresh_and_inputs(
-    remaining: u64,
-    header: @ProposalEncodeHeader,
-    refresh_keys: @[[u8; 32]],
-    build_inputs: @[ProposalBuildInput]
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = measure_proposal_refresh_section(remaining, header, refresh_keys);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> {
-            match header.has_build_inputs {
-                false -> measure_row_str(proposal_budget.remaining, "build-inputs", "absent"),
-                true -> {
-                    let proposal_budget_2: ProposalBudget = measure_row_str(proposal_budget.remaining, "build-inputs", "present");
-                    match proposal_budget_2.fits {
-                        false -> proposal_budget_2,
-                        true -> {
-                            let proposal_budget_3: ProposalBudget = measure_row_u64(proposal_budget_2.remaining, "build-input-count", build_inputs.length);
-                            match proposal_budget_3.fits {
-                                false -> proposal_budget_3,
-                                true -> measure_build_inputs_loop(proposal_budget_3.remaining, build_inputs, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_proposal_payload_section(
-    remaining: u64,
-    header: @ProposalEncodeHeader,
-    proposed_build_length: u64,
-    build_requests: @[ProposalBuildRequest],
-    source_text_length: u64
-) -> ProposalBudget {
-    let proposal_budget: ProposalBudget = measure_section(remaining, "proposed-build", proposed_build_length);
-    let outcome: ProposalBudget = match proposal_budget.fits {
-        false -> proposal_budget,
-        true -> {
-            let proposal_budget_2: ProposalBudget = measure_row_u64(proposal_budget.remaining, "build-requests", build_requests.length);
-            match proposal_budget_2.fits {
-                false -> proposal_budget_2,
-                true -> {
-                    let proposal_budget_3: ProposalBudget = measure_build_requests_loop(proposal_budget_2.remaining, build_requests, 0u64);
-                    match proposal_budget_3.fits {
-                        false -> proposal_budget_3,
-                        true -> {
-                            let source_length: u64 = match header.has_source {
-                                true -> source_text_length,
-                                false -> 0u64
-                            };
-                            let proposal_budget_4: ProposalBudget = measure_section(proposal_budget_3.remaining, "source", source_length);
-                            match proposal_budget_4.fits {
-                                false -> proposal_budget_4,
-                                true -> consume_proposal_budget(proposal_budget_4.remaining, "end\n".length)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_proposal_within_limit(
-    header: @ProposalEncodeHeader,
-    target_ids: @[u64],
-    refresh_keys: @[[u8; 32]],
-    build_inputs: @[ProposalBuildInput],
-    proposed_build_length: u64,
-    build_requests: @[ProposalBuildRequest],
-    source_text_length: u64
-) -> ProposalBudget
-    ensures result.remaining <= MAXIMUM_TEXT_BYTES
-{
-    let proposal_budget: ProposalBudget = measure_proposal_header_section(MAXIMUM_TEXT_BYTES, header, target_ids);
-    let outcome: ProposalBudget = match proposal_budget.fits && proposal_budget.remaining <= MAXIMUM_TEXT_BYTES {
-        false -> ProposalBudget { fits: false, remaining: 0u64 },
-        true -> {
-            let proposal_budget_2: ProposalBudget = measure_proposal_refresh_and_inputs(proposal_budget.remaining, header, refresh_keys, build_inputs);
-            match proposal_budget_2.fits && proposal_budget_2.remaining <= MAXIMUM_TEXT_BYTES {
-                false -> ProposalBudget { fits: false, remaining: 0u64 },
-                true -> {
-                    let proposal_budget_3: ProposalBudget = measure_proposal_payload_section(
-                        proposal_budget_2.remaining,
-                        header,
-                        proposed_build_length,
-                        build_requests,
-                        source_text_length
-                    );
-                    match proposal_budget_3.fits && proposal_budget_3.remaining <= MAXIMUM_TEXT_BYTES {
-                        false -> ProposalBudget { fits: false, remaining: 0u64 },
-                        true -> proposal_budget_3
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 // Unbounded scratch-backed canonical proposal encoder lifting the fixed 256-entry
 // `prefix_stack` limit to a caller-owned slice.
 // Pre-checks `MAXIMUM_TEXT_BYTES` and `output.length` before writing any byte to `output`.
@@ -1248,9 +879,13 @@ public machine encode_proposal_with_scratch(
         source_text
     );
     let outcome: ProposalEncodeOutcome = match header_error {
-        ProposalEncodeError::None -> {
+        ProposalEncodeError::None ->
             match target_ids.length > 0u64 {
-                false -> failed_encode(ProposalEncodeError::EmptyTargets),
+                false -> ProposalEncodeOutcome {
+                        ok: false,
+                        error: ProposalEncodeError::EmptyTargets,
+                        written: 0u64
+                    },
                 true -> {
                     let collections_error: ProposalEncodeError = validate_proposal_collections(
                         header,
@@ -1265,67 +900,73 @@ public machine encode_proposal_with_scratch(
                     );
                     match collections_error {
                         ProposalEncodeError::None -> {
-                            let budget: ProposalBudget = measure_proposal_within_limit(
+                            mutable dry_cursor: ProposalWriteCursor = ProposalWriteCursor { ok: true, limit: MAXIMUM_TEXT_BYTES, dry_run: true, .. };
+                            write_proposal_pass(
+                                @mutable dry_cursor,
+                                output,
                                 header,
                                 target_ids,
                                 refresh_keys,
                                 build_inputs,
-                                proposed_build.length,
+                                build_input_pool,
+                                proposed_build,
                                 build_requests,
-                                source_text.length
+                                build_request_pool,
+                                source_text
                             );
-                            match budget.fits {
-                                false -> failed_encode(ProposalEncodeError::ByteLimit),
-                                true -> {
-                                    let required_bytes: u64 = MAXIMUM_TEXT_BYTES - budget.remaining;
-                                    match required_bytes <= output.length {
-                                        false -> failed_encode(ProposalEncodeError::BufferTooSmall),
-                                        true -> {
-                                            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-                                            let wrote_ok: bool8 = match write_proposal_header_section(@mutable writer, output, header, target_ids) {
-                                                false -> false,
-                                                true ->
-                                                    match write_proposal_refresh_and_inputs(
-                                                            @mutable writer,
-                                                            output,
-                                                            header,
-                                                            refresh_keys,
-                                                            build_inputs,
-                                                            build_input_pool
-                                                        ) {
-                                                        false -> false,
-                                                        true ->
-                                                            write_proposal_payload_section(
-                                                                @mutable writer,
-                                                                output,
-                                                                header,
-                                                                proposed_build,
-                                                                build_requests,
-                                                                build_request_pool,
-                                                                source_text
-                                                            )
-                                                    }
-                                            };
-                                            match {
-                                                !wrote_ok -> failed_encode(ProposalEncodeError::BufferTooSmall),
-                                                writer.len > MAXIMUM_TEXT_BYTES -> failed_encode(ProposalEncodeError::ByteLimit),
-                                                _ -> ProposalEncodeOutcome {
-                                                        ok: true,
-                                                        error: ProposalEncodeError::None,
-                                                        written: writer.len
-                                                    }
+                            match {
+                                !dry_cursor.ok -> ProposalEncodeOutcome {
+                                        ok: false,
+                                        error: ProposalEncodeError::ByteLimit,
+                                        written: 0u64
+                                    },
+                                dry_cursor.position > output.length ->
+                                    ProposalEncodeOutcome {
+                                        ok: false,
+                                        error: ProposalEncodeError::BufferTooSmall,
+                                        written: 0u64
+                                    },
+                                _ -> {
+                                    mutable write_cursor: ProposalWriteCursor = ProposalWriteCursor { ok: true, limit: output.length, dry_run: false, .. };
+                                    write_proposal_pass(
+                                        @mutable write_cursor,
+                                        output,
+                                        header,
+                                        target_ids,
+                                        refresh_keys,
+                                        build_inputs,
+                                        build_input_pool,
+                                        proposed_build,
+                                        build_requests,
+                                        build_request_pool,
+                                        source_text
+                                    );
+                                    match {
+                                        !write_cursor.ok -> ProposalEncodeOutcome {
+                                                ok: false,
+                                                error: ProposalEncodeError::BufferTooSmall,
+                                                written: 0u64
+                                            },
+                                        write_cursor.position > MAXIMUM_TEXT_BYTES ->
+                                            ProposalEncodeOutcome {
+                                                ok: false,
+                                                error: ProposalEncodeError::ByteLimit,
+                                                written: 0u64
+                                            },
+                                        _ -> ProposalEncodeOutcome {
+                                                ok: true,
+                                                error: ProposalEncodeError::None,
+                                                written: write_cursor.position
                                             }
-                                        }
                                     }
                                 }
                             }
                         },
-                        _ -> failed_encode(collections_error)
+                        _ -> ProposalEncodeOutcome { ok: false, error: collections_error, written: 0u64 }
                     }
                 }
-            }
-        },
-        _ -> failed_encode(header_error)
+            },
+        _ -> ProposalEncodeOutcome { ok: false, error: header_error, written: 0u64 }
     };
     outcome
 }
