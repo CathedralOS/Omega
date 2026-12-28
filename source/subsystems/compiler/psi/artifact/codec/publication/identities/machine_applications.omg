@@ -1,0 +1,20 @@
+// Publication-facing wrapper for lowered machine static-application
+// commitments so checked publication consumes portable Psi identity
+// commitments through the artifact codec rather than reaching directly
+// into `psi_application_identity/conformance_identity.omg`.
+use {psi_application_identity}/conformance_identity.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public machine machine_app_commitment_init(
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
+    callable: @[u8]
+) -> bool8 {
+    |conformance_identity|::machine_app_commitment_init(domain_digest_encoder, callable)
+}
+
+public machine machine_app_hash_str(
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
+    text: @[u8]
+) {
+    |conformance_identity|::machine_app_hash_str(domain_digest_encoder, text);
+}

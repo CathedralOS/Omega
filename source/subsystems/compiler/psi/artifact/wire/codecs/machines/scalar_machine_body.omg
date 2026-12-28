@@ -2247,21 +2247,28 @@ machine read_machine_header_and_layout(
     body: @mutable ScalarBodyResult
 ) -> bool8 {
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
-    let outcome: bool8 = match {
-        declaration_start >= declaration_end || declaration_end > start || machine_id == 0 || argument_start > arguments_length || id.value != machine_id ->
-            false,
-        !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> false,
-        !read_assembly_header_flags(bytes, cursor_position, @mutable body.assembly_target, @mutable body.assembly_verbatim) -> false,
-        !read_ranked_scc(bytes, cursor_position, @mutable body.has_ranked_scc) -> false,
-        !|signatures|::record_declarations(bytes, cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) ->
-            false,
-        !|row_fields|::empty_lists(bytes, cursor_position, 1) -> false,
-        !native_admission && locals.count != 0 -> false,
-        !|field_layout|::field_layout(locals, @mutable body.layout) -> false,
-        !|field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) -> false,
-        !|field_layout|::parameter_memberships(bytes, qualifications, locals, @mutable body.layout, @mutable record_rows[..]) -> false,
-        _ -> true
-    };
+    let outcome: bool8 = declaration_start < declaration_end && declaration_end <= start && machine_id != 0 && argument_start <= arguments_length
+        && id.value == machine_id && |signatures|::record_parameters(
+        bytes,
+        contract.structural_parameters,
+        @mutable table.records,
+        record_rows,
+        @mutable body.layout.parameters
+    ) && read_assembly_header_flags(bytes, cursor_position, @mutable body.assembly_target, @mutable body.assembly_verbatim) && read_ranked_scc(
+        bytes,
+        cursor_position,
+        @mutable body.has_ranked_scc
+    ) && |signatures|::record_declarations(bytes, cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters)
+        && |row_fields|::empty_lists(bytes, cursor_position, 1) && (native_admission || locals.count == 0) && |field_layout|::field_layout(
+        locals,
+        @mutable body.layout
+    ) && |field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) && |field_layout|::parameter_memberships(
+        bytes,
+        qualifications,
+        locals,
+        @mutable body.layout,
+        @mutable record_rows[..]
+    );
     outcome
 }
 

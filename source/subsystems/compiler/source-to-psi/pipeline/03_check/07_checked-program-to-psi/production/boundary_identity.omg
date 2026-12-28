@@ -5,7 +5,7 @@
 // coordinate, never the type-pool slot or declaration order.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_application_identity}/encoding.omg;
-use {psi_application_identity}/conformance_identity.omg as conformance_id;
+use {psi_artifact_codec}/publication/identities/machine_applications.omg as conformance_id;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/codec_bytes.omg as bytes;
 use {lowered_program_names}/lowered_types.omg as types;

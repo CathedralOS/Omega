@@ -78,11 +78,17 @@ machine borrowed_bytes(
             let mutable_ok: bool8 = valid_carrier && carrier.value.access == |fields|::TAG_ACCESS_MUTABLE_BORROW && (handle.multiplicity == |tags|::MULTIPLICITY_AFFINE
                 || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
             let unwrapped_ok: bool8 = valid_carrier && carrier.value.access == 0u8 && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED;
-            match {
-                shared_ok -> 1u8,
-                mutable_ok -> 2u8,
-                unwrapped_ok -> 3u8,
-                _ -> 0u8
+            match shared_ok {
+                true -> 1u8,
+                false ->
+                    match mutable_ok {
+                        true -> 2u8,
+                        false ->
+                            match unwrapped_ok {
+                                true -> 3u8,
+                                false -> 0u8
+                            }
+                    }
             }
         }
     };
@@ -241,13 +247,8 @@ machine valid_non_record_inventory_row(
             let extent: ArrayExtent = array_extent(bytes, @row, row.header.declaration_identity == 0);
             // Earlier rows have already passed their own layout checks.
             // Empty scalar arrays have a type even without a readable index.
-            match {
-                !extent.ok || element >= index -> false,
-                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
-                    true,
-                extent.length == 0 || (record_index(records, row.target_type, true) != element && sum_index(records, row.target_type, true) != element) -> false,
-                _ -> true
-            }
+            extent.ok && element < index && (records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && (records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY
+                || record_index(records, row.target_type, true) == element || sum_index(records, row.target_type, true) == element)))
         },
         _ -> false
     };
