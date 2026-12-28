@@ -668,8 +668,9 @@ fn renumber_function_inner(
         .all(|(instruction_index, instruction)| instruction.id.0 as usize == instruction_index);
     if blocks_dense
         && let Some(ranges) = ranges.as_deref_mut()
-        && !ranges.block_offsets.is_empty()
-        && ranges.block_offsets.len() != function.blocks.len() + 1
+        && ranges
+            .block_count()
+            .is_some_and(|count| count != function.blocks.len())
     {
         let count = function.blocks.len();
         ranges.remap_blocks(
@@ -1214,6 +1215,49 @@ mod tests {
                 Some(exact)
             );
         }
+    }
+
+    #[test]
+    fn compaction_projects_scoped_orders_and_removes_orphaned_endpoints() {
+        use crate::value_ranges::{SelectedValueOrder, ValueOrder};
+        let mut function = sample_function(2, 4, 5);
+        let mut right = function.virtual_registers[0].clone();
+        right.id = VirtualRegisterId(2);
+        let mut dead = right.clone();
+        dead.id = VirtualRegisterId(1);
+        function.virtual_registers.extend([dead, right]);
+        function.blocks[0]
+            .instructions
+            .push(sample_instruction(7, Some(VirtualRegisterId(2))));
+        let first = VirtualRegisterId(0);
+        let second = VirtualRegisterId(1);
+        let last = VirtualRegisterId(2);
+        let original = SelectedBlockId(2);
+        let entry = SelectedBlockId(0);
+        let mut ranges = SelectedValueRanges {
+            register_ranges: [].into(),
+            block_offsets: [0, 0, 0, 0].into(),
+            block_entries: [].into(),
+        };
+        ranges.set_order(SelectedValueOrder::from_entries([
+            (original, first, last, ValueOrder::LESS),
+            (original, first, second, ValueOrder::EQUAL),
+            (entry, first, last, ValueOrder::EQUAL),
+        ]));
+        compact_with_ranges(&mut function, Some(&mut ranges));
+        ranges.verify_for_function(&function).unwrap();
+        assert_eq!(ranges.block_count(), Some(1));
+        assert_eq!(
+            ranges.order_at_block(first, second, entry),
+            Some(ValueOrder::LESS)
+        );
+        assert_eq!(
+            ranges.order_at_block(second, first, entry),
+            Some(ValueOrder::LESS.reversed())
+        );
+        assert_eq!(ranges.order_at_block(first, last, original), None);
+        ranges.remap_registers(|old| (old != first).then_some(old));
+        assert!(ranges.is_empty());
     }
 
     #[test]

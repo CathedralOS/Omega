@@ -33,4 +33,5 @@ pub mod identity;
 pub(crate) mod program_contracts;
 pub mod provenance;
 pub mod structural_case;
+pub(crate) mod value_order;
 pub mod value_ranges;

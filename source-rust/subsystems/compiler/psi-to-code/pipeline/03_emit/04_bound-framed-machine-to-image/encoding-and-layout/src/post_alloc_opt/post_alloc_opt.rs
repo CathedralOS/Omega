@@ -147,10 +147,21 @@ impl PostAllocScratch {
     }
 }
 
+/// The allocator binds each scan operand to its home at this exact instruction.
+/// Block IDs survive layout reordering, unlike positions in the fragment.
+#[derive(Clone, Copy)]
+struct BitScanFacts<'a> {
+    block: SelectedBlockId,
+    ranges: &'a selected_instructions::SelectedValueRanges,
+    frame: &'a FunctionTargetFrameLayout,
+}
+
 pub(crate) struct PlacementContext<'a, 'controls> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls<'controls>, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
-    pub value_ranges: Option<&'a selected_instructions::SelectedValueRanges>, // Live per-function proved integer ranges carried linearly through allocation.
+    // A streamed function can have newer facts than the shared program header.
+    // Retained validation and materialized emission read the sealed contracts.
+    pub value_ranges: Option<&'a selected_instructions::SelectedValueRanges>,
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
     pub preserve_unwritten_volatiles: bool, // True for IPRA callees whose callers may keep live values in unwritten caller-saved registers.
     pub ipra_enabled: bool, // True when InterproceduralRegisterAllocation is active so callers may keep caller-saved registers live across direct internal calls.
@@ -267,7 +278,12 @@ fn optimize_fragment_into(
     let ipra_enabled = placement
         .as_ref()
         .is_some_and(|context| context.ipra_enabled);
-    let _value_ranges = placement.as_ref().and_then(|context| context.value_ranges);
+    let frame_layout = frame_layout.filter(|frame| frame.machine == fragment.machine);
+    let scan_inputs = frame_layout.zip(placement.as_ref().and_then(|context| {
+        context
+            .value_ranges
+            .or_else(|| context.contracts?.selected_value_ranges(fragment.machine))
+    }));
     let (writable_gprs, writable_vectors) =
         if architecture == Architecture::Aarch64 && preserve_unwritten_volatiles {
             let (written_gprs, written_vectors) = aarch64_written_registers(fragment);
@@ -280,7 +296,9 @@ fn optimize_fragment_into(
         };
     // Physical homes and their address-taken status do not change when
     // forwarding replaces a load or a peephole removes a frame address.
-    let escape = successors.frame_slot_facts(fragment.machine, frame_layout);
+    let escape = frame_layout
+        .map(FrameSlotEscapeFacts::from_layout)
+        .unwrap_or_default();
     let mut changed = scratch.forward_reload.forward_reloads(
         fragment,
         architecture,
@@ -411,6 +429,11 @@ fn optimize_fragment_into(
             &mut scratch.x86_live_after,
             &mut scratch.sched,
             block_row_transfers,
+            scan_inputs.map(|(frame, ranges)| BitScanFacts {
+                block: block.block,
+                frame,
+                ranges,
+            }),
         );
     }
     // Address folding can turn an indirect store into a frame store. Dead
@@ -1739,6 +1762,7 @@ fn optimize_block(
     x86_live_after: &mut Vec<u32>,
     sched_scratch: &mut scheduler::SchedulerScratch,
     row_transfers: Option<&[(u32, u32)]>,
+    scan_facts: Option<BitScanFacts<'_>>,
 ) -> bool {
     if rows.is_empty() {
         return false;
@@ -1851,6 +1875,7 @@ fn optimize_block(
             aarch64_words,
             x86_live_after,
             sched_scratch,
+            scan_facts,
         );
         start = end;
     }
@@ -1870,6 +1895,7 @@ fn optimize_region(
     aarch64_words: &mut Vec<Option<u32>>,
     x86_live_after: &mut Vec<u32>,
     sched_scratch: &mut scheduler::SchedulerScratch,
+    scan_facts: Option<BitScanFacts<'_>>,
 ) -> bool {
     let mut changed = false;
 
@@ -1951,6 +1977,7 @@ fn optimize_region(
         live_x86_gpr,
         final_branch,
         x86_live_after,
+        scan_facts,
     ) {
         changed = true;
     }
@@ -2284,6 +2311,7 @@ mod worklist_liveness_tests {
             &mut Vec::new(),
             &mut SchedulerScratch::default(),
             None,
+            None,
         ));
         assert!(frag.blocks[0].instructions[0].bytes.is_empty());
         assert_eq!(
@@ -2389,6 +2417,7 @@ mod worklist_liveness_tests {
             &mut Vec::new(),
             &mut SchedulerScratch::default(),
             Some(&row_transfers),
+            None,
         ));
         assert_eq!(
             cbz_frag.blocks[0].instructions[0].bytes.as_slice(),

@@ -698,8 +698,7 @@ impl PreparedEmissionSession {
                     Some(PlacementContext {
                         controls: &mut resolved_controls,
                         contracts: Some(&self.contracts),
-                        value_ranges: value_ranges
-                            .or_else(|| self.contracts.selected_value_ranges(selected.machine)),
+                        value_ranges,
                         next_machine,
                         preserve_unwritten_volatiles: self
                             .ipra_callees

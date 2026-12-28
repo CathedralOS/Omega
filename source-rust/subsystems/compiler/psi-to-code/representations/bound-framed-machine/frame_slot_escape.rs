@@ -9,10 +9,8 @@ pub struct FrameSlotEscapeFacts {
 impl FrameSlotEscapeFacts {
     /// Bind dense local-slot facts to the finalized frame, including red-zone
     /// displacement. Every logical owner of an overlaid home must be private.
-    pub fn from_slots(
-        layout: &machine_code::FunctionTargetFrameLayout,
-        private: impl ExactSizeIterator<Item = bool>,
-    ) -> Self {
+    pub fn from_layout(layout: &machine_code::FunctionTargetFrameLayout) -> Self {
+        let private = layout.allocated_facts.private_slots();
         if private.len() != layout.local_storage_slots.len()
             || layout
                 .stable_address_loans
@@ -25,7 +23,7 @@ impl FrameSlotEscapeFacts {
             .local_storage_slots
             .iter()
             .zip(private)
-            .map(|(slot, proven)| Placement {
+            .map(|(slot, &proven)| Placement {
                 offset: slot.frame_offset_bytes,
                 size: slot.size_bytes,
                 alignment: slot.alignment_bytes,

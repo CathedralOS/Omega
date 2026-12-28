@@ -824,6 +824,17 @@ impl PreparedAllocationSession {
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         layout.use_vex_xmm_saves = use_vex_xmm_saves;
+        let machine_fn = one_fn_machine_plan
+            .functions()
+            .get(0)
+            .expect("single-function machine plan holds one function");
+        crate::frame_layout::bind_allocated_facts(
+            &mut layout,
+            &final_fn,
+            machine_fn,
+            &self.environment,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
 
         let protocol = crate::frame_protocol::plan_function_frame_protocol(
             &layout,
@@ -835,11 +846,6 @@ impl PreparedAllocationSession {
         })?;
 
         // 8. Capture ALL per-function physical emission facts while `final_fn` & `machine_rows` are hot!
-        let machine_fn = one_fn_machine_plan
-            .functions()
-            .get(0)
-            .expect("single-function machine plan holds one function");
-
         let assembly_return_result = crate::assembly_returns::validate_function(
             self.target,
             &self.contracts,
@@ -1613,7 +1619,7 @@ impl PreparedAllocationSession {
             frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
         >,
         demands_functions: Vec<FunctionFrameDemands>,
-        layouts: Vec<FunctionTargetFrameLayout>,
+        mut layouts: Vec<FunctionTargetFrameLayout>,
         all_transformations: Vec<PostAllocationSelectedTransformation>,
         any_runtime_spill: bool,
         total_assignments: usize,
@@ -1808,6 +1814,12 @@ impl PreparedAllocationSession {
         .map_err(RegisterAllocationError::PostAllocationMachine)?;
         let validated_machine = ValidatedPostAllocationMachinePlan::new(machine_plan);
         let shared_machine = validated_machine.shared_plan();
+        crate::frame_layout::verify_allocated_facts(
+            &mut layouts,
+            &shared_machine,
+            &self.environment,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         let mut full_program = PostAllocationMachineProgram {
             contracts: Arc::clone(&self.contracts),
             psi: self.psi,

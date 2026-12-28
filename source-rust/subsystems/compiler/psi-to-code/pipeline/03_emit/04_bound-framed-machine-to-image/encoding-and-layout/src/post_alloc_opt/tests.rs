@@ -766,6 +766,7 @@ fn test_frame(
         },
         local_storage_slots: slots,
         stable_address_loans: Vec::new(),
+        allocated_facts: Default::default(),
         callee_save_slots: Vec::new(),
         return_address: ReturnAddressFrameCustody::CallerActivationStack {
             post_prologue_offset_bytes: frame_size,
@@ -792,7 +793,7 @@ fn private_slot_frame(
     offset: u64,
     size: u32,
 ) -> machine_code::FunctionTargetFrameLayout {
-    test_frame(
+    let mut frame = test_frame(
         machine,
         vec![machine_code::LocalStorageFrameSlot {
             id: selected_instructions::LocalStorageSlotId::Spill {
@@ -802,12 +803,14 @@ fn private_slot_frame(
             size_bytes: size,
             alignment_bytes: 8,
         }],
-    )
+    );
+    frame.set_allocated_facts(Box::new([true]), Box::new([]));
+    frame
 }
 
 pub(super) fn private_slot_facts(offset: u64, size: u32) -> super::FrameSlotEscapeFacts {
     let frame = private_slot_frame(MachineId::new(1).unwrap(), offset, size);
-    super::FrameSlotEscapeFacts::from_slots(&frame, [true].into_iter())
+    super::FrameSlotEscapeFacts::from_layout(&frame)
 }
 
 #[test]
@@ -830,13 +833,18 @@ fn private_reload_requires_matching_frame_and_no_untracked_address() {
     assert!(forward(MachineAlternativeFamily::CopyI64, Some(&layout)));
     assert!(!forward(MachineAlternativeFamily::CopyI64, None));
     assert!(!forward(MachineAlternativeFamily::CopyI64, Some(&other)));
+    let mut exposed = layout.clone();
+    exposed.set_allocated_facts(Box::new([false]), Box::new([]));
+    let mut missing = layout.clone();
+    missing.set_allocated_facts(Box::new([]), Box::new([]));
+    assert!(!forward(MachineAlternativeFamily::CopyI64, Some(&missing)));
     for family in [
         MachineAlternativeFamily::FrameAddress,
         MachineAlternativeFamily::HostedWriteByteI32,
         MachineAlternativeFamily::SaveFloatingControl,
         MachineAlternativeFamily::RestoreFloatingControl,
     ] {
-        assert!(!forward(family, Some(&layout)));
+        assert!(!forward(family, Some(&exposed)));
     }
 }
 
@@ -1644,6 +1652,8 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
         ],
     );
     layout.stable_address_loans.push(escaped_slot_id);
+    // The stable loan must override even an inconsistent grant.
+    layout.set_allocated_facts(Box::new([true, true]), Box::new([]));
 
     let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20]; // lea 0x20(%rsp), %rsi
     let load_spill_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
@@ -3623,7 +3633,7 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
         register: VirtualRegisterId(1),
     };
     // Spill slots are always excluded from `stable_address_loans` by frame-admission.
-    let frame_layout = test_frame(
+    let mut frame_layout = test_frame(
         MachineId::new(1).unwrap(),
         vec![
             LocalStorageFrameSlot {
@@ -3674,15 +3684,12 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
     // Once the owner distinguishes the two logical slots, the address
     // affects only its home. Neither instruction bytes nor stable loans
     // identify which spill was used for this address.
-    let facts = super::FrameSlotEscapeFacts::from_slots(&frame_layout, [false, true].into_iter());
-    let successors = super::spill_reload::build_successors(&fragment).unwrap();
+    frame_layout.set_allocated_facts(Box::new([false, true]), Box::new([]));
     assert!(
-        super::spill_reload::ForwardReloadScratch::default().forward_reloads(
+        super::spill_reload::eliminate_redundant_spill_reloads(
             &mut fragment,
             Architecture::X86_64,
-            &successors,
-            &facts,
-            &mut super::ForeignSiteSet::default(),
+            Some(&frame_layout),
         ),
         "private non-address-taken spill slot reload should still be elided"
     );

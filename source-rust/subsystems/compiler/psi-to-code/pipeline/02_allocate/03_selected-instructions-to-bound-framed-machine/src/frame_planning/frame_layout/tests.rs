@@ -1410,6 +1410,176 @@ fn x86_64_top_aligns_callee_saved_gprs_across_parities_and_keeps_win64_xmm_align
     assert_eq!(layout.callee_save_slots[1].frame_offset_bytes % 16, 0);
 }
 
+#[test]
+fn allocation_binds_spill_escapes_and_scan_homes_to_the_final_rows() {
+    use post_allocation_machine::{
+        MachineRowsBuilder, NewMachineInstruction, PhysicalAddressOperation,
+        PhysicalOperandFootprint,
+    };
+    use register_model::{RegisterOperandAccess, RegisterUnitList};
+    use selected_instructions::{
+        FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
+        MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily as Family,
+        MachineAlternativeKey, MachineEncodedEffects, MachineLatencyKnowledge,
+        MachineSizeKnowledge, SelectedBlockId, SelectedFunction, SelectedFunctionContracts,
+        SelectedInstructionId, StackSlotReason, VirtualRegisterId,
+    };
+    use std::sync::Arc;
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let mut slots = [0, 1, 2, 3].map(spill);
+    let operation = semantic_vocabulary::OperationId::new(1).unwrap();
+    slots[2].id = LocalStorageSlotId::StructuralCallArgument {
+        operation,
+        argument_index: 0,
+    };
+    slots[2].reason = StackSlotReason::NonInlinedAbiCall(operation);
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    slots[3].id = LocalStorageSlotId::Structural { operation, place };
+    slots[3].reason = StackSlotReason::EscapedAddress(place);
+    let mut layout = frame(
+        &environment,
+        FrameAbiPreservationConvention::SystemVAMD64,
+        CaseShape::Call,
+        (&[], &slots),
+    )
+    .unwrap();
+    let alternative = |family| {
+        Arc::new(MachineAlternative {
+            key: MachineAlternativeKey { family, variant: 0 },
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(4),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded: MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
+        })
+    };
+    let block = SelectedBlockId(1);
+    let selected = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: layout.machine,
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: slots.to_vec(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: Vec::new(),
+        }),
+        entry_block: block,
+        blocks: Default::default(),
+    };
+    let mut rows = MachineRowsBuilder::with_capacity(1, 1, 3);
+    rows.begin_function(layout.machine, &slots, &[]).unwrap();
+    rows.begin_block(block).unwrap();
+    let frame_address = alternative(Family::FrameAddress);
+    let address = |index, slot| NewMachineInstruction {
+        instruction: SelectedInstructionId(index),
+        alternative: &frame_address,
+        address: Some(PhysicalAddressOperation::Frame(FrameSlotAccess {
+            slot,
+            byte_offset: 0,
+            access: FrameSlotAccessKind::Address,
+        })),
+        units: Default::default(),
+    };
+    rows.push_instruction(address(0, FrameStorageSlotId::Local(slots[0].id)))
+        .unwrap();
+    let home = environment.physical().model().view_named("rax").unwrap();
+    let register = VirtualRegisterId(17);
+    let instruction = SelectedInstructionId(1);
+    let family = Family::LeadingZerosU64;
+    rows.push_operand(PhysicalOperandFootprint {
+        operand: 0,
+        virtual_register: register,
+        class: home.class,
+        view: home.id,
+        access: RegisterOperandAccess::Use,
+        storage_units: RegisterUnitList::from_slice(&home.units),
+        read_units: RegisterUnitList::from_slice(&home.units),
+        write_units: RegisterUnitList::EMPTY,
+        write_semantics: None,
+    });
+    rows.push_instruction(NewMachineInstruction {
+        instruction,
+        alternative: &alternative(family),
+        address: None,
+        units: Default::default(),
+    })
+    .unwrap();
+    super::bind_allocated_facts(
+        &mut layout,
+        &selected,
+        rows.current_function(),
+        &environment,
+    )
+    .unwrap();
+    let facts = &layout.allocated_facts;
+    assert_eq!(facts.private_slots(), &[false, true, false, false]);
+    assert_eq!(
+        facts.bit_scan_source(block, instruction, family),
+        Some((register, home.id))
+    );
+    assert_eq!(
+        facts.bit_scan_source(SelectedBlockId(0), instruction, family),
+        None
+    );
+    assert_eq!(
+        facts.bit_scan_source(block, instruction, Family::LeadingZerosU32),
+        None
+    );
+    let scan = (instruction, block, family, register, home.id);
+    let mut reconstructed = post_allocation_machine::test_support::placeholder_plan();
+    let plan = Arc::make_mut(&mut reconstructed);
+    Arc::make_mut(&mut plan.selected).functions = vec![selected.clone()].into();
+    plan.rows = rows.finish();
+    let verify = |layout: &mut machine_code::FunctionTargetFrameLayout| {
+        super::verify_allocated_facts(std::slice::from_mut(layout), plan, &environment)
+    };
+    verify(&mut layout).unwrap();
+    layout.set_allocated_facts(Box::new([true, true, false, false]), Box::new([scan]));
+    assert_eq!(
+        verify(&mut layout),
+        Err(TargetFrameLayoutError::NonCanonicalLayout)
+    );
+    let mut stale = scan;
+    stale.3 = VirtualRegisterId(18);
+    layout.set_allocated_facts(Box::new([false, true, false, false]), Box::new([stale]));
+    assert_eq!(
+        verify(&mut layout),
+        Err(TargetFrameLayoutError::NonCanonicalLayout)
+    );
+    for unknown in [
+        FrameStorageSlotId::ActivationBase,
+        FrameStorageSlotId::Local(spill(99).id),
+    ] {
+        let mut rows = MachineRowsBuilder::with_capacity(1, 1, 1);
+        rows.begin_function(layout.machine, &slots, &[]).unwrap();
+        rows.begin_block(block).unwrap();
+        rows.push_instruction(address(2, unknown)).unwrap();
+        super::bind_allocated_facts(
+            &mut layout,
+            &selected,
+            rows.current_function(),
+            &environment,
+        )
+        .unwrap();
+        assert_eq!(layout.allocated_facts.private_slots(), &[false; 4]);
+    }
+    layout.set_allocated_facts(Box::new([true; 4]), Box::new([scan, scan]));
+    assert_eq!(
+        layout
+            .allocated_facts
+            .bit_scan_source(block, instruction, family),
+        None
+    );
+}
+
 fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
     let slot = selected_instructions::LocalStorageSlotId::Spill {
         register: selected_instructions::VirtualRegisterId(register),

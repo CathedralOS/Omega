@@ -10,10 +10,13 @@ use super::codec::{
 };
 use super::memory_folds;
 use super::vex_simd::{VexMemEffect, classify_vex_simd_mem, is_vec_dead_from};
+use crate::post_alloc_opt::BitScanFacts;
 use crate::post_alloc_opt::aarch64::decode::{MemAccess, MemLoc};
 use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
 use crate::post_alloc_opt::x86::decode::{bmi2_register_shift, decode_liveness, decode_x86_64};
+use isa_x86_64::simd_batch::canonical_gpr64_code;
 use machine_code::FunctionFragmentInstructionSpan;
+use selected_instructions::MachineAlternativeFamily;
 
 /// Try to fold `mov %src, %dst; <alu on %dst>` into a single 3-address `lea`
 /// writing `%dst` (caller verifies `src != dst`, `dst != 4`, and `RFLAGS` is dead after).
@@ -130,8 +133,10 @@ pub(super) fn try_fold_mov_and_alu_to_lea(
 pub(super) fn specialize_bit_scan(
     region: &mut [FunctionFragmentInstructionSpan],
     index: usize,
+    facts: BitScanFacts<'_>,
 ) -> bool {
-    let bytes = &region[index].bytes;
+    let span = &region[index];
+    let bytes = &span.bytes;
     let (prefix, instruction) = match bytes.as_slice() {
         [prefix @ 0x40..=0x4f, instruction @ ..] => (*prefix, instruction),
         _ => (0, bytes.as_slice()),
@@ -152,6 +157,36 @@ pub(super) fn specialize_bit_scan(
     let wide = prefix & 8 != 0;
     let width = if wide { 64 } else { 32 };
     let leading = *opcode == 0xbd;
+    // Validate this span against the allocated use. A physical register
+    // can hold unrelated values at different instructions in the same block.
+    let family = match (leading, wide) {
+        (false, false) => MachineAlternativeFamily::TrailingZerosU32,
+        (false, true) => MachineAlternativeFamily::TrailingZerosU64,
+        (true, false) => MachineAlternativeFamily::LeadingZerosU32,
+        (true, true) => MachineAlternativeFamily::LeadingZerosU64,
+    };
+    if span.alternative.family != family {
+        return false;
+    }
+    let Some((register, view)) =
+        facts
+            .frame
+            .allocated_facts
+            .bit_scan_source(facts.block, span.instruction, family)
+    else {
+        return false;
+    };
+    if canonical_gpr64_code(view) != Some(source) {
+        return false;
+    }
+    let Some(range) = facts.ranges.range_at_block(register, facts.block) else {
+        return false;
+    };
+    // Truncating a nonzero input can yield zero at the scanned width.
+    if range.min > range.max || range.min < -(1_i128 << (width - 1)) || range.max >= 1_i128 << width
+    {
+        return false;
+    }
     let sentinel = if leading { 2 * width - 1 } else { width };
     let Some((fallback, suffix)) = tail.split_at_checked(usize::from(*skip)) else {
         return false;
@@ -169,7 +204,7 @@ pub(super) fn specialize_bit_scan(
     }
     let scan_end = bytes.len() - tail.len() - 2;
     let suffix_start = bytes.len() - suffix.len();
-    if scan_source_nonzero(&region[..index], source, wide) {
+    if range.min > 0 || range.max < 0 {
         region[index].bytes.drain(scan_end..suffix_start);
         return true;
     }
@@ -197,57 +232,7 @@ pub(super) fn specialize_bit_scan(
     true
 }
 
-pub(super) fn scan_source_nonzero(
-    preceding: &[FunctionFragmentInstructionSpan],
-    mut source: u8,
-    wide: bool,
-) -> bool {
-    for row in preceding.iter().rev().take(16) {
-        let bytes = row.bytes.as_slice();
-        if bytes.is_empty() {
-            continue;
-        }
-        if let Some((register, value)) = match_mov_imm_to_gpr(bytes)
-            && register == source
-        {
-            return if wide { value != 0 } else { value as u32 != 0 };
-        }
-        if let Some((original, copy)) = match_mov_r64_r64(bytes)
-            && copy == source
-        {
-            source = original;
-            continue;
-        }
-        // A selected OR can include the initializing copy. A nonzero
-        // imm8/imm32 always sets at least one bit in the low 32 bits.
-        let operation = if bytes.len() > 3 && match_mov_r64_r64(&bytes[..3]).is_some() {
-            &bytes[3..]
-        } else {
-            bytes
-        };
-        let (extension, operation) = match operation {
-            [prefix @ (0x40 | 0x41 | 0x48 | 0x49), rest @ ..] => ((prefix & 1) << 3, rest),
-            _ => (0, operation),
-        };
-        if let [opcode, operand @ 0xc8..=0xcf, immediate @ ..] = operation
-            && matches!((*opcode, immediate.len()), (0x83, 1) | (0x81, 4))
-            && (operand & 7) | extension == source
-            && immediate.iter().any(|&byte| byte != 0)
-        {
-            return true;
-        }
-        let effects = crate::post_alloc_opt::x86::decode::decode_liveness(bytes);
-        if effects.is_barrier || effects.writes & (1 << source) != 0 {
-            return false;
-        }
-    }
-    false
-}
-
-pub(super) fn scan_scratch(
-    following: &[FunctionFragmentInstructionSpan],
-    destination: u8,
-) -> Option<u8> {
+fn scan_scratch(following: &[FunctionFragmentInstructionSpan], destination: u8) -> Option<u8> {
     let mut available: u16 = !(1 << 4) & !(1 << destination);
     for row in following.iter().take(8) {
         if row.bytes.is_empty() {

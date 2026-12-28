@@ -1,5 +1,6 @@
 // Public query surface over `ScopedValueRanges` and `BooleanGuards` for runtime demand and instruction selection.
 
+use super::relations::{OrderComparison, ordering};
 use super::{
     ClosedScalarType, LegalizedScalarInstruction, LegalizedScalarInstructionKind, OperationId,
     ScopedValueRanges, ValueId, ValueRange, fixed_integer_word,
@@ -89,6 +90,8 @@ impl ScopedValueRanges {
 #[derive(Default, Debug, Clone)]
 pub(crate) struct BooleanGuards {
     rows: Vec<(OperationId, BooleanGuard)>,
+    /// Integer comparisons whose result may have been folded away by selection.
+    pub(super) comparisons: Box<[OrderComparison]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +106,8 @@ impl BooleanGuards {
     pub(crate) fn analyze(source: &super::LegalizedScalarFunction) -> Self {
         let mut literals = Vec::new();
         let mut candidate_compares = Vec::new();
-        for block in &source.blocks {
+        let mut comparisons = Vec::new();
+        for (block_index, block) in source.blocks.iter().enumerate() {
             for instruction in &block.instructions {
                 if !instruction.ownership.is_empty() {
                     continue;
@@ -133,12 +137,37 @@ impl BooleanGuards {
                     } if left != right => {
                         candidate_compares.push((instruction.operation, left, right));
                     }
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate,
+                        operand_type,
+                        right_operand_type,
+                        left,
+                        right,
+                    } if left != right
+                        && fixed_integer_word(operand_type).is_some()
+                        && fixed_integer_word(right_operand_type).is_some() =>
+                    {
+                        comparisons.push(OrderComparison {
+                            result: result.value,
+                            block_index,
+                            order: ordering(predicate),
+                            left,
+                            right,
+                        });
+                    }
                     _ => {}
                 }
             }
         }
+        if !comparisons.is_sorted_by_key(|row| row.result) {
+            comparisons.sort_unstable_by_key(|row| row.result);
+        }
+        let comparisons = comparisons.into_boxed_slice();
         if literals.is_empty() || candidate_compares.is_empty() {
-            return Self::default();
+            return Self {
+                rows: Vec::new(),
+                comparisons,
+            };
         }
         if !literals.is_sorted_by_key(|entry| entry.0) {
             literals.sort_unstable_by_key(|entry| entry.0);
@@ -164,7 +193,7 @@ impl BooleanGuards {
         if !rows.is_sorted_by_key(|entry| entry.0) {
             rows.sort_unstable_by_key(|entry| entry.0);
         }
-        Self { rows }
+        Self { rows, comparisons }
     }
 
     pub(crate) fn get(&self, instruction: &LegalizedScalarInstruction) -> Option<BooleanGuard> {

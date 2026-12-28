@@ -345,10 +345,7 @@ pub(super) fn emit_functions(
                 Some(crate::post_alloc_opt::PlacementContext {
                     controls: &mut resolved_controls,
                     contracts: Some(&program.context.contracts),
-                    value_ranges: program
-                        .context
-                        .contracts
-                        .selected_value_ranges(function.machine),
+                    value_ranges: None,
                     next_machine,
                     preserve_unwritten_volatiles: ipra_callees
                         .binary_search(&function.machine)

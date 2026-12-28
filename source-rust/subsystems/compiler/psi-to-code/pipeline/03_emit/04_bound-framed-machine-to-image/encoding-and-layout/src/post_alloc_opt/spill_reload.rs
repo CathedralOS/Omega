@@ -15,9 +15,11 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU8;
 
+#[cfg(test)]
+use machine_code::FunctionTargetFrameLayout;
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
-    FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
+    FunctionFragmentInstructionSpan,
 };
 use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
 use target::Architecture;
@@ -354,7 +356,10 @@ pub(super) fn forward_reloads(
 ) -> bool {
     let mut scratch = ForwardReloadScratch::default();
     let mut foreign_sites = ForeignSiteSet::default();
-    let escape = successors.frame_slot_facts(fragment.machine, frame_layout);
+    let escape = frame_layout
+        .filter(|layout| layout.machine == fragment.machine)
+        .map(FrameSlotEscapeFacts::from_layout)
+        .unwrap_or_default();
     scratch.forward_reloads(
         fragment,
         architecture,
@@ -1000,8 +1005,6 @@ fn match_x86_64_reg_only_source(bytes: &[u8]) -> Option<u8> {
 // `data[block_count + 1..]` stores deduplicated successor block indices.
 pub(super) struct SuccessorGraph {
     data: Vec<u32>,
-    has_frame_address: bool,
-    has_implicit_frame_access: bool,
 }
 
 impl SuccessorGraph {
@@ -1025,48 +1028,7 @@ impl SuccessorGraph {
             }
             data[block + 1] = data.len() as u32;
         }
-        Self {
-            data,
-            has_frame_address: false,
-            has_implicit_frame_access: false,
-        }
-    }
-
-    /// Only the admitted frame names local homes. Address-taken spill IDs are
-    /// deliberately absent from stable_address_loans, so a materialization of
-    /// unknown ownership prevents certifying a spill. Calls also own their
-    /// staging and result buffers independently of the loan roster.
-    pub(super) fn frame_slot_facts(
-        &self,
-        machine: semantic_vocabulary::MachineId,
-        layout: Option<&FunctionTargetFrameLayout>,
-    ) -> FrameSlotEscapeFacts {
-        use selected_instructions::LocalStorageSlotId;
-        let Some(layout) = layout.filter(|layout| layout.machine == machine) else {
-            return FrameSlotEscapeFacts::default();
-        };
-        if self.has_implicit_frame_access
-            || layout.local_storage_slots.is_empty()
-            || (self.has_frame_address && layout.stable_address_loans.is_empty())
-        {
-            return FrameSlotEscapeFacts::default();
-        }
-        let private = layout.local_storage_slots.iter().map(|slot| match slot.id {
-            LocalStorageSlotId::Spill { .. } => !self.has_frame_address,
-            LocalStorageSlotId::Structural { .. }
-            | LocalStorageSlotId::WideScalar { .. }
-            | LocalStorageSlotId::WideScratch { .. } => !layout.contains_call,
-            LocalStorageSlotId::InvocationResult { .. }
-            | LocalStorageSlotId::InvocationArgument { .. }
-            | LocalStorageSlotId::StructuralParameter { .. }
-            | LocalStorageSlotId::StructuralBlockParameter { .. }
-            | LocalStorageSlotId::StructuralCallArgument { .. }
-            | LocalStorageSlotId::EdgeSnapshot { .. }
-            | LocalStorageSlotId::Boundary { .. }
-            | LocalStorageSlotId::BoundaryResult { .. }
-            | LocalStorageSlotId::Inlined { .. } => false,
-        });
-        FrameSlotEscapeFacts::from_slots(layout, private)
+        Self { data }
     }
 }
 
@@ -1114,19 +1076,10 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         Vec::with_capacity(header_len.saturating_add(block_count.saturating_mul(2)));
     data.resize(header_len, 0);
     data[0] = header_len_u32;
-    let mut has_frame_address = false;
-    let mut has_implicit_frame_access = false;
     for (source_index, block) in fragment.blocks.iter().enumerate() {
         let start = data.len();
         let mut terminated = false;
         for row in &block.instructions {
-            has_frame_address |= row.alternative.family == MachineAlternativeFamily::FrameAddress;
-            has_implicit_frame_access |= matches!(
-                row.alternative.family,
-                MachineAlternativeFamily::HostedWriteByteI32
-                    | MachineAlternativeFamily::SaveFloatingControl
-                    | MachineAlternativeFamily::RestoreFloatingControl
-            );
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
@@ -1178,11 +1131,7 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         let edge_end = u32::try_from(data.len()).ok()?;
         data[source_index + 1] = edge_end;
     }
-    Some(SuccessorGraph {
-        data,
-        has_frame_address,
-        has_implicit_frame_access,
-    })
+    Some(SuccessorGraph { data })
 }
 
 fn is_rewritable_row(
