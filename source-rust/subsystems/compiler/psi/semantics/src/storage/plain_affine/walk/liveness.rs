@@ -164,7 +164,6 @@ pub(super) struct BackingScratch {
     local_formations: Vec<(semantic_vocabulary::OperationId, PlaceId)>,
     position_roots: Vec<PlaceId>,
     subject_buf: Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
-    origins_buf: Vec<crate::descriptor_results::DescriptorSourceOrigin>,
     candidate_locations: Vec<crate::descriptor_lifetimes::DescriptorLocation>,
     deferred_fallbacks: Vec<(
         crate::descriptor_lifetimes::DescriptorPosition,
@@ -182,7 +181,6 @@ impl BackingScratch {
         self.local_formations.clear();
         self.position_roots.clear();
         self.subject_buf.clear();
-        self.origins_buf.clear();
         self.candidate_locations.clear();
         self.deferred_fallbacks.clear();
         self.fallback_steps.clear();
@@ -198,9 +196,6 @@ impl BackingScratch {
         }
         if self.subject_buf.capacity() > BACKING_RETENTION_LIMIT {
             self.subject_buf = Vec::new();
-        }
-        if self.origins_buf.capacity() > BACKING_RETENTION_LIMIT {
-            self.origins_buf = Vec::new();
         }
         if self.candidate_locations.capacity() > BACKING_RETENTION_LIMIT {
             self.candidate_locations = Vec::new();
@@ -236,7 +231,6 @@ pub(super) fn populate_reference_backing_uses(
         local_formations,
         position_roots,
         subject_buf,
-        origins_buf,
         candidate_locations,
         deferred_fallbacks,
         fallback_steps,
@@ -296,6 +290,11 @@ pub(super) fn populate_reference_backing_uses(
     // Prepare snapshots once per machine lazily on the first non-empty slot.
     let mut backing_session = None;
     let mut backing_prepared = false;
+    let mut backing_cursor = 0usize;
+    let mut last_single_identity = None;
+    let mut last_single_root = PlaceId::new(1).ok_or(Error::malformed("zero place identity"))?;
+    let mut last_single_path: Vec<DescriptorPathSegment> = Vec::new();
+    let mut last_single_roots: Vec<PlaceId> = Vec::new();
     for (at, step) in &graph.flow {
         position_roots.clear();
         pending_inputs.clear();
@@ -414,100 +413,142 @@ pub(super) fn populate_reference_backing_uses(
                 backing_prepared = true;
             }
             if let Some(session) = backing_session.as_ref()
-                && let Some(backing_state) = session.state_at(*at)
+                && let Some(backing_state) = session.state_at_cursor(*at, &mut backing_cursor)
             {
-                for &(ref pending, template) in &pending_inputs {
+                let state_identity = backing_state.state_identity();
+                let single_hit = if let [(pending, _)] = pending_inputs.as_slice() {
                     let input = match *pending {
                         PendingInput::Observed(input) => input,
                         PendingInput::Candidate(candidate_index) => {
                             &candidate_locations[candidate_index]
                         }
                     };
-                    let mut impossible_prefix: Option<&[DescriptorPathSegment]> = None;
-                    let mut last_feasible_case: Option<(
-                        &[DescriptorPathSegment],
-                        semantic_vocabulary::StructuralCaseId,
-                    )> = None;
-                    let mut observe_slot = |slot_index: usize| -> Result<(), Error> {
-                        let slot_path = template.slots[slot_index].as_slice();
-                        if impossible_prefix.is_some_and(|prefix| slot_path.starts_with(prefix)) {
-                            return Ok(());
-                        }
-                        for (position, segment) in slot_path.iter().enumerate() {
-                            let DescriptorPathSegment::Case(case) = *segment else {
-                                continue;
-                            };
-                            let subject_path = &slot_path[..position];
-                            if last_feasible_case == Some((subject_path, case)) {
-                                continue;
+                    last_single_identity == Some(state_identity)
+                        && last_single_root == input.root
+                        && last_single_path.as_slice() == input.path.as_slice()
+                } else {
+                    false
+                };
+                if single_hit {
+                    position_roots.extend_from_slice(&last_single_roots);
+                } else {
+                    let roots_before = position_roots.len();
+                    let deferred_before = deferred_fallbacks.len();
+                    for &(ref pending, template) in &pending_inputs {
+                        let input = match *pending {
+                            PendingInput::Observed(input) => input,
+                            PendingInput::Candidate(candidate_index) => {
+                                &candidate_locations[candidate_index]
                             }
-                            if backing_state.case_is_impossible(
-                                input.root,
-                                subject_path,
-                                case,
-                                subject_buf,
-                            ) {
-                                impossible_prefix = Some(&slot_path[..=position]);
+                        };
+                        let mut impossible_prefix: Option<&[DescriptorPathSegment]> = None;
+                        let mut last_feasible_case: Option<(
+                            &[DescriptorPathSegment],
+                            semantic_vocabulary::StructuralCaseId,
+                        )> = None;
+                        let mut observe_slot = |slot_index: usize| -> Result<(), Error> {
+                            let slot_path = template.slots[slot_index].as_slice();
+                            if impossible_prefix.is_some_and(|prefix| slot_path.starts_with(prefix))
+                            {
                                 return Ok(());
                             }
-                            last_feasible_case = Some((subject_path, case));
-                        }
-                        slot_buf.root = input.root;
-                        slot_buf.path.clear();
-                        slot_buf.path.extend_from_slice(slot_path);
-                        let collected = backing_state.collect_slot_roots(
-                            graph.id,
-                            local_formations,
-                            &mut slot_buf,
-                            origins_buf,
-                            position_roots,
-                        );
-                        match collected {
-                            Ok(true) => Ok(()),
-                            Ok(false) => {
-                                deferred_fallbacks.push((
-                                    *at,
-                                    slot_buf.root,
-                                    slot_buf.path.clone(),
-                                ));
-                                Ok(())
+                            for (position, segment) in slot_path.iter().enumerate() {
+                                let DescriptorPathSegment::Case(case) = *segment else {
+                                    continue;
+                                };
+                                let subject_path = &slot_path[..position];
+                                if last_feasible_case == Some((subject_path, case)) {
+                                    continue;
+                                }
+                                if backing_state.case_is_impossible(
+                                    input.root,
+                                    subject_path,
+                                    case,
+                                    subject_buf,
+                                ) {
+                                    impossible_prefix = Some(&slot_path[..=position]);
+                                    return Ok(());
+                                }
+                                last_feasible_case = Some((subject_path, case));
                             }
-                            Err(()) => {
-                                Err(Error::malformed("reference backing is outside its machine"))
+                            slot_buf.root = input.root;
+                            slot_buf.path.clear();
+                            slot_buf.path.extend_from_slice(slot_path);
+                            let collected = backing_state.collect_slot_roots(
+                                graph.id,
+                                local_formations,
+                                &mut slot_buf,
+                                position_roots,
+                            );
+                            match collected {
+                                Ok(true) => Ok(()),
+                                Ok(false) => {
+                                    deferred_fallbacks.push((
+                                        *at,
+                                        slot_buf.root,
+                                        slot_buf.path.clone(),
+                                    ));
+                                    Ok(())
+                                }
+                                Err(()) => Err(Error::malformed(
+                                    "reference backing is outside its machine",
+                                )),
                             }
-                        }
-                    };
-                    let sorted = &template.sorted_slot_indices;
-                    if sorted.len() <= 8 {
-                        for &slot_index in sorted {
-                            let slot_path = template.slots[slot_index as usize].as_slice();
-                            if slot_path.starts_with(&input.path)
-                                || input.path.starts_with(slot_path)
-                            {
-                                observe_slot(slot_index as usize)?;
+                        };
+                        let sorted = &template.sorted_slot_indices;
+                        if sorted.len() <= 8 {
+                            for &slot_index in sorted {
+                                let slot_path = template.slots[slot_index as usize].as_slice();
+                                if slot_path.starts_with(&input.path)
+                                    || input.path.starts_with(slot_path)
+                                {
+                                    observe_slot(slot_index as usize)?;
+                                }
                             }
-                        }
-                    } else {
-                        for len in 0..input.path.len() {
-                            let prefix = &input.path[..len];
+                        } else {
+                            for len in 0..input.path.len() {
+                                let prefix = &input.path[..len];
+                                let mut k = sorted.partition_point(|&i| {
+                                    template.slots[i as usize].as_slice() < prefix
+                                });
+                                while k < sorted.len()
+                                    && template.slots[sorted[k] as usize].as_slice() == prefix
+                                {
+                                    observe_slot(sorted[k] as usize)?;
+                                    k += 1;
+                                }
+                            }
                             let mut k = sorted.partition_point(|&i| {
-                                template.slots[i as usize].as_slice() < prefix
+                                template.slots[i as usize].as_slice() < input.path.as_slice()
                             });
                             while k < sorted.len()
-                                && template.slots[sorted[k] as usize].as_slice() == prefix
+                                && template.slots[sorted[k] as usize].starts_with(&input.path)
                             {
                                 observe_slot(sorted[k] as usize)?;
                                 k += 1;
                             }
                         }
-                        let mut k = sorted.partition_point(|&i| {
-                            template.slots[i as usize].as_slice() < input.path.as_slice()
-                        });
-                        while k < sorted.len()
-                            && template.slots[sorted[k] as usize].starts_with(&input.path)
+                    }
+                    if let [(pending, _)] = pending_inputs.as_slice()
+                        && deferred_fallbacks.len() == deferred_before
+                    {
+                        let input = match *pending {
+                            PendingInput::Observed(input) => input,
+                            PendingInput::Candidate(candidate_index) => {
+                                &candidate_locations[candidate_index]
+                            }
+                        };
+                        last_single_identity = Some(state_identity);
+                        last_single_root = input.root;
+                        last_single_path.clear();
+                        last_single_path.extend_from_slice(&input.path);
+                        last_single_roots.clear();
+                        last_single_roots.extend_from_slice(&position_roots[roots_before..]);
+                        if last_single_roots.len() > 1
+                            && !last_single_roots.windows(2).all(|pair| pair[0] < pair[1])
                         {
-                            observe_slot(sorted[k] as usize)?;
-                            k += 1;
+                            last_single_roots.sort_unstable();
+                            last_single_roots.dedup();
                         }
                     }
                 }

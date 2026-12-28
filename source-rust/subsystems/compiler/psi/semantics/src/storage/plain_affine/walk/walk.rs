@@ -999,6 +999,7 @@ pub(super) fn walk(
                         }
                 });
         let block_count = machine.blocks.len();
+        arena.arrivals.reset_states_for_machine();
         if straight_line {
             let mut has_state = true;
             for (block_index, block) in machine.blocks.iter().enumerate() {
@@ -1059,7 +1060,9 @@ pub(super) fn walk(
             place_count,
             arena.work_state.erased_sources.len(),
         );
-        arena.entering.store_from(first, &arena.work_state);
+        arena
+            .entering
+            .store_from_sparse(first, &arena.work_state, &analysis.borrowed_roots);
 
         // Reverse postorder (RPO) worklist for `FindJoins` so diamond/branch joins
         // visit each block once in acyclic CFGs instead of re-walking unconverged
@@ -1100,6 +1103,7 @@ pub(super) fn walk(
 
         let mut pending_cursor = 0usize;
         let mut pending_count = 1usize;
+        let mut unavailable_cleared_up_to = 0usize;
         while pending_count > 0 {
             while pending_cursor < arena.rpo_blocks.len()
                 && arena.queued[arena.rpo_blocks[pending_cursor]] == 0
@@ -1115,9 +1119,18 @@ pub(super) fn walk(
             if !arena.entering.is_present(slot) {
                 return Err(Error::malformed("block has no incoming frontier"));
             }
-            arena.entering.load_into(slot, &mut arena.work_state);
-            for root in analysis.roots.iter_mut().flatten() {
-                root.last_unavailable = None;
+            arena
+                .entering
+                .load_into_sparse(slot, &mut arena.work_state, &analysis.borrowed_roots);
+            if analysis.plan.unavailable.len() > unavailable_cleared_up_to {
+                for item in &analysis.plan.unavailable[unavailable_cleared_up_to..] {
+                    if let Ok(raw) = index(item.place.get())
+                        && let Some(Some(root)) = analysis.roots.get_mut(raw)
+                    {
+                        root.last_unavailable = None;
+                    }
+                }
+                unavailable_cleared_up_to = analysis.plan.unavailable.len();
             }
             // Do not enforce `bound_output` (the supplied cleanup action bound)
             // during `FindJoins`: before all predecessors have met at a join, an
@@ -1145,6 +1158,7 @@ pub(super) fn walk(
                     .meet_with(
                         destination,
                         &arena.arrivals.states[header_index],
+                        Some(&analysis.borrowed_roots),
                         &mut analysis.regions,
                         &mut arena.scratch_active,
                     )
@@ -1161,11 +1175,17 @@ pub(super) fn walk(
                 }
             }
         }
+        if analysis.plan.unavailable.len() > unavailable_cleared_up_to {
+            for item in &analysis.plan.unavailable[unavailable_cleared_up_to..] {
+                if let Ok(raw) = index(item.place.get())
+                    && let Some(Some(root)) = analysis.roots.get_mut(raw)
+                {
+                    root.last_unavailable = None;
+                }
+            }
+        }
         analysis.plan.unavailable.clear();
         analysis.plan.reference_ends.clear();
-        for root in analysis.roots.iter_mut().flatten() {
-            root.last_unavailable = None;
-        }
         for block in &machine.blocks {
             let block_slot = index(block.id.get())?;
             if !arena.entering.is_present(block_slot) {
@@ -1174,7 +1194,11 @@ pub(super) fn walk(
                 }
                 continue;
             }
-            arena.entering.load_into(block_slot, &mut arena.work_state);
+            arena.entering.load_into_sparse(
+                block_slot,
+                &mut arena.work_state,
+                &analysis.borrowed_roots,
+            );
             analysis.walk_into(
                 machine,
                 block.id,
@@ -1190,9 +1214,10 @@ pub(super) fn walk(
             for (header_index, &header) in arena.arrivals.headers.iter().enumerate() {
                 let outgoing = &arena.arrivals.states[header_index];
                 if let Some(target) = header.target
-                    && !arena.entering.matches_work_state(
+                    && !arena.entering.matches_work_state_sparse(
                         index(target.get())?,
                         outgoing,
+                        Some(&analysis.borrowed_roots),
                         &analysis.regions,
                     )
                 {

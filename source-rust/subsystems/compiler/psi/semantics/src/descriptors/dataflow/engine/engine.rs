@@ -45,6 +45,7 @@ mod write_frames;
 pub(crate) use origin_set::OriginSet;
 #[cfg(test)]
 use state::Slots;
+pub(in crate::descriptors::dataflow) use state::StorageCoordinate;
 use state::{
     AliasIndex, TransferDestination, is_empty_case_slot, merge_state, sort_and_merge_assigned,
 };
@@ -651,6 +652,15 @@ impl<'a> DescriptorDataflow<'a> {
             _ => None,
         }
     }
+    #[inline]
+    pub(crate) fn storage_projection_valid(
+        &self,
+        machine: &DescriptorMachine,
+        location: &DescriptorLocation,
+    ) -> bool {
+        machine.has_location_path_indexed(&self.type_index, location)
+    }
+
     pub(crate) fn storage_projection(
         &self,
         machine: &DescriptorMachine,

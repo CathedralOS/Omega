@@ -365,9 +365,10 @@ fn overflow_entry_mut(
 
 struct TransportLocTable {
     locs: Vec<DescriptorLocation>, // Interned locations indexed by dense u32 ID.
-    /// `(root_bit, hash)` parallel to `locs`: 64-bit Bloom bit for fast root filtering
-    /// and cached location hash populated once the open-addressed table activates.
-    loc_meta: Vec<(u64, u64)>,
+    /// `(root_bit, hash, cutoff_stop)` parallel to `locs`: 64-bit Bloom bit for
+    /// fast root filtering, cached location hash once the open-addressed table
+    /// activates, and pre-resolved dead-tail cutoff stop for this location's root.
+    loc_meta: Vec<(u64, u64, Option<DescriptorPosition>)>,
     loc_buckets: Vec<u32>, // Power-of-two bucket table storing location IDs or EMPTY_LOCATION_BUCKET.
     loc_table_active: bool, // False while locs.len() <= SMALL_LOC_LINEAR_LIMIT (linear scan).
 }
@@ -409,7 +410,7 @@ impl TransportLocTable {
         debug_assert!(new_capacity.is_power_of_two());
         let mut new_buckets = vec![EMPTY_LOCATION_BUCKET; new_capacity];
         let mask = new_capacity - 1;
-        for (location_index, &(_, hash)) in self.loc_meta.iter().enumerate() {
+        for (location_index, &(_, hash, _)) in self.loc_meta.iter().enumerate() {
             let mut bucket_index = transport_bucket_slot(hash, mask);
             while new_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                 bucket_index = (bucket_index + 1) & mask;
@@ -430,7 +431,7 @@ impl TransportLocTable {
         if self.loc_buckets.len() >= needed_capacity {
             self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
             let mask = self.loc_buckets.len() - 1;
-            for (location_index, &(_, hash)) in self.loc_meta.iter().enumerate() {
+            for (location_index, &(_, hash, _)) in self.loc_meta.iter().enumerate() {
                 let mut bucket_index = transport_bucket_slot(hash, mask);
                 while self.loc_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
                     bucket_index = (bucket_index + 1) & mask;
@@ -465,13 +466,14 @@ impl TransportLocTable {
     }
 
     #[inline]
-    fn intern(&mut self, loc: DescriptorLocation) -> u32 {
+    fn intern(&mut self, loc: DescriptorLocation, cutoff: Option<&DeadTailCutoff>) -> u32 {
         if !self.loc_table_active {
             if let Some(id) = self.locs.iter().position(|existing| existing == &loc) {
                 return id as u32;
             }
             let id = self.locs.len() as u32;
-            self.loc_meta.push((root_bit(loc.root), 0));
+            let cutoff_stop = cutoff.and_then(|dead_tail| dead_tail.stop_for(loc.root));
+            self.loc_meta.push((root_bit(loc.root), 0, cutoff_stop));
             self.locs.push(loc);
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
                 self.activate_table();
@@ -482,12 +484,20 @@ impl TransportLocTable {
             Ok(existing_id) => existing_id,
             Err((hash, bucket_index)) => {
                 let id = self.locs.len() as u32;
-                self.loc_meta.push((root_bit(loc.root), hash));
+                let cutoff_stop = cutoff.and_then(|dead_tail| dead_tail.stop_for(loc.root));
+                self.loc_meta.push((root_bit(loc.root), hash, cutoff_stop));
                 self.locs.push(loc);
                 self.loc_buckets[bucket_index] = id;
                 id
             }
         }
+    }
+
+    #[inline]
+    fn stops_after(&self, location_id: u32, at: DescriptorPosition) -> bool {
+        self.loc_meta[location_id as usize]
+            .2
+            .is_some_and(|(stop_block, stop_ordinal)| at.0 == stop_block && at.1 >= stop_ordinal)
     }
 
     #[inline]
@@ -520,12 +530,14 @@ impl TransportLocTable {
 struct TransportPosSlot {
     established: LocSet,
     stamp: u32,
+    must_seed_stamp: u32,
 }
 
 impl TransportPosSlot {
     const EMPTY: Self = Self {
         established: LocSet::EMPTY,
         stamp: 0,
+        must_seed_stamp: 0,
     };
 }
 
@@ -625,6 +637,15 @@ impl TransportScratch {
     }
 
     #[inline]
+    fn push_must_seed(&mut self, position_index: u32) {
+        let slot = &mut self.pos_slots[position_index as usize];
+        if slot.must_seed_stamp != self.stamp {
+            slot.must_seed_stamp = self.stamp;
+            self.must_seeds.push(position_index);
+        }
+    }
+
+    #[inline]
     fn established_is_empty(&self, position_index: u32) -> bool {
         let slot = &self.pos_slots[position_index as usize];
         slot.stamp != self.stamp || slot.established.is_empty()
@@ -682,6 +703,7 @@ fn transport_authority_mask(
     before: &LocSet,
     loc_table: &mut TransportLocTable,
     candidates: &mut Vec<DescriptorLocation>,
+    cutoff: Option<&DeadTailCutoff>,
     def_root_mask: u64,
     deriv_root_mask: u64,
     invalidate_containers: bool,
@@ -718,7 +740,7 @@ fn transport_authority_mask(
         // whose `source` is present in `before`, so the existential `may`
         // condition is already satisfied without re-scanning `derivations`.
         for candidate in candidates.drain(..) {
-            let id = loc_table.intern(candidate);
+            let id = loc_table.intern(candidate, cutoff);
             after.insert(id);
         }
         return after;
@@ -746,7 +768,7 @@ fn transport_authority_mask(
             true
         });
         if any_source && ok {
-            let id = loc_table.intern(candidate);
+            let id = loc_table.intern(candidate, cutoff);
             after.insert(id);
         }
     }
@@ -986,6 +1008,7 @@ fn transport_edge_with_bindings_loc_set(
     edge: &super::DescriptorFlowEdge,
     loc_table: &mut TransportLocTable,
     candidates: &mut Vec<DescriptorLocation>,
+    cutoff: Option<&DeadTailCutoff>,
     filtered: LocSet,
     invalidate_containers: bool,
     may: bool,
@@ -1050,7 +1073,7 @@ fn transport_edge_with_bindings_loc_set(
     }
     if may {
         for candidate in candidates.drain(..) {
-            let id = loc_table.intern(candidate);
+            let id = loc_table.intern(candidate, cutoff);
             transported.insert(id);
         }
     } else if !candidates.is_empty() {
@@ -1091,7 +1114,7 @@ fn transport_edge_with_bindings_loc_set(
                 }
             }
             if any_source && all_present {
-                let id = loc_table.intern(candidate);
+                let id = loc_table.intern(candidate, cutoff);
                 transported.insert(id);
             }
         }
@@ -1106,7 +1129,7 @@ fn transport_edge_with_bindings_loc_set(
             candidates.extend(edge.borrowed_authority(location));
         });
         for borrowed in candidates.drain(..) {
-            let id = loc_table.intern(borrowed);
+            let id = loc_table.intern(borrowed, cutoff);
             transported.insert(id);
         }
     }
@@ -1127,7 +1150,7 @@ fn run_forward_may_pass(
 ) -> (u32, Option<u32>, bool, OverflowLocations) {
     let pos_count = index.positions.len();
     scratch.reset(pos_count);
-    let desc_id = scratch.loc_table.intern(descriptor.clone());
+    let desc_id = scratch.loc_table.intern(descriptor.clone(), cutoff);
 
     let mut overflow = OverflowLocations::new();
     let birth_idx = index.position_index(birth);
@@ -1151,7 +1174,7 @@ fn run_forward_may_pass(
             needs_must_pass = true;
             for &target_idx in index.edge_targets_for(pos_idx as usize) {
                 if target_idx != u32::MAX && Some(target_idx) != birth_idx {
-                    scratch.must_seeds.push(target_idx);
+                    scratch.push_must_seed(target_idx);
                 }
             }
         }
@@ -1180,6 +1203,7 @@ fn run_forward_may_pass(
                 before,
                 &mut scratch.loc_table,
                 &mut scratch.candidates,
+                cutoff,
                 masks.definitions,
                 masks.authority_derivations,
                 invalidate_containers,
@@ -1207,10 +1231,9 @@ fn run_forward_may_pass(
                 if after.is_empty() {
                     continue;
                 }
-                let kept = if let Some(cutoff) = cutoff {
-                    let filtered = after.filter_bits(|id| {
-                        !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, position)
-                    });
+                let kept = if cutoff.is_some() {
+                    let filtered =
+                        after.filter_bits(|id| !scratch.loc_table.stops_after(id, position));
                     if filtered.is_empty() {
                         continue;
                     }
@@ -1221,7 +1244,7 @@ fn run_forward_may_pass(
                 if target_idx != u32::MAX {
                     if index.pred_edges_for(target_idx as usize).len() > 1 {
                         needs_must_pass = true;
-                        scratch.must_seeds.push(target_idx);
+                        scratch.push_must_seed(target_idx);
                     }
                     if scratch.established_mut(target_idx).union_with(&kept) {
                         scratch.enqueue_pos(index, target_idx);
@@ -1234,16 +1257,14 @@ fn run_forward_may_pass(
             if !edge.effects.is_empty() || edge.bindings.len() > 1 {
                 needs_must_pass = true;
                 if target_idx != u32::MAX {
-                    scratch.must_seeds.push(target_idx);
+                    scratch.push_must_seed(target_idx);
                 }
             }
             let mut transported = if after.is_empty() {
                 LocSet::EMPTY
             } else {
-                let filtered = if let Some(cutoff) = cutoff {
-                    after.filter_bits(|id| {
-                        !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, position)
-                    })
+                let filtered = if cutoff.is_some() {
+                    after.filter_bits(|id| !scratch.loc_table.stops_after(id, position))
                 } else {
                     after.clone()
                 };
@@ -1261,6 +1282,7 @@ fn run_forward_may_pass(
                         edge,
                         &mut scratch.loc_table,
                         &mut scratch.candidates,
+                        cutoff,
                         filtered,
                         invalidate_containers,
                         true,
@@ -1270,7 +1292,7 @@ fn run_forward_may_pass(
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
                     let mut mask = LocSet::EMPTY;
                     for loc in moved {
-                        let id = scratch.loc_table.intern(loc);
+                        let id = scratch.loc_table.intern(loc, cutoff);
                         mask.insert(id);
                     }
                     mask
@@ -1285,7 +1307,7 @@ fn run_forward_may_pass(
             if target_idx != u32::MAX {
                 if index.pred_edges_for(target_idx as usize).len() > 1 {
                     needs_must_pass = true;
-                    scratch.must_seeds.push(target_idx);
+                    scratch.push_must_seed(target_idx);
                 }
                 if scratch.established_mut(target_idx).union_with(&transported) {
                     scratch.enqueue_pos(index, target_idx);
@@ -1306,7 +1328,9 @@ fn run_must_refinement_pass(
     birth_index: Option<u32>,
     start: DescriptorStart,
     invalidate_containers: bool,
-) {
+    mut on_first_change: impl FnMut(&TransportScratch),
+) -> bool {
+    let mut any_changed = false;
     for seed_index in 0..scratch.must_seeds.len() {
         let position_index = scratch.must_seeds[seed_index];
         if Some(position_index) != birth_index && !scratch.established_is_empty(position_index) {
@@ -1317,6 +1341,51 @@ fn run_must_refinement_pass(
     while let Some(pos_idx) = scratch.pop_min_rpo(index) {
         let position = index.positions[pos_idx as usize];
         let predecessors = index.pred_edges_for(pos_idx as usize);
+        // Fast exact-agreement check for single-location joins (e.g. a live
+        // parameter or local passing untouched across an `if/else` diamond):
+        // when every predecessor delivers the identical singleton bit unmodified,
+        // `must` equals `may` with zero LocSet cloning or intersection.
+        if !predecessors.is_empty()
+            && scratch.pos_slots[pos_idx as usize].stamp == scratch.stamp
+            && let LocSet::Small(existing_bits) = scratch.pos_slots[pos_idx as usize].established
+            && existing_bits.is_power_of_two()
+        {
+            let single_id = existing_bits.trailing_zeros();
+            let single_rbit = scratch.loc_table.loc_meta[single_id as usize].0;
+            let all_agree = predecessors.iter().all(|&(pred_idx, edge)| {
+                if !edge.is_plain_fallthrough() {
+                    return false;
+                }
+                let pred_slot = &scratch.pos_slots[pred_idx as usize];
+                if pred_slot.stamp != scratch.stamp
+                    || !matches!(pred_slot.established, LocSet::Small(bits) if bits == existing_bits)
+                {
+                    return false;
+                }
+                let masks = index.root_masks[pred_idx as usize];
+                if ((masks.definitions | masks.authority_derivations) & single_rbit) != 0 {
+                    return false;
+                }
+                if cutoff.is_some()
+                    && scratch
+                        .loc_table
+                        .stops_after(single_id, index.positions[pred_idx as usize])
+                {
+                    return false;
+                }
+                if Some(pred_idx) == birth_index
+                    && desc_id != single_id
+                    && (start == DescriptorStart::AfterDefinition
+                        || start == DescriptorStart::OnEdgeTo(position))
+                {
+                    return false;
+                }
+                true
+            });
+            if all_agree {
+                continue;
+            }
+        }
         let any_empty_pred = predecessors.is_empty()
             || predecessors.iter().any(|&(pred_idx, _)| {
                 let has_birth = (start == DescriptorStart::AfterDefinition
@@ -1355,6 +1424,7 @@ fn run_must_refinement_pass(
                         before,
                         &mut scratch.loc_table,
                         &mut scratch.candidates,
+                        cutoff,
                         masks.definitions,
                         masks.authority_derivations,
                         invalidate_containers,
@@ -1367,18 +1437,14 @@ fn run_must_refinement_pass(
                 let mut transported = if after.is_empty() {
                     LocSet::EMPTY
                 } else if edge.is_plain_fallthrough() {
-                    if let Some(cutoff) = cutoff {
-                        after.filter_bits(|id| {
-                            !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, pred_pos)
-                        })
+                    if cutoff.is_some() {
+                        after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
                     } else {
                         after
                     }
                 } else {
-                    let filtered = if let Some(cutoff) = cutoff {
-                        after.filter_bits(|id| {
-                            !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, pred_pos)
-                        })
+                    let filtered = if cutoff.is_some() {
+                        after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
                     } else {
                         after
                     };
@@ -1396,6 +1462,7 @@ fn run_must_refinement_pass(
                             edge,
                             &mut scratch.loc_table,
                             &mut scratch.candidates,
+                            cutoff,
                             filtered,
                             invalidate_containers,
                             false,
@@ -1405,7 +1472,7 @@ fn run_must_refinement_pass(
                         let moved = edge.transport_locations(&set, invalidate_containers, false);
                         let mut mask = LocSet::EMPTY;
                         for loc in moved {
-                            let id = scratch.loc_table.intern(loc);
+                            let id = scratch.loc_table.intern(loc, cutoff);
                             mask.insert(id);
                         }
                         mask
@@ -1424,7 +1491,20 @@ fn run_must_refinement_pass(
             }
             current.unwrap_or(LocSet::EMPTY)
         };
-        if scratch.set_established(pos_idx, current) {
+        let differs = {
+            let slot = &scratch.pos_slots[pos_idx as usize];
+            if slot.stamp != scratch.stamp {
+                !current.is_empty()
+            } else {
+                slot.established != current
+            }
+        };
+        if differs {
+            if !any_changed {
+                on_first_change(scratch);
+                any_changed = true;
+            }
+            let _ = scratch.set_established(pos_idx, current);
             for &target_idx in index.edge_targets_for(pos_idx as usize) {
                 if target_idx != u32::MAX
                     && Some(target_idx) != birth_index
@@ -1435,6 +1515,7 @@ fn run_must_refinement_pass(
             }
         }
     }
+    any_changed
 }
 
 fn transported_locations_compact_with_scratch(
@@ -1463,7 +1544,7 @@ fn transported_locations_compact_with_scratch(
     if !needs_must_pass {
         return (take_compact_loc_sets(scratch, overflow), None);
     }
-    let surviving = include_surviving.then(|| snapshot_compact_loc_sets(scratch, &overflow));
+    let mut surviving = None;
     run_must_refinement_pass(
         scratch,
         index,
@@ -1472,6 +1553,11 @@ fn transported_locations_compact_with_scratch(
         birth_idx,
         start,
         invalidate_containers,
+        |before_mutation| {
+            if include_surviving {
+                surviving = Some(snapshot_compact_loc_sets(before_mutation, &overflow));
+            }
+        },
     );
     (take_compact_loc_sets(scratch, overflow), surviving)
 }
@@ -1509,10 +1595,9 @@ fn transported_locations_with_scratch(
         }
         return authorized;
     }
-    if let Some(surviving) = surviving {
-        *surviving = materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
-    }
-    run_must_refinement_pass(
+    let mut materialized_surviving = None;
+    let wants_surviving = surviving.is_some();
+    let changed = run_must_refinement_pass(
         scratch,
         index,
         cutoff,
@@ -1520,8 +1605,27 @@ fn transported_locations_with_scratch(
         birth_idx,
         start,
         invalidate_containers,
+        |before_mutation| {
+            if wants_surviving {
+                materialized_surviving = Some(materialize_loc_sets(
+                    index,
+                    before_mutation,
+                    &overflow,
+                    steps,
+                    pad_empty_positions,
+                ));
+            }
+        },
     );
-    materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions)
+    let authorized = materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);
+    if let Some(surviving) = surviving {
+        *surviving = if changed {
+            materialized_surviving.expect("lazy surviving snapshot captured before mutation")
+        } else {
+            authorized.clone()
+        };
+    }
+    authorized
 }
 
 pub(super) fn transport_authority<'locations>(
@@ -1720,5 +1824,109 @@ mod slice_transport_tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[test]
+    fn lazy_surviving_and_single_bit_join_agreement_match_full_must_pass() {
+        use super::super::lifetimes::FlowPredecessors;
+        use super::super::live_positions::DescriptorStart;
+        use super::super::{DescriptorFlowEdge, DescriptorFlowStep};
+        use super::transported_locations_compact_with_predecessors;
+        use crate::descriptor_results::FlatIdMap;
+        use semantic_vocabulary::BlockId;
+
+        let block = |raw| BlockId::new(raw).expect("block");
+        let place1 = DescriptorLocation::whole(PlaceId::new(1).expect("place 1"));
+        let fallthrough = |target| DescriptorFlowEdge {
+            edge: None,
+            target,
+            borrowed_header_ends: std::sync::Arc::from([]),
+            definitions: Vec::new(),
+            effects: Vec::new(),
+            parameters: Vec::new(),
+            bindings: Vec::new(),
+        };
+
+        // Positive case: diamond where `place1` passes untouched across both
+        // arms -> `must == may`, lazy surviving stays `None`, join retains `place1`.
+        let mut agreeing_flow = FlatIdMap::new();
+        agreeing_flow.insert(
+            (block(1), 0),
+            DescriptorFlowStep {
+                successors: vec![fallthrough((block(2), 0)), fallthrough((block(3), 0))],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        agreeing_flow.insert(
+            (block(2), 0),
+            DescriptorFlowStep {
+                successors: vec![fallthrough((block(4), 0))],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        agreeing_flow.insert(
+            (block(3), 0),
+            DescriptorFlowStep {
+                successors: vec![fallthrough((block(4), 0))],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        agreeing_flow.insert((block(4), 0), DescriptorFlowStep::default());
+        let agreeing_index = FlowPredecessors::new(&agreeing_flow);
+        let (authorized, surviving) = transported_locations_compact_with_predecessors(
+            &agreeing_index,
+            None,
+            None,
+            (block(1), 0),
+            &place1,
+            DescriptorStart::AtEntry,
+            false,
+            true,
+        );
+        assert!(
+            surviving.is_none(),
+            "agreeing diamond should avoid cloning a distinct surviving snapshot"
+        );
+        let join_pos = agreeing_index.position_index((block(4), 0)).expect("join");
+        assert!(
+            authorized
+                .set_at_pos(join_pos)
+                .is_some_and(|set| set.contains(0))
+        );
+
+        // Negative case: one diamond arm overwrites `place1` -> `must` drops
+        // `place1` at the join while lazy `surviving` captures the pre-mutation
+        // `may` set showing `place1` still survives on the other arm.
+        let mut disagreeing_flow = agreeing_flow;
+        disagreeing_flow
+            .get_mut(&(block(3), 0))
+            .expect("arm 3")
+            .definitions
+            .push(place1.clone());
+        let disagreeing_index = FlowPredecessors::new(&disagreeing_flow);
+        let (authorized, surviving) = transported_locations_compact_with_predecessors(
+            &disagreeing_index,
+            None,
+            None,
+            (block(1), 0),
+            &place1,
+            DescriptorStart::AtEntry,
+            false,
+            true,
+        );
+        let join_pos = disagreeing_index
+            .position_index((block(4), 0))
+            .expect("join");
+        assert!(
+            authorized.set_at_pos(join_pos).is_none(),
+            "disagreeing diamond must drop must-authority at the join"
+        );
+        let surviving = surviving.expect("disagreeing diamond must capture surviving snapshot");
+        assert!(
+            surviving
+                .set_at_pos(join_pos)
+                .is_some_and(|set| set.contains(0)),
+            "surviving snapshot must preserve may-authority from the unkilled arm"
+        );
     }
 }
