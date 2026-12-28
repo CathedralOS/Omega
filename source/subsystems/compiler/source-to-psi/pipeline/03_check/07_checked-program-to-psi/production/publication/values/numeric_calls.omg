@@ -6,6 +6,7 @@ use {wire}/numerics/intrinsics.omg as ni;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
@@ -80,6 +81,116 @@ public machine emit_intrinsic(
 {
     let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: result_carrier };
     append(@mutable workspace.input, @mutable workspace.boundaries, intrinsic, op_index, param_carrier, arg_count, arg0, arg1, arg2, op, result)
+}
+
+public machine emit_float_classify(
+    intrinsic: |ni|::NumericIntrinsic,
+    op_index: u64,
+    param_carrier: |scalar|::ScalarType,
+    result_storage_id: u64,
+    arg0: u64,
+    op: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> u64 {
+    let start: u64 = workspace.input.arg_count;
+    let order: u64 = workspace.input.boundary_param_order_count;
+    let first: u64 = workspace.input.boundary_scalar_param_count;
+    let old: u64 = lookup(@workspace.input, intrinsic, 0u64);
+    let rows: |args|::Arguments = |args|::Arguments {
+        formals: |args|::Formals::Requirement { first: order, declare: old == 0u64 },
+        count: 1u64,
+        first_struct: workspace.input.struct_arg_count,
+        ..
+    };
+    let outcome: u64 = match result_storage_id == 0u64 || !|args|::scalar_argument(param_carrier, arg0, old == 0u64, @mutable workspace.input) {
+        true -> 0u64,
+        false -> {
+            let id: u64 = match old == 0u64 {
+                true ->
+                    declare_structural(
+                        @mutable workspace.input,
+                        @mutable workspace.boundaries,
+                        intrinsic,
+                        op_index,
+                        param_carrier,
+                        result_storage_id,
+                        order,
+                        first
+                    ),
+                false -> old
+            };
+            let emitted: |args|::Emitted = |args|::finish(
+                @mutable workspace.input,
+                rows,
+                start,
+                op,
+                id,
+                |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+                result_storage_id
+            );
+            match emitted.ok {
+                true -> emitted.place,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine declare_structural(
+    input: @mutable |codec|::CanonicalPublishInput,
+    catalog: @mutable |boundary_calls|::Catalog,
+    intrinsic: |ni|::NumericIntrinsic,
+    op_index: u64,
+    param_carrier: |scalar|::ScalarType,
+    result_storage_id: u64,
+    order: u64,
+    first: u64
+) -> u64 {
+    let slot: u64 = input.boundary_machine_count;
+    let path: @[u8] = |floats|::float_operation_name(op_index);
+    let outcome: u64 = match {
+        path.length == 0u64 || slot >= catalog.applications.length || slot >= input.boundary_machines.length -> 0u64,
+        _ -> {
+            input.boundary_machines[slot] = |codec|::PublishedBoundaryMachineSpec {
+                id: slot + 1u64,
+                role: |calling|::BOUNDARY_ROLE_CALLABLE,
+                kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+                completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+                unconditional_termination: true,
+                first_param_order: order,
+                param_order_count: 1u64,
+                first_scalar_param: first,
+                scalar_param_count: 1u64,
+                first_struct_param: input.boundary_struct_param_count,
+                result: |codec|::boundary_call_result_structural(result_storage_id, |declaration|::MULTIPLICITY_UNRESTRICTED),
+                source: |codec|::PublishedBoundarySource {
+                    numeric_intrinsic: |ni|::OptNumericIntrinsic { some: true, value: intrinsic },
+                    execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, .. },
+                    ..
+                },
+                ..
+            };
+            let start: u64 = |codec|::push_name_bytes(input, path);
+            match |identity|::encode_toolchain_callable_with_structural_result(
+                    input,
+                    slot,
+                    start,
+                    path.length,
+                    |core_files|::FLOAT_OPERATIONS_REVISION,
+                    param_carrier,
+                    result_storage_id
+                ) {
+                false -> 0u64,
+                true -> {
+                    catalog.applications[slot] = 0u32;
+                    input.boundary_machine_count = slot + 1u64;
+                    slot + 1u64
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine append(

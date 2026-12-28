@@ -6,6 +6,8 @@ use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
+use production/values/integer_evidence.omg as evidence;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_block_wire}/block_wire.omg;
@@ -16,6 +18,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 // Reads a lowered ordering constant (0..=4) and converts it to the
 // canonical Psi wire MemoryOrdering tag (1..=5). Returns 0 on failure.
@@ -202,6 +205,93 @@ machine rmw_op_for_lowered(
     }
 }
 
+data AtomicResidentRange [copy] {
+    bounded: bool8;
+    valid: bool8;
+    carrier: u32;
+    minimum: i128;
+    maximum: i128;
+}
+
+machine resolve_atomic_resident_range(
+    program: @|lowered_ir|::LoweredProgram,
+    inst_slot: u64
+) -> AtomicResidentRange {
+    let domain_id: u32 = |lowered_ir|::atomic_domain_at(program, inst_slot);
+    let outcome: AtomicResidentRange = match domain_id == 0u32 {
+        true -> AtomicResidentRange {
+                bounded: false,
+                valid: true,
+                carrier: 0u32,
+                minimum: 0i128,
+                maximum: 0i128
+            },
+        false -> {
+            let bounds: |lowered_ir|::DomainBounds = |lowered_ir|::domain_bounds(program, domain_id as u64);
+            match bounds.interval {
+                |lowered_ir|::EntryRange::Unrestricted -> AtomicResidentRange {
+                        bounded: true,
+                        valid: false,
+                        carrier: 0u32,
+                        minimum: 0i128,
+                        maximum: 0i128
+                    },
+                |lowered_ir|::EntryRange::Bounded { minimum, maximum } ->
+                    AtomicResidentRange {
+                        bounded: true,
+                        valid: bounds.complete && bounds.carrier != 0u32 && minimum <= maximum,
+                        carrier: bounds.carrier,
+                        minimum: minimum,
+                        maximum: maximum
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine seal_atomic_resident_write(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    resident: AtomicResidentRange,
+    raw_written: u32,
+    written_id: u64,
+    written_type: |scalar_body|::ScalarType,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
+) -> bool8 {
+    let carrier_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, resident.carrier);
+    let outcome: bool8 = match !resident.bounded {
+        true -> true,
+        false ->
+            match resident.valid && |storage|::value_scalar(carrier_scalar) && |scalar_body|::same_type(written_type, carrier_scalar) {
+                false -> false,
+                true -> {
+                    let fact: |facts|::OperandFact = |evidence|::fact(
+                        verdict,
+                        raw_written,
+                        written_id,
+                        @workspace.input,
+                        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                        state.first_op
+                    );
+                    |canonical_publish|::canonical_push_resident_range_seal(
+                        @mutable workspace.input,
+                        state.machine_id,
+                        state.next_obligation_id,
+                        written_id,
+                        written_type,
+                        resident.minimum,
+                        resident.maximum,
+                        fact
+                    )
+                }
+            }
+    };
+    outcome
+}
+
 machine emit_atomic_struct_row(
     inst_slot: u64,
     place: |projection|::Place,
@@ -211,6 +301,7 @@ machine emit_atomic_struct_row(
     value_b: u64,
     ordering_a: u8,
     ordering_b: u8,
+    resident_obligation: u64,
     is_unit: bool8,
     result_scalar: |scalar_body|::ScalarType,
     state: |block_state|::MachineBlockState,
@@ -229,13 +320,18 @@ machine emit_atomic_struct_row(
                 true -> |block_wire|::TAG_OP_RESULT_UNIT,
                 false -> |block_wire|::TAG_OP_RESULT_SCALAR
             };
+            let op_tag: u8 = match resident_obligation != 0u64 {
+                true -> |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED,
+                false -> |extended_operation_encoding|::OP_ATOMIC_ACCESS
+            };
             workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
-                op_tag: |extended_operation_encoding|::OP_ATOMIC_ACCESS,
+                op_tag: op_tag,
                 result_kind: result_kind,
                 sub_tag: event_tag,
                 id_a: place.id,
                 id_b: value_a,
                 id_c: value_b,
+                id_d: resident_obligation,
                 first_a: path_start as u32,
                 count_a: place.seg_count,
                 first_b: pack_atomic_meta(ordering_a, ordering_b, rmw_op),
@@ -261,7 +357,7 @@ machine emit_atomic_struct_row(
                 },
                 false -> {}
             };
-            match is_unit {
+            mutable next: |block_state|::MachineBlockState = match is_unit {
                 true -> |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id),
                 false -> {
                     |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
@@ -272,7 +368,14 @@ machine emit_atomic_struct_row(
                         |block_state|::increment_u64_clamped(state.next_value_id)
                     )
                 }
-            }
+            };
+            match resident_obligation != 0u64 {
+                true -> {
+                    next.next_obligation_id = |block_state|::increment_u64_clamped(state.next_obligation_id);
+                },
+                false -> {}
+            };
+            next
         }
     };
     outcome
@@ -284,6 +387,7 @@ machine emit_atomic_load(
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
     place: |projection|::Place,
+    resident: AtomicResidentRange,
     args_start: u64,
     arg_count: u64,
     state: |block_state|::MachineBlockState,
@@ -297,7 +401,11 @@ machine emit_atomic_load(
         true -> {
             let ordering_code: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 1u64);
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            match ordering_code != 0u8 && wire_ordering_valid_for_load(ordering_code) && instruction.type_id != |typed_table|::TYPE_UNIT {
+            let carrier_ok: bool8 = match resident.bounded {
+                false -> true,
+                true -> |scalar_body|::same_type(result_scalar, |storage|::scalar_type_for_type_id(typed, resident.carrier))
+            };
+            match ordering_code != 0u8 && wire_ordering_valid_for_load(ordering_code) && instruction.type_id != |typed_table|::TYPE_UNIT && carrier_ok {
                 false -> invalid,
                 true ->
                     emit_atomic_struct_row(
@@ -309,6 +417,7 @@ machine emit_atomic_load(
                         0u64,
                         ordering_code,
                         0u8,
+                        0u64,
                         false,
                         result_scalar,
                         state,
@@ -323,10 +432,12 @@ machine emit_atomic_load(
 
 machine emit_atomic_store_swap_or_rmw(
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
     place: |projection|::Place,
+    resident: AtomicResidentRange,
     args_start: u64,
     arg_count: u64,
     state: |block_state|::MachineBlockState,
@@ -346,42 +457,57 @@ machine emit_atomic_store_swap_or_rmw(
             let rmw_operation: u8 = rmw_op_for_lowered(atomic_operation);
             let is_store: bool8 = atomic_operation == |lowered_ir|::ATOMIC_OP_STORE;
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+            let resident_obligation: u64 = match resident.bounded {
+                true -> state.next_obligation_id,
+                false -> 0u64
+            };
             match {
                 value_id == 0u64 || ordering_code == 0u8 || !|storage|::value_scalar(value_type) -> invalid,
                 is_store && (instruction.type_id != |typed_table|::TYPE_UNIT || !wire_ordering_valid_for_store(ordering_code)) -> invalid,
                 !is_store && !|scalar_body|::same_type(value_type, result_scalar) -> invalid,
                 atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP ->
-                    emit_atomic_struct_row(
-                        inst_slot,
-                        place,
-                        |extended_operation_encoding|::ATOMIC_EVENT_SWAP,
-                        0u8,
-                        value_id,
-                        0u64,
-                        ordering_code,
-                        0u8,
-                        false,
-                        result_scalar,
-                        state,
-                        workspace,
-                        arenas
-                    ),
+                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, state, workspace, arenas) {
+                        false -> invalid,
+                        true ->
+                            emit_atomic_struct_row(
+                                inst_slot,
+                                place,
+                                |extended_operation_encoding|::ATOMIC_EVENT_SWAP,
+                                0u8,
+                                value_id,
+                                0u64,
+                                ordering_code,
+                                0u8,
+                                resident_obligation,
+                                false,
+                                result_scalar,
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    },
                 is_store ->
-                    emit_atomic_struct_row(
-                        inst_slot,
-                        place,
-                        |extended_operation_encoding|::ATOMIC_EVENT_STORE,
-                        0u8,
-                        value_id,
-                        0u64,
-                        ordering_code,
-                        0u8,
-                        true,
-                        |scalar_body|::unit_result_type(),
-                        state,
-                        workspace,
-                        arenas
-                    ),
+                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, state, workspace, arenas) {
+                        false -> invalid,
+                        true ->
+                            emit_atomic_struct_row(
+                                inst_slot,
+                                place,
+                                |extended_operation_encoding|::ATOMIC_EVENT_STORE,
+                                0u8,
+                                value_id,
+                                0u64,
+                                ordering_code,
+                                0u8,
+                                resident_obligation,
+                                true,
+                                |scalar_body|::unit_result_type(),
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    },
+                rmw_operation != 0u8 && resident.bounded -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                 rmw_operation != 0u8 ->
                     emit_atomic_struct_row(
                         inst_slot,
@@ -392,6 +518,7 @@ machine emit_atomic_store_swap_or_rmw(
                         0u64,
                         ordering_code,
                         0u8,
+                        0u64,
                         false,
                         result_scalar,
                         state,
@@ -407,10 +534,12 @@ machine emit_atomic_store_swap_or_rmw(
 
 machine emit_atomic_compare_exchange(
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
     place: |projection|::Place,
+    resident: AtomicResidentRange,
     args_start: u64,
     arg_count: u64,
     state: |block_state|::MachineBlockState,
@@ -431,27 +560,36 @@ machine emit_atomic_compare_exchange(
             let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
             let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+            let resident_obligation: u64 = match resident.bounded {
+                true -> state.next_obligation_id,
+                false -> 0u64
+            };
             match expected_id != 0u64 && replacement_id != 0u64 && success_ord != 0u8 && failure_ord != 0u8 && wire_ordering_valid_cas_failure(
                     success_ord,
                     failure_ord
                 ) && |scalar_body|::same_type(expected_type, replacement_type) && |scalar_body|::same_type(expected_type, result_scalar) {
                 false -> invalid,
                 true ->
-                    emit_atomic_struct_row(
-                        inst_slot,
-                        place,
-                        |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE,
-                        0u8,
-                        expected_id,
-                        replacement_id,
-                        success_ord,
-                        failure_ord,
-                        false,
-                        result_scalar,
-                        state,
-                        workspace,
-                        arenas
-                    )
+                    match seal_atomic_resident_write(typed, verdict, resident, raw_replacement, replacement_id, replacement_type, state, workspace, arenas) {
+                        false -> invalid,
+                        true ->
+                            emit_atomic_struct_row(
+                                inst_slot,
+                                place,
+                                |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE,
+                                0u8,
+                                expected_id,
+                                replacement_id,
+                                success_ord,
+                                failure_ord,
+                                resident_obligation,
+                                false,
+                                result_scalar,
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
             }
         }
     };
@@ -461,10 +599,12 @@ machine emit_atomic_compare_exchange(
 machine emit_atomic_compare_exchange_once(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
     place: |projection|::Place,
+    resident: AtomicResidentRange,
     args_start: u64,
     arg_count: u64,
     state: |block_state|::MachineBlockState,
@@ -485,6 +625,10 @@ machine emit_atomic_compare_exchange_once(
             let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
             let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
             let result_type_id: u32 = instruction.type_id as u32;
+            let resident_obligation: u64 = match resident.bounded {
+                true -> state.next_obligation_id,
+                false -> 0u64
+            };
             match expected_id != 0u64 && replacement_id != 0u64 && |storage|::value_scalar(expected_type) && |scalar_body|::same_type(
                     expected_type,
                     replacement_type
@@ -506,7 +650,17 @@ machine emit_atomic_compare_exchange_once(
                                 result_storage_id,
                                 expected_type
                             );
-                            match variant_id == 0u64 {
+                            match variant_id == 0u64 || !seal_atomic_resident_write(
+                                    typed,
+                                    verdict,
+                                    resident,
+                                    raw_replacement,
+                                    replacement_id,
+                                    replacement_type,
+                                    state,
+                                    workspace,
+                                    arenas
+                                ) {
                                 true -> invalid,
                                 false -> {
                                     let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, place.first_seg, place.seg_count);
@@ -531,17 +685,22 @@ machine emit_atomic_compare_exchange_once(
                                                 false -> {
                                                     let struct_slot: u64 = workspace.input.struct_op_count -| 1u64;
                                                     let result_slot: u64 = workspace.input.struct_op_result_count -| 1u64;
+                                                    let op_tag: u8 = match resident_obligation != 0u64 {
+                                                        true -> |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED,
+                                                        false -> |extended_operation_encoding|::OP_ATOMIC_ACCESS
+                                                    };
                                                     match struct_slot >= workspace.input.struct_ops.length || result_slot >= workspace.input.struct_op_results.length {
                                                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                                         false -> {
                                                             workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
-                                                                op_tag: |extended_operation_encoding|::OP_ATOMIC_ACCESS,
+                                                                op_tag: op_tag,
                                                                 result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
                                                                 result_idx: result_slot as u32,
                                                                 sub_tag: ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE,
                                                                 id_a: place.id,
                                                                 id_b: expected_id,
                                                                 id_c: replacement_id,
+                                                                id_d: resident_obligation,
                                                                 first_a: path_start as u32,
                                                                 count_a: place.seg_count,
                                                                 first_b: pack_atomic_meta(success_ord, failure_ord, NO_RMW_OP),
@@ -569,11 +728,18 @@ machine emit_atomic_compare_exchange_once(
                                                                     ..
                                                                 }
                                                             );
-                                                            |block_state|::block_state_with_op_and_value(
+                                                            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                                                                 state,
                                                                 |block_state|::increment_u64_clamped(state.next_op_id),
                                                                 state.next_value_id
-                                                            )
+                                                            );
+                                                            match resident_obligation != 0u64 {
+                                                                true -> {
+                                                                    next.next_obligation_id = |block_state|::increment_u64_clamped(state.next_obligation_id);
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            next
                                                         }
                                                     }
                                                 }
@@ -593,6 +759,7 @@ machine emit_atomic_compare_exchange_once(
 public machine emit_atomic_op(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
@@ -605,8 +772,9 @@ public machine emit_atomic_op(
     let atomic_operation: u32 = instruction.arg_a;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    let resident: AtomicResidentRange = resolve_atomic_resident_range(program, inst_slot);
     let outcome: |block_state|::MachineBlockState = match {
-        |lowered_ir|::atomic_domain_at(program, inst_slot) != 0u32 -> unsupported,
+        !resident.valid -> invalid,
         arguments_start >(program.arg_count as u64) || argument_count >(program.arg_count as u64) - arguments_start || argument_count < 2u64 || arguments_start >= program.args.length ->
             invalid,
         _ -> {
@@ -620,14 +788,28 @@ public machine emit_atomic_op(
                         false ->
                             match {
                                 atomic_operation == |lowered_ir|::ATOMIC_OP_LOAD ->
-                                    emit_atomic_load(typed, program, instruction, inst_slot, place, arguments_start, argument_count, state, workspace, arenas),
-                                atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE ->
-                                    emit_atomic_compare_exchange(
+                                    emit_atomic_load(
                                         typed,
                                         program,
                                         instruction,
                                         inst_slot,
                                         place,
+                                        resident,
+                                        arguments_start,
+                                        argument_count,
+                                        state,
+                                        workspace,
+                                        arenas
+                                    ),
+                                atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE ->
+                                    emit_atomic_compare_exchange(
+                                        typed,
+                                        verdict,
+                                        program,
+                                        instruction,
+                                        inst_slot,
+                                        place,
+                                        resident,
                                         arguments_start,
                                         argument_count,
                                         state,
@@ -638,10 +820,12 @@ public machine emit_atomic_op(
                                     emit_atomic_compare_exchange_once(
                                         resolved,
                                         typed,
+                                        verdict,
                                         program,
                                         instruction,
                                         inst_slot,
                                         place,
+                                        resident,
                                         arguments_start,
                                         argument_count,
                                         state,
@@ -651,10 +835,12 @@ public machine emit_atomic_op(
                                 atomic_operation == |lowered_ir|::ATOMIC_OP_STORE || atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP || rmw_op_for_lowered(atomic_operation) != 0u8 ->
                                     emit_atomic_store_swap_or_rmw(
                                         typed,
+                                        verdict,
                                         program,
                                         instruction,
                                         inst_slot,
                                         place,
+                                        resident,
                                         arguments_start,
                                         argument_count,
                                         state,

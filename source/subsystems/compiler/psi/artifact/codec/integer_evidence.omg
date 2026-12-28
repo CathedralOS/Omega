@@ -2418,8 +2418,24 @@ public machine encode_cast(
             write_seal_to_payload(@mutable arena, @proofs, truth_h, @empty_props[..], @empty_props[..], root_h, identity, writer)
         },
         _ -> {
-            let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
-            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(output);
+            let source_u128: bool8 = !source.is_address && !source.signed && source.width == 128u16;
+            let target_u128: bool8 = !target.is_address && !target.signed && target.width == 128u16;
+            let domain: |goal|::FixedBounds = match source_u128 {
+                true -> |goal|::FixedBounds {
+                        valid: true,
+                        minimum: 0i128,
+                        maximum: 170141183460469231731687303715884105727i128
+                    },
+                false -> |goal|::fixed_bounds(input)
+            };
+            let bounds: |goal|::FixedBounds = match target_u128 {
+                true ->
+                    match shape == |goal|::PROP_LOWER_ONLY {
+                        true -> |goal|::FixedBounds { valid: true, minimum: 0i128, maximum: 0i128 },
+                        false -> |goal|::FixedBounds { .. }
+                    },
+                false -> |goal|::fixed_bounds(output)
+            };
             let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
             let upper: bool8 = shape == |goal|::PROP_UPPER_ONLY;
             let first: |goal|::ScalarBound = |goal|::ScalarBound {
@@ -2533,6 +2549,40 @@ public machine encode_cast(
         };
         outcome
     }
+}
+
+// Encodes the canonical `integer_range_requirement` proof seal for a bounded
+// atomic resident (`Conjunction([value <= maximum, minimum <= value])`, matching
+// `scalar_field_requirements.rs::atomic_resident_requirement` conjunct order).
+public machine encode_resident_range(
+    writer: @mutable Payload,
+    identity: u64,
+    scalar_type: |scalar|::ScalarType,
+    operand: u64,
+    minimum: i128,
+    maximum: i128,
+    fact: OperandFact
+) -> bool8 {
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
+    writer.carrier = scalar_type;
+    writer.left = operand;
+    writer.right = 0u64;
+    let carrier_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
+    let outcome: bool8 = match {
+        identity == 0u64 || operand == 0u64 || scalar_type.tag != |places|::SCALAR_INTEGER || scalar_type.is_address -> false,
+        !carrier_bounds.valid || minimum > maximum || minimum < carrier_bounds.minimum || maximum > carrier_bounds.maximum -> false,
+        _ -> {
+            let goal_spec: RangeGoal = RangeGoal {
+                formed: true,
+                scalar_count: 2u32,
+                first: |goal|::ScalarBound { left: true, upper: true, limit: maximum, .. },
+                second: |goal|::ScalarBound { left: true, upper: false, limit: minimum, .. },
+                ..
+            };
+            encode_range(writer, identity, goal_spec, fact)
+        }
+    };
+    outcome
 }
 
 public const SCALAR_PROP_EQUAL: u8 = 4u8;

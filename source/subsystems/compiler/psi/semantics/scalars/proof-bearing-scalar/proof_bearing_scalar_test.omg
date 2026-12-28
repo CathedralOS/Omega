@@ -182,4 +182,25 @@ public machine test_wired_proof_bearing_scalar_entrypoints()
     assert_true(|canonical_goal|::canonical_pair_shape(true, true) != |canonical_goal|::canonical_pair_shape(false, false));
     assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_INTEGER_EXACT_CAST));
     assert_true(!|proof_bearing_scalar|::validate_cohort_tag(255u8));
+
+    // Positive/negative twins for 128-bit signed fixed_bounds vs unrepresentable u128 / invalid widths.
+    let i128_meta: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
+        bits: 128u64
+    };
+    let u128_meta: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
+        bits: 128u64
+    };
+    let i128_bounds: |canonical_goal|::FixedBounds = |canonical_goal|::fixed_bounds(i128_meta);
+    assert_true(i128_bounds.valid && i128_bounds.minimum == ((-170141183460469231731687303715884105727i128) -% 1i128) && i128_bounds.maximum == 170141183460469231731687303715884105727i128);
+    assert_true(!|canonical_goal|::fixed_bounds(u128_meta).valid);
+    let bad_width: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
+        bits: 129u64
+    };
+    assert_true(!|canonical_goal|::fixed_bounds(bad_width).valid);
 }

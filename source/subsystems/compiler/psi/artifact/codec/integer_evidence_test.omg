@@ -483,3 +483,109 @@ public machine test_wide_goals_preserve_both_endpoint_words()
     site.width = 0;
     require_ok(!|evidence|::encode_goal(@mutable expected, site));
 }
+
+public machine test_128bit_exact_cast_and_resident_range_twins()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap
+{
+    mutable payload: |evidence|::Payload;
+    let i128_type: |scalar|::ScalarType = |scalar|::signed_type(128u16);
+    let u128_type: |scalar|::ScalarType = |scalar|::unsigned_type(128u16);
+    let i64_type: |scalar|::ScalarType = |scalar|::signed_type(64u16);
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let u32_type: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
+
+    // 1. Positive twins: 128-bit narrowing and cross-sign exact casts.
+    let bounded_signed: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 100u64,
+        hi_neg: 0u8,
+        hi_mag: 100u64,
+        ..
+    };
+    require_ok(|evidence|::encode_cast(@mutable payload, 1u64, i128_type, i64_type, 7u64, bounded_signed));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+
+    let bounded_nonneg: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 0u8,
+        lo_mag: 0u64,
+        hi_neg: 0u8,
+        hi_mag: 1000u64,
+        ..
+    };
+    require_ok(|evidence|::encode_cast(@mutable payload, 2u64, u128_type, u32_type, 8u64, bounded_nonneg));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+    require_ok(|evidence|::encode_cast(@mutable payload, 3u64, i128_type, u128_type, 9u64, bounded_nonneg));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+    require_ok(|evidence|::encode_cast(@mutable payload, 4u64, u128_type, i128_type, 10u64, bounded_nonneg));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+
+    // 2. Negative twins: out-of-range or negative 128-bit casts fail closed.
+    let too_wide_signed: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 0u8,
+        lo_mag: 0u64,
+        hi_neg: 0u8,
+        hi_mag: 10000000000000000000u64,
+        ..
+    };
+    require_ok(!|evidence|::encode_cast(@mutable payload, 5u64, i128_type, i64_type, 7u64, too_wide_signed));
+    let neg_fact: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 1u64,
+        hi_neg: 0u8,
+        hi_mag: 10u64,
+        ..
+    };
+    require_ok(!|evidence|::encode_cast(@mutable payload, 6u64, i128_type, u128_type, 9u64, neg_fact));
+    let too_wide_u32: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 0u8,
+        lo_mag: 0u64,
+        hi_neg: 0u8,
+        hi_mag: 5000000000u64,
+        ..
+    };
+    require_ok(!|evidence|::encode_cast(@mutable payload, 7u64, u128_type, u32_type, 8u64, too_wide_u32));
+
+    // 3. Positive twins: encode_resident_range for bounded u64 and constant i64.
+    let in_u64_range: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 0u8,
+        lo_mag: 10u64,
+        hi_neg: 0u8,
+        hi_mag: 50u64,
+        ..
+    };
+    require_ok(|evidence|::encode_resident_range(@mutable payload, 11u64, u64_type, 21u64, 0i128, 100i128, in_u64_range));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+    let const_i64: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 12u64,
+        hi_neg: 1u8,
+        hi_mag: 12u64,
+        ..
+    };
+    require_ok(|evidence|::encode_resident_range(@mutable payload, 12u64, i64_type, 22u64, -50i128, 50i128, const_i64));
+    require_ok(payload.cursor.ok && payload.cursor.next_pos > 0u64);
+
+    // 4. Negative twins: out-of-range fact, inverted range, out-of-carrier min, zero id/operand fail closed.
+    let over_u64_range: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 0u8,
+        lo_mag: 0u64,
+        hi_neg: 0u8,
+        hi_mag: 101u64,
+        ..
+    };
+    require_ok(!|evidence|::encode_resident_range(@mutable payload, 13u64, u64_type, 21u64, 0i128, 100i128, over_u64_range));
+    require_ok(!|evidence|::encode_resident_range(@mutable payload, 14u64, u64_type, 21u64, 50i128, 10i128, in_u64_range));
+    require_ok(!|evidence|::encode_resident_range(@mutable payload, 15u64, u64_type, 21u64, -1i128, 100i128, in_u64_range));
+    require_ok(!|evidence|::encode_resident_range(@mutable payload, 0u64, u64_type, 21u64, 0i128, 100i128, in_u64_range));
+    require_ok(!|evidence|::encode_resident_range(@mutable payload, 16u64, u64_type, 0u64, 0i128, 100i128, in_u64_range));
+}

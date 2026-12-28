@@ -697,6 +697,123 @@ public machine encode_toolchain_callable_with_result(
     }
 }
 
+public machine encode_toolchain_callable_with_structural_result(
+    input: @mutable |codec|::CanonicalPublishInput,
+    slot: u64,
+    start: u64,
+    owner_length: u64,
+    revision: [u8; 32],
+    parameter_carrier: |scalar|::ScalarType,
+    result_storage_id: u64
+) -> bool8 {
+    let end: u64 = input.name_len;
+    mutable coordinate: [u8; 48];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    |codec|::compiler_scalar_coordinate(@mutable coordinate[..], @mutable writer, parameter_carrier);
+    let outcome: bool8 = match {
+        start >= end || end > input.name_pool.length || owner_length == 0 || owner_length > end - start || slot >= input.boundary_machines.length -> false,
+        result_storage_id == 0u64 || result_storage_id > input.structural_type_count || result_storage_id > input.structural_types.length -> false,
+        _ -> {
+            let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[result_storage_id - 1u64];
+            let record_first: u64 = record.name_start;
+            let record_limit: u64 = record_first +| record.name_len;
+            match record.id != result_storage_id || record.name_len == 0u64 || record_first >= record_limit || record_limit > end || record_limit > input.name_pool.length {
+                true -> false,
+                false -> {
+                    let spec: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                    let order: u64 = spec.first_param_order;
+                    let limit: u64 = input.name_pool.length - end;
+                    mutable owner: Text = create_text(limit);
+                    write_nominal(@mutable owner, @revision, @input.name_pool[start..start + owner_length], true);
+                    mutable path: Text = create_text(limit);
+                    nominal(@mutable path, @input.name_pool[start..end]);
+                    mutable params: Text = create_text(limit);
+                    write_parameters(@mutable params, input, order, spec.first_scalar_param, spec.first_struct_param);
+                    mutable callable: Text = create_text(limit);
+                    write_callable(@mutable callable, text(@path), text(@params));
+                    mutable result_text: Text = create_text(limit);
+                    write_structural_result(@mutable result_text, record.has_type_coordinate, @input.name_pool[record_first..record_limit]);
+                    let result: bool8 = match {
+                        !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok || !result_text.writer.ok || result_text.writer.length == 0u64 ->
+                            false,
+                        !writer.ok || writer.length == 0 || writer.length > coordinate.length -> false,
+                        spec.param_order_count != spec.scalar_param_count || order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order ->
+                            false,
+                        _ -> {
+                            let owner_start: u64 = |codec|::push_name_bytes(input, text(@owner));
+                            let name_start: u64 = |codec|::push_name_bytes(input, text(@callable));
+                            let parameter_type_name: @[u8] = @coordinate[..writer.length];
+                            let parameter_start: u64 = |codec|::push_name_bytes(input, parameter_type_name);
+                            let result_start: u64 = |codec|::push_name_bytes(input, text(@result_text));
+                            match {
+                                input.exhausted || slot >= input.boundary_machines.length || !structural_formals(input, order, spec.param_order_count, parameter_start, parameter_type_name.length) ->
+                                    false,
+                                _ -> {
+                                    mutable boundary: |codec|::PublishedBoundaryMachineSpec = spec;
+                                    boundary.name_start = name_start;
+                                    boundary.name_len = callable.writer.length;
+                                    boundary.owner_start = owner_start;
+                                    boundary.owner_len = owner.writer.length;
+                                    boundary.source.present = true;
+                                    boundary.source.toolchain = true;
+                                    boundary.source.package_key = revision;
+                                    boundary.source.path = |codec|::boundary_span(start, end - start);
+                                    boundary.source.requirement = |codec|::boundary_span(name_start, callable.writer.length);
+                                    boundary.source.result = |codec|::boundary_span(result_start, result_text.writer.length);
+                                    input.boundary_machines[slot] = boundary;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    release_text(move result_text);
+                    release_text(move callable);
+                    release_text(move params);
+                    release_text(move path);
+                    release_text(move owner);
+                    result
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_structural_result(
+        destination: @mutable Text,
+        has_coordinate: bool8,
+        raw_name: @[u8]
+    ) {
+        match has_coordinate {
+            true -> append(destination, raw_name),
+            false -> {
+                append(destination, "named(name(");
+                append(destination, raw_name);
+                append(destination, "))");
+            }
+        };
+    }
+
+    machine structural_formals(
+        input: @mutable |codec|::CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        start: u64,
+        size: u64
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match {
+            count == 0 -> true,
+            first >= input.boundary_parameter_types.length -> false,
+            _ -> {
+                input.boundary_parameter_types[first] = |codec|::boundary_span(start, size);
+                structural_formals(input, first + 1, count - 1, start, size)
+            }
+        };
+        outcome
+    }
+}
+
 // Replace the raw Product path with the two identities kept in a
 // boundary declaration. The owner is the trait nominal. The callable
 // uses the member nominal and the ordered signature.

@@ -2682,6 +2682,17 @@ public machine boundary_call_result_scalar(
     outcome
 }
 
+public machine boundary_call_result_structural(
+    storage_id: u64,
+    multiplicity: u8
+) -> |acall|::BoundaryCallResultWire {
+    mutable outcome: |acall|::BoundaryCallResultWire;
+    outcome.tag = |decl_tags|::CALL_RESULT_STRUCTURAL;
+    outcome.structural_type = storage_id;
+    outcome.multiplicity = multiplicity;
+    outcome
+}
+
 public machine boundary_call_result_scalar_spec(
     spec: PublishedScalarSpec
 ) -> |acall|::BoundaryCallResultWire {
@@ -5192,6 +5203,39 @@ public machine canonical_push_exact_cast_seal(
         true -> {
             mutable payload: |evidence|::Payload;
             let ok: bool8 = |evidence|::encode_cast(@mutable payload, input.evidence_seal_count + 1, source_type, target_type, source_id, source_fact);
+            let size: u64 = payload.cursor.next_pos;
+            match ok && size <= payload.bytes.length {
+                true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine canonical_push_resident_range_seal(
+    input: @mutable CanonicalPublishInput,
+    machine_id: u64,
+    obligation_id: u64,
+    value_id: u64,
+    value_type: |scalar|::ScalarType,
+    minimum: i128,
+    maximum: i128,
+    value_fact: |evidence|::OperandFact
+) -> bool8 {
+    let outcome: bool8 = match input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+        false -> false,
+        true -> {
+            mutable payload: |evidence|::Payload;
+            let ok: bool8 = |evidence|::encode_resident_range(
+                @mutable payload,
+                input.evidence_seal_count + 1,
+                value_type,
+                value_id,
+                minimum,
+                maximum,
+                value_fact
+            );
             let size: u64 = payload.cursor.next_pos;
             match ok && size <= payload.bytes.length {
                 true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),

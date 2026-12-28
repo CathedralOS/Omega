@@ -7,6 +7,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_declaration_encoding}/declarations/places.omg as types;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use publication/identities/domain_identities.omg;
 use publication/identities/identity_table.omg;
 use publication/identities/provider_identities.omg;
@@ -801,7 +803,8 @@ machine checked_numeric(
     let start: u64 = spec.first_scalar_param;
     let kind_supported: bool8 = operation.kind == |ni|::INTRINSIC_BUILTIN || operation.kind == |ni|::INTRINSIC_FLOAT_BINARY || operation.kind == |ni|::INTRINSIC_NEGATION
         || operation.kind == |ni|::INTRINSIC_CONVERSION;
-    let result_supported: bool8 = signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE || signature.result.kind == |ni|::NUMERIC_RES_BOOLEAN;
+    let is_float_class: bool8 = signature.result.kind == |ni|::NUMERIC_RES_FLOAT_CLASS;
+    let result_supported: bool8 = signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE || signature.result.kind == |ni|::NUMERIC_RES_BOOLEAN || is_float_class;
     let outcome: bool8 = match {
         !spec.source.present || !spec.source.toolchain || spec.source.may_suspend || spec.source.may_block || spec.has_attachment || spec.has_owning_service ->
             false,
@@ -812,17 +815,76 @@ machine checked_numeric(
         !signature.valid || !kind_supported || !result_supported -> false,
         signature.operand_count == 0u64 || signature.operand_count > 3u64 -> false,
         spec.param_order_count != signature.operand_count || spec.scalar_param_count != signature.operand_count -> false,
-        spec.result.tag != |decl_tags|::CALL_RESULT_SCALAR -> false,
+        !is_float_class && spec.result.tag != |decl_tags|::CALL_RESULT_SCALAR -> false,
+        is_float_class && (spec.result.tag != |decl_tags|::CALL_RESULT_STRUCTURAL || spec.result.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED) ->
+            false,
         start > input.boundary_scalar_params.length || signature.operand_count > input.boundary_scalar_params.length - start -> false,
         _ -> {
-            let result_ok: bool8 = match signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE {
-                true -> matches_numeric_type(result, signature.result.primitive),
-                false -> |types|::boolean_width(result) > 0u16
+            let result_ok: bool8 = match {
+                is_float_class -> is_float_class_shape(input, spec.result.structural_type),
+                signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE -> matches_numeric_type(result, signature.result.primitive),
+                _ -> |types|::boolean_width(result) > 0u16
             };
             result_ok && params_match(input, start, signature.operand_count, signature.operand, 0u64)
         }
     };
     outcome
+
+    machine case_has_boolean_field(
+        publish_input: @|canon|::CanonicalPublishInput,
+        variant: |canon|::PublishedStructuralCase
+    ) -> bool8 {
+        let outcome: bool8 = match variant.field_count == 1u64 && variant.first_field < publish_input.structural_field_count && variant.first_field < publish_input.structural_fields.length {
+            false -> false,
+            true -> {
+                let field: |canon|::PublishedStructuralField = publish_input.structural_fields[variant.first_field];
+                match field.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
+                    false -> false,
+                    true ->
+                        match field.field_type {
+                            |sfield|::FieldType::Scalar { value } -> |types|::boolean_width(value) > 0u16,
+                            |sfield|::FieldType::Structural { .. } -> false,
+                            |sfield|::FieldType::Erased { .. } -> false,
+                            |sfield|::FieldType::IeeeFloat { .. } -> false,
+                            |sfield|::FieldType::ByteSequence { .. } -> false,
+                            |sfield|::FieldType::BoundedInteger { .. } -> false,
+                            |sfield|::FieldType::PredicateByteSequence { .. } -> false,
+                            |sfield|::FieldType::Atomic { .. } -> false,
+                            |sfield|::FieldType::AtomicBoundedInteger { .. } -> false,
+                            |sfield|::FieldType::ErasedScalar { .. } -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_float_class_shape(
+        publish_input: @|canon|::CanonicalPublishInput,
+        storage_id: u64
+    ) -> bool8 {
+        let outcome: bool8 = match storage_id > 0u64 && storage_id <= publish_input.structural_type_count && storage_id <= publish_input.structural_types.length {
+            false -> false,
+            true -> {
+                let row: |canon|::PublishedStructuralTypeSpec = publish_input.structural_types[storage_id - 1u64];
+                let case_start: u64 = row.first_case;
+                match row.id == storage_id && row.shape_tag == |stype|::TAG_SUM && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+                        && row.case_count == 5u64 && case_start <= publish_input.structural_case_count && 5u64 <= publish_input.structural_case_count - case_start
+                        && publish_input.structural_cases.length >= 5u64 && case_start <= publish_input.structural_cases.length - 5u64 {
+                    false -> false,
+                    true ->
+                        publish_input.structural_cases[case_start].field_count == 0u64 && case_has_boolean_field(
+                            publish_input,
+                            publish_input.structural_cases[case_start + 1u64]
+                        ) && case_has_boolean_field(publish_input, publish_input.structural_cases[case_start + 2u64]) && case_has_boolean_field(
+                            publish_input,
+                            publish_input.structural_cases[case_start + 3u64]
+                        ) && case_has_boolean_field(publish_input, publish_input.structural_cases[case_start + 4u64])
+                }
+            }
+        };
+        outcome
+    }
 
     machine matches_numeric_type(
         wire_ty: |types|::ScalarTypeWire,

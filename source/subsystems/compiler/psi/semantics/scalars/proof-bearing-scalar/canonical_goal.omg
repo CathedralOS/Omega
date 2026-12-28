@@ -294,10 +294,14 @@ public data FixedBounds [copy] {
 public machine fixed_bounds(
     integer_type_meta: IntegerTypeMeta
 ) -> FixedBounds {
-    let outcome: FixedBounds = match integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits > 0 && integer_type_meta.bits <= 64
-            && (integer_type_meta.sign == SIGN_UNSIGNED || integer_type_meta.sign == SIGN_SIGNED) {
-        false -> FixedBounds { .. },
-        true -> {
+    let outcome: FixedBounds = match {
+        integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits == 128u64 && integer_type_meta.sign == SIGN_SIGNED ->
+            FixedBounds {
+                valid: true,
+                minimum: (-170141183460469231731687303715884105727i128) -% 1i128,
+                maximum: 170141183460469231731687303715884105727i128
+            },
+        integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits > 0 && integer_type_meta.bits <= 64 && (integer_type_meta.sign == SIGN_UNSIGNED || integer_type_meta.sign == SIGN_SIGNED) -> {
             let sign_bit: i128 = (1u64 << (integer_type_meta.bits - 1)) as i128;
             let minimum: i128 = match integer_type_meta.sign == SIGN_SIGNED {
                 true -> 0i128 -% sign_bit,
@@ -308,7 +312,8 @@ public machine fixed_bounds(
                 false -> (sign_bit +% sign_bit) -% 1
             };
             FixedBounds { valid: true, minimum: minimum, maximum: maximum }
-        }
+        },
+        _ -> FixedBounds { .. }
     };
     outcome
 }
