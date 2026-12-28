@@ -213,6 +213,57 @@ machine accepts_target(
     }
 }
 
+const MAX_COLLECT_PASSES: u64 = 16u64;
+
+data SourceResolution [copy] {
+    case Resolved(target: u32);
+    case Deferred;
+    case Invalid;
+}
+
+data CollectPassState [copy] {
+    invalid: bool8;
+    deferred: bool8;
+    progressed: bool8;
+}
+
+machine resolve_source_target(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    targets: @[u32],
+    source: |lowered_program|::LoweredInst
+) -> SourceResolution {
+    let outcome: SourceResolution = match source.op == |lowered_program|::OP_MACHINE_VALUE {
+        true -> {
+            let direct: u32 = named(typed, program, source);
+            match direct != 0u32 {
+                true -> SourceResolution::Resolved { target: direct },
+                false -> SourceResolution::Invalid
+            }
+        },
+        false -> {
+            let source_local: u64 = source.arg_a as u64;
+            let valid_local_read: bool8 = (source.op == |lowered_program|::OP_LOAD_LOCAL || source.op == |lowered_program|::OP_PARAM) && source.selection == 0u32
+                && source.imm_u64 == 0u64 && source.arg_b == 0u32 && source_local > 0u64 && source_local <= targets.length && source_local <= program.local_count as u64
+                && !|lowered_program|::locals_at(program, source_local - 1u64).is_mutable && (source.op != |lowered_program|::OP_PARAM || |lowered_program|::locals_at(
+                program,
+                source_local - 1u64
+            ).is_param) && |lowered_program|::locals_at(program, source_local - 1u64).type_id == source.type_id && signature(typed, source.type_id as u32) != 0u32;
+            match valid_local_read {
+                false -> SourceResolution::Invalid,
+                true -> {
+                    let bound: u32 = targets[source_local - 1u64];
+                    match bound != 0u32 {
+                        true -> SourceResolution::Resolved { target: bound },
+                        false -> SourceResolution::Deferred
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine collect(
     typed: @|types|::LoweredTypes,
     program: @|lowered_program|::LoweredProgram,
@@ -220,76 +271,184 @@ public machine collect(
     slot: u64
 ) -> bool8
     requires slot <= program.insts.length
-    terminates by program.insts.length - slot
 {
-    let outcome: bool8 = match {
-        slot == program.inst_count as u64 -> true,
-        slot >= program.insts.length -> false,
-        _ -> {
-            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-            let check_passed: bool8 = match (instruction.op == |lowered_program|::OP_MACHINE_VALUE) {
-                true -> {
-                    let id: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
-                    let mutable_selected: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bindings.selected);
-                    match id > 0 && id <= mutable_selected.length && named(typed, program, instruction) != 0 {
-                        true -> {
-                            mutable_selected[id - 1] = true;
-                            match id > bindings.dirty_machines {
-                                true -> {
-                                    bindings.dirty_machines = id;
-                                },
-                                false -> {}
-                            };
-                            true
-                        },
-                        false -> false
-                    }
-                },
-                false ->
-                    match (instruction.op == |lowered_program|::OP_STORE_LOCAL && signature(typed, instruction.type_id as u32) != 0) {
-                        true -> {
-                            let local: u64 = instruction.arg_a as u64;
-                            let value: u64 = instruction.arg_b as u64;
-                            let mutable_target: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.target);
-                            match {
-                                local == 0 || local > mutable_target.length || local > program.local_count as u64 || mutable_target[local - 1] != 0 -> false,
-                                value == 0 || value > slot || |lowered_program|::locals_at(program, local - 1).is_mutable || |lowered_program|::locals_at(program, local - 1).is_param ->
-                                    false,
-                                signature(typed, instruction.type_id as u32) != signature(typed, |lowered_program|::insts_at(program, value - 1).type_id as u32) ->
-                                    false,
-                                _ -> {
-                                    let target: u32 = named(typed, program, |lowered_program|::insts_at(program, value - 1));
-                                    mutable_target[local - 1] = target;
-                                    match local > bindings.dirty_locals {
-                                        true -> {
-                                            bindings.dirty_locals = local;
-                                        },
-                                        false -> {}
-                                    };
-                                    target != 0 && accepts_target(typed, program, |lowered_program|::locals_at(program, local - 1), target)
-                                }
-                            }
-                        },
-                        false ->
-                            match (instruction.op == |lowered_program|::OP_CALL && instruction.imm_u64 != 0) {
-                                true -> {
-                                    let id: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
-                                    match id > 0 && id <= program.machines.length {
-                                        true -> bind_arguments(typed, program, bindings, slot, |lowered_program|::machines_at(program, id - 1), instruction, 0),
-                                        false -> false
-                                    }
-                                },
-                                false -> true
-                            }
-                    }
-            };
-            match check_passed {
-                true -> collect(typed, program, bindings, slot + 1),
-                false -> false
+    collect_passes(typed, program, bindings, slot, MAX_COLLECT_PASSES)
+
+    machine collect_passes(
+        typed: @|types|::LoweredTypes,
+        program: @|lowered_program|::LoweredProgram,
+        bindings: @mutable Bindings,
+        start_slot: u64,
+        remaining_passes: u64
+    ) -> bool8
+        requires start_slot <= program.insts.length
+        terminates by remaining_passes
+    {
+        let outcome: bool8 = match remaining_passes == 0u64 {
+            true -> false,
+            false -> {
+                let pass_state: CollectPassState = collect_scan(
+                    typed,
+                    program,
+                    bindings,
+                    start_slot,
+                    CollectPassState { invalid: false, deferred: false, progressed: false }
+                );
+                match {
+                    pass_state.invalid -> false,
+                    !pass_state.deferred -> true,
+                    !pass_state.progressed -> false,
+                    _ -> collect_passes(typed, program, bindings, start_slot, remaining_passes - 1u64)
+                }
             }
-        }
-    };
-    outcome
+        };
+        outcome
+    }
+
+    machine collect_scan(
+        typed: @|types|::LoweredTypes,
+        program: @|lowered_program|::LoweredProgram,
+        bindings: @mutable Bindings,
+        slot: u64,
+        state: CollectPassState
+    ) -> CollectPassState
+        requires slot <= program.insts.length
+        terminates by program.insts.length - slot
+    {
+        let outcome: CollectPassState = match {
+            state.invalid -> state,
+            slot == program.inst_count as u64 -> state,
+            slot >= program.insts.length -> CollectPassState {
+                    invalid: true,
+                    deferred: state.deferred,
+                    progressed: state.progressed
+                },
+            _ -> {
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                let next_state: CollectPassState = match (instruction.op == |lowered_program|::OP_MACHINE_VALUE) {
+                    true -> {
+                        let id: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
+                        let mutable_selected: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bindings.selected);
+                        match id > 0 && id <= mutable_selected.length && named(typed, program, instruction) != 0 {
+                            true -> {
+                                mutable_selected[id - 1] = true;
+                                match id > bindings.dirty_machines {
+                                    true -> {
+                                        bindings.dirty_machines = id;
+                                    },
+                                    false -> {}
+                                };
+                                state
+                            },
+                            false -> CollectPassState {
+                                    invalid: true,
+                                    deferred: state.deferred,
+                                    progressed: state.progressed
+                                }
+                        }
+                    },
+                    false ->
+                        match (instruction.op == |lowered_program|::OP_STORE_LOCAL && signature(typed, instruction.type_id as u32) != 0) {
+                            true -> {
+                                let local: u64 = instruction.arg_a as u64;
+                                let value: u64 = instruction.arg_b as u64;
+                                let mutable_target: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.target);
+                                match {
+                                    local == 0 || local > mutable_target.length || local > program.local_count as u64 ->
+                                        CollectPassState {
+                                            invalid: true,
+                                            deferred: state.deferred,
+                                            progressed: state.progressed
+                                        },
+                                    value == 0 || value > slot || |lowered_program|::locals_at(program, local - 1).is_mutable || |lowered_program|::locals_at(program, local - 1).is_param ->
+                                        CollectPassState {
+                                            invalid: true,
+                                            deferred: state.deferred,
+                                            progressed: state.progressed
+                                        },
+                                    signature(typed, instruction.type_id as u32) != signature(typed, |lowered_program|::insts_at(program, value - 1).type_id as u32) ->
+                                        CollectPassState {
+                                            invalid: true,
+                                            deferred: state.deferred,
+                                            progressed: state.progressed
+                                        },
+                                    _ ->
+                                        match resolve_source_target(typed, program, @mutable_target[..], |lowered_program|::insts_at(program, value - 1)) {
+                                            SourceResolution::Invalid ->
+                                                CollectPassState {
+                                                    invalid: true,
+                                                    deferred: state.deferred,
+                                                    progressed: state.progressed
+                                                },
+                                            SourceResolution::Deferred -> CollectPassState { invalid: false, deferred: true, progressed: state.progressed },
+                                            SourceResolution::Resolved { target } -> {
+                                                let existing: u32 = mutable_target[local - 1];
+                                                match (existing != 0u32 && existing != target) || !accepts_target(
+                                                        typed,
+                                                        program,
+                                                        |lowered_program|::locals_at(program, local - 1),
+                                                        target
+                                                    ) {
+                                                    true -> CollectPassState {
+                                                            invalid: true,
+                                                            deferred: state.deferred,
+                                                            progressed: state.progressed
+                                                        },
+                                                    false -> {
+                                                        let newly_bound: bool8 = existing == 0u32;
+                                                        mutable_target[local - 1] = target;
+                                                        match local > bindings.dirty_locals {
+                                                            true -> {
+                                                                bindings.dirty_locals = local;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        CollectPassState {
+                                                            invalid: false,
+                                                            deferred: state.deferred,
+                                                            progressed: state.progressed || newly_bound
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            false ->
+                                match (instruction.op == |lowered_program|::OP_CALL && instruction.imm_u64 != 0) {
+                                    true -> {
+                                        let id: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
+                                        match id > 0 && id <= program.machines.length {
+                                            true ->
+                                                bind_arguments(
+                                                    typed,
+                                                    program,
+                                                    bindings,
+                                                    slot,
+                                                    |lowered_program|::machines_at(program, id - 1),
+                                                    instruction,
+                                                    0,
+                                                    state
+                                                ),
+                                            false -> CollectPassState {
+                                                    invalid: true,
+                                                    deferred: state.deferred,
+                                                    progressed: state.progressed
+                                                }
+                                        }
+                                    },
+                                    false -> state
+                                }
+                        }
+                };
+                match next_state.invalid {
+                    true -> next_state,
+                    false -> collect_scan(typed, program, bindings, slot + 1, next_state)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine bind_arguments(
@@ -299,46 +458,101 @@ machine bind_arguments(
     slot: u64,
     callee: |lowered_program|::LoweredMachine,
     call: |lowered_program|::LoweredInst,
-    index: u64
-) -> bool8
+    index: u64,
+    state: CollectPassState
+) -> CollectPassState
     requires index <= call.imm_u64, slot < program.insts.length
     terminates by call.imm_u64 - index
 {
     let formal: u64 = (callee.param_start as u64) +| index;
     let argument: u64 = (call.arg_b as u64) +| index;
     let mutable_target: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.target);
-    let outcome: bool8 = match {
-        index == call.imm_u64 -> true,
-        formal >= program.locals.length || formal >= mutable_target.length || argument >= program.args.length || argument >= program.arg_count as u64 -> false,
+    let outcome: CollectPassState = match {
+        state.invalid -> state,
+        index == call.imm_u64 -> state,
+        formal >= program.locals.length || formal >= mutable_target.length || argument >= program.args.length || argument >= program.arg_count as u64 ->
+            CollectPassState {
+                invalid: true,
+                deferred: state.deferred,
+                progressed: state.progressed
+            },
         signature(typed, |lowered_program|::locals_at(program, formal).type_id as u32) == 0 ->
-            bind_arguments(typed, program, bindings, slot, callee, call, index + 1),
+            bind_arguments(typed, program, bindings, slot, callee, call, index + 1, state),
         _ -> {
             let value: u64 = |lowered_program|::args_at(program, argument) as u64;
             let actual_slot: u64 = value -| 1;
             match value == 0 || value > slot || !|lowered_program|::locals_at(program, formal).is_param || |lowered_program|::locals_at(program, formal).is_mutable {
-                true -> false,
+                true -> CollectPassState {
+                        invalid: true,
+                        deferred: state.deferred,
+                        progressed: state.progressed
+                    },
                 false -> {
                     let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, actual_slot);
-                    let local: u64 = source.arg_a as u64;
-                    let target: u32 = match {
-                        source.op == |lowered_program|::OP_LOAD_LOCAL && local > 0 && local <= mutable_target.length && !|lowered_program|::locals_at(program, local - 1).is_param ->
-                            mutable_target[local - 1],
-                        _ -> named(typed, program, source)
-                    };
-                    match {
-                        target == 0 || (mutable_target[formal] != 0 && mutable_target[formal] != target) -> false,
-                        signature(typed, source.type_id as u32) != signature(typed, |lowered_program|::locals_at(program, formal).type_id as u32) -> false,
-                        !accepts_target(typed, program, |lowered_program|::locals_at(program, formal), target) -> false,
-                        _ -> {
-                            mutable_target[formal] = target;
-                            match formal +| 1u64 > bindings.dirty_locals {
-                                true -> {
-                                    bindings.dirty_locals = formal +| 1u64;
-                                },
-                                false -> {}
-                            };
-                            bind_arguments(typed, program, bindings, slot, callee, call, index + 1)
-                        }
+                    match signature(typed, source.type_id as u32) != signature(typed, |lowered_program|::locals_at(program, formal).type_id as u32) {
+                        true -> CollectPassState {
+                                invalid: true,
+                                deferred: state.deferred,
+                                progressed: state.progressed
+                            },
+                        false ->
+                            match resolve_source_target(typed, program, @mutable_target[..], source) {
+                                SourceResolution::Invalid -> CollectPassState {
+                                        invalid: true,
+                                        deferred: state.deferred,
+                                        progressed: state.progressed
+                                    },
+                                SourceResolution::Deferred ->
+                                    bind_arguments(
+                                        typed,
+                                        program,
+                                        bindings,
+                                        slot,
+                                        callee,
+                                        call,
+                                        index + 1,
+                                        CollectPassState { invalid: false, deferred: true, progressed: state.progressed }
+                                    ),
+                                SourceResolution::Resolved { target } -> {
+                                    let existing: u32 = mutable_target[formal];
+                                    match (existing != 0u32 && existing != target) || !accepts_target(
+                                            typed,
+                                            program,
+                                            |lowered_program|::locals_at(program, formal),
+                                            target
+                                        ) {
+                                        true -> CollectPassState {
+                                                invalid: true,
+                                                deferred: state.deferred,
+                                                progressed: state.progressed
+                                            },
+                                        false -> {
+                                            let newly_bound: bool8 = existing == 0u32;
+                                            mutable_target[formal] = target;
+                                            match formal +| 1u64 > bindings.dirty_locals {
+                                                true -> {
+                                                    bindings.dirty_locals = formal +| 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            bind_arguments(
+                                                typed,
+                                                program,
+                                                bindings,
+                                                slot,
+                                                callee,
+                                                call,
+                                                index + 1,
+                                                CollectPassState {
+                                                    invalid: false,
+                                                    deferred: state.deferred,
+                                                    progressed: state.progressed || newly_bound
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -489,6 +703,33 @@ machine verified_local(
     outcome
 }
 
+machine bound_local_target(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    bindings: @Bindings,
+    operand: u64,
+    slot: u64,
+    checked: bool8
+) -> u32 {
+    let target_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.target);
+    let outcome: u32 = match {
+        operand == 0 || operand > slot || operand > program.insts.length -> 0,
+        _ -> {
+            let load: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, operand - 1);
+            let local: u64 = load.arg_a as u64;
+            match {
+                load.op != |lowered_program|::OP_LOAD_LOCAL || load.selection != 0 || load.imm_u64 != 0 || load.arg_b != 0 -> 0,
+                local == 0 || local > program.locals.length || local > target_ro.length -> 0,
+                |lowered_program|::locals_at(program, local - 1).is_param || |lowered_program|::locals_at(program, local - 1).is_mutable -> 0,
+                |lowered_program|::locals_at(program, local - 1).type_id != load.type_id -> 0,
+                target_ro[local - 1] == 0 -> 0,
+                _ -> verified_local(typed, program, bindings, local, target_ro[local - 1], checked)
+            }
+        }
+    };
+    outcome
+}
+
 public machine resolve_call(
     typed: @|types|::LoweredTypes,
     program: @|lowered_program|::LoweredProgram,
@@ -500,8 +741,20 @@ public machine resolve_call(
     let operand: u64 = |lowered_program|::insts_at(program, slot).arg_a as u64;
     let stored: u32 = |lowered_program|::stored_callee(program, start, slot);
     let outcome: u32 = match {
-        operand == 0 || operand > slot -> 0,
-        stored == 0 -> parameter_target(program, bindings, operand, slot),
+        operand == 0 || operand > slot || operand > program.insts.length -> 0,
+        stored == 0 -> {
+            let param_target: u32 = parameter_target(program, bindings, operand, slot);
+            match param_target != 0 {
+                true -> param_target,
+                false -> {
+                    let direct_target: u32 = named(typed, program, |lowered_program|::insts_at(program, operand - 1));
+                    match direct_target != 0 {
+                        true -> direct_target,
+                        false -> bound_local_target(typed, program, bindings, operand, slot, checked)
+                    }
+                }
+            }
+        },
         _ -> {
             let entry_id: u64 = |lowered_program|::insts_at(program, operand - 1).arg_a as u64;
             verified_local(typed, program, bindings, entry_id, stored, checked)

@@ -519,7 +519,16 @@ machine emit_one_inst(
         |lowered_ir|::OP_ATOMIC_OP -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;
-            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(typed, program, original, instruction_slot, current, workspace, arenas);
+            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_BORROW_AT -> {
@@ -1896,8 +1905,8 @@ machine emit_scalar_cast(
                     |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(source_type));
                 },
                 false -> {
-                    let can_widen: bool8 = |value_bindings|::is_fixed_integer_scalar(source_type) && |value_bindings|::is_fixed_integer_scalar(result_scalar_type)
-                        && source_type.width < result_scalar_type.width && (!source_type.signed || result_scalar_type.signed);
+                    let can_widen: bool8 = |scalar_body|::fixed_integer(source_type) && |scalar_body|::fixed_integer(result_scalar_type) && source_type.width < result_scalar_type.width
+                        && (!source_type.signed || result_scalar_type.signed);
                     match !can_widen {
                         true -> {
                             let current: |block_state|::MachineBlockState = $state;

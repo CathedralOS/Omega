@@ -7,9 +7,13 @@ use production/publication/values/value_bindings.omg;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -77,6 +81,113 @@ machine pack_atomic_meta(
 }
 
 const NO_RMW_OP: u8 = 0u8;
+const ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE: u8 = 6u8;
+const ATOMIC_ATTEMPT_SINGLE_ATTEMPT: u8 = 2u8;
+const ATOMIC_OBSERVATION_OBSERVING: u8 = 1u8;
+const ATOMIC_OUTCOME_COMPARE_EXCHANGE_ONCE: u8 = 2u8;
+
+machine pack_once_custody(
+    attempt: u8,
+    observation: u8,
+    outcome_identity: u8
+) -> u32 {
+    (attempt as u32) + ((observation as u32) * 256u32) + ((outcome_identity as u32) * 65536u32)
+}
+
+machine source_case_matches_scalar(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    result_type_id: u32,
+    source_case: |lowered_ir|::SourceCase,
+    expected_scalar: |scalar_body|::ScalarType
+) -> bool8 {
+    let field_index: u64 = source_case.first as u64;
+    let outcome: bool8 = match source_case.count == 1u32 && field_index < program.field_count && field_index < program.fields.length {
+        false -> false,
+        true -> {
+            let field: |lowered_ir|::SourceField = |lowered_ir|::fields_at(program, field_index);
+            let applied_type: u32 = |typed_table|::applied_field_type(typed, result_type_id, field.symbol);
+            !field.erased && |scalar_body|::same_type(|storage|::scalar_type_for_type_id(typed, applied_type), expected_scalar)
+        }
+    };
+    outcome
+}
+
+machine published_case_has_scalar_field(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    variant: |canonical_publish|::PublishedStructuralCase
+) -> bool8 {
+    let outcome: bool8 = match variant.field_count == 1u64 && variant.first_field < input.structural_field_count && variant.first_field < input.structural_fields.length {
+        false -> false,
+        true -> {
+            let field: |canonical_publish|::PublishedStructuralField = input.structural_fields[variant.first_field];
+            field.relevance == |field_wire|::TAG_RELEVANCE_RELEVANT && (field.field_type in |field_wire|::FieldType::Scalar)
+        }
+    };
+    outcome
+}
+
+machine compare_exchange_once_variant_id(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    result_type_id: u32,
+    storage_id: u64,
+    expected_scalar: |scalar_body|::ScalarType
+) -> u64 {
+    let owner: u64 = |typed_table|::type_data_a(@typed.pool, result_type_id) as u64;
+    let source_ok: bool8 = match owner > 0u64 {
+        false -> false,
+        true ->
+            match |lowered_ir|::record_at(program, owner - 1u64) {
+                |lowered_ir|::SourceRecord::Cases { first, count } -> {
+                    let start: u64 = first as u64;
+                    match count == 3u32 && start <= program.case_count && 3u64 <= program.case_count - start && start <= program.cases.length
+                            && 3u64 <= program.cases.length - start {
+                        false -> false,
+                        true ->
+                            source_case_matches_scalar(typed, program, result_type_id, |lowered_ir|::cases_at(program, start), expected_scalar)
+                                && |lowered_ir|::cases_at(program, start + 1u64).count == 0u32 && source_case_matches_scalar(
+                                typed,
+                                program,
+                                result_type_id,
+                                |lowered_ir|::cases_at(program, start + 2u64),
+                                expected_scalar
+                            )
+                    }
+                },
+                |lowered_ir|::SourceRecord::Absent -> false,
+                |lowered_ir|::SourceRecord::Fields { .. } -> false,
+                |lowered_ir|::SourceRecord::Opaque -> false
+            }
+    };
+    let outcome: u64 = match source_ok && storage_id > 0u64 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length {
+        false -> 0u64,
+        true -> {
+            let spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1u64];
+            let case_start: u64 = spec.first_case;
+            match spec.id == storage_id && spec.shape_tag == |type_wire|::TAG_SUM && spec.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                    && spec.case_count == 3u64 && case_start <= input.structural_case_count && 3u64 <= input.structural_case_count - case_start
+                    && input.structural_cases.length >= 3u64 && case_start <= input.structural_cases.length - 3u64 {
+                false -> 0u64,
+                true -> {
+                    let mismatched_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start];
+                    let exchanged_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start + 1u64];
+                    let uncommitted_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start + 2u64];
+                    let shape_valid: bool8 = mismatched_case.id != 0u64 && exchanged_case.id != 0u64 && uncommitted_case.id != 0u64 && published_case_has_scalar_field(
+                        input,
+                        mismatched_case
+                    ) && exchanged_case.field_count == 0u64 && published_case_has_scalar_field(input, uncommitted_case);
+                    match shape_valid {
+                        true -> mismatched_case.id,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
 
 machine rmw_op_for_lowered(
     atomic_op: u32
@@ -347,7 +458,140 @@ machine emit_atomic_compare_exchange(
     outcome
 }
 
+machine emit_atomic_compare_exchange_once(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    place: |projection|::Place,
+    args_start: u64,
+    arg_count: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let outcome: |block_state|::MachineBlockState = match arg_count == 5u64 && args_start <= (program.arg_count as u64) && 5u64 <= (program.arg_count as u64) - args_start
+            && args_start <= program.args.length && 5u64 <= program.args.length - args_start {
+        false -> invalid,
+        true -> {
+            let raw_expected: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
+            let raw_replacement: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
+            let expected_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_expected);
+            let replacement_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_replacement);
+            let expected_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_expected);
+            let replacement_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_replacement);
+            let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
+            let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
+            let result_type_id: u32 = instruction.type_id as u32;
+            match expected_id != 0u64 && replacement_id != 0u64 && |storage|::value_scalar(expected_type) && |scalar_body|::same_type(
+                    expected_type,
+                    replacement_type
+                ) && success_ord != 0u8 && failure_ord != 0u8 && wire_ordering_valid_cas_failure(success_ord, failure_ord) && |projection|::nominal(
+                    @typed.pool,
+                    result_type_id
+                ) {
+                false -> invalid,
+                true ->
+                    match |storage|::declare(resolved, typed, program, result_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                        |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        |storage|::Declaration::Ready { id as result_storage_id } -> {
+                            let variant_id: u64 = compare_exchange_once_variant_id(
+                                typed,
+                                program,
+                                @workspace.input,
+                                result_type_id,
+                                result_storage_id,
+                                expected_type
+                            );
+                            match variant_id == 0u64 {
+                                true -> invalid,
+                                false -> {
+                                    let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, place.first_seg, place.seg_count);
+                                    match path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> {
+                                            let init_base: u64 = workspace.input.record_field_init_count;
+                                            let result_place_id: u64 = |canonical_publish|::push_constructor(
+                                                @mutable workspace.input,
+                                                state.next_op_id,
+                                                result_storage_id,
+                                                variant_id,
+                                                init_base,
+                                                0u64
+                                            );
+                                            match result_place_id == 0u64 {
+                                                true ->
+                                                    match workspace.input.exhausted {
+                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                        false -> invalid
+                                                    },
+                                                false -> {
+                                                    let struct_slot: u64 = workspace.input.struct_op_count -| 1u64;
+                                                    let result_slot: u64 = workspace.input.struct_op_result_count -| 1u64;
+                                                    match struct_slot >= workspace.input.struct_ops.length || result_slot >= workspace.input.struct_op_results.length {
+                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                        false -> {
+                                                            workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
+                                                                op_tag: |extended_operation_encoding|::OP_ATOMIC_ACCESS,
+                                                                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                                                                result_idx: result_slot as u32,
+                                                                sub_tag: ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE,
+                                                                id_a: place.id,
+                                                                id_b: expected_id,
+                                                                id_c: replacement_id,
+                                                                first_a: path_start as u32,
+                                                                count_a: place.seg_count,
+                                                                first_b: pack_atomic_meta(success_ord, failure_ord, NO_RMW_OP),
+                                                                count_b: pack_once_custody(
+                                                                    ATOMIC_ATTEMPT_SINGLE_ATTEMPT,
+                                                                    ATOMIC_OBSERVATION_OBSERVING,
+                                                                    ATOMIC_OUTCOME_COMPARE_EXCHANGE_ONCE
+                                                                ),
+                                                                ..
+                                                            };
+                                                            match place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
+                                                                true -> {
+                                                                    let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                                                    changes[place.id - 1u64] = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            |arenas_mod|::set_value_places(
+                                                                arenas,
+                                                                inst_slot,
+                                                                |projection|::Place {
+                                                                    id: result_place_id,
+                                                                    storage: result_storage_id,
+                                                                    access: |declaration|::ACCESS_OWNED,
+                                                                    ..
+                                                                }
+                                                            );
+                                                            |block_state|::block_state_with_op_and_value(
+                                                                state,
+                                                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                                                state.next_value_id
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 public machine emit_atomic_op(
+    resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
@@ -362,7 +606,6 @@ public machine emit_atomic_op(
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
     let outcome: |block_state|::MachineBlockState = match {
-        atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE -> unsupported,
         |lowered_ir|::atomic_domain_at(program, inst_slot) != 0u32 -> unsupported,
         arguments_start >(program.arg_count as u64) || argument_count >(program.arg_count as u64) - arguments_start || argument_count < 2u64 || arguments_start >= program.args.length ->
             invalid,
@@ -380,6 +623,20 @@ public machine emit_atomic_op(
                                     emit_atomic_load(typed, program, instruction, inst_slot, place, arguments_start, argument_count, state, workspace, arenas),
                                 atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE ->
                                     emit_atomic_compare_exchange(
+                                        typed,
+                                        program,
+                                        instruction,
+                                        inst_slot,
+                                        place,
+                                        arguments_start,
+                                        argument_count,
+                                        state,
+                                        workspace,
+                                        arenas
+                                    ),
+                                atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE ->
+                                    emit_atomic_compare_exchange_once(
+                                        resolved,
                                         typed,
                                         program,
                                         instruction,

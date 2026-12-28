@@ -21,6 +21,7 @@ use production/storage_types.omg as storage;
 use production/values/scalar_views.omg;
 use production/machines/machine_results.omg;
 use production/machines/boolean_edges.omg;
+use production/machines/callbacks.omg;
 use production/machines/call_arguments.omg;
 use production/values/collection_views.omg;
 use production/values/returned_borrow.omg;
@@ -866,6 +867,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 8u32);
     _ = |lowered_program|::append_arg(@mutable program, 5u32); // Receive -> wire 2
     let at_load: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -891,6 +893,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 9u32);
     _ = |lowered_program|::append_arg(@mutable program, 6u32); // Publish -> wire 3
     let at_store: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -916,6 +919,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 9u32);
     _ = |lowered_program|::append_arg(@mutable program, 7u32); // GlobalOrder -> wire 5
     let at_rmw: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -941,6 +945,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 7u32); // success: GlobalOrder -> wire 5
     _ = |lowered_program|::append_arg(@mutable program, 5u32); // failure: Receive -> wire 2
     let at_cas: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -959,7 +964,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     check(at_cas.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_ops[3].sub_tag == |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
 
-    // Negative atomic twins: Load with Publish ordering; CAS with Publish failure ordering; CompareExchangeOnce unsupported.
+    // Negative atomic twins: Load with Publish ordering; CAS with Publish failure ordering; CompareExchangeOnce with wrong arity/type.
     let invalid_cas_arguments: u32 = program.arg_count;
     _ = |lowered_program|::append_arg(@mutable program, 8u32);
     _ = |lowered_program|::append_arg(@mutable program, 9u32);
@@ -967,6 +972,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 7u32);
     _ = |lowered_program|::append_arg(@mutable program, 6u32); // Publish invalid as failure ordering
     check(|atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -987,6 +993,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     _ = |lowered_program|::append_arg(@mutable program, 8u32);
     _ = |lowered_program|::append_arg(@mutable program, 6u32); // Publish invalid for load
     check(|atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -1003,6 +1010,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
     check(|atomic_access|::emit_atomic_op(
+        @resolved,
         @types,
         @program,
         |lowered_program|::LoweredInst {
@@ -1017,7 +1025,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         fresh_state(),
         @mutable workspace,
         @mutable arenas
-    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     // OP_AUTHORED_ASSEMBLY fails closed explicitly in emit_one_inst.
     mutable asm_state: |block_state|::MachineBlockState = fresh_state();
@@ -2988,5 +2996,956 @@ public machine test_mutable_views_and_returned_borrows()
     |arenas_mod|::release(move arenas);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for ATOMIC_OP_COMPARE_EXCHANGE_ONCE:
+// emits wire 93 with TAG_EVENT_COMPARE_EXCHANGE_ONCE (6), TAG_OP_RESULT_STRUCTURAL (2),
+// OnceCustodyRecord(SingleAttempt=2, Observing=1, CompareExchangeOnce=2), changed_homes
+// invalidation, and owned result place; rejects malformed sum shapes, invalid orderings,
+// and restricted atomic domains (until structural_domains publication is wired).
+public machine test_atomic_compare_exchange_once_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 40u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    // 20 = valid 3-case AtomicCompareExchangeOnceOutcome<u64>
+    // 21 = invalid 2-case sum (wrong case count)
+    // 22 = invalid 3-case sum with mismatched scalar payload (u32 instead of u64)
+    // 23 = invalid 3-case sum with non-empty middle case
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_DATA, 7u32, 0u32);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_DATA, 11u32, 0u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_DATA, 17u32, 0u32);
+
+    _ = |resolved_table|::ensure_publication_symbol_capacity(@mutable resolved, 32u64);
+    resolved.symbol_count = 24u32;
+    // Valid 3-case sum: sym 1 = OutcomeValid, cases 2/4/5, fields 3/6 (both u64).
+    seed_record_symbol(@mutable resolved, @mutable types, 1u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OnceValid", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 2u32, 1u32, |resolved_table|::KIND_VARIANT, "Mismatched", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 3u32, 2u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 4u32, 1u32, |resolved_table|::KIND_VARIANT, "Exchanged", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 5u32, 1u32, |resolved_table|::KIND_VARIANT, "Uncommitted", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 6u32, 5u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 1u64, 1u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 1u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 2u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_variant_owner(@mutable types, 3u64, 1u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 3u64, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 4u64, 1u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 4u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 5u64, |typed_table|::TYPE_U64);
+
+    // Invalid 2-case sum: sym 7 = OutcomeTwoCase, cases 8/10, field 9 (u64).
+    seed_record_symbol(@mutable resolved, @mutable types, 7u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OnceTwoCase", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 8u32, 7u32, |resolved_table|::KIND_VARIANT, "Mismatched", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 9u32, 8u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 10u32, 7u32, |resolved_table|::KIND_VARIANT, "Exchanged", 0u8, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 7u64, 7u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 7u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 8u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_variant_owner(@mutable types, 9u64, 7u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 9u64, 0u32);
+
+    // Invalid 3-case sum with u32 payload: sym 11 = OutcomeWrongScalar, cases 12/14/15, fields 13/16 (u32).
+    seed_record_symbol(@mutable resolved, @mutable types, 11u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OnceWrongScalar", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 12u32, 11u32, |resolved_table|::KIND_VARIANT, "Mismatched", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 13u32, 12u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 14u32, 11u32, |resolved_table|::KIND_VARIANT, "Exchanged", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 15u32, 11u32, |resolved_table|::KIND_VARIANT, "Uncommitted", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 16u32, 15u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 11u64, 11u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 11u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 12u64, |typed_table|::TYPE_U32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 13u64, 11u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 13u64, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 14u64, 11u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 14u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 15u64, |typed_table|::TYPE_U32);
+
+    // Invalid 3-case sum with non-empty Exchanged case: sym 17, cases 18/20/22, fields 19/21/23 (u64).
+    seed_record_symbol(@mutable resolved, @mutable types, 17u32, |resolved_table|::ROOT_SYMBOL, |resolved_table|::KIND_DATA, "OnceBadMid", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 18u32, 17u32, |resolved_table|::KIND_VARIANT, "Mismatched", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 19u32, 18u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 20u32, 17u32, |resolved_table|::KIND_VARIANT, "Exchanged", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 21u32, 20u32, |resolved_table|::KIND_FIELD, "extra", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 22u32, 17u32, |resolved_table|::KIND_VARIANT, "Uncommitted", 0u8, 0u32);
+    seed_record_symbol(@mutable resolved, @mutable types, 23u32, 22u32, |resolved_table|::KIND_FIELD, "observed", 0u8, 0u32);
+    _ = |typed_table|::set_variant_owner(@mutable types, 17u64, 17u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 17u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 18u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_variant_owner(@mutable types, 19u64, 17u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 19u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 20u64, |typed_table|::TYPE_U64);
+    _ = |typed_table|::set_variant_owner(@mutable types, 21u64, 17u32);
+    _ = |typed_table|::set_variant_arity(@mutable types, 21u64, 1u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 22u64, |typed_table|::TYPE_U64);
+
+    check(|lowered_program|::ensure_fields_len(@mutable program, 8u64));
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        0u64,
+        |lowered_program|::SourceField { symbol: 3u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        1u64,
+        |lowered_program|::SourceField { symbol: 6u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        2u64,
+        |lowered_program|::SourceField { symbol: 9u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        3u64,
+        |lowered_program|::SourceField { symbol: 13u32, type_id: |typed_table|::TYPE_U32, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        4u64,
+        |lowered_program|::SourceField { symbol: 16u32, type_id: |typed_table|::TYPE_U32, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        5u64,
+        |lowered_program|::SourceField { symbol: 19u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        6u64,
+        |lowered_program|::SourceField { symbol: 21u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    seed_field_at(
+        |lowered_program|::fields_mut_slice(@mutable program),
+        7u64,
+        |lowered_program|::SourceField { symbol: 23u32, type_id: |typed_table|::TYPE_U64, .. }
+    );
+    program.field_count = 8u64;
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::SourceCase>(@mutable program.cases, 11u64));
+    let cases_mut: @mutable [|lowered_program|::SourceCase] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::SourceCase>(@mutable program.cases);
+    match cases_mut.length >= 11u64 {
+        true -> {
+            // Valid 3-case sum: cases 0..3
+            cases_mut[0] = |lowered_program|::SourceCase { symbol: 2u32, first: 0u32, count: 1u32, .. };
+            cases_mut[1] = |lowered_program|::SourceCase { symbol: 4u32, first: 1u32, count: 0u32, .. };
+            cases_mut[2] = |lowered_program|::SourceCase { symbol: 5u32, first: 1u32, count: 1u32, .. };
+            // Invalid 2-case sum: cases 3..5
+            cases_mut[3] = |lowered_program|::SourceCase { symbol: 8u32, first: 2u32, count: 1u32, .. };
+            cases_mut[4] = |lowered_program|::SourceCase { symbol: 10u32, first: 3u32, count: 0u32, .. };
+            // Invalid wrong-scalar sum: cases 5..8
+            cases_mut[5] = |lowered_program|::SourceCase { symbol: 12u32, first: 3u32, count: 1u32, .. };
+            cases_mut[6] = |lowered_program|::SourceCase { symbol: 14u32, first: 4u32, count: 0u32, .. };
+            cases_mut[7] = |lowered_program|::SourceCase { symbol: 15u32, first: 4u32, count: 1u32, .. };
+            // Invalid non-empty middle sum: cases 8..11
+            cases_mut[8] = |lowered_program|::SourceCase { symbol: 18u32, first: 5u32, count: 1u32, .. };
+            cases_mut[9] = |lowered_program|::SourceCase { symbol: 20u32, first: 6u32, count: 1u32, .. };
+            cases_mut[10] = |lowered_program|::SourceCase { symbol: 22u32, first: 7u32, count: 1u32, .. };
+            program.case_count = 11u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_record_at(@mutable program, 0u64, |lowered_program|::SourceRecord::Cases { first: 0u32, count: 3u32 });
+    |lowered_program|::set_record_at(@mutable program, 6u64, |lowered_program|::SourceRecord::Cases { first: 3u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable program, 10u64, |lowered_program|::SourceRecord::Cases { first: 5u32, count: 3u32 });
+    |lowered_program|::set_record_at(@mutable program, 16u64, |lowered_program|::SourceRecord::Cases { first: 8u32, count: 3u32 });
+
+    // Seed instructions: 0=receiver place, 1=expected u64, 2=replacement u64,
+    // 3=Receive (1), 4=Publish (2), 5=GlobalOrder (4).
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 8u64));
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut.length >= 8u64 {
+        true -> {
+            insts_mut[0] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                arg_a: 1u32,
+                ..
+            };
+            insts_mut[1] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U64,
+                imm_u64: 10u64,
+                ..
+            };
+            insts_mut[2] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U64,
+                imm_u64: 99u64,
+                ..
+            };
+            insts_mut[3] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U8,
+                imm_u64: 1u64,
+                ..
+            };
+            insts_mut[4] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U8,
+                imm_u64: 2u64,
+                ..
+            };
+            insts_mut[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U8,
+                imm_u64: 4u64,
+                ..
+            };
+            program.inst_count = 8u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 3u64, storage: 1u64, access: |decl_tags|::ACCESS_SHARED_BORROW,.. });
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 21u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 22u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+
+    let valid_args: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32); // receiver
+    _ = |lowered_program|::append_arg(@mutable program, 2u32); // expected
+    _ = |lowered_program|::append_arg(@mutable program, 3u32); // replacement
+    _ = |lowered_program|::append_arg(@mutable program, 6u32); // success: GlobalOrder -> wire 5
+    _ = |lowered_program|::append_arg(@mutable program, 4u32); // failure: Receive -> wire 2
+
+    // Positive twin: valid 3-case sum + valid orderings.
+    let cas_once_ok: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 20u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: valid_args,
+            imm_u64: 5u64,
+            ..
+        },
+        6u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(cas_once_ok.error_code == |publisher|::CANONICAL_PUB_OK);
+    check(cas_once_ok.next_op_id == 2u64 && cas_once_ok.next_value_id == 10u64);
+    check(workspace.input.struct_op_count == 1u64 && workspace.input.struct_op_result_count == 1u64);
+    let emitted_sop: |codec|::PublishedStructOp = workspace.input.struct_ops[0];
+    check(emitted_sop.op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS && emitted_sop.sub_tag == 6u8 && emitted_sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
+        && emitted_sop.result_idx == 0u32);
+    check(emitted_sop.id_a == 3u64 && emitted_sop.id_b == 21u64 && emitted_sop.id_c == 22u64);
+    check(emitted_sop.first_b == (5u32 + (2u32 * 256u32)) && emitted_sop.count_b == (2u32 + (1u32 * 256u32) + (2u32 * 65536u32)));
+    check(validate_ext_ok(@workspace.input, emitted_sop));
+    check(arenas.block.changed_homes.length >= 3u64 && |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes)[2]);
+    let result_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 6u64);
+    check(result_place.id != 0u64 && result_place.storage != 0u64 && result_place.access == |decl_tags|::ACCESS_OWNED);
+
+    // Negative twin 1: 2-case sum fails closed.
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 21u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: valid_args,
+            imm_u64: 5u64,
+            ..
+        },
+        6u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 2: 3-case sum with mismatched scalar payload (u32 vs u64) fails closed.
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 22u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: valid_args,
+            imm_u64: 5u64,
+            ..
+        },
+        6u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 3: 3-case sum with non-empty Exchanged case fails closed.
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 23u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: valid_args,
+            imm_u64: 5u64,
+            ..
+        },
+        6u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 4: invalid failure ordering (Publish) fails closed.
+    let bad_ord_args: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    _ = |lowered_program|::append_arg(@mutable program, 6u32); // GlobalOrder
+    _ = |lowered_program|::append_arg(@mutable program, 5u32); // Publish (invalid failure ordering)
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 20u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: bad_ord_args,
+            imm_u64: 5u64,
+            ..
+        },
+        6u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 5: restricted atomic domain remains fail-closed (CANONICAL_PUB_UNSUPPORTED_OP).
+    |lowered_program|::set_atomic_domain(@mutable program, 7u64, 1u32);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: 20u32,
+            arg_a: |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+            arg_b: valid_args,
+            imm_u64: 5u64,
+            ..
+        },
+        7u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for 128-bit integer widening casts and
+// address-target soundness in emit_scalar_cast.
+public machine test_128bit_widening_cast_and_address_soundness_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 32u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_I32, |typed_table|::TY_KIND_INT, 1u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_I64, |typed_table|::TY_KIND_INT, 1u32, 64u32);
+    // 20 = u128, 21 = i128
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_INT, 0u32, 128u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_INT, 1u32, 128u32);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 10u64));
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut.length >= 10u64 {
+        true -> {
+            // Source slots 0..4: u64, i64, u32, i32, u128
+            insts_mut[0] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                arg_a: 1u32,
+                ..
+            };
+            insts_mut[1] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_I64,
+                arg_a: 2u32,
+                ..
+            };
+            insts_mut[2] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U32,
+                arg_a: 3u32,
+                ..
+            };
+            insts_mut[3] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_I32,
+                arg_a: 4u32,
+                ..
+            };
+            insts_mut[4] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: 20u32,
+                arg_a: 5u32,
+                ..
+            };
+            program.inst_count = 10u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_I64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 3u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U32));
+    |arenas_mod|::set_val_remap(@mutable arenas, 3u64, 4u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 3u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_I32));
+    |arenas_mod|::set_val_remap(@mutable arenas, 4u64, 5u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 4u64, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(128u16)));
+
+    match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+            |arenas_mod|::release(move arenas);
+            |cverdict|::verdict_release(move verdict);
+            |lowered_program|::lowered_program_release(move program);
+            |resolved_table|::publication_release(move resolved);
+            |typed_table|::lowered_types_release(move types);
+            crash Trap;
+        },
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as owned_pools } -> {
+            mutable companion_names: |build_requests|::CompanionNamePools = move owned_pools;
+
+            // Positive twin 1: u64 -> u128 emits INTEGER_WIDEN.
+            mutable state_u128: |block_state|::MachineBlockState = fresh_state();
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: 20u32,
+                    arg_a: 1u32,
+                    ..
+                },
+                5u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_u128,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_u128.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.op_count == 1u64);
+            check(workspace.input.ops[0].kind == |scalar_body|::INTEGER_WIDEN && workspace.input.ops[0].left == 1u64 && workspace.input.ops[0].result.scalar_type.width == 128u16
+                && !workspace.input.ops[0].result.scalar_type.signed);
+
+            // Positive twin 2: i64 -> i128 and u32 -> i128 emit INTEGER_WIDEN.
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: 21u32,
+                    arg_a: 2u32,
+                    ..
+                },
+                6u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_u128,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_u128.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.op_count == 2u64 && workspace.input.ops[1].kind == |scalar_body|::INTEGER_WIDEN
+                && workspace.input.ops[1].result.scalar_type.signed);
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: 21u32,
+                    arg_a: 3u32,
+                    ..
+                },
+                7u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_u128,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_u128.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.op_count == 3u64 && workspace.input.ops[2].kind == |scalar_body|::INTEGER_WIDEN
+                && workspace.input.ops[2].left == 3u64);
+
+            // Negative twin 1: signed i32 -> unsigned u128 does NOT widen and fails closed.
+            mutable state_signed_to_unsigned: |block_state|::MachineBlockState = fresh_state();
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: 20u32,
+                    arg_a: 4u32,
+                    ..
+                },
+                8u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_signed_to_unsigned,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_signed_to_unsigned.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+            // Negative twin 2: narrowing u128 -> u64 does NOT widen and fails closed.
+            mutable state_narrow: |block_state|::MachineBlockState = fresh_state();
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: |typed_table|::TYPE_U64,
+                    arg_a: 5u32,
+                    ..
+                },
+                8u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_narrow,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_narrow.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+            // Negative twin 3: u32 -> address is NOT a widening fixed-integer cast and fails closed without proof.
+            mutable state_address: |block_state|::MachineBlockState = fresh_state();
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_CAST,
+                    type_id: |typed_table|::TYPE_ADDRESS,
+                    arg_a: 3u32,
+                    ..
+                },
+                8u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable state_address,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(state_address.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP && workspace.input.op_count == 3u64);
+
+            |build_requests|::companion_name_pools_release(move companion_names);
+        }
+    };
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for closed-callback direct OP_MACHINE_VALUE calls,
+// immutable local callback aliasing, and multi-pass callback parameter forwarding.
+public machine test_closed_callback_direct_alias_and_forwarding_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+
+    types.pool.count = 32u32;
+    // 20 = machine type A (sig A), 21 = machine type B (distinct sig B)
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_MACHINE, 1u32, 0u32);
+    // Symbols: 1 = target_a (sig 20), 2 = target_b (sig 20), 3 = outer, 4 = helper,
+    // 5 = caller, 6 = local_f (plain_closed), 7 = local_g (plain_closed), 8 = local_open (not closed).
+    _ = |typed_table|::set_sym_type(@mutable types, 0u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 1u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 5u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 6u64, 20u32);
+    _ = |typed_table|::set_sym_type(@mutable types, 7u64, 20u32);
+    _ = |typed_table|::set_callable_contract(@mutable types, 5u64, |typed_table|::CallableContract { plain_closed: true,.. });
+    _ = |typed_table|::set_callable_contract(@mutable types, 6u64, |typed_table|::CallableContract { plain_closed: true,.. });
+
+    // Append 5 machines: 1=target_a (spec 10), 2=target_b (spec 11), 3=helper (spec 12, param local 0),
+    // 4=outer (spec 13, param local 1), 5=caller (spec 14).
+    check(|lowered_program|::append_machine(@mutable program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 10u32,.. }) == 1u32);
+    check(|lowered_program|::append_machine(@mutable program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 11u32,.. }) == 2u32);
+    check(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 4u32,
+            spec_id: 12u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            ..
+        }
+    ) == 3u32);
+    check(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 13u32,
+            param_start: 1u32,
+            param_count: 1u32,
+            ..
+        }
+    ) == 4u32);
+    check(|lowered_program|::append_machine(@mutable program, |lowered_program|::LoweredMachine { sym_id: 5u32, spec_id: 14u32,.. }) == 5u32);
+
+    // Locals: 0=helper.cb (param), 1=outer.cb (param), 2=local_f (imm, plain_closed),
+    // 3=local_g (imm, plain_closed), 4=local_open (imm, NOT plain_closed), 5=local_mut (mutable).
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredLocal>(@mutable program.locals, 6u64));
+    let locals_mut: @mutable [|lowered_program|::LoweredLocal] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredLocal>(@mutable program.locals);
+    match locals_mut.length >= 6u64 {
+        true -> {
+            locals_mut[0] = |lowered_program|::LoweredLocal {
+                sym_id: 6u32,
+                type_id: 20u32,
+                is_param: true,
+                is_mutable: false,
+                ..
+            };
+            locals_mut[1] = |lowered_program|::LoweredLocal {
+                sym_id: 6u32,
+                type_id: 20u32,
+                is_param: true,
+                is_mutable: false,
+                ..
+            };
+            locals_mut[2] = |lowered_program|::LoweredLocal {
+                sym_id: 6u32,
+                type_id: 20u32,
+                is_param: false,
+                is_mutable: false,
+                ..
+            };
+            locals_mut[3] = |lowered_program|::LoweredLocal {
+                sym_id: 7u32,
+                type_id: 20u32,
+                is_param: false,
+                is_mutable: false,
+                ..
+            };
+            locals_mut[4] = |lowered_program|::LoweredLocal {
+                sym_id: 8u32,
+                type_id: 20u32,
+                is_param: false,
+                is_mutable: false,
+                ..
+            };
+            locals_mut[5] = |lowered_program|::LoweredLocal {
+                sym_id: 7u32,
+                type_id: 20u32,
+                is_param: false,
+                is_mutable: true,
+                ..
+            };
+            program.local_count = 6u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Positive graph (outer defined BEFORE caller to verify multi-pass forwarding convergence):
+    // 0: outer: OP_PARAM local 2 (outer.cb)
+    // 1: outer: OP_CALL helper(spec 12) with arg [1] -> forwards outer.cb to helper.cb
+    // 2: caller: OP_MACHINE_VALUE target_a (spec 10, sym 1)
+    // 3: caller: OP_STORE_LOCAL local 3 (local_f) = inst 3
+    // 4: caller: OP_LOAD_LOCAL local 3 (local_f)
+    // 5: caller: OP_STORE_LOCAL local 4 (local_g) = inst 5  (immutable local alias!)
+    // 6: caller: OP_LOAD_LOCAL local 4 (local_g)
+    // 7: caller: OP_CALL outer(spec 13) with arg [7] -> binds outer.cb = target_a via alias!
+    // 8: direct call: OP_INDIRECT_CALL operand = inst 3 (direct OP_MACHINE_VALUE)
+    // 9: aliased local call: OP_INDIRECT_CALL operand = inst 7 (OP_LOAD_LOCAL local_g)
+    // 10: helper param call: OP_PARAM local 1 (helper.cb)
+    // 11: helper param call: OP_INDIRECT_CALL operand = inst 11 (OP_PARAM helper.cb)
+    let arg_outer_fwd: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    let arg_caller_alias: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 7u32);
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 14u64));
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut.length >= 14u64 {
+        true -> {
+            insts_mut[0] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: 20u32,
+                arg_a: 2u32,
+                ..
+            };
+            insts_mut[1] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 12u32,
+                arg_b: arg_outer_fwd,
+                imm_u64: 1u64,
+                ..
+            };
+            insts_mut[2] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_MACHINE_VALUE,
+                type_id: 20u32,
+                arg_a: 10u32,
+                arg_b: 1u32,
+                ..
+            };
+            insts_mut[3] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_STORE_LOCAL,
+                type_id: 20u32,
+                arg_a: 3u32,
+                arg_b: 3u32,
+                ..
+            };
+            insts_mut[4] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_LOAD_LOCAL,
+                type_id: 20u32,
+                arg_a: 3u32,
+                ..
+            };
+            insts_mut[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_STORE_LOCAL,
+                type_id: 20u32,
+                arg_a: 4u32,
+                arg_b: 5u32,
+                ..
+            };
+            insts_mut[6] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_LOAD_LOCAL,
+                type_id: 20u32,
+                arg_a: 4u32,
+                ..
+            };
+            insts_mut[7] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 13u32,
+                arg_b: arg_caller_alias,
+                imm_u64: 1u64,
+                ..
+            };
+            insts_mut[8] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_INDIRECT_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 3u32,
+                ..
+            };
+            insts_mut[9] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_INDIRECT_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 7u32,
+                ..
+            };
+            insts_mut[10] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: 20u32,
+                arg_a: 1u32,
+                ..
+            };
+            insts_mut[11] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_INDIRECT_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 11u32,
+                ..
+            };
+            program.inst_count = 12u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    |callbacks|::reset(@mutable arenas.callbacks, 5u64);
+    check(|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
+    check(|callbacks|::target_at(@arenas.callbacks, 0u64) == 10u32); // helper.cb resolved via forwarding!
+    check(|callbacks|::target_at(@arenas.callbacks, 1u64) == 10u32); // outer.cb resolved via local alias!
+    check(|callbacks|::target_at(@arenas.callbacks, 3u64) == 10u32); // local_g resolved via local_f!
+    // Direct OP_MACHINE_VALUE indirect call, aliased local indirect call, and forwarded param indirect call all resolve to spec 10!
+    check(|callbacks|::resolve_call(@types, @program, @arenas.callbacks, 2u64, 8u64, true) == 10u32);
+    check(|callbacks|::resolve_call(@types, @program, @arenas.callbacks, 2u64, 9u64, true) == 10u32);
+    check(|callbacks|::resolve_call(@types, @program, @arenas.callbacks, 10u64, 11u64, true) == 10u32);
+
+    // Negative twin 1: aliased local without plain_closed contract fails closed in resolve_call.
+    let insts_neg: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_neg.length >= 14u64 {
+        true -> {
+            insts_neg[12] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_LOAD_LOCAL,
+                type_id: 20u32,
+                arg_a: 5u32,
+                ..
+            };
+            insts_neg[13] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_INDIRECT_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 13u32,
+                ..
+            };
+            insts_neg[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_STORE_LOCAL,
+                type_id: 20u32,
+                arg_a: 5u32,
+                arg_b: 5u32,
+                ..
+            };
+            insts_neg[6] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_LOAD_LOCAL,
+                type_id: 20u32,
+                arg_a: 5u32,
+                ..
+            };
+            program.inst_count = 14u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |callbacks|::reset(@mutable arenas.callbacks, 5u64);
+    check(|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
+    check(|callbacks|::resolve_call(@types, @program, @arenas.callbacks, 2u64, 13u64, true) == 0u32);
+
+    // Negative twin 2: mutable local alias fails closed in collect.
+    let insts_mut_neg: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut_neg.length >= 14u64 {
+        true -> {
+            insts_mut_neg[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_STORE_LOCAL,
+                type_id: 20u32,
+                arg_a: 6u32,
+                arg_b: 5u32,
+                ..
+            };
+            program.inst_count = 8u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |callbacks|::reset(@mutable arenas.callbacks, 5u64);
+    check(!|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
+
+    // Negative twin 3: conflicting targets bound to the same formal fail closed in collect.
+    let arg_conflict: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 10u32);
+    let insts_conflict: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_conflict.length >= 14u64 {
+        true -> {
+            insts_conflict[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_STORE_LOCAL,
+                type_id: 20u32,
+                arg_a: 4u32,
+                arg_b: 5u32,
+                ..
+            };
+            insts_conflict[6] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_LOAD_LOCAL,
+                type_id: 20u32,
+                arg_a: 4u32,
+                ..
+            };
+            insts_conflict[9] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_MACHINE_VALUE,
+                type_id: 20u32,
+                arg_a: 11u32,
+                arg_b: 2u32,
+                ..
+            };
+            insts_conflict[10] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CALL,
+                type_id: |typed_table|::TYPE_UNIT,
+                arg_a: 13u32,
+                arg_b: arg_conflict,
+                imm_u64: 1u64,
+                ..
+            };
+            program.inst_count = 11u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |callbacks|::reset(@mutable arenas.callbacks, 5u64);
+    check(!|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
+
+    // Negative twin 4: unresolved callback parameter (no caller binds outer.cb) fails closed cleanly.
+    program.inst_count = 2u32;
+    |callbacks|::reset(@mutable arenas.callbacks, 5u64);
+    check(!|callbacks|::collect(@types, @program, @mutable arenas.callbacks, 0u64));
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
 }
