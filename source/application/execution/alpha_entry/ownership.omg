@@ -101,7 +101,7 @@ machine resolution(
     outcome
 }
 
-// OCREQ groups edges by alias first. Each validated scope is already
+// Compiler requests group edges by alias first. Each validated scope is already
 // sorted by alias, so concatenate Product then Build for the owner record.
 machine resolve_edges(
     bytes: @[u8],

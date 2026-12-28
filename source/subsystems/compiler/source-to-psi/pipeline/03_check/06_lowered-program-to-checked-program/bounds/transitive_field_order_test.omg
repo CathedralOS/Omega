@@ -418,7 +418,7 @@ public machine test_call_local_record_field_guard_twins()
 
 // ============================================================================
 // 3. Immutable by-value record parameter preserved across local @mutable slice
-//    writes and @mutable-taking calls (models `extract_ocreq_subject_in`).
+//    writes and @mutable-taking calls (models `extract_compiler_request_subject_in`).
 // ============================================================================
 machine build_immutable_value_across_mut_local_slice_program(
     program: @mutable |lpir|::LoweredProgram,

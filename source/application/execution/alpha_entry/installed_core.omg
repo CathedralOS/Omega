@@ -35,7 +35,7 @@ public machine check(
         false -> result,
         true -> {
             let expected: [u8; 32] = default_build();
-            compare(bytes, start +| |request|::OCREQ_COMMITMENT_BYTES, @expected, 0)
+            compare(bytes, start +| |request|::COMPILER_REQUEST_COMMITMENT_BYTES, @expected, 0)
         }
     };
     outcome

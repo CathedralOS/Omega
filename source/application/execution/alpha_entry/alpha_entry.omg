@@ -2,7 +2,7 @@
 // Reaches only `StandardInput`, `StandardOutput`, and `ProcessExit` (a strict
 // subset of the Alpha VM's `{StandardInput, StandardOutput, ProcessExit,
 // OsPageMemory}` ceiling per `bootstrap/alpha/SEMANTICS.md`), reading one
-// framed OCREQ V1 request from stdin and writing either the unwrapped Alpha
+// framed compiler request v1 packet from stdin and writing either the unwrapped Alpha
 // bootstrap tape (Complete, exit 0) or a canonical OCOUT V1 failure frame
 // (Reject / Incomplete / InternalFailure, exits 1..3) to stdout per
 // `wiki/spec/build/compiler_request.md`.
@@ -22,7 +22,7 @@ use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
+public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = |compiler|::ARTIFACT_CAPACITY;
 public const ALPHA_RESPONSE_CAPACITY: u64 = |compiler|::ALPHA_TAPE_CODE_REGION_BYTES;
 
@@ -429,7 +429,7 @@ data ByteOrder [copy] {
     case Later;
 }
 
-// OCREQ compares raw bytes. A proper prefix precedes its extensions.
+// Compiler requests compare raw bytes. A proper prefix precedes its extensions.
 machine byte_order(
     left: @[u8],
     right: @[u8]
@@ -1085,7 +1085,7 @@ machine snapshot_failure(
     failed
 }
 
-// OCREQ orders edges by requester, raw alias bytes and then scope.
+// Compiler requests order edges by requester, raw alias bytes and then scope.
 // Strict order also establishes uniqueness within each purpose.
 machine follows_dependency(
     bytes: @[u8],
@@ -1350,7 +1350,7 @@ machine collect_dependency_edges(
     }
 }
 
-machine extract_ocreq_subject(
+machine extract_compiler_request_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
@@ -1362,13 +1362,13 @@ machine extract_ocreq_subject(
 {
     let count: u64 = structure.package_count as u64;
     transition {
-        count <= OWNERS_SMALL -> extract_ocreq_subject_small(request_bytes, structure, keys, catalog_files, builds, activation_order),
-        count <= OWNERS_MEDIUM -> extract_ocreq_subject_medium(request_bytes, structure, keys, catalog_files, builds, activation_order),
-        _ -> extract_ocreq_subject_large(request_bytes, structure, keys, catalog_files, builds, activation_order)
+        count <= OWNERS_SMALL -> extract_compiler_request_subject_small(request_bytes, structure, keys, catalog_files, builds, activation_order),
+        count <= OWNERS_MEDIUM -> extract_compiler_request_subject_medium(request_bytes, structure, keys, catalog_files, builds, activation_order),
+        _ -> extract_compiler_request_subject_large(request_bytes, structure, keys, catalog_files, builds, activation_order)
     }
 }
 
-machine extract_ocreq_subject_small(
+machine extract_compiler_request_subject_small(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
@@ -1379,10 +1379,10 @@ machine extract_ocreq_subject_small(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable owners: [OwnerDependencies; OWNERS_SMALL];
-    extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
+    extract_compiler_request_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
 }
 
-machine extract_ocreq_subject_medium(
+machine extract_compiler_request_subject_medium(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
@@ -1393,10 +1393,10 @@ machine extract_ocreq_subject_medium(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable owners: [OwnerDependencies; OWNERS_MEDIUM];
-    extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
+    extract_compiler_request_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
 }
 
-machine extract_ocreq_subject_large(
+machine extract_compiler_request_subject_large(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
@@ -1419,7 +1419,7 @@ machine extract_ocreq_subject_large(
             },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_owners } -> {
             mutable owners_buffer: |dynamic_buffer|::DynamicBuffer<OwnerDependencies> = move owned_owners;
-            let result: SubjectExtraction = extract_ocreq_subject_in(
+            let result: SubjectExtraction = extract_compiler_request_subject_in(
                 request_bytes,
                 structure,
                 keys,
@@ -1435,7 +1435,7 @@ machine extract_ocreq_subject_large(
     outcome
 }
 
-machine extract_ocreq_subject_in(
+machine extract_compiler_request_subject_in(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
@@ -1546,7 +1546,7 @@ machine extract_ocreq_subject_in(
             !structure.complete -> extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
             !supports_invocation(request_bytes, structure) -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
             !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
-            !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, |standalone|::OCREQ_HEADER_BYTES),
+            !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, |standalone|::COMPILER_REQUEST_HEADER_BYTES),
             _ ->
                 match |standalone|::check_commitment(request_bytes, structure) {
                     |standalone|::Binding::Mismatch { offset } -> extraction_failure(EXTRACT_REJECT_SUBJECT, offset),
@@ -1817,25 +1817,25 @@ public machine dispatch(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let selected_outcome: Dispatch = match truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
+    let selected_outcome: Dispatch = match truncated || request_bytes.length > |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES {
         true -> {
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                 response_output,
                 |standalone|::HALT_INCOMPLETE,
                 |standalone|::SPACE_REQUEST,
                 26u32,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
+                |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES,
                 0u32,
                 0u32,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64
+                |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES,
+                |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES + 1u64
             );
             Dispatch::Respond {
                 outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
             }
         },
         false -> {
-            let structure: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(request_bytes);
+            let structure: |standalone|::RequestStructureResult = |standalone|::check_compiler_request_structure(request_bytes);
             match {
                 !structure.subject_complete -> {
                     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1857,8 +1857,8 @@ public machine dispatch(
                         outcome: dispatch_result(encoded, exit, response_output.length)
                     }
                 },
-                structure.subject_end < |standalone|::OCREQ_HEADER_BYTES || structure.subject_end > request_bytes.length ->
-                    malformed_request(response_output, |standalone|::OCREQ_HEADER_BYTES),
+                structure.subject_end < |standalone|::COMPILER_REQUEST_HEADER_BYTES || structure.subject_end > request_bytes.length ->
+                    malformed_request(response_output, |standalone|::COMPILER_REQUEST_HEADER_BYTES),
                 _ -> {
                     let count: u64 = structure.package_count as u64;
                     match {
@@ -1880,7 +1880,7 @@ machine dispatch_identities_small(
     response_output: @mutable [u8]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end >= |standalone|::COMPILER_REQUEST_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= OWNERS_SMALL
     reaches |virtual_memory|::OsPageMemory
@@ -1897,7 +1897,7 @@ machine dispatch_identities_medium(
     response_output: @mutable [u8]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end >= |standalone|::COMPILER_REQUEST_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= OWNERS_MEDIUM
     reaches |virtual_memory|::OsPageMemory
@@ -1914,7 +1914,7 @@ machine dispatch_identities_large(
     response_output: @mutable [u8]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end >= |standalone|::COMPILER_REQUEST_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -1941,7 +1941,7 @@ machine dispatch_with_identities(
     identities: @mutable [[u8; 32]]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end >= |standalone|::COMPILER_REQUEST_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= identities.length
     reaches |virtual_memory|::OsPageMemory
@@ -1949,17 +1949,17 @@ machine dispatch_with_identities(
 {
     // Check canonical keys before interpreting any edge ordinal.
     mutable hasher: |blake3|::Hasher;
-    let keys: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let keys: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable hasher,
         request_bytes,
-        |standalone|::OCREQ_HEADER_BYTES,
+        |standalone|::COMPILER_REQUEST_HEADER_BYTES,
         structure.subject_end,
         identities
     );
     let selected_outcome: Dispatch = match keys.complete && keys.package_count == structure.package_count as u64 {
         false -> malformed_request(response_output, keys.malformed_offset),
         true -> {
-            let extracted: SubjectExtraction = extract_ocreq_subject(
+            let extracted: SubjectExtraction = extract_compiler_request_subject(
                 request_bytes,
                 structure,
                 identities,

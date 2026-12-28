@@ -598,7 +598,7 @@ public machine test_standalone_request_packet_uses_the_sealed_request_and_produc
                             require_true(|byte_buffer|::bytes_equal(unit_path, "source/subsystems/compiler/facade/standalone_request/standalone_request.omg"));
                             require_true(blocks? check_unit_matches_disk(repo_root, arena, loc_unit.start, loc_unit.end, unit_path));
                             let driver: @[u8] = @arena[loc_driver.start..loc_driver.end];
-                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_ocreq_structure(") == 2u64);
+                            require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_compiler_request_structure(") == 2u64);
                             require_true(|byte_buffer|::bytes_count(driver, "|subject|::check_commitment(") == 2u64);
                             require_true(!(|byte_buffer|::bytes_find_from(driver, "|subject|::encode_ocout_frame(", 0u64) in |byte_buffer|::FindOutcome::Missing));
                             require_true(!(|byte_buffer|::bytes_find_from(driver, "mutable request: [u8;", 0u64) in |byte_buffer|::FindOutcome::Missing));
