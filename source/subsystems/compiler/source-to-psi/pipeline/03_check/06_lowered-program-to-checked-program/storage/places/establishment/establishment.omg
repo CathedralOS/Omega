@@ -476,3 +476,129 @@ public machine verify_owed_are_minted(
 ) -> MintedCheckResult {
     check_owed_minted_step(ops, data_domain_sorted, named_scratch, 0u64)
 }
+
+// Mirrors `#29782` `storage/places/establishment.rs::declared_domain_predicates`
+// zero-allocation prefilter:
+// Short-circuits on empty `whole`, single-element `whole` without allocating an
+// intermediate domains list, and non-matching `projected` rows (path length +
+// matching carrier + non-`Truth` predicate) before walking structural types.
+public const DOMAIN_PREFILTER_EMPTY: u8 = 0u8;
+public const DOMAIN_PREFILTER_SINGLE_WHOLE: u8 = 1u8;
+public const DOMAIN_PREFILTER_WALK_REQUIRED: u8 = 2u8;
+
+public data StructuralDomainMeta [copy] {
+    carrier: u64;
+    has_non_truth_predicate: bool8;
+}
+
+public data DomainPrefilterResult [copy] {
+    action: u8;
+    single_domain_id: u64;
+}
+
+machine domain_matches_carrier(
+    domains: @[StructuralDomainMeta],
+    domain_id: u64,
+    expected_carrier: u64
+) -> bool8 {
+    let outcome: bool8 = match domain_id < domains.length {
+        false -> false,
+        true -> {
+            let meta: StructuralDomainMeta = domains[domain_id];
+            meta.carrier == expected_carrier && meta.has_non_truth_predicate
+        }
+    };
+    outcome
+}
+
+public machine prefilter_declared_domain_predicates(
+    owner_segment_count: u64,
+    expected_carrier: u64,
+    domains: @[StructuralDomainMeta],
+    whole_domains: @[u64],
+    whole_count: u64,
+    projected: @[ProjectedQualification],
+    projected_count: u64
+) -> DomainPrefilterResult
+    requires whole_count <= whole_domains.length
+    requires projected_count <= projected.length
+{
+    let outcome: DomainPrefilterResult = match owner_segment_count == 0u64 {
+        true ->
+            match {
+                whole_count == 0u64 -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID },
+                whole_count == 1u64 -> {
+                    let only_domain: u64 = whole_domains[0u64];
+                    match domain_matches_carrier(domains, only_domain, expected_carrier) {
+                        true -> DomainPrefilterResult {
+                                action: DOMAIN_PREFILTER_SINGLE_WHOLE,
+                                single_domain_id: only_domain
+                            },
+                        false -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
+                    }
+                },
+                any_whole_matches(domains, whole_domains, whole_count, expected_carrier, 0u64) ->
+                    DomainPrefilterResult {
+                        action: DOMAIN_PREFILTER_WALK_REQUIRED,
+                        single_domain_id: NO_ID
+                    },
+                _ -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
+            },
+        false ->
+            match projected_count > 0u64 && any_projected_matches(domains, projected, projected_count, owner_segment_count, expected_carrier, 0u64) {
+                true -> DomainPrefilterResult {
+                        action: DOMAIN_PREFILTER_WALK_REQUIRED,
+                        single_domain_id: NO_ID
+                    },
+                false -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
+            }
+    };
+    outcome
+
+    machine any_whole_matches(
+        domains: @[StructuralDomainMeta],
+        whole_domains: @[u64],
+        whole_count: u64,
+        expected_carrier: u64,
+        index: u64
+    ) -> bool8
+        requires whole_count <= whole_domains.length
+        requires index <= whole_count
+        terminates by whole_count - index
+    {
+        let matched: bool8 = match index < whole_count {
+            false -> false,
+            true ->
+                match domain_matches_carrier(domains, whole_domains[index], expected_carrier) {
+                    true -> true,
+                    false -> any_whole_matches(domains, whole_domains, whole_count, expected_carrier, index + 1u64)
+                }
+        };
+        matched
+    }
+
+    machine any_projected_matches(
+        domains: @[StructuralDomainMeta],
+        projected: @[ProjectedQualification],
+        projected_count: u64,
+        owner_segment_count: u64,
+        expected_carrier: u64,
+        index: u64
+    ) -> bool8
+        requires projected_count <= projected.length
+        requires index <= projected_count
+        terminates by projected_count - index
+    {
+        let matched: bool8 = match index < projected_count {
+            false -> false,
+            true -> {
+                let row: ProjectedQualification = projected[index];
+                match row.path_len == owner_segment_count && domain_matches_carrier(domains, row.domain_id, expected_carrier) {
+                    true -> true,
+                    false -> any_projected_matches(domains, projected, projected_count, owner_segment_count, expected_carrier, index + 1u64)
+                }
+            }
+        };
+        matched
+    }
+}

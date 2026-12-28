@@ -220,3 +220,115 @@ public machine test_wired_establishment_entrypoints()
     assert_true(|entry_cells|::unwritten_entry_observation_allowed(true, true, false, 1u64, 2u64, @writes[..], true, true));
     assert_true(!|entry_cells|::unwritten_entry_observation_allowed(true, true, true, 1u64, 2u64, @writes[..], true, true));
 }
+
+public machine test_declared_domain_predicates_zero_alloc_prefilter_twins()
+    satisfies StorageEstablishmentTests::run
+    crashes? Trap
+{
+    let domains: [|establishment|::StructuralDomainMeta; 4] = [
+        |establishment|::StructuralDomainMeta { carrier: 10u64, has_non_truth_predicate: false }, // 0: Truth-only predicate
+        |establishment|::StructuralDomainMeta { carrier: 20u64, has_non_truth_predicate: true }, // 1: different carrier
+        |establishment|::StructuralDomainMeta { carrier: 10u64, has_non_truth_predicate: true }, // 2: matches carrier 10 + non-Truth
+        |establishment|::StructuralDomainMeta { carrier: 10u64, has_non_truth_predicate: true } // 3: second match
+    ];
+    let whole_none: [u64; 2] = [0u64, 1u64];
+    let whole_one_match: [u64; 1] = [2u64];
+    let whole_one_miss: [u64; 1] = [0u64];
+    let whole_multi_match: [u64; 2] = [0u64, 2u64];
+    let projected: [|establishment|::ProjectedQualification; 2] = [
+        |establishment|::ProjectedQualification { path_offset: 0u64, path_len: 1u64, domain_id: 2u64 },
+        |establishment|::ProjectedQualification { path_offset: 1u64, path_len: 2u64, domain_id: 0u64 }
+    ];
+
+    // Empty whole -> EMPTY without allocating.
+    let r_empty: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        0u64,
+        10u64,
+        @domains[..],
+        @whole_none[..],
+        0u64,
+        @projected[..],
+        2u64
+    );
+    assert_true(r_empty.action == |establishment|::DOMAIN_PREFILTER_EMPTY);
+
+    // Single whole matching carrier + non-Truth -> SINGLE_WHOLE direct fast path (zero domains alloc).
+    let r_single: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        0u64,
+        10u64,
+        @domains[..],
+        @whole_one_match[..],
+        1u64,
+        @projected[..],
+        0u64
+    );
+    assert_true(r_single.action == |establishment|::DOMAIN_PREFILTER_SINGLE_WHOLE && r_single.single_domain_id == 2u64);
+
+    // Single whole Truth-only -> EMPTY.
+    let r_single_truth: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        0u64,
+        10u64,
+        @domains[..],
+        @whole_one_miss[..],
+        1u64,
+        @projected[..],
+        0u64
+    );
+    assert_true(r_single_truth.action == |establishment|::DOMAIN_PREFILTER_EMPTY);
+
+    // Multi whole with zero matching carrier/non-Truth -> EMPTY; with 1 match -> WALK_REQUIRED.
+    let r_multi_miss: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        0u64,
+        10u64,
+        @domains[..],
+        @whole_none[..],
+        2u64,
+        @projected[..],
+        0u64
+    );
+    assert_true(r_multi_miss.action == |establishment|::DOMAIN_PREFILTER_EMPTY);
+    let r_multi_hit: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        0u64,
+        10u64,
+        @domains[..],
+        @whole_multi_match[..],
+        2u64,
+        @projected[..],
+        0u64
+    );
+    assert_true(r_multi_hit.action == |establishment|::DOMAIN_PREFILTER_WALK_REQUIRED);
+
+    // Projected path length 1 matches row 0 (carrier 10, non-Truth) -> WALK_REQUIRED.
+    let r_proj_hit: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        1u64,
+        10u64,
+        @domains[..],
+        @whole_none[..],
+        0u64,
+        @projected[..],
+        2u64
+    );
+    assert_true(r_proj_hit.action == |establishment|::DOMAIN_PREFILTER_WALK_REQUIRED);
+
+    // Projected path length 2 only has Truth-only row 1 -> EMPTY; path length 3 has no row -> EMPTY.
+    let r_proj_truth: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        2u64,
+        10u64,
+        @domains[..],
+        @whole_none[..],
+        0u64,
+        @projected[..],
+        2u64
+    );
+    assert_true(r_proj_truth.action == |establishment|::DOMAIN_PREFILTER_EMPTY);
+    let r_proj_len3: |establishment|::DomainPrefilterResult = |establishment|::prefilter_declared_domain_predicates(
+        3u64,
+        10u64,
+        @domains[..],
+        @whole_none[..],
+        0u64,
+        @projected[..],
+        2u64
+    );
+    assert_true(r_proj_len3.action == |establishment|::DOMAIN_PREFILTER_EMPTY);
+}

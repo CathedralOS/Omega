@@ -7,6 +7,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // refusals, and acyclic value-equality filtering.
 
 use linear.omg as linear_prover;
+use bounds_and_images.omg as bounds_prover;
 use arithmetic.omg as arith_ep;
 
 public trait LinearArithmeticTests {
@@ -2041,6 +2042,106 @@ public machine test_cycle_in_ninth_dependency()
             );
             assert_condition(after.succeeded && after.kept_count == 0u64);
             |dynamic_buffer|::release::<u64>(move edges);
+        }
+    };
+}
+
+public machine test_translated_equality_diff_index_both_orientations_and_refusal()
+    satisfies LinearArithmeticTests::run
+    crashes? Trap
+{
+    match |dynamic_buffer|::allocate_zeroed::<|linear_prover|::LinearTerm>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable term_store: |dynamic_buffer|::DynamicBuffer<|linear_prover|::LinearTerm> = move buffer;
+            let math_c: u8 = |linear_prover|::CARRIER_MATHEMATICAL;
+            let nodes: [|linear_prover|::LinearExprNode; 9] = [
+                make_atom_node(10u64, math_c, 64u64, false),
+                make_atom_node(11u64, math_c, 64u64, false),
+                make_atom_node(12u64, math_c, 64u64, false),
+                make_atom_node(13u64, math_c, 64u64, false),
+                make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, math_c, 0u64, 1u64, false),
+                make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, math_c, 1u64, 3u64, false),
+                make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, math_c, 0u64, 5u64, false),
+                make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, math_c, 2u64, 3u64, false),
+                make_binary_node(|linear_prover|::LINEAR_EXPR_SUBTRACT, math_c, 7u64, 4u64, false)
+            ];
+            let eq_facts: [|bounds_prover|::BoundFact; 1] = [|bounds_prover|::BoundFact { kind: |bounds_prover|::FACT_MATH_EQUAL, is_definition_axiom: false, is_arm_only: false, left_term: 4u64, right_term: 2u64, arm_one_fact: |bounds_prover|::INVALID_FACT_ID, arm_two_fact: |bounds_prover|::INVALID_FACT_ID }];
+            mutable atoms: [|linear_prover|::AtomDescriptor; 8];
+            mutable frames: [|linear_prover|::ExprWorkFrame; 16];
+            mutable entries: [|bounds_prover|::EqualityDiffEntry; 4];
+            mutable unnormalized: [u64; 4];
+
+            let summary: |bounds_prover|::EqualityDiffIndexSummary = |bounds_prover|::build_equality_diff_index_slice(
+                @mutable term_store,
+                @nodes[..],
+                9u64,
+                @eq_facts[..],
+                1u64,
+                @mutable atoms[..],
+                0u64,
+                @mutable frames[..],
+                @mutable entries[..],
+                @mutable unnormalized[..],
+                128u64
+            );
+            let norm_both: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+                @mutable term_store,
+                @nodes[..],
+                9u64,
+                6u64,
+                @mutable atoms[..],
+                summary.next_atom_count,
+                @mutable frames[..],
+                128u64
+            );
+            let norm_by: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+                @mutable term_store,
+                @nodes[..],
+                9u64,
+                7u64,
+                @mutable atoms[..],
+                norm_both.next_atom_count,
+                @mutable frames[..],
+                128u64
+            );
+            let norm_bad: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+                @mutable term_store,
+                @nodes[..],
+                9u64,
+                8u64,
+                @mutable atoms[..],
+                norm_by.next_atom_count,
+                @mutable frames[..],
+                128u64
+            );
+            let fwd_diff: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@mutable term_store, @norm_by.form, @norm_both.form);
+            let rev_diff: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@mutable term_store, @norm_both.form, @norm_by.form);
+            let hit_fwd: |bounds_prover|::TranslatedEqualityMatch = |bounds_prover|::lookup_translated_equality_diff(
+                @mutable term_store,
+                @entries[..],
+                summary.entry_count,
+                @fwd_diff.form
+            );
+            let hit_rev: |bounds_prover|::TranslatedEqualityMatch = |bounds_prover|::lookup_translated_equality_diff(
+                @mutable term_store,
+                @entries[..],
+                summary.entry_count,
+                @rev_diff.form
+            );
+            let miss: |bounds_prover|::TranslatedEqualityMatch = |bounds_prover|::lookup_translated_equality_diff(
+                @mutable term_store,
+                @entries[..],
+                summary.entry_count,
+                @norm_bad.form
+            );
+            let ok: bool8 = summary.entry_count == 2u64 && summary.unnormalized_count == 0u64 && norm_both.succeeded && norm_by.succeeded && norm_bad.succeeded
+                && fwd_diff.succeeded && rev_diff.succeeded && hit_fwd.found && hit_fwd.fact_index == 0u64 && !hit_fwd.reversed && hit_rev.found
+                && hit_rev.fact_index == 0u64 && hit_rev.reversed && !miss.found;
+            |dynamic_buffer|::release::<|linear_prover|::LinearTerm>(move term_store);
+            assert_condition(ok);
         }
     };
 }
