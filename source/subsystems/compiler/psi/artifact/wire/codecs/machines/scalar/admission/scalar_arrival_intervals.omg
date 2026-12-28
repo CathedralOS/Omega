@@ -1,0 +1,1467 @@
+// Incoming scalar interval, arithmetic displacement, order, and case-payload
+// witness proofs for dispatch arrival admission.
+
+use codecs/machines/records/edge_predicates.omg as guarantees;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/structural_cases.omg as cases;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/layout/native_record_places.omg as local_records;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/scalar/admission/scalar_guard_facts.omg as guard_facts;
+
+public machine declared(
+    formals: @[|scalar|::ScalarValue],
+    value: u64,
+    carrier: |scalar|::ScalarType,
+    index: u64
+) -> bool8
+    requires index <= formals.length
+    terminates by formals.length - index
+{
+    transition {
+        index == formals.length -> false,
+        formals[index].id == value -> |scalar|::same_type(formals[index].scalar_type, carrier),
+        _ -> declared(formals, value, carrier, index + 1)
+    }
+}
+
+// A cut header contributes only its own declared scalar facts. This is
+// reached after substituting the chosen incoming edge. The entire owner
+// is rejected unless every initial and preserving edge proves its row.
+machine parameter_bounds(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    value: u64,
+    interval: |ranges|::ScalarInterval,
+    remaining: u64
+) -> |ranges|::ScalarInterval
+    terminates by remaining
+{
+    let slot: u64 = body.first_block +| (remaining -| 1);
+    let outcome: |ranges|::ScalarInterval = match {
+        remaining == 0 -> |range_evidence|::narrow(@body.requirements, |conditions|::Term::Value { id: value }, interval, body.requirements.count),
+        slot >= blocks.length -> |ranges|::ScalarInterval { .. },
+        _ -> {
+            let row: |scalar|::ScalarBlock = blocks[slot];
+            let first: u64 = row.first_param;
+            let count: u64 = row.param_count;
+            match {
+                first > parameters.length || count > parameters.length - first -> |ranges|::ScalarInterval { .. },
+                declared(@parameters[first..first + count], value, interval.ty, 0) -> predecessor_bounds(bytes, locals, row, parameters, value, interval),
+                _ -> parameter_bounds(bytes, locals, blocks, parameters, body, value, interval, remaining - 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine predecessor_bounds(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    target: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    value: u64,
+    interval: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let outcome: |ranges|::ScalarInterval = match {
+        target.first_param > parameters.length || target.param_count > parameters.length - target.first_param -> |ranges|::ScalarInterval { .. },
+        !declared(@parameters[target.first_param..target.first_param + target.param_count], value, interval.ty, 0) -> interval,
+        _ -> header_bounds(bytes, locals, target, |conditions|::Term::Value { id: value }, interval)
+    };
+    outcome
+}
+
+public machine header_bounds(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    target: |scalar|::ScalarBlock,
+    subject: |conditions|::Term,
+    interval: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    mutable proved: bool8;
+    |guard_facts|::header_facts(bytes, locals, target, subject, interval, |conditions|::Comparison { .. }, @mutable proved)
+}
+
+public machine parameter_position(
+    formals: @[|scalar|::ScalarValue],
+    value: u64,
+    index: u64
+) -> u64
+    requires index <= formals.length
+    terminates by formals.length - index
+{
+    transition {
+        index == formals.length -> index,
+        formals[index].id == value -> index,
+        _ -> parameter_position(formals, value, index + 1)
+    }
+}
+
+public machine incoming_value(
+    block_parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    arguments: @[u64],
+    target: |scalar|::ScalarBlock,
+    successor: |scalar|::ScalarSuccessor,
+    value: u64
+) -> u64
+    requires target.first_param <= block_parameters.length && target.param_count <= block_parameters.length - target.first_param
+{
+    let ordinal: u64 = parameter_position(@block_parameters[target.first_param..target.first_param + target.param_count], value, 0);
+    let position: u64 = successor.argument_start +| ordinal;
+    transition {
+        ordinal == target.param_count -> value,
+        ordinal < successor.argument_count && position < body.argument_end && position < arguments.length -> arguments[position],
+        _ -> 0
+    }
+}
+
+public machine incoming_interval(
+    record_rows: @[|inputs|::Input],
+    runtime_indices: @[|scalar|::RuntimeIndex],
+    record_results: @[|inputs|::RecordResult],
+    established: @[|ranges|::ScalarInterval],
+    bytes: @[u8],
+    empty: @|local_records|::Locals,
+    edge: |guard_facts|::ArrivalEdge,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    slot: u64,
+    value: u64,
+    constraint: |ranges|::ScalarInterval,
+    calculation: |guard_facts|::ArrivalArithmetic,
+    wanted: |scalar|::BooleanGuard,
+    remaining: u64
+) -> |ranges|::ScalarInterval
+    terminates by remaining
+{
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let displacement: i128 = calculation.displacement;
+    let definition: u64 = |guard_facts|::producer(operations, body.operation_count, value);
+    let defined_here: bool8 = edge.edge == 0 && definition < body.operation_count && definition < operations.length && slot < block_rows.length
+        && definition >= block_rows[slot].first_op && definition - block_rows[slot].first_op < block_rows[slot].op_count;
+    // A transferred SSA result keeps the range proved in its defining
+    // block. Only the freshly computed prefix belongs to this machine.
+    let interval: |ranges|::ScalarInterval = match edge.edge == 0 && definition < body.operation_count && definition < established.length && established[definition].valid {
+        true -> |ranges|::intersection(constraint, established[definition]),
+        false -> constraint
+    };
+    let outcome: |ranges|::ScalarInterval = match {
+        slot >= block_rows.length || slot >= table.count || value == 0 || !interval.valid || interval.lo > interval.hi -> invalid,
+        displacement < -18446744073709551615i128 || displacement > 18446744073709551615i128 -> invalid,
+        edge.edge == 0 && definition < body.operation_count && definition < operations.length && operations[definition].kind == |scalar|::INTEGER_CONSTANT ->
+            match |scalar|::same_type(operations[definition].result.scalar_type, interval.ty) {
+                true ->
+                    displaced(
+                        |ranges|::constrain(
+                            interval,
+                            |proposition|::EQUAL,
+                            true,
+                            |guarantees|::integer_value(operations[definition].constant, interval.ty.signed)
+                        ),
+                        calculation
+                    ),
+                false -> invalid
+            },
+        remaining == 0 -> invalid,
+        defined_here && definition < operations.length && slot < block_rows.length && (operations[definition].kind == |structural|::OP_EXACT_INTEGER_MULTIPLY || |ranges|::structural_rule(operations[definition].kind) in |ranges|::StructuralRule::Divide || |ranges|::structural_rule(operations[definition].kind) in |ranges|::StructuralRule::Remainder) -> {
+            let operation: |scalar|::ScalarOperation = operations[definition];
+            let multiply: bool8 = operation.kind == |structural|::OP_EXACT_INTEGER_MULTIPLY;
+            let right: u64 = |guard_facts|::producer(operations, definition, operation.right);
+            let swap: bool8 = multiply && (right >= definition || right >= operations.length || operations[right].kind != |scalar|::INTEGER_CONSTANT);
+            let literal: u64 = match swap {
+                true -> |guard_facts|::producer(operations, definition, operation.left),
+                false -> right
+            };
+            let operand: u64 = match swap {
+                true -> operation.right,
+                false -> operation.left
+            };
+            match {
+                operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> invalid,
+                calculation.factor.valid || literal >= definition || literal >= operations.length || operations[literal].kind != |scalar|::INTEGER_CONSTANT ->
+                    displaced(
+                        binary_bounds(
+                            record_rows,
+                            runtime_indices,
+                            record_results,
+                            table,
+                            body,
+                            block_rows,
+                            bytes,
+                            empty,
+                            block_rows[slot],
+                            block_parameters,
+                            operations,
+                            definition,
+                            established,
+                            operation,
+                            interval
+                        ),
+                        calculation
+                    ),
+                !|scalar|::same_type(operations[literal].result.scalar_type, interval.ty) -> invalid,
+                _ -> {
+                    let full: |ranges|::ScalarInterval = |ranges|::full_range(interval.ty);
+                    let factor: |ranges|::ScalarInterval = |ranges|::constrain(
+                        full,
+                        |proposition|::EQUAL,
+                        true,
+                        |guarantees|::integer_value(operations[literal].constant, interval.ty.signed)
+                    );
+                    match {
+                        !factor.valid || factor.lo != factor.hi || (!multiply && factor.lo == 0) -> invalid,
+                        !multiply && factor.lo < 0 -> displaced(interval, calculation),
+                        _ ->
+                            incoming_interval(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                established,
+                                bytes,
+                                empty,
+                                edge,
+                                table,
+                                block_rows,
+                                block_parameters,
+                                body,
+                                operations,
+                                arguments,
+                                slot,
+                                operand,
+                                full,
+                                |guard_facts|::ArrivalArithmetic {
+                                    operation: operation.kind,
+                                    factor: factor,
+                                    result: interval,
+                                    final_displacement: displacement,
+                                    ..
+                                },
+                                wanted,
+                                remaining - 1
+                            )
+                    }
+                }
+            }
+        },
+        // The branch can test the result of the addition itself. Keep
+        // that value intact until we reach its defining block.
+        defined_here && definition < operations.length && slot < block_rows.length && (operations[definition].kind == |structural|::OP_EXACT_INTEGER_ADD || operations[definition].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT) -> {
+            let operation: |scalar|::ScalarOperation = operations[definition];
+            let subtract: bool8 = operation.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT;
+            let right: u64 = |guard_facts|::producer(operations, definition, operation.right);
+            let right_literal: bool8 = right < definition && right < operations.length && operations[right].kind == |scalar|::INTEGER_CONSTANT;
+            let other: u64 = match right_literal {
+                true -> operation.left,
+                false -> operation.right
+            };
+            let constant: u64 = match right_literal {
+                true -> right,
+                false -> |guard_facts|::producer(operations, definition, operation.left)
+            };
+            match {
+                operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> invalid,
+                (subtract && !right_literal) || constant >= definition || constant >= operations.length || operations[constant].kind != |scalar|::INTEGER_CONSTANT ->
+                    displaced(
+                        binary_bounds(
+                            record_rows,
+                            runtime_indices,
+                            record_results,
+                            table,
+                            body,
+                            block_rows,
+                            bytes,
+                            empty,
+                            block_rows[slot],
+                            block_parameters,
+                            operations,
+                            definition,
+                            established,
+                            operation,
+                            interval
+                        ),
+                        calculation
+                    ),
+                !|scalar|::same_type(operations[constant].result.scalar_type, interval.ty) -> invalid,
+                _ -> {
+                    let bits: u64 = operations[constant].constant;
+                    let full: |ranges|::ScalarInterval = |ranges|::full_range(interval.ty);
+                    let literal: |ranges|::ScalarInterval = |ranges|::constrain(
+                        full,
+                        |proposition|::EQUAL,
+                        true,
+                        |guarantees|::integer_value(bits, interval.ty.signed)
+                    );
+                    // The operation's own seal is checked independently. Move
+                    // result constraints back to its operand and keep the exact
+                    // displacement for reconstructing the transferred value.
+                    let prior: |ranges|::ScalarInterval = |ranges|::operand_bound(full, interval, literal, subtract, false);
+                    let delta: i128 = |guarantees|::integer_value(bits, interval.ty.signed);
+                    let next: i128 = match subtract {
+                        true -> displacement -% delta,
+                        false -> displacement +% delta
+                    };
+                    mutable shifted: |guard_facts|::ArrivalArithmetic = calculation;
+                    shifted.displacement = next;
+                    match !literal.valid || literal.lo != literal.hi {
+                        true -> invalid,
+                        false ->
+                            incoming_interval(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                established,
+                                bytes,
+                                empty,
+                                edge,
+                                table,
+                                block_rows,
+                                block_parameters,
+                                body,
+                                operations,
+                                arguments,
+                                slot,
+                                other,
+                                prior,
+                                shifted,
+                                wanted,
+                                remaining - 1
+                            )
+                    }
+                }
+            }
+        },
+        block_rows[slot].id == body.entry_block ->
+            displaced(|range_evidence|::narrow(@body.requirements, |conditions|::Term::Value { id: value }, interval, body.requirements.count), calculation),
+        _ -> {
+            let target: |scalar|::ScalarBlock = block_rows[slot];
+            let previous: u64 = match edge.edge == 0 {
+                true ->
+                    |range_evidence|::guard_predecessor(
+                        @table.cases,
+                        block_rows,
+                        block_parameters,
+                        table.param_count,
+                        arguments,
+                        body.first_block,
+                        body.block_count,
+                        target,
+                        wanted
+                    ),
+                false -> edge.source
+            };
+            let parent: u64 = target.parent;
+            match {
+                target.first_param > block_parameters.length || target.param_count > block_parameters.length - target.first_param -> invalid,
+                // At a join an SSA value from above the join still sees
+                // the guards at its dominator. A newly bound parameter
+                // can use only the header facts proved on every edge.
+                previous == |scalar|::NO_BLOCK_SLOT && edge.edge == 0 && parent != slot && parent >= body.first_block && parent - body.first_block < body.block_count && parent < block_rows.length && parameter_position(@block_parameters[target.first_param..target.first_param + target.param_count], value, 0) == target.param_count ->
+                    incoming_interval(
+                        record_rows,
+                        runtime_indices,
+                        record_results,
+                        established,
+                        bytes,
+                        empty,
+                        edge,
+                        table,
+                        block_rows,
+                        block_parameters,
+                        body,
+                        operations,
+                        arguments,
+                        parent,
+                        value,
+                        interval,
+                        calculation,
+                        |scalar|::BooleanGuard { .. },
+                        remaining - 1
+                    ),
+                previous == |scalar|::NO_BLOCK_SLOT && edge.edge == 0 ->
+                    displaced(parameter_bounds(bytes, empty, block_rows, block_parameters, body, value, interval, body.block_count), calculation),
+                previous >= block_rows.length || previous >= table.count -> invalid,
+                edge.edge == 0 && block_rows[previous].exit in |scalar|::ScalarExit::StructuralCase ->
+                    match block_rows[previous].exit {
+                        |scalar|::ScalarExit::StructuralCase { dispatch } -> {
+                            let selected: |cases|::Dispatch = dispatch;
+                            let arm: u64 = |guard_facts|::unique_case_arm_for_target(
+                                @table.cases,
+                                selected.first,
+                                selected.count,
+                                target.id,
+                                table.cases.arms.length
+                            );
+                            let formals: @[|scalar|::ScalarValue] = @block_parameters[target.first_param..target.first_param + target.param_count];
+                            let ordinal: u64 = parameter_position(formals, value, 0);
+                            match {
+                                arm >= table.cases.count || arm >= table.cases.arms.length || table.cases.arms[arm].count != formals.length -> invalid,
+                                ordinal < formals.length -> displaced(payload_interval(@table.cases, arm, formals, ordinal, interval), calculation),
+                                // The arm binds only its payload. Other SSA values
+                                // keep their dominating definitions and guards.
+                                _ ->
+                                    incoming_interval(
+                                        record_rows,
+                                        runtime_indices,
+                                        record_results,
+                                        established,
+                                        bytes,
+                                        empty,
+                                        |guard_facts|::ArrivalEdge { .. },
+                                        table,
+                                        block_rows,
+                                        block_parameters,
+                                        body,
+                                        operations,
+                                        arguments,
+                                        previous,
+                                        value,
+                                        interval,
+                                        calculation,
+                                        wanted,
+                                        remaining - 1
+                                    )
+                            }
+                        },
+                        _ -> invalid
+                    },
+                _ -> {
+                    let row: |scalar|::ScalarBlock = block_rows[previous];
+                    mutable facts: |range_evidence|::EdgeEvidence;
+                    let successor: |scalar|::ScalarSuccessor = |guard_facts|::incoming_transfer(
+                        block_parameters,
+                        table,
+                        body,
+                        arguments,
+                        target,
+                        row,
+                        edge,
+                        wanted,
+                        @mutable facts
+                    );
+                    let actual: u64 = incoming_value(block_parameters, body, arguments, target, successor, value);
+                    match {
+                        successor.target == 0 || (edge.edge != 0 && successor.edge != edge.edge) -> invalid,
+                        successor.target != target.id || successor.argument_count != target.param_count || actual == 0 -> invalid,
+                        _ -> {
+                            let branch: |scalar|::BooleanGuard = |guard_facts|::normalize_guard(operations, body.operation_count, facts.branch);
+                            let supplied: |scalar|::BooleanGuard = |guard_facts|::normalize_guard(operations, body.operation_count, facts.supplied);
+                            let direct: |ranges|::ScalarInterval = on_branch(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                table,
+                                body,
+                                block_rows,
+                                bytes,
+                                empty,
+                                row,
+                                block_parameters,
+                                operations,
+                                body.operation_count,
+                                established,
+                                branch,
+                                actual,
+                                interval
+                            );
+                            let narrowed: |ranges|::ScalarInterval = on_branch(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                table,
+                                body,
+                                block_rows,
+                                bytes,
+                                empty,
+                                row,
+                                block_parameters,
+                                operations,
+                                body.operation_count,
+                                established,
+                                supplied,
+                                actual,
+                                direct
+                            );
+                            incoming_interval(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                established,
+                                bytes,
+                                empty,
+                                |guard_facts|::ArrivalEdge { .. },
+                                table,
+                                block_rows,
+                                block_parameters,
+                                body,
+                                operations,
+                                arguments,
+                                previous,
+                                actual,
+                                narrowed,
+                                calculation,
+                                match branch.value != 0 {
+                                    true -> branch,
+                                    false -> supplied
+                                },
+                                remaining - 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// A case payload is a definition, not an ordinary jump argument.
+// Keep guards observed after the binding and intersect them with
+// the selected arm's own field range when one is available.
+machine payload_interval(
+    cases_table: @|cases|::Table,
+    arm: u64,
+    formals: @[|scalar|::ScalarValue],
+    ordinal: u64,
+    interval: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let position: u64 = match arm < cases_table.arms.length {
+        true -> cases_table.arms[arm].first +| ordinal,
+        false -> cases_table.used
+    };
+    let outcome: |ranges|::ScalarInterval = match {
+        ordinal >= formals.length || !|scalar|::same_type(formals[ordinal].scalar_type, interval.ty) -> |ranges|::ScalarInterval { .. },
+        position >= cases_table.used || position >= cases_table.bounds.length -> |ranges|::ScalarInterval { .. },
+        !cases_table.bounds[position].valid -> interval,
+        _ -> |ranges|::intersection(interval, cases_table.bounds[position])
+    };
+    outcome
+}
+
+// A guard restricts either the forwarded value or the result of a
+// checked sum or difference containing that value. Use only ranges
+// already established for the other operands in this machine.
+machine on_branch(
+    record_rows: @[|inputs|::Input],
+    runtime_indices: @[|scalar|::RuntimeIndex],
+    record_results: @[|inputs|::RecordResult],
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    block_rows: @[|scalar|::ScalarBlock],
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    predecessor: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    count: u64,
+    established: @[|ranges|::ScalarInterval],
+    branch: |scalar|::BooleanGuard,
+    actual: u64,
+    interval: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let comparison: u64 = |guard_facts|::producer(operations, count, branch.value);
+    let outcome: |ranges|::ScalarInterval = match {
+        comparison >= count || comparison >= operations.length -> interval,
+        _ -> {
+            let test: |scalar|::ScalarOperation = operations[comparison];
+            let relation: u8 = |range_evidence|::edge_relation(test.kind, branch.expected);
+            match {
+                // At the source of the edge, its own header can
+                // establish a closed bound. A failed equality at
+                // that endpoint gives the increment one unit of room.
+                test.kind == |scalar|::INTEGER_EQUAL && !branch.expected && (test.left == actual || test.right == actual) -> {
+                    let peer: u64 = match test.left == actual {
+                        true -> test.right,
+                        false -> test.left
+                    };
+                    let other: |ranges|::ScalarInterval = known_value(
+                        record_rows,
+                        runtime_indices,
+                        record_results,
+                        table,
+                        body,
+                        block_rows,
+                        bytes,
+                        locals,
+                        predecessor,
+                        parameters,
+                        operations,
+                        comparison,
+                        established,
+                        peer,
+                        interval.ty
+                    );
+                    match {
+                        !other.valid || other.lo != other.hi -> interval,
+                        _ -> {
+                            let prior: |ranges|::ScalarInterval = predecessor_bounds(bytes, locals, predecessor, parameters, actual, interval);
+                            match prior.valid {
+                                true -> |range_evidence|::exclude_endpoint(prior, other.lo),
+                                false -> |range_evidence|::exclude_endpoint(interval, other.lo)
+                            }
+                        }
+                    }
+                },
+                relation == 0 -> interval,
+                _ -> {
+                    let left: |ranges|::ScalarInterval = on_operand(
+                        record_rows,
+                        runtime_indices,
+                        record_results,
+                        table,
+                        body,
+                        block_rows,
+                        bytes,
+                        locals,
+                        predecessor,
+                        parameters,
+                        operations,
+                        comparison,
+                        established,
+                        actual,
+                        interval,
+                        test.left,
+                        test.right,
+                        relation,
+                        branch.expected
+                    );
+                    on_operand(
+                        record_rows,
+                        runtime_indices,
+                        record_results,
+                        table,
+                        body,
+                        block_rows,
+                        bytes,
+                        locals,
+                        predecessor,
+                        parameters,
+                        operations,
+                        comparison,
+                        established,
+                        actual,
+                        left,
+                        test.right,
+                        test.left,
+                        relation,
+                        !branch.expected
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine on_operand(
+    record_rows: @[|inputs|::Input],
+    runtime_indices: @[|scalar|::RuntimeIndex],
+    record_results: @[|inputs|::RecordResult],
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    block_rows: @[|scalar|::ScalarBlock],
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    predecessor: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    comparison: u64,
+    established: @[|ranges|::ScalarInterval],
+    actual: u64,
+    interval: |ranges|::ScalarInterval,
+    subject: u64,
+    other: u64,
+    relation: u8,
+    upper: bool8
+) -> |ranges|::ScalarInterval {
+    // Integer order compares the mathematical values even
+    // when the literal has a different signedness or width.
+    // Decode that operand using its own carrier. Never
+    // reinterpret its high bit in the index carrier.
+    let literal: u64 = |guard_facts|::producer(operations, comparison, other);
+    let bound: |ranges|::ScalarInterval = match relation != |proposition|::EQUAL && actual == subject && literal < comparison && literal < operations.length
+            && operations[literal].kind == |scalar|::INTEGER_CONSTANT && |scalar|::fixed_integer(operations[literal].result.scalar_type) {
+        true -> |range_evidence|::literal_range(operations[literal].constant, operations[literal].result.scalar_type),
+        false ->
+            known_value(
+                record_rows,
+                runtime_indices,
+                record_results,
+                table,
+                body,
+                block_rows,
+                bytes,
+                locals,
+                predecessor,
+                parameters,
+                operations,
+                comparison,
+                established,
+                other,
+                interval.ty
+            )
+    };
+    let position: u64 = |guard_facts|::producer(operations, comparison, subject);
+    let outcome: |ranges|::ScalarInterval = match {
+        !bound.valid || bound.lo > bound.hi -> interval,
+        _ -> {
+            let goal: |ranges|::ScalarInterval = match relation == |proposition|::EQUAL {
+                true -> bound,
+                false ->
+                    |ranges|::constrain(
+                        |ranges|::full_range(interval.ty),
+                        relation,
+                        upper,
+                        match upper {
+                            true -> bound.hi,
+                            false -> bound.lo
+                        }
+                    )
+            };
+            match {
+                subject == actual -> |ranges|::intersection(interval, goal),
+                position >= comparison || position >= operations.length -> interval,
+                (operations[position].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || operations[position].kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED) && |range_evidence|::same_observation(table, block_rows, record_rows, runtime_indices, record_results, body, operations, position, |guard_facts|::producer(operations, body.operation_count, actual)) ->
+                    |ranges|::intersection(interval, goal),
+                _ -> {
+                    let operation: |scalar|::ScalarOperation = operations[position];
+                    let subtract: bool8 = operation.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT;
+                    let right: bool8 = operation.right == actual;
+                    match {
+                        !subtract && operation.kind != |structural|::OP_EXACT_INTEGER_ADD -> interval,
+                        operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> interval,
+                        !right && operation.left != actual -> interval,
+                        _ -> {
+                            let peer: u64 = match right {
+                                true -> operation.left,
+                                false -> operation.right
+                            };
+                            let known: |ranges|::ScalarInterval = known_value(
+                                record_rows,
+                                runtime_indices,
+                                record_results,
+                                table,
+                                body,
+                                block_rows,
+                                bytes,
+                                locals,
+                                predecessor,
+                                parameters,
+                                operations,
+                                position,
+                                established,
+                                peer,
+                                interval.ty
+                            );
+                            |ranges|::operand_bound(interval, goal, known, subtract, right)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine known_value(
+    record_rows: @[|inputs|::Input],
+    runtime_indices: @[|scalar|::RuntimeIndex],
+    record_results: @[|inputs|::RecordResult],
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    block_rows: @[|scalar|::ScalarBlock],
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    predecessor: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    count: u64,
+    established: @[|ranges|::ScalarInterval],
+    value: u64,
+    ty: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
+    let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let position: u64 = |guard_facts|::producer(operations, count, value);
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    let outcome: |ranges|::ScalarInterval = match {
+        value == 0 || !full.valid -> unknown,
+        position >= operations.length -> parameter_bounds(bytes, locals, block_rows, parameters, body, value, full, body.block_count),
+        position >= count || !|scalar|::same_type(operations[position].result.scalar_type, ty) -> unknown,
+        operations[position].kind == |scalar|::INTEGER_CONSTANT -> |range_evidence|::literal_range(operations[position].constant, ty),
+        _ -> {
+            let prior: |ranges|::ScalarInterval = match position < established.length && established[position].valid && |scalar|::same_type(
+                    ty,
+                    established[position].ty
+                ) {
+                true -> established[position],
+                false -> full
+            };
+            // A read can use the invariant of the block it executes in.
+            // Later writes cannot change the already loaded SSA value.
+            let read: |scalar|::ScalarOperation = operations[position];
+            let start: u64 = predecessor.first_op;
+            match {
+                read.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || read.left == 0 || read.runtime_index_slot != 0 -> prior,
+                position < start || position - start >= predecessor.op_count -> prior,
+                !|range_evidence|::unchanged_in_place(table, record_rows, runtime_indices, record_results, operations, start, position, read.left, read.constant) ->
+                    prior,
+                _ -> {
+                    let subject: |conditions|::Term = |conditions|::Term::Field { place: read.left, slot: read.constant };
+                    let refined: |ranges|::ScalarInterval = header_bounds(bytes, locals, predecessor, subject, prior);
+                    match refined.valid {
+                        true -> refined,
+                        false -> prior
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// A binary expression can depend on two header parameters.
+// Use their independently established bounds at this definition
+// before applying any outer literal operations. Neither operand
+// can consume a fact about the result being checked.
+machine binary_bounds(
+    record_rows: @[|inputs|::Input],
+    runtime_indices: @[|scalar|::RuntimeIndex],
+    record_results: @[|inputs|::RecordResult],
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @[|scalar|::ScalarBlock],
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    block: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    definition: u64,
+    established: @[|ranges|::ScalarInterval],
+    operation: |scalar|::ScalarOperation,
+    interval: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let left: |ranges|::ScalarInterval = known_value(
+        record_rows,
+        runtime_indices,
+        record_results,
+        table,
+        body,
+        blocks,
+        bytes,
+        locals,
+        block,
+        parameters,
+        operations,
+        definition,
+        established,
+        operation.left,
+        interval.ty
+    );
+    let right: |ranges|::ScalarInterval = known_value(
+        record_rows,
+        runtime_indices,
+        record_results,
+        table,
+        body,
+        blocks,
+        bytes,
+        locals,
+        block,
+        parameters,
+        operations,
+        definition,
+        established,
+        operation.right,
+        interval.ty
+    );
+    let outcome: |ranges|::ScalarInterval = match {
+        !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi -> interval,
+        _ -> |ranges|::intersection(interval, |ranges|::structural(operation.kind, 0, left, right, interval.ty))
+    };
+    outcome
+}
+
+machine displaced(
+    interval: |ranges|::ScalarInterval,
+    calculation: |guard_facts|::ArrivalArithmetic
+) -> |ranges|::ScalarInterval {
+    let value: |ranges|::ScalarInterval = shifted(interval, calculation.displacement);
+    let outcome: |ranges|::ScalarInterval = match {
+        !value.valid || !calculation.factor.valid -> value,
+        _ -> {
+            let scaled: |ranges|::ScalarInterval = |ranges|::structural(calculation.operation, 0, value, calculation.factor, interval.ty);
+            shifted(|ranges|::intersection(calculation.result, scaled), calculation.final_displacement)
+        }
+    };
+    outcome
+}
+
+machine shifted(
+    value: |ranges|::ScalarInterval,
+    displacement: i128
+) -> |ranges|::ScalarInterval {
+    let shift: |ranges|::ScalarInterval = |ranges|::ScalarInterval {
+        valid: true,
+        lo: displacement,
+        hi: displacement,
+        ty: value.ty,
+        ..
+    };
+    |ranges|::exact_additive(value, shift, value.ty, false)
+}
+
+// Move a comparison through both argument lists on the same edge.
+// Scalar arguments name immutable values. A field can reach an earlier
+// header only across operations that preserve its exact storage.
+public machine incoming_order(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    records: @[|inputs|::Input],
+    indices: @[|scalar|::RuntimeIndex],
+    results: @[|inputs|::RecordResult],
+    body: @|scalar|::ScalarBodyResult,
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    slot: u64,
+    edge: |guard_facts|::ArrivalEdge,
+    wanted: |scalar|::BooleanGuard,
+    goal: |conditions|::Comparison,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 || slot >= block_rows.length || slot >= table.count || block_rows[slot].id == body.entry_block -> false,
+        table.records.count > records.length -> false,
+        _ -> {
+            let target: |scalar|::ScalarBlock = block_rows[slot];
+            let previous: u64 = match edge.edge == 0 {
+                true ->
+                    |range_evidence|::guard_predecessor(
+                        @table.cases,
+                        block_rows,
+                        block_parameters,
+                        table.param_count,
+                        arguments,
+                        body.first_block,
+                        body.block_count,
+                        target,
+                        wanted
+                    ),
+                false -> edge.source
+            };
+            match {
+                previous >= block_rows.length || previous >= table.count -> false,
+                target.first_param > block_parameters.length || target.param_count > block_parameters.length - target.first_param -> false,
+                _ -> {
+                    let row: |scalar|::ScalarBlock = block_rows[previous];
+                    mutable facts: |range_evidence|::EdgeEvidence;
+                    let successor: |scalar|::ScalarSuccessor = |guard_facts|::incoming_transfer(
+                        block_parameters,
+                        table,
+                        body,
+                        arguments,
+                        target,
+                        row,
+                        edge,
+                        wanted,
+                        @mutable facts
+                    );
+                    let passed: |inputs|::Span = match facts.branch.value != 0 && !facts.branch.expected {
+                        true -> row.transfers.other,
+                        false -> row.transfers.taken
+                    };
+                    let incoming: |conditions|::Comparison = |conditions|::Comparison {
+                        left: transfer_operand(block_parameters, body, arguments, target, successor, @records[..table.records.count], passed, edge, goal.left),
+                        right: transfer_operand(block_parameters, body, arguments, target, successor, @records[..table.records.count], passed, edge, goal.right),
+                        ty: goal.ty,
+                        relation: goal.relation
+                    };
+                    let branch: |scalar|::BooleanGuard = |guard_facts|::normalize_guard(operations, body.operation_count, facts.branch);
+                    let supplied: |scalar|::BooleanGuard = |guard_facts|::normalize_guard(operations, body.operation_count, facts.supplied);
+                    let fields: bool8 = incoming.left in |conditions|::Term::Field || incoming.right in |conditions|::Term::Field;
+                    let expression: bool8 = incoming.left in |conditions|::Term::Additive || incoming.right in |conditions|::Term::Additive;
+                    let premise: |conditions|::Comparison = |range_evidence|::order_premise(operations, incoming);
+                    match {
+                        successor.target == 0 || successor.target != target.id || successor.argument_count != target.param_count -> false,
+                        (edge.edge != 0 && successor.edge != edge.edge) || incoming.left in |conditions|::Term::Invalid || incoming.right in |conditions|::Term::Invalid ->
+                            false,
+                        fields && (row.first_op > operations.length || row.op_count > operations.length - row.first_op) -> false,
+                        (fields || expression) && (observed(table, records, indices, results, operations, row, incoming, branch) || observed(table, records, indices, results, operations, row, incoming, supplied)) ->
+                            true,
+                        fields && (!preserved(table, records, indices, results, operations, row, incoming.left) || !preserved(table, records, indices, results, operations, row, incoming.right)) ->
+                            false,
+                        fields && carried(bytes, locals, body, row, incoming) -> true,
+                        !fields && established_order(bytes, locals, block_rows, block_parameters, body, operations, branch, supplied, incoming) -> true,
+                        !fields && premise.relation != 0 && established_order(bytes, locals, block_rows, block_parameters, body, operations, branch, supplied, premise) ->
+                            true,
+                        _ ->
+                            incoming_order(
+                                bytes,
+                                locals,
+                                table,
+                                block_rows,
+                                block_parameters,
+                                records,
+                                indices,
+                                results,
+                                body,
+                                operations,
+                                arguments,
+                                previous,
+                                |guard_facts|::ArrivalEdge { .. },
+                                match branch.value != 0 {
+                                    true -> branch,
+                                    false -> supplied
+                                },
+                                match !fields && premise.relation != 0 {
+                                    true -> premise,
+                                    false -> incoming
+                                },
+                                remaining - 1
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine transfer_operand(
+    parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    arguments: @[u64],
+    target: |scalar|::ScalarBlock,
+    successor: |scalar|::ScalarSuccessor,
+    records: @[|inputs|::Input],
+    passed: |inputs|::Span,
+    edge: |guard_facts|::ArrivalEdge,
+    operand: |conditions|::Term
+) -> |conditions|::Term
+    requires target.first_param <= parameters.length && target.param_count <= parameters.length - target.first_param
+{
+    let outcome: |conditions|::Term = match operand {
+        |conditions|::Term::Value { id } -> {
+            let actual: u64 = incoming_value(parameters, body, arguments, target, successor, id);
+            match actual != 0 {
+                true -> |conditions|::Term::Value { id: actual },
+                false -> |conditions|::Term::Invalid
+            }
+        },
+        |conditions|::Term::Additive { left, right, subtract } -> {
+            let first: u64 = incoming_value(parameters, body, arguments, target, successor, |conditions|::operand_id(left));
+            let second: u64 = incoming_value(parameters, body, arguments, target, successor, |conditions|::operand_id(right));
+            match first != 0 && second != 0 {
+                true ->
+                    |conditions|::Term::Additive {
+                        left: |conditions|::Operand::Value { id: first },
+                        right: |conditions|::Operand::Value { id: second },
+                        subtract: subtract
+                    },
+                false -> |conditions|::Term::Invalid
+            }
+        },
+        |conditions|::Term::Field { place, slot } -> {
+            let span: |inputs|::Span = target.transfers.parameters;
+            let actual: u64 = |inputs|::source_place(records, span, passed, place, slot, edge.edge != 0, span.count as u64);
+            match actual != 0 {
+                true -> |conditions|::Term::Field { place: actual, slot: slot },
+                false -> |conditions|::Term::Invalid
+            }
+        },
+        |conditions|::Term::Constant { .. } -> operand,
+        _ -> |conditions|::Term::Invalid
+    };
+    outcome
+}
+
+machine preserved(
+    table: @|scalar|::ScalarBlocks,
+    records: @[|inputs|::Input],
+    indices: @[|scalar|::RuntimeIndex],
+    results: @[|inputs|::RecordResult],
+    operations: @[|scalar|::ScalarOperation],
+    row: |scalar|::ScalarBlock,
+    operand: |conditions|::Term
+) -> bool8 {
+    let end: u64 = row.first_op +| row.op_count;
+    let outcome: bool8 = match operand {
+        |conditions|::Term::Value { .. } -> true,
+        |conditions|::Term::Constant { .. } -> true,
+        |conditions|::Term::Field { place, slot } ->
+            row.first_op <= end && end <= operations.length && |range_evidence|::unchanged_in_place(
+                table,
+                records,
+                indices,
+                results,
+                operations,
+                row.first_op,
+                end,
+                place,
+                slot
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine carried(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    row: |scalar|::ScalarBlock,
+    incoming: |conditions|::Comparison
+) -> bool8 {
+    let outcome: bool8 = match row.id == body.entry_block {
+        true -> |conditions|::proved(@body.requirements, incoming),
+        false -> {
+            mutable found: bool8;
+            let check: |ranges|::ScalarInterval = |guard_facts|::header_facts(
+                bytes,
+                locals,
+                row,
+                incoming.left,
+                |ranges|::full_range(incoming.ty),
+                incoming,
+                @mutable found
+            );
+            check.valid && found
+        }
+    };
+    outcome
+}
+
+machine observed(
+    table: @|scalar|::ScalarBlocks,
+    records: @[|inputs|::Input],
+    indices: @[|scalar|::RuntimeIndex],
+    results: @[|inputs|::RecordResult],
+    operations: @[|scalar|::ScalarOperation],
+    row: |scalar|::ScalarBlock,
+    goal: |conditions|::Comparison,
+    branch: |scalar|::BooleanGuard
+) -> bool8 {
+    let end: u64 = row.first_op +| row.op_count;
+    let test: u64 = |guard_facts|::producer(operations, end, branch.value);
+    let outcome: bool8 = match {
+        branch.value == 0 || end > operations.length || test >= operations.length || test >= end || test < row.first_op -> false,
+        _ -> {
+            let operation: |scalar|::ScalarOperation = operations[test];
+            let left: u64 = match branch.expected {
+                true -> operation.left,
+                false -> operation.right
+            };
+            let right: u64 = match branch.expected {
+                true -> operation.right,
+                false -> operation.left
+            };
+            let premise: |conditions|::Comparison = |conditions|::Comparison {
+                relation: |range_evidence|::edge_relation(operation.kind, branch.expected),
+                ty: goal.ty,
+                left: observation(table, records, indices, results, operations, row.first_op, test, end, goal.ty, left, goal.left),
+                right: observation(table, records, indices, results, operations, row.first_op, test, end, goal.ty, right, goal.right)
+            };
+            |conditions|::entails_comparison(premise, goal)
+        }
+    };
+    outcome
+}
+
+machine observation(
+    table: @|scalar|::ScalarBlocks,
+    records: @[|inputs|::Input],
+    indices: @[|scalar|::RuntimeIndex],
+    results: @[|inputs|::RecordResult],
+    operations: @[|scalar|::ScalarOperation],
+    start: u64,
+    test: u64,
+    end: u64,
+    ty: |scalar|::ScalarType,
+    value: u64,
+    expected: |conditions|::Term
+) -> |conditions|::Term {
+    let source: u64 = |guard_facts|::producer(operations, test, value);
+    let other: u64 = |guard_facts|::producer(operations, operations.length, |conditions|::value_id(expected));
+    let outcome: |conditions|::Term = match {
+        value == 0 -> |conditions|::Term::Invalid,
+        value == |conditions|::value_id(expected) -> expected,
+        source < start || source >= test || source >= end || source >= operations.length || end > operations.length -> |conditions|::Term::Invalid,
+        !|scalar|::same_type(operations[source].result.scalar_type, ty) -> |conditions|::Term::Invalid,
+        operations[source].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Constant { bits: operations[source].constant },
+        operations[source].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && operations[source].runtime_index_slot == 0 && operations[source].left != 0 && |range_evidence|::unchanged_in_place(table, records, indices, results, operations, source + 1, end, operations[source].left, operations[source].constant) ->
+            |conditions|::Term::Field {
+                place: operations[source].left,
+                slot: operations[source].constant
+            },
+        // A tested expression can guard the same operands under
+        // new block names. Only an exact operation with its own
+        // obligation witnesses the postfix arithmetic term.
+        expected in |conditions|::Term::Additive && operations[source].obligation != 0 && operations[source].left != 0 && operations[source].right != 0 && (operations[source].kind == |structural|::OP_EXACT_INTEGER_ADD || operations[source].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT) ->
+            |conditions|::Term::Additive {
+                left: |conditions|::Operand::Value { id: operations[source].left },
+                right: |conditions|::Operand::Value { id: operations[source].right },
+                subtract: operations[source].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
+            },
+        // Two separately checked evaluations of an exact sum can use
+        // different literal IDs. Both inputs must denote the same words.
+        expected in |conditions|::Term::Value && other < operations.length && operations[source].kind == |structural|::OP_EXACT_INTEGER_ADD && operations[other].kind == operations[source].kind && operations[source].obligation != 0 && operations[other].obligation != 0 && |scalar|::same_type(operations[other].result.scalar_type, ty) && same_word(operations, source, other, operations[source].left, operations[other].left, ty) && same_word(operations, source, other, operations[source].right, operations[other].right, ty) ->
+            expected,
+        _ -> |conditions|::Term::Invalid
+    };
+    outcome
+}
+
+machine same_word(
+    operations: @[|scalar|::ScalarOperation],
+    first: u64,
+    second: u64,
+    value: u64,
+    other: u64,
+    ty: |scalar|::ScalarType
+) -> bool8 {
+    let left: u64 = |guard_facts|::producer(operations, first, value);
+    let right: u64 = |guard_facts|::producer(operations, second, other);
+    value != 0 && (value == other || (left < first && right < second && left < operations.length && right < operations.length && operations[left].kind == |scalar|::INTEGER_CONSTANT
+        && operations[right].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(ty, operations[left].result.scalar_type) && |scalar|::same_type(
+        ty,
+        operations[right].result.scalar_type
+    ) && operations[left].constant == operations[right].constant && operations[left].constant_high == operations[right].constant_high))
+}
+
+machine established_order(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    operations: @[|scalar|::ScalarOperation],
+    branch: |scalar|::BooleanGuard,
+    supplied: |scalar|::BooleanGuard,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    |conditions|::proved(@body.requirements, goal) || arm_order(operations, body.operation_count, branch, goal) || arm_order(
+        operations,
+        body.operation_count,
+        supplied,
+        goal
+    ) || parameter_order(bytes, locals, block_rows, block_parameters, body, goal, body.block_count)
+}
+
+machine arm_order(
+    operations: @[|scalar|::ScalarOperation],
+    count: u64,
+    branch: |scalar|::BooleanGuard,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    let index: u64 = |guard_facts|::producer(operations, count, branch.value);
+    let outcome: bool8 = match {
+        branch.value == 0 || index >= count || index >= operations.length -> false,
+        _ -> {
+            let test: |scalar|::ScalarOperation = operations[index];
+            let left: u64 = match branch.expected {
+                true -> test.left,
+                false -> test.right
+            };
+            let right: u64 = match branch.expected {
+                true -> test.right,
+                false -> test.left
+            };
+            let fact: |conditions|::Comparison = |conditions|::Comparison {
+                left: |conditions|::Term::Value { id: left },
+                right: |conditions|::Term::Value { id: right },
+                ty: goal.ty,
+                relation: |range_evidence|::edge_relation(test.kind, branch.expected)
+            };
+            |conditions|::entails_comparison(fact, goal)
+        }
+    };
+    outcome
+}
+
+// Values can dominate an intervening join. Only a header that
+// declares both of the original parameters can order them.
+machine parameter_order(
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    blocks: @[|scalar|::ScalarBlock],
+    parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    goal: |conditions|::Comparison,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = body.first_block +| (remaining -| 1);
+    let outcome: bool8 = match {
+        remaining == 0 || index >= blocks.length -> false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = blocks[index];
+            let first: u64 = row.first_param;
+            let count: u64 = row.param_count;
+            match {
+                first > parameters.length || count > parameters.length - first -> false,
+                !declared(@parameters[first..first + count], |conditions|::value_id(goal.left), goal.ty, 0) ->
+                    parameter_order(bytes, locals, blocks, parameters, body, goal, remaining - 1),
+                !declared(@parameters[first..first + count], |conditions|::value_id(goal.right), goal.ty, 0) -> false,
+                _ -> {
+                    mutable found: bool8;
+                    let result: |ranges|::ScalarInterval = |guard_facts|::header_facts(
+                        bytes,
+                        locals,
+                        row,
+                        goal.left,
+                        |ranges|::full_range(goal.ty),
+                        goal,
+                        @mutable found
+                    );
+                    result.valid && found
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine direct_arm_witness(
+    cases_table: @|cases|::Table,
+    arm: |cases|::Arm,
+    formals: @[|scalar|::ScalarValue],
+    index: u64
+) -> |guarantees|::Witness
+    requires index <= formals.length
+    terminates by formals.length - index
+{
+    let outcome: |guarantees|::Witness = match {
+        index == formals.length || index >= arm.count -> |guarantees|::Witness { .. },
+        _ -> {
+            let bound_idx: u64 = arm.first +| index;
+            match bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                false -> direct_arm_witness(cases_table, arm, formals, index + 1),
+                true -> {
+                    let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
+                    let formal: |scalar|::ScalarValue = formals[index];
+                    match iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                        true -> |guarantees|::Witness {
+                                parameter: formal.id,
+                                carrier: formal.scalar_type,
+                                has_interval: true,
+                                interval: iv,
+                                ..
+                            },
+                        false -> direct_arm_witness(cases_table, arm, formals, index + 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine case_payload_witness_arm(
+    cases_table: @|cases|::Table,
+    arm: |cases|::Arm,
+    source_parameters: @[|scalar|::ScalarValue],
+    formals: @[|scalar|::ScalarValue],
+    actuals: @[u64],
+    index: u64
+) -> |guarantees|::Witness
+    requires index <= formals.length
+    terminates by formals.length - index
+{
+    let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+    let outcome: |guarantees|::Witness = match index == formals.length || index >= actuals.length {
+        true -> invalid,
+        false -> {
+            let pos: u64 = parameter_position(source_parameters, actuals[index], 0);
+            let bound_idx: u64 = arm.first +| pos;
+            match pos < source_parameters.length && pos < arm.count && bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                false -> case_payload_witness_arm(cases_table, arm, source_parameters, formals, actuals, index + 1),
+                true -> {
+                    let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
+                    let formal: |scalar|::ScalarValue = formals[index];
+                    match iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                        true -> |guarantees|::Witness {
+                                parameter: formal.id,
+                                carrier: formal.scalar_type,
+                                has_interval: true,
+                                interval: iv,
+                                ..
+                            },
+                        false -> case_payload_witness_arm(cases_table, arm, source_parameters, formals, actuals, index + 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine case_payload_witness(
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    source_slot: u64,
+    formals: @[|scalar|::ScalarValue],
+    actuals: @[u64],
+    index: u64
+) -> |guarantees|::Witness
+    requires index <= formals.length
+{
+    let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+    let outcome: |guarantees|::Witness = match {
+        index == formals.length || index >= actuals.length || source_slot >= block_rows.length -> invalid,
+        _ -> {
+            let source_row: |scalar|::ScalarBlock = block_rows[source_slot];
+            let predecessor_slot: u64 = |guard_facts|::unique_predecessor(table, block_rows, body, source_row.id);
+            let source_parameter_start: u64 = source_row.first_param;
+            let source_parameter_count: u64 = source_row.param_count;
+            match predecessor_slot >= block_rows.length || source_parameter_start > block_parameters.length || source_parameter_count > block_parameters.length - source_parameter_start {
+                true -> invalid,
+                false -> {
+                    let pred_row: |scalar|::ScalarBlock = block_rows[predecessor_slot];
+                    match pred_row.exit {
+                        |scalar|::ScalarExit::StructuralCase { dispatch } -> {
+                            let arm_slot: u64 = |guard_facts|::unique_case_arm_for_target(
+                                @table.cases,
+                                dispatch.first,
+                                dispatch.count,
+                                source_row.id,
+                                table.cases.arms.length
+                            );
+                            match arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
+                                true -> invalid,
+                                false ->
+                                    case_payload_witness_arm(
+                                        @table.cases,
+                                        table.cases.arms[arm_slot],
+                                        @block_parameters[source_parameter_start..source_parameter_start + source_parameter_count],
+                                        formals,
+                                        actuals,
+                                        index
+                                    )
+                            }
+                        },
+                        _ -> invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
