@@ -421,113 +421,32 @@ public machine pack_source_closure(
                 false -> trimmed_end
             };
             let line_start: u64 = skip_spaces(text, cursor, line_end);
-            transition line_start == line_end {
-                true -> blocks? parse_closure_lines(manifest_dir, text, next_cursor, is_header_line, move output),
-                false -> blocks? parse_closure_lines_step_2(manifest_dir, text, cursor, is_header_line, move output, line_start, next_cursor, line_end)
+            let skip_blank: bool8 = line_start == line_end;
+            let skip_comment: bool8 = !skip_blank && !is_header_line && text[line_start] == 35u8;
+            transition skip_blank || is_header_line || skip_comment {
+                true -> blocks? parse_closure_lines(manifest_dir, text, next_cursor, is_header_line && skip_blank, move output),
+                false -> blocks? parse_closure_member_line(manifest_dir, text, line_start, line_end, next_cursor, move output)
             }
 
-            machine parse_closure_lines_step_2(
+            machine parse_closure_member_line(
                 manifest_dir: @[u8],
                 text: @[u8],
-                cursor: u64,
-                is_header_line: bool8,
-                output: |buffer|::ByteBuffer,
                 line_start: u64,
+                line_end: u64,
                 next_cursor: u64,
-                line_end: u64
+                output: |buffer|::ByteBuffer
             ) -> |buffer|::BufferGrowOutcome
-                requires cursor <= text.length
+                requires line_start <= line_end && line_end <= text.length && next_cursor <= text.length
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires cursor != text.length
-                requires line_start != line_end
             {
-                let line_slice: @[u8] = @text[line_start..line_end];
-                transition is_header_line {
-                    true -> blocks? parse_closure_lines(manifest_dir, text, next_cursor, false, move output),
-                    false ->
-                        blocks? parse_closure_lines_step_3(
-                            manifest_dir,
-                            text,
-                            cursor,
-                            is_header_line,
-                            move output,
-                            line_start,
-                            next_cursor,
-                            line_end,
-                            line_slice
-                        )
-                }
-
-                machine parse_closure_lines_step_3(
-                    manifest_dir: @[u8],
-                    text: @[u8],
-                    cursor: u64,
-                    is_header_line: bool8,
-                    output: |buffer|::ByteBuffer,
-                    line_start: u64,
-                    next_cursor: u64,
-                    line_end: u64,
-                    line_slice: @[u8]
-                ) -> |buffer|::BufferGrowOutcome
-                    requires cursor <= text.length
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                    crashes? Trap
-                    crashes? Abort
-                    requires cursor != text.length
-                    requires line_start != line_end
-                    requires !(is_header_line)
-                {
-                    transition line_slice[0] == 35u8 {
-                        true -> blocks? parse_closure_lines(manifest_dir, text, next_cursor, false, move output),
-                        false ->
-                            blocks? parse_closure_lines_step_4(
-                                manifest_dir,
-                                text,
-                                cursor,
-                                is_header_line,
-                                move output,
-                                line_start,
-                                next_cursor,
-                                line_end,
-                                line_slice
-                            )
-                    }
-
-                    machine parse_closure_lines_step_4(
-                        manifest_dir: @[u8],
-                        text: @[u8],
-                        cursor: u64,
-                        is_header_line: bool8,
-                        output: |buffer|::ByteBuffer,
-                        line_start: u64,
-                        next_cursor: u64,
-                        line_end: u64,
-                        line_slice: @[u8]
-                    ) -> |buffer|::BufferGrowOutcome
-                        requires cursor <= text.length
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                        crashes? Trap
-                        crashes? Abort
-                        requires cursor != text.length
-                        requires line_start != line_end
-                        requires !(is_header_line)
-                        requires line_slice[0] != 35u8
-                    {
-                        let selected_branch: |buffer|::BufferGrowOutcome = blocks? append_closure_member(manifest_dir, line_slice, move output);
-                        transition selected_branch {
-                            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                blocks? parse_closure_lines(manifest_dir, text, next_cursor, false, move next_out)
-                        }
-                    }
+                let appended: |buffer|::BufferGrowOutcome = blocks? append_closure_member(manifest_dir, @text[line_start..line_end], move output);
+                transition move appended {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> blocks? parse_closure_lines(manifest_dir, text, next_cursor, false, move next_out)
                 }
             }
         }
@@ -720,356 +639,71 @@ public machine compose_compiler_parts(
                 true -> trimmed_end + 1u64,
                 false -> trimmed_end
             };
-            let line: @[u8] = @text[cursor..line_end];
-            transition line.length == 0u64 {
-                true -> blocks? process_part_lines_step_2(repo_root, text, cursor, generated, driver, move output, line, next_cursor),
-                false -> blocks? process_part_lines_step_3(repo_root, text, cursor, generated, driver, move output, line, next_cursor)
+            let line_kind: u8 = classify_part_line(@text[cursor..line_end]);
+            transition line_kind {
+                0u8 -> blocks? push_slice_and_continue(repo_root, text, next_cursor, generated, driver, "\n", move output),
+                1u8 -> blocks? push_slice_and_continue(repo_root, text, next_cursor, generated, driver, generated, move output),
+                2u8 -> blocks? handle_entry_line(repo_root, text, next_cursor, generated, driver, move output),
+                3u8 -> blocks? append_part_and_continue(repo_root, text, cursor, line_end, next_cursor, generated, driver, true, move output),
+                _ -> blocks? append_part_and_continue(repo_root, text, cursor, line_end, next_cursor, generated, driver, false, move output)
             }
 
-            machine process_part_lines_step_2(
+            machine classify_part_line(
+                line: @[u8]
+            ) -> u8
+                reaches none
+            {
+                let language_prefix: @[u8] = "../language/";
+                let outcome: u8 = match line.length == 0u64 {
+                    true -> 0u8,
+                    false ->
+                        match |buffer|::bytes_equal(line, "@module") {
+                            true -> 1u8,
+                            false ->
+                                match |buffer|::bytes_equal(line, "@entry") {
+                                    true -> 2u8,
+                                    false ->
+                                        match line.length >= language_prefix.length && |buffer|::bytes_starts_with(line, language_prefix) {
+                                            true -> 3u8,
+                                            false -> 4u8
+                                        }
+                                }
+                        }
+                };
+                outcome
+            }
+
+            machine push_slice_and_continue(
                 repo_root: @[u8],
                 text: @[u8],
-                cursor: u64,
+                next_cursor: u64,
                 generated: @[u8],
                 driver: @[u8],
-                output: |buffer|::ByteBuffer,
-                line: @[u8],
-                next_cursor: u64
+                chunk: @[u8],
+                output: |buffer|::ByteBuffer
             ) -> |buffer|::BufferGrowOutcome
-                requires cursor <= text.length
+                requires next_cursor <= text.length
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires cursor != text.length
-                requires line.length == 0u64
             {
-                let selected_branch: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, "\n");
-                transition selected_branch {
+                let pushed: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, chunk);
+                transition move pushed {
                     |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer|::BufferGrowOutcome::Ok { buffer as grown } ->
                         blocks? process_part_lines(repo_root, text, next_cursor, generated, driver, move grown)
                 }
             }
 
-            machine process_part_lines_step_3(
+            machine handle_entry_line(
                 repo_root: @[u8],
                 text: @[u8],
-                cursor: u64,
+                next_cursor: u64,
                 generated: @[u8],
                 driver: @[u8],
-                output: |buffer|::ByteBuffer,
-                line: @[u8],
-                next_cursor: u64
-            ) -> |buffer|::BufferGrowOutcome
-                requires cursor <= text.length
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                crashes? Trap
-                crashes? Abort
-                requires cursor != text.length
-                requires line.length > 0u64
-            {
-                let selected_branch: bool8 = |buffer|::bytes_equal(line, "@module");
-                transition selected_branch {
-                    true -> blocks? process_part_lines_step_4(repo_root, text, cursor, generated, driver, move output, line, next_cursor, selected_branch),
-                    false -> blocks? process_part_lines_step_5(repo_root, text, cursor, generated, driver, move output, line, next_cursor, selected_branch)
-                }
-
-                machine process_part_lines_step_4(
-                    repo_root: @[u8],
-                    text: @[u8],
-                    cursor: u64,
-                    generated: @[u8],
-                    driver: @[u8],
-                    output: |buffer|::ByteBuffer,
-                    line: @[u8],
-                    next_cursor: u64,
-                    selected_branch: bool8
-                ) -> |buffer|::BufferGrowOutcome
-                    requires cursor <= text.length
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                    crashes? Trap
-                    crashes? Abort
-                    requires cursor != text.length
-                    requires line.length > 0u64
-                    requires selected_branch
-                {
-                    let selected_branch_next: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output, generated);
-                    transition selected_branch_next {
-                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |buffer|::BufferGrowOutcome::Ok { buffer as grown } ->
-                            blocks? process_part_lines(repo_root, text, next_cursor, generated, driver, move grown)
-                    }
-                }
-
-                machine process_part_lines_step_5(
-                    repo_root: @[u8],
-                    text: @[u8],
-                    cursor: u64,
-                    generated: @[u8],
-                    driver: @[u8],
-                    output: |buffer|::ByteBuffer,
-                    line: @[u8],
-                    next_cursor: u64,
-                    selected_branch: bool8
-                ) -> |buffer|::BufferGrowOutcome
-                    requires cursor <= text.length
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                    crashes? Trap
-                    crashes? Abort
-                    requires cursor != text.length
-                    requires line.length > 0u64
-                    requires !(selected_branch)
-                {
-                    let selected_branch_next: bool8 = |buffer|::bytes_equal(line, "@entry");
-                    transition selected_branch_next {
-                        true ->
-                            blocks? process_part_lines_step_6(
-                                repo_root,
-                                text,
-                                cursor,
-                                generated,
-                                driver,
-                                move output,
-                                line,
-                                next_cursor,
-                                selected_branch,
-                                selected_branch_next
-                            ),
-                        false ->
-                            blocks? process_part_lines_step_7(
-                                repo_root,
-                                text,
-                                cursor,
-                                generated,
-                                driver,
-                                move output,
-                                line,
-                                next_cursor,
-                                selected_branch,
-                                selected_branch_next
-                            )
-                    }
-
-                    machine process_part_lines_step_6(
-                        repo_root: @[u8],
-                        text: @[u8],
-                        cursor: u64,
-                        generated: @[u8],
-                        driver: @[u8],
-                        output: |buffer|::ByteBuffer,
-                        line: @[u8],
-                        next_cursor: u64,
-                        selected_branch: bool8,
-                        selected_branch_next: bool8
-                    ) -> |buffer|::BufferGrowOutcome
-                        requires cursor <= text.length
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                        crashes? Trap
-                        crashes? Abort
-                        requires cursor != text.length
-                        requires line.length > 0u64
-                        requires !(selected_branch)
-                        requires selected_branch_next
-                    {
-                        transition driver.length > 0u64 {
-                            true -> |buffer|::buffer_push_slice(move output, driver),
-                            false -> blocks? process_part_lines(repo_root, text, next_cursor, generated, driver, move output)
-                        }
-                    }
-
-                    machine process_part_lines_step_7(
-                        repo_root: @[u8],
-                        text: @[u8],
-                        cursor: u64,
-                        generated: @[u8],
-                        driver: @[u8],
-                        output: |buffer|::ByteBuffer,
-                        line: @[u8],
-                        next_cursor: u64,
-                        selected_branch: bool8,
-                        selected_branch_next: bool8
-                    ) -> |buffer|::BufferGrowOutcome
-                        requires cursor <= text.length
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                        crashes? Trap
-                        crashes? Abort
-                        requires cursor != text.length
-                        requires line.length > 0u64
-                        requires !(selected_branch)
-                        requires !(selected_branch_next)
-                    {
-                        let language_prefix: @[u8] = "../language/";
-                        transition line.length >= language_prefix.length {
-                            true ->
-                                blocks? process_part_lines_step_8(
-                                    repo_root,
-                                    text,
-                                    cursor,
-                                    generated,
-                                    driver,
-                                    move output,
-                                    line,
-                                    next_cursor,
-                                    selected_branch,
-                                    selected_branch_next,
-                                    language_prefix
-                                ),
-                            false ->
-                                blocks? join_and_append_part(repo_root, text, next_cursor, generated, driver, "bootstrap/epsilon/compiler", line, move output)
-                        }
-
-                        machine process_part_lines_step_8(
-                            repo_root: @[u8],
-                            text: @[u8],
-                            cursor: u64,
-                            generated: @[u8],
-                            driver: @[u8],
-                            output: |buffer|::ByteBuffer,
-                            line: @[u8],
-                            next_cursor: u64,
-                            selected_branch: bool8,
-                            selected_branch_next: bool8,
-                            language_prefix: @[u8]
-                        ) -> |buffer|::BufferGrowOutcome
-                            requires cursor <= text.length
-                            blocks?
-                            terminates?
-                            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-                            crashes? Trap
-                            crashes? Abort
-                            requires cursor != text.length
-                            requires line.length > 0u64
-                            requires !(selected_branch)
-                            requires !(selected_branch_next)
-                            requires line.length >= language_prefix.length
-                        {
-                            let selected_branch_next_next: bool8 = |buffer|::bytes_starts_with(line, language_prefix);
-                            transition selected_branch_next_next {
-                                true ->
-                                    blocks? join_and_append_part(
-                                        repo_root,
-                                        text,
-                                        next_cursor,
-                                        generated,
-                                        driver,
-                                        "bootstrap/epsilon/language",
-                                        @line[language_prefix.length..line.length],
-                                        move output
-                                    ),
-                                false ->
-                                    blocks? join_and_append_part(
-                                        repo_root,
-                                        text,
-                                        next_cursor,
-                                        generated,
-                                        driver,
-                                        "bootstrap/epsilon/compiler",
-                                        line,
-                                        move output
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine join_and_append_part(
-        repo_root: @[u8],
-        text: @[u8],
-        next_cursor: u64,
-        generated: @[u8],
-        driver: @[u8],
-        base_dir: @[u8],
-        rel_segment: @[u8],
-        output: |buffer|::ByteBuffer
-    ) -> |buffer|::BufferGrowOutcome
-        requires next_cursor <= text.length
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort
-    {
-        let relative_buffer: |buffer|::ByteBuffer = open_empty(256u64);
-        let selected_branch: |buffer|::BufferGrowOutcome = join_path_segment(base_dir, rel_segment, move relative_buffer);
-        transition selected_branch {
-            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? join_and_append_part_finish(text, next_cursor, move output, move kept),
-            |buffer|::BufferGrowOutcome::Ok { buffer as full_relative_buffer } ->
-                blocks? join_and_append_part_finish_2(repo_root, text, next_cursor, generated, driver, move output, move full_relative_buffer)
-        }
-
-        machine join_and_append_part_finish(
-            text: @[u8],
-            next_cursor: u64,
-            output: |buffer|::ByteBuffer,
-            kept: |buffer|::ByteBuffer
-        ) -> |buffer|::BufferGrowOutcome
-            requires next_cursor <= text.length
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort
-        {
-            |buffer|::buffer_close(move kept);
-            |buffer|::BufferGrowOutcome::Failed { buffer: move output }
-        }
-
-        machine join_and_append_part_finish_2(
-            repo_root: @[u8],
-            text: @[u8],
-            next_cursor: u64,
-            generated: @[u8],
-            driver: @[u8],
-            output: |buffer|::ByteBuffer,
-            full_relative_buffer: |buffer|::ByteBuffer
-        ) -> |buffer|::BufferGrowOutcome
-            requires next_cursor <= text.length
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort
-        {
-            let frame_backing: @[u8] = |pages|::as_slice::<u8>(@full_relative_buffer.run);
-            let fr_len: u64 = full_relative_buffer.length;
-            transition fr_len <= frame_backing.length {
-                false -> blocks? join_and_append_part_step_2(text, next_cursor, move output, move full_relative_buffer, fr_len, frame_backing),
-                true ->
-                    blocks? join_and_append_part_step_3(
-                        repo_root,
-                        text,
-                        next_cursor,
-                        generated,
-                        driver,
-                        move output,
-                        move full_relative_buffer,
-                        fr_len,
-                        frame_backing
-                    )
-            }
-
-            machine join_and_append_part_step_2(
-                text: @[u8],
-                next_cursor: u64,
-                output: |buffer|::ByteBuffer,
-                full_relative_buffer: |buffer|::ByteBuffer,
-                fr_len: u64,
-                frame_backing: @[u8]
+                output: |buffer|::ByteBuffer
             ) -> |buffer|::BufferGrowOutcome
                 requires next_cursor <= text.length
                 blocks?
@@ -1077,33 +711,44 @@ public machine compose_compiler_parts(
                 reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires fr_len > frame_backing.length
             {
-                |buffer|::buffer_close(move full_relative_buffer);
-                |buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                transition driver.length > 0u64 {
+                    true -> |buffer|::buffer_push_slice(move output, driver),
+                    false -> blocks? process_part_lines(repo_root, text, next_cursor, generated, driver, move output)
+                }
             }
 
-            machine join_and_append_part_step_3(
+            machine append_part_and_continue(
                 repo_root: @[u8],
                 text: @[u8],
+                line_start: u64,
+                line_end: u64,
                 next_cursor: u64,
                 generated: @[u8],
                 driver: @[u8],
-                output: |buffer|::ByteBuffer,
-                full_relative_buffer: |buffer|::ByteBuffer,
-                fr_len: u64,
-                frame_backing: @[u8]
+                is_language_part: bool8,
+                output: |buffer|::ByteBuffer
             ) -> |buffer|::BufferGrowOutcome
-                requires next_cursor <= text.length
+                requires line_start <= line_end && line_end <= text.length && next_cursor <= text.length
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires fr_len <= frame_backing.length
             {
-                let appended: |buffer|::BufferGrowOutcome = blocks? append_repo_file(repo_root, @frame_backing[0..fr_len], move output);
-                |buffer|::buffer_close(move full_relative_buffer);
+                let base_dir: @[u8] = match is_language_part {
+                    true -> "bootstrap/epsilon/language",
+                    false -> "bootstrap/epsilon/compiler"
+                };
+                let prefix_length: u64 = match is_language_part {
+                    true -> 12u64,
+                    false -> 0u64
+                };
+                let seg_start: u64 = match line_end - line_start >= prefix_length {
+                    true -> line_start + prefix_length,
+                    false -> line_start
+                };
+                let appended: |buffer|::BufferGrowOutcome = blocks? append_part_segment(repo_root, base_dir, @text[seg_start..line_end], move output);
                 transition move appended {
                     |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer|::BufferGrowOutcome::Ok { buffer as grown } ->
@@ -1111,6 +756,43 @@ public machine compose_compiler_parts(
                 }
             }
         }
+    }
+
+    machine append_part_segment(
+        repo_root: @[u8],
+        base_dir: @[u8],
+        rel_segment: @[u8],
+        output: |buffer|::ByteBuffer
+    ) -> |buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+    {
+        let relative_buffer: |buffer|::ByteBuffer = open_empty(256u64);
+        let outcome: |buffer|::BufferGrowOutcome = match join_path_segment(base_dir, rel_segment, move relative_buffer) {
+            |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer|::buffer_close(move kept);
+                |buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer|::BufferGrowOutcome::Ok { buffer as full_relative_buffer } -> {
+                let frame_backing: @[u8] = |pages|::as_slice::<u8>(@full_relative_buffer.run);
+                let fr_len: u64 = full_relative_buffer.length;
+                match fr_len <= frame_backing.length {
+                    false -> {
+                        |buffer|::buffer_close(move full_relative_buffer);
+                        |buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true -> {
+                        let appended: |buffer|::BufferGrowOutcome = blocks? append_repo_file(repo_root, @frame_backing[0..fr_len], move output);
+                        |buffer|::buffer_close(move full_relative_buffer);
+                        move appended
+                    }
+                }
+            }
+        };
+        outcome
     }
 
     machine append_repo_file(

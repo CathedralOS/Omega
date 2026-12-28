@@ -189,65 +189,65 @@ public machine materialize_interpreter_source(
             };
             transition raw_line.length == 0u64 {
                 true -> blocks? append_members_loop(repo_root, listing, next_offset, selected_member, has_previous, move output),
-                false -> blocks? append_members_loop_step_2(repo_root, listing, offset, selected_member, has_previous, move output, next_offset, raw_line)
+                false -> blocks? open_and_append_member(repo_root, listing, offset, trimmed_len, next_offset, selected_member, has_previous, move output)
             }
 
-            machine append_members_loop_step_2(
+            machine open_and_append_member(
                 repo_root: @[u8],
                 listing: @[u8],
                 offset: u64,
+                trimmed_len: u64,
+                next_offset: u64,
                 selected_member: @[u8],
                 has_previous: bool8,
-                output: |byte_buffer|::ByteBuffer,
-                next_offset: u64,
-                raw_line: @[u8]
+                output: |byte_buffer|::ByteBuffer
             ) -> |byte_buffer|::BufferGrowOutcome
-                requires offset <= listing.length
+                requires next_offset <= listing.length
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 crashes? Trap
                 crashes? Abort
-                requires offset < listing.length
-                requires raw_line.length > 0u64
             {
                 let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(128u64);
                 transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                        blocks? append_members_loop_step_3(
+                        blocks? join_and_append_member(
                             repo_root,
                             listing,
                             offset,
+                            trimmed_len,
+                            next_offset,
                             selected_member,
                             has_previous,
-                            move output,
-                            next_offset,
-                            raw_line,
-                            move path_init
+                            move path_init,
+                            move output
                         )
                 }
 
-                machine append_members_loop_step_3(
+                machine join_and_append_member(
                     repo_root: @[u8],
                     listing: @[u8],
                     offset: u64,
+                    trimmed_len: u64,
+                    next_offset: u64,
                     selected_member: @[u8],
                     has_previous: bool8,
-                    output: |byte_buffer|::ByteBuffer,
-                    next_offset: u64,
-                    raw_line: @[u8],
-                    path_init: |byte_buffer|::ByteBuffer
+                    path_init: |byte_buffer|::ByteBuffer,
+                    output: |byte_buffer|::ByteBuffer
                 ) -> |byte_buffer|::BufferGrowOutcome
-                    requires offset <= listing.length
+                    requires next_offset <= listing.length
                     blocks?
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                     crashes? Trap
                     crashes? Abort
-                    requires offset < listing.length
-                    requires raw_line.length > 0u64
                 {
+                    let raw_line: @[u8] = match offset <= listing.length && trimmed_len <= listing.length - offset {
+                        true -> @listing[offset..offset + trimmed_len],
+                        false -> @listing[0..0]
+                    };
                     let joined: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_equal(raw_line, "interpreter/conformance.gamma") {
                         true -> |sources|::join_path("bootstrap/delta", selected_member, move path_init),
                         false -> |sources|::join_path("bootstrap/delta", raw_line, move path_init)
@@ -381,39 +381,40 @@ public machine materialize_interpreter_source(
         crashes? Trap
         crashes? Abort
     {
-        let rel_raw: @[u8] = |pages|::as_slice::<u8>(@repo_rel_buffer.run);
-        transition repo_rel_buffer.length <= rel_raw.length {
-            false -> blocks? append_read_member_finish(listing, next_offset, move repo_rel_buffer, move ready_output, rel_raw),
-            true -> blocks? append_read_member_finish_2(repo_root, listing, next_offset, selected_member, move repo_rel_buffer, move ready_output, rel_raw)
+        let length_ok: bool8 = check_rel_buffer_bounds(@repo_rel_buffer);
+        transition length_ok {
+            false -> close_rel_and_fail(move repo_rel_buffer, move ready_output),
+            true -> blocks? read_valid_member_and_continue(repo_root, listing, next_offset, selected_member, move repo_rel_buffer, move ready_output)
         }
 
-        machine append_read_member_finish(
-            listing: @[u8],
-            next_offset: u64,
+        machine check_rel_buffer_bounds(
+            repo_rel_buffer: @|byte_buffer|::ByteBuffer
+        ) -> bool8
+            reaches none
+        {
+            let rel_raw: @[u8] = |pages|::as_slice::<u8>(@repo_rel_buffer.run);
+            repo_rel_buffer.length <= rel_raw.length
+        }
+
+        machine close_rel_and_fail(
             repo_rel_buffer: |byte_buffer|::ByteBuffer,
-            ready_output: |byte_buffer|::ByteBuffer,
-            rel_raw: @[u8]
+            ready_output: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
-            requires next_offset <= listing.length
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort
-            requires repo_rel_buffer.length > rel_raw.length
         {
             |byte_buffer|::buffer_close(move repo_rel_buffer);
             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move ready_output }
         }
 
-        machine append_read_member_finish_2(
+        machine read_valid_member_and_continue(
             repo_root: @[u8],
             listing: @[u8],
             next_offset: u64,
             selected_member: @[u8],
             repo_rel_buffer: |byte_buffer|::ByteBuffer,
-            ready_output: |byte_buffer|::ByteBuffer,
-            rel_raw: @[u8]
+            ready_output: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             requires next_offset <= listing.length
             blocks?
@@ -421,11 +422,15 @@ public machine materialize_interpreter_source(
             reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort
-            requires repo_rel_buffer.length <= rel_raw.length
         {
-            let rd: |sources|::ReadFileOutcome = blocks? |sources|::read_repo_file(repo_root, @rel_raw[0..repo_rel_buffer.length], move ready_output);
+            let rel_raw: @[u8] = |pages|::as_slice::<u8>(@repo_rel_buffer.run);
+            let safe_length: u64 = match repo_rel_buffer.length <= rel_raw.length {
+                true -> repo_rel_buffer.length,
+                false -> 0u64
+            };
+            let rd: |sources|::ReadFileOutcome = blocks? |sources|::read_repo_file(repo_root, @rel_raw[0..safe_length], move ready_output);
             |byte_buffer|::buffer_close(move repo_rel_buffer);
-            transition rd {
+            transition move rd {
                 |sources|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |sources|::ReadFileOutcome::Ok { buffer as appended } ->
                     blocks? append_members_loop(repo_root, listing, next_offset, selected_member, true, move appended)

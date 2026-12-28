@@ -318,566 +318,104 @@ machine main()
             requires index != arg_count
         {
             let scratch: |buffer|::ByteBuffer = open_text("");
-            let selected_branch: |buffer|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index, move scratch);
-            transition selected_branch {
-                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> parse_loop_step_2(arg_count, index, move options, move kept),
-                |buffer|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> parse_loop_step_3(table, arg_count, index, move options, move flag_buffer)
-            }
-
-            machine parse_loop_step_2(
-                arg_count: u64,
-                index: u64,
-                options: WholeOptions,
-                kept: |buffer|::ByteBuffer
-            ) -> WholeOptions
-                requires index <= arg_count
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                terminates by arg_count - index
-                requires index != arg_count
-            {
-                |buffer|::buffer_close(move kept);
-                fail_parse(move options, "failed reading CLI argument")
-            }
-
-            machine parse_loop_step_3(
-                table: @|cli_io|::ArgumentTable,
-                arg_count: u64,
-                index: u64,
-                options: WholeOptions,
-                flag_buffer: |buffer|::ByteBuffer
-            ) -> WholeOptions
-                requires index <= arg_count
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                terminates by arg_count - index
-                requires index != arg_count
-            {
-                let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
-                let flag_len: u64 = flag_buffer.length;
-                transition flag_len <= flag_storage.length {
-                    false -> parse_loop_step_4(arg_count, index, move options, move flag_buffer, flag_len, flag_storage),
-                    true -> handle_token(table, arg_count, index, move flag_buffer, move options)
-                }
-
-                machine parse_loop_step_4(
-                    arg_count: u64,
-                    index: u64,
-                    options: WholeOptions,
-                    flag_buffer: |buffer|::ByteBuffer,
-                    flag_len: u64,
-                    flag_storage: @[u8]
-                ) -> WholeOptions
-                    requires index <= arg_count
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort
-                    terminates by arg_count - index
-                    requires index != arg_count
-                    requires flag_len > flag_storage.length
-                {
-                    |buffer|::buffer_close(move flag_buffer);
-                    fail_parse(move options, "corrupt CLI argument slice")
-                }
-            }
-        }
-    }
-
-    machine handle_token(
-        table: @|cli_io|::ArgumentTable,
-        arg_count: u64,
-        index: u64,
-        flag_buffer: |buffer|::ByteBuffer,
-        options: WholeOptions
-    ) -> WholeOptions
-        requires index < arg_count
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by arg_count - index
-    {
-        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
-        let flag_len: u64 = flag_buffer.length;
-        transition flag_len <= flag_storage.length {
-            false -> handle_token_finish(arg_count, index, move flag_buffer, move options, flag_len, flag_storage),
-            true -> handle_token_finish_2(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage)
-        }
-
-        machine handle_token_finish(
-            arg_count: u64,
-            index: u64,
-            flag_buffer: |buffer|::ByteBuffer,
-            options: WholeOptions,
-            flag_len: u64,
-            flag_storage: @[u8]
-        ) -> WholeOptions
-            requires index < arg_count
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort
-            terminates by arg_count - index
-            requires flag_len > flag_storage.length
-        {
-            |buffer|::buffer_close(move flag_buffer);
-            fail_parse(move options, "corrupt flag slice")
-        }
-
-        machine handle_token_finish_2(
-            table: @|cli_io|::ArgumentTable,
-            arg_count: u64,
-            index: u64,
-            flag_buffer: |buffer|::ByteBuffer,
-            options: WholeOptions,
-            flag_len: u64,
-            flag_storage: @[u8]
-        ) -> WholeOptions
-            requires index < arg_count
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort
-            terminates by arg_count - index
-            requires flag_len <= flag_storage.length
-        {
-            let token: @[u8] = @flag_storage[0..flag_len];
-            let is_help: bool8 = |buffer|::bytes_equal(token, "--help") || |buffer|::bytes_equal(token, "-h");
-            let is_entry_ctrl: bool8 = |buffer|::bytes_equal(token, "--entry-control");
-            let is_pack_spaces: bool8 = |buffer|::bytes_equal(token, "--pack-spaces");
-            transition is_help {
-                true -> handle_token_step_2(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help),
-                false ->
-                    handle_token_step_3(
-                        table,
-                        arg_count,
-                        index,
-                        move flag_buffer,
-                        move options,
-                        flag_len,
-                        flag_storage,
-                        is_pack_spaces,
-                        is_entry_ctrl,
-                        is_help,
-                        token
-                    )
-            }
-
-            machine handle_token_step_2(
-                arg_count: u64,
-                index: u64,
-                flag_buffer: |buffer|::ByteBuffer,
-                options: WholeOptions,
-                flag_len: u64,
-                flag_storage: @[u8],
-                is_help: bool8
-            ) -> WholeOptions
-                requires index < arg_count
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                terminates by arg_count - index
-                requires flag_len <= flag_storage.length
-                requires is_help
-            {
-                |buffer|::buffer_close(move flag_buffer);
-                set_help(move options)
-            }
-
-            machine handle_token_step_3(
-                table: @|cli_io|::ArgumentTable,
-                arg_count: u64,
-                index: u64,
-                flag_buffer: |buffer|::ByteBuffer,
-                options: WholeOptions,
-                flag_len: u64,
-                flag_storage: @[u8],
-                is_pack_spaces: bool8,
-                is_entry_ctrl: bool8,
-                is_help: bool8,
-                token: @[u8]
-            ) -> WholeOptions
-                requires index < arg_count
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                terminates by arg_count - index
-                requires flag_len <= flag_storage.length
-                requires !(is_help)
-            {
-                transition is_entry_ctrl || is_pack_spaces {
-                    true ->
-                        handle_token_step_4(
-                            table,
-                            arg_count,
-                            index,
-                            move flag_buffer,
-                            move options,
-                            flag_len,
-                            flag_storage,
-                            is_pack_spaces,
-                            is_entry_ctrl,
-                            is_help
-                        ),
-                    false -> handle_token_step_5(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, token)
-                }
-
-                machine handle_token_step_4(
-                    table: @|cli_io|::ArgumentTable,
-                    arg_count: u64,
-                    index: u64,
-                    flag_buffer: |buffer|::ByteBuffer,
-                    options: WholeOptions,
-                    flag_len: u64,
-                    flag_storage: @[u8],
-                    is_pack_spaces: bool8,
-                    is_entry_ctrl: bool8,
-                    is_help: bool8
-                ) -> WholeOptions
-                    requires index < arg_count
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort
-                    terminates by arg_count - index
-                    requires flag_len <= flag_storage.length
-                    requires !(is_help)
-                {
-                    let updated: WholeOptions = apply_bool(move options, is_entry_ctrl, is_pack_spaces);
-                    |buffer|::buffer_close(move flag_buffer);
-                    parse_loop(table, arg_count, index + 1u64, move updated)
-                }
-
-                machine handle_token_step_5(
-                    table: @|cli_io|::ArgumentTable,
-                    arg_count: u64,
-                    index: u64,
-                    flag_buffer: |buffer|::ByteBuffer,
-                    options: WholeOptions,
-                    flag_len: u64,
-                    flag_storage: @[u8],
-                    is_help: bool8,
-                    token: @[u8]
-                ) -> WholeOptions
-                    requires index < arg_count
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort
-                    terminates by arg_count - index
-                    requires flag_len <= flag_storage.length
-                    requires !(is_help)
-                {
-                    let is_flag: bool8 = token.length > 0u64 && token[0] == 45u8;
-                    transition is_flag {
-                        false -> handle_token_step_6(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, token, is_flag),
-                        true -> handle_token_step_7(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, token, is_flag)
-                    }
-
-                    machine handle_token_step_6(
-                        table: @|cli_io|::ArgumentTable,
-                        arg_count: u64,
-                        index: u64,
-                        flag_buffer: |buffer|::ByteBuffer,
-                        options: WholeOptions,
-                        flag_len: u64,
-                        flag_storage: @[u8],
-                        is_help: bool8,
-                        token: @[u8],
-                        is_flag: bool8
-                    ) -> WholeOptions
-                        requires index < arg_count
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        terminates by arg_count - index
-                        requires flag_len <= flag_storage.length
-                        requires !(is_help)
-                        requires !(is_flag)
-                    {
-                        let updated: WholeOptions = apply_positional_output(move options, token);
-                        |buffer|::buffer_close(move flag_buffer);
-                        transition updated.valid {
-                            false -> move updated,
-                            true -> parse_loop(table, arg_count, index + 1u64, move updated)
-                        }
-                    }
-
-                    machine handle_token_step_7(
-                        table: @|cli_io|::ArgumentTable,
-                        arg_count: u64,
-                        index: u64,
-                        flag_buffer: |buffer|::ByteBuffer,
-                        options: WholeOptions,
-                        flag_len: u64,
-                        flag_storage: @[u8],
-                        is_help: bool8,
-                        token: @[u8],
-                        is_flag: bool8
-                    ) -> WholeOptions
-                        requires index < arg_count
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        terminates by arg_count - index
-                        requires flag_len <= flag_storage.length
-                        requires !(is_help)
-                        requires is_flag
-                    {
-                        let has_value: bool8 = index + 1u64 < arg_count;
-                        transition has_value {
-                            false -> handle_token_step_8(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, is_flag, has_value),
-                            true ->
-                                handle_token_step_9(
-                                    table,
-                                    arg_count,
-                                    index,
-                                    move flag_buffer,
-                                    move options,
-                                    flag_len,
-                                    flag_storage,
-                                    is_help,
-                                    token,
-                                    is_flag,
-                                    has_value
-                                )
-                        }
-
-                        machine handle_token_step_8(
-                            arg_count: u64,
-                            index: u64,
-                            flag_buffer: |buffer|::ByteBuffer,
-                            options: WholeOptions,
-                            flag_len: u64,
-                            flag_storage: @[u8],
-                            is_help: bool8,
-                            is_flag: bool8,
-                            has_value: bool8
-                        ) -> WholeOptions
-                            requires index < arg_count
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            terminates by arg_count - index
-                            requires flag_len <= flag_storage.length
-                            requires !(is_help)
-                            requires is_flag
-                            requires !(has_value)
-                        {
+            mutable continue_loop: bool8 = false;
+            mutable next_index: u64 = index + 1u64;
+            let next_options: WholeOptions = match |cli_io|::argument_table_copy_at(table, index, move scratch) {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer|::buffer_close(move kept);
+                    fail_parse(move options, "failed reading CLI argument")
+                },
+                |buffer|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                    let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
+                    let flag_len: u64 = flag_buffer.length;
+                    match flag_len <= flag_storage.length {
+                        false -> {
                             |buffer|::buffer_close(move flag_buffer);
-                            fail_parse(move options, "unknown flag or missing required value")
-                        }
-
-                        machine handle_token_step_9(
-                            table: @|cli_io|::ArgumentTable,
-                            arg_count: u64,
-                            index: u64,
-                            flag_buffer: |buffer|::ByteBuffer,
-                            options: WholeOptions,
-                            flag_len: u64,
-                            flag_storage: @[u8],
-                            is_help: bool8,
-                            token: @[u8],
-                            is_flag: bool8,
-                            has_value: bool8
-                        ) -> WholeOptions
-                            requires index < arg_count
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            terminates by arg_count - index
-                            requires flag_len <= flag_storage.length
-                            requires !(is_help)
-                            requires is_flag
-                            requires has_value
-                        {
-                            let option_value_init: |buffer|::ByteBuffer = open_text("");
-                            let selected_branch: |buffer|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init);
-                            transition selected_branch {
-                                |buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                    handle_token_step_10(
-                                        arg_count,
-                                        index,
-                                        move flag_buffer,
-                                        move options,
-                                        flag_len,
-                                        flag_storage,
-                                        is_help,
-                                        is_flag,
-                                        has_value,
-                                        move kept
-                                    ),
-                                |buffer|::BufferGrowOutcome::Ok { buffer as option_value_buffer } ->
-                                    handle_token_step_11(
-                                        table,
-                                        arg_count,
-                                        index,
-                                        move flag_buffer,
-                                        move options,
-                                        flag_len,
-                                        flag_storage,
-                                        is_help,
-                                        token,
-                                        is_flag,
-                                        has_value,
-                                        move option_value_buffer
-                                    )
-                            }
-
-                            machine handle_token_step_10(
-                                arg_count: u64,
-                                index: u64,
-                                flag_buffer: |buffer|::ByteBuffer,
-                                options: WholeOptions,
-                                flag_len: u64,
-                                flag_storage: @[u8],
-                                is_help: bool8,
-                                is_flag: bool8,
-                                has_value: bool8,
-                                kept: |buffer|::ByteBuffer
-                            ) -> WholeOptions
-                                requires index < arg_count
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                terminates by arg_count - index
-                                requires flag_len <= flag_storage.length
-                                requires !(is_help)
-                                requires is_flag
-                                requires has_value
-                            {
-                                |buffer|::buffer_close(move kept);
-                                |buffer|::buffer_close(move flag_buffer);
-                                fail_parse(move options, "failed reading option value")
-                            }
-
-                            machine handle_token_step_11(
-                                table: @|cli_io|::ArgumentTable,
-                                arg_count: u64,
-                                index: u64,
-                                flag_buffer: |buffer|::ByteBuffer,
-                                options: WholeOptions,
-                                flag_len: u64,
-                                flag_storage: @[u8],
-                                is_help: bool8,
-                                token: @[u8],
-                                is_flag: bool8,
-                                has_value: bool8,
-                                option_value_buffer: |buffer|::ByteBuffer
-                            ) -> WholeOptions
-                                requires index < arg_count
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                terminates by arg_count - index
-                                requires flag_len <= flag_storage.length
-                                requires !(is_help)
-                                requires is_flag
-                                requires has_value
-                            {
-                                let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
-                                let option_value_length: u64 = option_value_buffer.length;
-                                transition option_value_length <= option_value_storage.length {
-                                    false ->
-                                        handle_token_step_12(
-                                            arg_count,
-                                            index,
-                                            move flag_buffer,
-                                            move options,
-                                            flag_len,
-                                            flag_storage,
-                                            is_help,
-                                            is_flag,
-                                            has_value,
-                                            move option_value_buffer,
-                                            option_value_length,
-                                            option_value_storage
-                                        ),
-                                    true ->
-                                        handle_token_step_13(
-                                            table,
-                                            arg_count,
-                                            index,
-                                            move flag_buffer,
-                                            move options,
-                                            flag_len,
-                                            flag_storage,
-                                            is_help,
-                                            token,
-                                            is_flag,
-                                            has_value,
-                                            move option_value_buffer,
-                                            option_value_length,
-                                            option_value_storage
-                                        )
-                                }
-
-                                machine handle_token_step_12(
-                                    arg_count: u64,
-                                    index: u64,
-                                    flag_buffer: |buffer|::ByteBuffer,
-                                    options: WholeOptions,
-                                    flag_len: u64,
-                                    flag_storage: @[u8],
-                                    is_help: bool8,
-                                    is_flag: bool8,
-                                    has_value: bool8,
-                                    option_value_buffer: |buffer|::ByteBuffer,
-                                    option_value_length: u64,
-                                    option_value_storage: @[u8]
-                                ) -> WholeOptions
-                                    requires index < arg_count
-                                    reaches |virtual_memory|::OsPageMemory
-                                    crashes? Trap
-                                    crashes? Abort
-                                    terminates by arg_count - index
-                                    requires flag_len <= flag_storage.length
-                                    requires !(is_help)
-                                    requires is_flag
-                                    requires has_value
-                                    requires option_value_length > option_value_storage.length
-                                {
-                                    |buffer|::buffer_close(move option_value_buffer);
+                            fail_parse(move options, "corrupt CLI argument slice")
+                        },
+                        true -> {
+                            let token: @[u8] = @flag_storage[0..flag_len];
+                            let is_help: bool8 = |buffer|::bytes_equal(token, "--help") || |buffer|::bytes_equal(token, "-h");
+                            let is_entry_ctrl: bool8 = |buffer|::bytes_equal(token, "--entry-control");
+                            let is_pack_spaces: bool8 = |buffer|::bytes_equal(token, "--pack-spaces");
+                            match is_help {
+                                true -> {
                                     |buffer|::buffer_close(move flag_buffer);
-                                    fail_parse(move options, "corrupt option value slice")
-                                }
-
-                                machine handle_token_step_13(
-                                    table: @|cli_io|::ArgumentTable,
-                                    arg_count: u64,
-                                    index: u64,
-                                    flag_buffer: |buffer|::ByteBuffer,
-                                    options: WholeOptions,
-                                    flag_len: u64,
-                                    flag_storage: @[u8],
-                                    is_help: bool8,
-                                    token: @[u8],
-                                    is_flag: bool8,
-                                    has_value: bool8,
-                                    option_value_buffer: |buffer|::ByteBuffer,
-                                    option_value_length: u64,
-                                    option_value_storage: @[u8]
-                                ) -> WholeOptions
-                                    requires index < arg_count
-                                    reaches |virtual_memory|::OsPageMemory
-                                    crashes? Trap
-                                    crashes? Abort
-                                    terminates by arg_count - index
-                                    requires flag_len <= flag_storage.length
-                                    requires !(is_help)
-                                    requires is_flag
-                                    requires has_value
-                                    requires option_value_length <= option_value_storage.length
-                                {
-                                    let updated: WholeOptions = apply_value(move options, token, @option_value_storage[0..option_value_length]);
-                                    |buffer|::buffer_close(move option_value_buffer);
-                                    |buffer|::buffer_close(move flag_buffer);
-                                    transition updated.valid {
-                                        false -> move updated,
-                                        true -> parse_loop(table, arg_count, index + 2u64, move updated)
+                                    set_help(move options)
+                                },
+                                false ->
+                                    match is_entry_ctrl || is_pack_spaces {
+                                        true -> {
+                                            let updated: WholeOptions = apply_bool(move options, is_entry_ctrl, is_pack_spaces);
+                                            |buffer|::buffer_close(move flag_buffer);
+                                            continue_loop = true;
+                                            next_index = index + 1u64;
+                                            move updated
+                                        },
+                                        false -> {
+                                            let is_flag: bool8 = token.length > 0u64 && token[0] == 45u8;
+                                            match is_flag {
+                                                false -> {
+                                                    let updated: WholeOptions = apply_positional_output(move options, token);
+                                                    |buffer|::buffer_close(move flag_buffer);
+                                                    continue_loop = updated.valid;
+                                                    next_index = index + 1u64;
+                                                    move updated
+                                                },
+                                                true -> {
+                                                    let has_value: bool8 = index + 1u64 < arg_count;
+                                                    match has_value {
+                                                        false -> {
+                                                            |buffer|::buffer_close(move flag_buffer);
+                                                            fail_parse(move options, "unknown flag or missing required value")
+                                                        },
+                                                        true -> {
+                                                            let option_value_init: |buffer|::ByteBuffer = open_text("");
+                                                            match |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init) {
+                                                                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                    |buffer|::buffer_close(move kept);
+                                                                    |buffer|::buffer_close(move flag_buffer);
+                                                                    fail_parse(move options, "failed reading option value")
+                                                                },
+                                                                |buffer|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                                    let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
+                                                                    let option_value_length: u64 = option_value_buffer.length;
+                                                                    match option_value_length <= option_value_storage.length {
+                                                                        false -> {
+                                                                            |buffer|::buffer_close(move option_value_buffer);
+                                                                            |buffer|::buffer_close(move flag_buffer);
+                                                                            fail_parse(move options, "corrupt option value slice")
+                                                                        },
+                                                                        true -> {
+                                                                            let updated: WholeOptions = apply_value(
+                                                                                move options,
+                                                                                token,
+                                                                                @option_value_storage[0..option_value_length]
+                                                                            );
+                                                                            |buffer|::buffer_close(move option_value_buffer);
+                                                                            |buffer|::buffer_close(move flag_buffer);
+                                                                            continue_loop = updated.valid;
+                                                                            next_index = index + 2u64;
+                                                                            move updated
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                }
                             }
                         }
                     }
                 }
+            };
+            let final_next_index: u64 = next_index;
+            transition continue_loop && final_next_index > index && final_next_index <= arg_count {
+                false -> move next_options,
+                true -> parse_loop(table, arg_count, final_next_index, move next_options)
             }
         }
     }

@@ -224,32 +224,30 @@ public machine deployment_input_limit(
                 true -> end_off + 1u64,
                 false -> cfg.length
             };
-            let selected_branch: bool8 = |bytes|::bytes_starts_with(line, prefix) && line.length > prefix.length +| 1u64 && line[line.length - 1u64] == 41u8;
-            transition selected_branch {
-                false -> scan_limit_lines(cfg, next_cursor, found_count, last_limit),
-                true -> scan_limit_lines_step_2(cfg, cursor, found_count, selected_branch, next_cursor, prefix, line)
-            }
-
-            machine scan_limit_lines_step_2(
-                cfg: @[u8],
-                cursor: u64,
-                found_count: u64,
-                selected_branch: bool8,
-                next_cursor: u64,
-                prefix: @[u8],
-                line: @[u8]
-            ) -> |bytes|::ParseU64Outcome
-                requires cursor <= cfg.length
-                terminates by cfg.length - cursor
-                reaches none
-                requires cursor < cfg.length
-                requires selected_branch
-            {
-                let selected_branch_next: |bytes|::ParseU64Outcome = |bytes|::parse_u64_decimal(@line[prefix.length..line.length - 1u64]);
-                transition selected_branch_next {
-                    |bytes|::ParseU64Outcome::Invalid -> |bytes|::ParseU64Outcome::Invalid,
-                    |bytes|::ParseU64Outcome::Ok { value } -> scan_limit_lines(cfg, next_cursor, found_count +| 1u64, value)
-                }
+            let matched_line: bool8 = |bytes|::bytes_starts_with(line, prefix) && line.length > prefix.length +| 1u64 && line[line.length - 1u64] == 41u8;
+            let parsed_outcome: |bytes|::ParseU64Outcome = match matched_line {
+                false -> |bytes|::ParseU64Outcome::Invalid,
+                true -> |bytes|::parse_u64_decimal(@line[prefix.length..line.length - 1u64])
+            };
+            let should_fail: bool8 = match matched_line {
+                false -> false,
+                true ->
+                    match parsed_outcome {
+                        |bytes|::ParseU64Outcome::Invalid -> true,
+                        |bytes|::ParseU64Outcome::Ok { value as _ } -> false
+                    }
+            };
+            let next_found_count: u64 = match matched_line {
+                false -> found_count,
+                true -> found_count +| 1u64
+            };
+            let next_last_limit: u64 = match parsed_outcome {
+                |bytes|::ParseU64Outcome::Invalid -> last_limit,
+                |bytes|::ParseU64Outcome::Ok { value } -> value
+            };
+            transition should_fail {
+                true -> |bytes|::ParseU64Outcome::Invalid,
+                false -> scan_limit_lines(cfg, next_cursor, next_found_count, next_last_limit)
             }
         }
     }
