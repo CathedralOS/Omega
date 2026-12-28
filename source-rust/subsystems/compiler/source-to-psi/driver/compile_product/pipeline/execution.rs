@@ -74,7 +74,7 @@ impl Drop for ProductStep<'_> {
 
 pub(in super::super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
-    owned_syntax: Option<&mut crate::SourceSyntax>,
+    mut owned_syntax: Option<&mut crate::SourceSyntax>,
     entry: super::super::ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
@@ -103,7 +103,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             "ParsedStageSources",
             "ResolutionRequest",
         ),
-        |timings| match owned_syntax {
+        |timings| match owned_syntax.as_deref_mut() {
             Some(syntax_slot) if can_consume_syntax => {
                 crate::driver::side_table_pipeline::side_table_request_from_owned_syntax(
                     std::mem::take(syntax_slot),
@@ -423,6 +423,11 @@ pub(in super::super) fn compile_product_for_extent_target(
         }
         if cohort_targets.len() > 1 {
             drop(preparation);
+            // Each cohort prepares its own facts. Keep only the discovery
+            // input, including the syntax moved out of the mutable stage.
+            drop(prepared_side_table);
+            drop(typed);
+            drop(prepared_product);
             let mut declaration_usage = declaration_usage;
             let mut review_declarations = review_declarations;
             let mut final_compiled = None;
@@ -430,7 +435,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             for (cohort_index, &cohort_target) in cohort_targets.iter().enumerate() {
                 let compiled = compile_product_for_extent_target(
                     source,
-                    None,
+                    owned_syntax.as_deref_mut(),
                     entry,
                     if cohort_index == last_index {
                         declaration_usage.take()
@@ -457,7 +462,9 @@ pub(in super::super) fn compile_product_for_extent_target(
                         true
                     },
                 )?;
-                final_compiled = Some(compiled);
+                if cohort_index == last_index {
+                    final_compiled = Some(compiled);
+                }
             }
             return Ok(final_compiled.expect("cohort_targets has at least two entries"));
         }
@@ -2301,7 +2308,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                         lowered_program_to_checked_program::PublicationJudgmentRequest {
                             selections: optimization,
                             policy: proof_policy,
-                            eager_advisories: true,
+                            advisories: lowered_program_to_checked_program::AdvisoryRequest::Eager,
                             proof_session,
                             ..Default::default()
                         },

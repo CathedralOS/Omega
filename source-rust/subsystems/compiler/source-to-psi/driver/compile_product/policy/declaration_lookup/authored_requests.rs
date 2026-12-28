@@ -217,7 +217,7 @@ machine configure(builder: @mutable BuildPlan) {
         let parsed = crate::ParsedStageSources::parse(files.clone(), vec![source_id], vec![])
             .expect("parse the Build and its helper");
         let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-            Arc::unwrap_or_clone(parsed.syntax.trees),
+            parsed.syntax.into_trees(),
         );
         request.sources = Some(files.clone());
         let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
@@ -273,7 +273,7 @@ machine configure(builder: @mutable BuildPlan) {
             vec![],
         )
         .unwrap();
-        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let syntax = parsed.syntax.into_trees();
         let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
         req.sources = Some(Arc::new(files.clone()));
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);

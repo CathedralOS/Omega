@@ -795,6 +795,14 @@ impl SolvedInitialization {
     }
 }
 
+/// Each active copy depth needs its own visit marks and backing. A recursive
+/// transfer must keep the caller's path intact while examining the source.
+#[derive(Default)]
+struct WalkScratch {
+    walked: InlineBitset,
+    direct: super::views::backing::DirectBacking,
+}
+
 pub(crate) struct Reaching {
     pub(super) keys: ReachingKeyTable,
     pub(super) equations: Vec<ReachingEquation>,
@@ -831,7 +839,7 @@ pub(crate) struct Reaching {
     pub(super) solve_pending: Vec<usize>,
     pub(super) solve_queued: InlineBitset,
     pub(super) transfer_nodes: Vec<TransferNode>, // Flat pool of intrusive linked-list edges owned by `equations`.
-    pub(super) free_walked: Vec<InlineBitset>, // Recycled per-walk visited-block bitsets (capped at 32).
+    free_walks: Vec<WalkScratch>,
     pub(super) pending_stack: Vec<(BlockId, usize, usize)>, // Segmented work stack shared across nested walks via `pending_mark`.
     #[cfg(test)]
     pub(super) scanned_rows: usize,
@@ -888,7 +896,7 @@ impl Reaching {
             solve_pending: Vec::new(),
             solve_queued: InlineBitset::new(),
             transfer_nodes: Vec::new(),
-            free_walked: Vec::new(),
+            free_walks: Vec::new(),
             pending_stack: Vec::new(),
             #[cfg(test)]
             scanned_rows: 0,
@@ -947,21 +955,17 @@ impl Reaching {
         }
     }
 
-    pub(super) fn checkout_walked(&mut self) -> InlineBitset {
-        match self.free_walked.pop() {
-            Some(mut bitset) => {
-                bitset.clear_dirty();
-                bitset
-            }
-            None => InlineBitset::new(),
+    fn with_walk<Output>(
+        &mut self,
+        visit: impl FnOnce(&mut Self, &mut WalkScratch) -> Output,
+    ) -> Output {
+        let mut scratch = self.free_walks.pop().unwrap_or_default();
+        let result = visit(self, &mut scratch);
+        if self.free_walks.len() < 32 {
+            scratch.walked.clear_dirty();
+            self.free_walks.push(scratch);
         }
-    }
-
-    pub(super) fn recycle_walked(&mut self, mut bitset: InlineBitset) {
-        if self.free_walked.len() < 32 {
-            bitset.clear_dirty();
-            self.free_walked.push(bitset);
-        }
+        result
     }
 
     #[inline]
@@ -1298,6 +1302,36 @@ mod block_observations_csr_tests {
             root: PlaceId::new(place).expect("place id"),
             segments: Vec::new(),
         }
+    }
+
+    #[test]
+    fn nested_walks_isolate_and_recycle_visit_marks_and_direct_paths() {
+        let mut trace = Reaching::new(100, 128);
+        let mut outer = root_lineage(1);
+        outer.segments.push(super::Segment::FixedIndex(4));
+        let inner = root_lineage(2);
+        trace.with_walk(|trace, scratch| {
+            let backing = scratch.direct.for_place(&outer);
+            assert!(scratch.walked.insert(0));
+            assert!(scratch.walked.insert(97));
+            trace.with_walk(|_, nested| {
+                assert!(!nested.walked.contains(0));
+                assert!(nested.walked.insert(97));
+                assert_eq!(nested.direct.for_place(&inner).single_place(), Some(&inner));
+            });
+            assert!(scratch.walked.contains(0));
+            assert!(scratch.walked.contains(97));
+            assert_eq!(backing.place, outer);
+            assert_eq!(backing.single_place(), Some(&outer));
+        });
+        trace.reset_dirty(100, 128);
+        trace.with_walk(|_, scratch| {
+            assert!(!scratch.walked.contains(0));
+            assert!(!scratch.walked.contains(97));
+            let backing = scratch.direct.for_place(&inner);
+            assert_eq!(backing.place, inner);
+            assert_eq!(backing.single_place(), Some(&inner));
+        });
     }
 
     fn observed(op: u64, position: usize, value: u64) -> ObservedRead {

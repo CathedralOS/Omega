@@ -524,6 +524,21 @@ impl<'a> Batch<'a> {
         })
     }
 
+    /// Each machine belongs to one wave. Once its workers have joined, only
+    /// the recorded output and accounting are needed by `finish`.
+    pub(super) fn release_decoded_inputs(
+        &mut self,
+        machine: MachineId,
+    ) -> Result<(), &'static str> {
+        let owner = slot(machine)
+            .and_then(|position| self.machines.get_mut(position))
+            .ok_or("the completed machine has no proof ledger slot")?;
+        let proofs = Arc::get_mut(owner).ok_or("a proof reader outlived its discharge wave")?;
+        drop(proofs.prior_seals.take());
+        drop(proofs.stdlib_seals.take());
+        Ok(())
+    }
+
     pub fn finish(self) -> (usize, usize) {
         let mut reused = 0;
         let mut hits = 0;
@@ -1105,9 +1120,7 @@ mod tests {
         assert_eq!(retained_ids, vec![1, 3]);
     }
 
-    #[test]
-    fn stdlib_index_rejects_mismatched_compiler_or_zero_source_digest() {
-        let identity = [0x42; 32];
+    fn truth_seal() -> ObligationEvidenceSeal {
         let goal = Proposition::Truth;
         let envelope = proof_admission::ProofEvidenceEnvelope {
             identity: semantic_vocabulary::EvidenceIdentity::new(1).unwrap(),
@@ -1117,7 +1130,7 @@ mod tests {
                 rule: terminal_psi::ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
             },
         };
-        let seal = ObligationEvidenceSeal::seal(
+        ObligationEvidenceSeal::seal(
             MachineId::new(1).unwrap(),
             ObligationId::new(1).unwrap(),
             &goal,
@@ -1125,7 +1138,47 @@ mod tests {
             &[],
             &envelope,
         )
+        .unwrap()
+    }
+
+    #[test]
+    fn completed_wave_releases_decoded_inputs_and_keeps_sealed_output() {
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> bool8 { !input }",
+        );
+        let session = ProofSession::new([1; 32], None);
+        let mut batch = Batch::prepare_pass_one(
+            &session,
+            &lowered.module,
+            &lowered.tables,
+            &crate::ProofSearchActivity::default(),
+        )
         .unwrap();
+        let seal = truth_seal();
+        let machine = seal.machine;
+        let worker = Arc::clone(&batch.machines[0]);
+        worker.prior_seals.set(vec![seal.clone()]).unwrap();
+        worker.stdlib_seals.set(vec![seal.clone()]).unwrap();
+        worker.record_seal(seal.clone());
+        worker.seal_machine_output();
+
+        assert!(batch.release_decoded_inputs(machine).is_err());
+        assert!(worker.prior_seals.get().is_some());
+        assert!(worker.stdlib_seals.get().is_some());
+        drop(worker);
+
+        batch.release_decoded_inputs(machine).unwrap();
+        assert!(batch.machines[0].prior_seals.get().is_none());
+        assert!(batch.machines[0].stdlib_seals.get().is_none());
+        batch.finish();
+        let ledger = session.take_output().unwrap();
+        assert_eq!(ledger.decode_machine_seals(0).unwrap(), vec![seal]);
+    }
+
+    #[test]
+    fn stdlib_index_rejects_mismatched_compiler_or_zero_source_digest() {
+        let identity = [0x42; 32];
+        let seal = truth_seal();
         let mapped = |compiler: [u8; 32], source_digest: [u8; 32]| {
             let prefix = b"stdlib-ledger-test";
             let module = terminal_psi::TerminalPsiIdentity {

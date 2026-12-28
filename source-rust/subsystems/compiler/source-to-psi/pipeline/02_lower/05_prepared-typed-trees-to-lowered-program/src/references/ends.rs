@@ -131,10 +131,9 @@ pub(crate) fn install(
     // active machine in one parallel pass against the warm `ModuleWalks` round
     // that just produced `candidates`, then apply in machine order and return
     // the mutated slots as `dirty` for subsequent passes.
-    const REFERENCE_ENDS_WAVE: usize = 512;
     let (planned_machines, carried) = {
         let module = &*module;
-        let walks = match scope {
+        let mut walks = match scope {
             ReferenceEndScope::Affected {
                 summary_changed: [],
                 ..
@@ -183,7 +182,7 @@ pub(crate) fn install(
         let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
             module,
             &target_slots,
-            REFERENCE_ENDS_WAVE,
+            crate::MACHINE_WAVE,
         );
         let mut planned_all = Vec::new();
         for wave_slots in waves {
@@ -235,6 +234,7 @@ pub(crate) fn install(
                     });
                 planned_all.extend(wave_planned);
             }
+            walks.evict_storage_wave();
         }
         if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {
             planned_all.sort_unstable_by_key(|(index, _)| *index);

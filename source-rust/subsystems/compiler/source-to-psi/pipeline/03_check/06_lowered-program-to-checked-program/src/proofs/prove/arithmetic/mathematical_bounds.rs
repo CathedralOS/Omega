@@ -661,6 +661,10 @@ impl Prover<'_> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Option<ProofNode> {
+        // Without an endpoint to target, the only bridge is a common sum.
+        if preferred.is_none() && !matches!(term, IntegerMathTerm::Add(..)) {
+            return None;
+        }
         if !self.bound_facts().has_math_composed_order(direction) {
             return None;
         }

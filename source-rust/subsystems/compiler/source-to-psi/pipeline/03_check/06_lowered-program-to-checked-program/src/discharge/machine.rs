@@ -1902,8 +1902,7 @@ fn check_prepared_machine(
     let eager_warnings = matches!(
         retention,
         DischargeRetention::ReleaseProofEvidence {
-            retain_branch_warnings: true,
-            eager_branch_warnings: true,
+            advisories: crate::AdvisoryRequest::Eager,
             ..
         }
     ) && !branches.is_empty()

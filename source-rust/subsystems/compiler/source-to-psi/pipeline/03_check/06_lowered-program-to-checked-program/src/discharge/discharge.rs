@@ -1,15 +1,15 @@
 // Whole-module proof discharge coordinator, verdict types, and evidence sealing.
 //
-// Checking a lowered module runs in two phases after affine checking:
+// Checking a lowered module runs in two phases:
 // 1. `prepare_discharge_collecting` forwards binder suppliers, validates
 //    boundary/provider reference outputs, operational rules, and nominal
 //    cleanup, prepares `Inhabitation` and `Unreached` tables, eliminates
 //    impossible undeclared crash routes, finalizes callable refinements, and
 //    admits law instances and generic identity tables.
-// 2. `finish_discharge` verifies that `analyses` belongs to this exact module,
-//    builds shared `ModuleCheckContext` summaries, and dispatches
-//    `machine::machine` across machines in parallel via
-//    `machine_batch::check_with_formed`. Under
+// 2. `finish_discharge` shares one set of module indices and callee summaries
+//    across ranked waves. Each wave verifies reference ends, affine claims
+//    and machine obligations before releasing its descriptor rows and graphs.
+//    Under
 //    `DischargeRetention::ReleaseProofEvidence`, each clean machine eagerly
 //    seals `OperationSafety` and terminal `CollectionRequirement` obligations
 //    (projecting collection proofs to their canonical terminal bound and
@@ -125,6 +125,7 @@ pub(crate) struct PassOneMachineSnapshot {
 
 /// Compacted assumption and axiom propositions paired with their non-zero
 /// lookup hashes (`assumption_count` splits assumptions from axioms).
+#[derive(Clone)]
 pub(super) struct HashedPremises {
     propositions: std::sync::Arc<[Proposition]>,
     hashes: std::sync::Arc<[u64]>,
@@ -540,12 +541,8 @@ fn release_accepted_machine_tables(
     retention: DischargeRetention,
     has_branches: bool,
 ) {
-    if let DischargeRetention::ReleaseProofEvidence {
-        retain_branch_warnings,
-        eager_branch_warnings,
-        ..
-    } = retention
-        && (!retain_branch_warnings || !has_branches || eager_branch_warnings)
+    if let DischargeRetention::ReleaseProofEvidence { advisories, .. } = retention
+        && (!has_branches || advisories != crate::AdvisoryRequest::Deferred)
     {
         tables.knowledge = Default::default();
         tables.propositions = Default::default();
@@ -806,8 +803,7 @@ pub(crate) enum DischargeRetention {
     RetainAll,
     ReleaseProofEvidence {
         seal_operations: bool,
-        retain_branch_warnings: bool,
-        eager_branch_warnings: bool,
+        advisories: crate::AdvisoryRequest,
         fact_accounting: crate::FactAccountingMode,
     },
 }
@@ -816,10 +812,9 @@ impl DischargeRetention {
     pub(crate) const fn retains_branch_warnings(self) -> bool {
         match self {
             Self::RetainAll => true,
-            Self::ReleaseProofEvidence {
-                retain_branch_warnings,
-                ..
-            } => retain_branch_warnings,
+            Self::ReleaseProofEvidence { advisories, .. } => {
+                !matches!(advisories, crate::AdvisoryRequest::Discard)
+            }
         }
     }
 }
@@ -1686,7 +1681,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
         .map(|machine| machine.id)
         .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
     let inhabitation = prepare_inhabitation(&elaboration.module, diagnostic)?;
-    let unreached = Unreached::new(elaboration);
+    let unreached = Unreached::default();
     {
         let _sub = monitor.phase("prepare_discharge/crashes");
         crate::effects::crashes::specialize_crash_routes(
@@ -1827,6 +1822,58 @@ pub(crate) struct DischargeExecutionContext<'a, 'r> {
     pub(crate) monitor: &'a crate::reports::slow_check::SlowCheckMonitor,
 }
 
+const DISCHARGE_WAVE_MACHINES: usize = 256;
+const HEAVY_WAVE_MACHINES: usize = 64;
+
+// The highest ranked machines also retain the largest descriptor graphs.
+// Bound the live set of that leading group without changing rank order.
+fn discharge_waves<Row>(ranked: &[Row]) -> impl Iterator<Item = &[Row]> {
+    let (heavy, remaining) = ranked.split_at(ranked.len().min(DISCHARGE_WAVE_MACHINES));
+    heavy
+        .chunks(HEAVY_WAVE_MACHINES)
+        .chain(remaining.chunks(DISCHARGE_WAVE_MACHINES))
+}
+
+#[test]
+fn discharge_waves_keep_rank_order_across_group_boundaries() {
+    for count in [0, 1, 64, 65, 255, 256, 257, 513] {
+        let ranked: Vec<_> = (0..count).collect();
+        let mut offset = 0;
+        for wave in discharge_waves(&ranked) {
+            let width = if offset < 256 { 64 } else { 256 };
+            assert_eq!(wave.len(), width.min(count - offset));
+            assert_eq!(wave, &ranked[offset..offset + wave.len()]);
+            offset += wave.len();
+        }
+        assert_eq!(offset, count);
+    }
+}
+
+/// The dense reference-end table holds empty placeholders for machines skipped
+/// on the strength of provisional Pass 1 reuse. A changed proof input forces
+/// a fresh affine check, even when another machine in this wave had candidates.
+fn requested_reference_ends<'wave>(
+    requested: &[MachineId],
+    candidates: &'wave IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    machine: MachineId,
+) -> Option<&'wave terminal_semantics::reference_ends::Candidates> {
+    requested.binary_search(&machine).ok()?;
+    candidates.get(machine)
+}
+#[test]
+fn unrequested_machine_is_distinct_from_verified_empty_reference_ends() {
+    use terminal_semantics::reference_ends::Candidates;
+
+    let mut candidates = IdTable::default();
+    let skipped = candidates.push(Candidates::new());
+    let checked = candidates.push(Candidates::new());
+    assert!(requested_reference_ends(&[checked], &candidates, skipped).is_none());
+    assert!(
+        requested_reference_ends(&[checked], &candidates, checked)
+            .is_some_and(Candidates::is_empty)
+    );
+}
+
 pub(crate) fn finish_discharge_with_reuse(
     view: ElaborationView<'_>,
     checking: &mut terminal_check_tables::CheckTables,
@@ -1835,7 +1882,6 @@ pub(crate) fn finish_discharge_with_reuse(
     streamed_affine: Option<StreamedAffineContext<'_>>,
     execution: DischargeExecutionContext<'_, '_>,
 ) -> Result<StreamedDischargeOutcome, crate::verdict::affine::AffineStreamFailure> {
-    const DISCHARGE_WAVE_MACHINES: usize = 2048;
     let DischargeExecutionContext {
         retention,
         mut pass_one_reuse,
@@ -1846,8 +1892,8 @@ pub(crate) fn finish_discharge_with_reuse(
     } = execution;
     let _phase = monitor.phase("finish_discharge");
     let PreparedDischarge {
-        structures,
-        reusable_analyses: mut carried_analyses,
+        mut structures,
+        reusable_analyses,
         inhabitation,
         unreached,
         law_instances,
@@ -1918,7 +1964,7 @@ pub(crate) fn finish_discharge_with_reuse(
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
     };
-    let batch = proof_session.and_then(|session| {
+    let mut batch = proof_session.and_then(|session| {
         if reuse_ref.is_some() {
             ledger::Batch::prepare_pass_two(session, module, activity)
         } else {
@@ -1928,22 +1974,32 @@ pub(crate) fn finish_discharge_with_reuse(
     let affected_by_cfg_change = reuse_ref.map(|reuse| {
         compute_affected_by_cfg_change(module, checking, &reuse.changed_cfg_or_non_scalar)
     });
-    if total_machines == 0 {
-        let analyses = ContractCheckingScope::build_analyses(module, view.nominal_calls)
-            .map_err(crate::verdict::affine::AffineStreamFailure::NoSharedAnalyses)?;
-        if let Err(detail) = analyses.package_sites() {
-            return Ok(StreamedDischargeOutcome {
-                affine_unestablished: Vec::new(),
-                discharge: Err(Refusal {
-                    reason: RefusalReason::ForeignIdentity,
-                    site: terminal_check_tables::RefusalSite::Program,
-                    source_span: None,
-                    detail: Box::from(detail),
-                    obligation: None,
-                }),
-                prelude_affine: None,
-            });
+    // The module is frozen until ranking publication. Bind once so type indices,
+    // package checks and cached callee summaries survive descriptor eviction.
+    let mut wave_analyses = match reusable_analyses {
+        Some(carried)
+            if carried.provider_candidates_len == module.interfaces.provider_candidates.len()
+                && carried.closed_conformances_len
+                    == module.proofs.closed_conformance_applications.len() =>
+        {
+            terminal_semantics::ModuleAnalyses::from_reusable(module, carried.analyses, &[])
+                .map(|analyses| analyses.with_nominal_calls(view.nominal_calls))
         }
+        Some(_) | None => ContractCheckingScope::build_analyses(module, view.nominal_calls),
+    }
+    .map_err(crate::verdict::affine::AffineStreamFailure::NoSharedAnalyses)?;
+    if let Err(detail) = wave_analyses.package_sites() {
+        return Ok(StreamedDischargeOutcome {
+            affine_unestablished: Vec::new(),
+            discharge: Err(Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Program,
+                source_span: None,
+                detail: Box::from(detail),
+                obligation: None,
+            }),
+            prelude_affine: None,
+        });
     }
     enum StreamedMachineOutcome {
         Skipped,
@@ -1983,54 +2039,37 @@ pub(crate) fn finish_discharge_with_reuse(
     let mut prelude_borrow_ends: Vec<(MachineId, std::sync::Arc<[(EdgeId, PlaceId)]>)> = Vec::new();
     let mut prelude_claims: Vec<(MachineId, minted::ReceivedClaims)> = Vec::new();
     let mut machines: IdTable<MachineId, MachineDischarge> = IdTable::default();
-    let skip_formed = checking
-        .machines
-        .identity_at(0)
-        .and_then(|first| usize::try_from(first.get() - 1).ok())
-        .unwrap_or(usize::MAX);
-    let mut formed_slots: Vec<Option<Checked<FormedMachine>>> = match structures {
-        Some(structures) => structures
-            .into_values()
-            .into_iter()
-            .skip(skip_formed)
-            .take(total_machines)
-            .map(std::sync::OnceLock::into_inner)
-            .collect(),
-        None => (0..total_machines).map(|_| None).collect(),
-    };
-    if formed_slots.len() < total_machines {
-        formed_slots.resize_with(total_machines, || None);
-    }
     let mut table_slots: Vec<Option<(MachineId, &mut MachineTables)>> =
         checking.machines.iter_mut().map(Some).collect();
-    // Order machines globally by descending LPT cost BEFORE slicing into bounded
-    // waves so all heavy straggler machines execute concurrently in wave 0 while
-    // `ModuleAnalyses`, `ModuleSummaries`, and `reference_ends` remain wave-bounded.
+    // Rank globally before partitioning so expensive proofs can overlap. The
+    // projection below retains machine identity order for diagnostics and seals.
     let mut work_order: Vec<(
-        (std::cmp::Reverse<(usize, usize, usize, usize)>, MachineId),
+        (
+            bool,
+            std::cmp::Reverse<(usize, usize, usize, usize)>,
+            MachineId,
+        ),
         usize,
     )> = Vec::with_capacity(total_machines);
     for (slot_index, entry) in table_slots.iter().enumerate() {
         let (id, machine_tables) = entry.as_ref().expect("populated slot");
-        let (join_obligations, block_count) = match &formed_slots[slot_index] {
-            Some(Ok(formed)) => (
-                formed.structure.join_plan.obligation_count(),
-                formed.structure.branch_inputs.graph.block_count(),
-            ),
-            Some(Err(_)) | None => (0, 0),
-        };
-        let obligations = machine_tables.obligations.len();
-        let knowledge = machine_tables.knowledge.len();
-        let priority = obligations
-            .saturating_add(join_obligations.saturating_mul(4))
-            .saturating_add(block_count);
-        let weight = std::cmp::Reverse((
-            priority,
-            obligations,
-            knowledge,
-            machine_tables.values.len(),
-        ));
-        work_order.push(((weight, *id), slot_index));
+        let formed = structures
+            .as_ref()
+            .and_then(|rows| rows.get(*id))
+            .and_then(std::sync::OnceLock::get);
+        let weight = machine_batch::machine_weight(machine_tables, formed);
+        // Keep active work in the same waves. A reuse candidate still has
+        // to match its proof inputs in the worker before it can be accepted.
+        let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
+        let reuse_candidate = prelude_plan.is_some_and(|plan| plan.hit_for_slot(slot).is_some())
+            || reuse_ref.is_some_and(|reuse| {
+                affected_by_cfg_change
+                    .as_ref()
+                    .and_then(|flags| flags.get(slot))
+                    == Some(&false)
+                    && reuse.can_reuse_machine(slot)
+            });
+        work_order.push(((reuse_candidate, weight, *id), slot_index));
     }
     if !work_order.is_sorted_by_key(|row| row.0) {
         work_order.sort_unstable_by_key(|row| row.0);
@@ -2038,119 +2077,68 @@ pub(crate) fn finish_discharge_with_reuse(
     let mut outcome_slots: Vec<Option<StreamedMachineOutcome>> =
         (0..total_machines).map(|_| None).collect();
     let mut lane_scratches: Vec<crate::CheckingScratch> = Vec::new();
-    let mut package_sites_checked = false;
     let mut borrowed_storage_summaries =
         terminal_semantics::descriptor_results::ModuleSummaries::borrowed_storage(
             module,
             formed.nominal_calls(),
         );
-    let wave_slot_lists: Vec<Vec<usize>> = work_order
-        .chunks(DISCHARGE_WAVE_MACHINES)
-        .map(|chunk| chunk.iter().map(|&(_, idx)| idx).collect())
-        .collect();
-    let wave_count = wave_slot_lists.len();
-    for wave_slot_indices in wave_slot_lists {
-        let wave_entries: Vec<(MachineId, &mut MachineTables)> = wave_slot_indices
+    let requires_reference_ends = |machine: MachineId| {
+        let slot = usize::try_from(machine.get() - 1).unwrap_or(usize::MAX);
+        !prelude_plan.is_some_and(|plan| plan.hit_for_slot(slot).is_some())
+            && !reuse_ref.is_some_and(|reuse| {
+                reuse.can_reuse_machine(slot) || reuse.affine_borrow_ends(slot).is_some()
+            })
+    };
+    let mut processed = 0;
+    for wave_chunk in discharge_waves(&work_order) {
+        let wave_entries: Vec<_> = wave_chunk
             .iter()
-            .map(|&idx| table_slots[idx].take().expect("each slot taken once"))
+            .map(|&(_, slot)| table_slots[slot].take().expect("each slot taken once"))
             .collect();
-        let wave_formed: Vec<Option<Checked<FormedMachine>>> = wave_slot_indices
+        let wave_formed = wave_entries
             .iter()
-            .map(|&idx| formed_slots[idx].take())
+            .map(|(machine, _)| {
+                structures
+                    .as_mut()
+                    .and_then(|rows| rows.get_mut(*machine))
+                    .and_then(std::sync::OnceLock::take)
+            })
             .collect();
-        let wave_analyses = match carried_analyses.take() {
-            Some(carried)
-                if carried.provider_candidates_len
-                    == module.interfaces.provider_candidates.len()
-                    && carried.closed_conformances_len
-                        == module.proofs.closed_conformance_applications.len() =>
-            {
-                terminal_semantics::ModuleAnalyses::from_reusable(module, carried.analyses, &[])
-                    .map(|analyses| analyses.with_nominal_calls(view.nominal_calls))
-            }
-            _ => ContractCheckingScope::build_analyses(module, view.nominal_calls),
+        let mut wave_unverified = Vec::new();
+        if streamed_affine.is_some() {
+            wave_unverified.extend(
+                wave_entries.iter().filter_map(|&(machine, _)| {
+                    requires_reference_ends(machine).then_some(machine)
+                }),
+            );
+            wave_unverified.sort_unstable();
         }
-        .map_err(crate::verdict::affine::AffineStreamFailure::NoSharedAnalyses)?;
-        if !package_sites_checked {
-            package_sites_checked = true;
-            if let Err(detail) = wave_analyses.package_sites() {
-                return Ok(StreamedDischargeOutcome {
-                    affine_unestablished: Vec::new(),
-                    discharge: Err(Refusal {
-                        reason: RefusalReason::ForeignIdentity,
-                        site: terminal_check_tables::RefusalSite::Program,
-                        source_span: None,
-                        detail: Box::from(detail),
-                        obligation: None,
-                    }),
-                    prelude_affine: None,
-                });
-            }
-        }
-        let wave_reference_ends = if streamed_affine.is_some() {
-            let mut wave_unverified: Vec<MachineId> = wave_entries
-                .iter()
-                .filter_map(|&(id, _)| {
-                    let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
-                    if prelude_plan
-                        .and_then(|plan| plan.hit_for_slot(slot))
-                        .is_some()
-                    {
-                        return None;
-                    }
-                    if let Some(reuse) = reuse_ref
-                        && (reuse.can_reuse_machine(slot)
-                            || reuse.affine_borrow_ends(slot).is_some())
-                    {
-                        return None;
-                    }
-                    Some(id)
-                })
-                .collect();
-            if wave_unverified.len() > 1 && !wave_unverified.is_sorted() {
-                wave_unverified.sort_unstable();
-            }
-            if wave_unverified.is_empty() {
-                IdTable::default()
-            } else {
-                let _sub = monitor.phase("check_affine/reference_ends");
-                match terminal_semantics::reference_ends::candidates_for_machines_in(
-                    &wave_analyses,
-                    Some(&wave_unverified),
-                ) {
-                    Ok(ends) => ends,
-                    Err(error) => {
-                        // Error path only: ensure deterministic lowest-ID reporting if a
-                        // lower-ID machine in another wave also fails reference-end analysis.
-                        let earlier_ids: Vec<MachineId> = module
-                            .machines
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(slot, m)| {
-                                if m.id >= error.machine {
-                                    return None;
-                                }
-                                if prelude_plan
-                                    .and_then(|plan| plan.hit_for_slot(slot))
-                                    .is_some()
-                                {
-                                    return None;
-                                }
-                                if let Some(reuse) = reuse_ref
-                                    && (reuse.can_reuse_machine(slot)
-                                        || reuse.affine_borrow_ends(slot).is_some())
-                                {
-                                    return None;
-                                }
-                                Some(m.id)
-                            })
-                            .collect();
-                        if !earlier_ids.is_empty()
-                            && let Err(earlier_error) =
-                                terminal_semantics::reference_ends::candidates_for_machines_in(
-                                    &wave_analyses,
-                                    Some(&earlier_ids),
-                                )
+        let wave_reference_ends = if wave_unverified.is_empty() {
+            IdTable::default()
+        } else {
+            let _sub = monitor.phase("check_affine/reference_ends");
+            match terminal_semantics::reference_ends::candidates_for_machines_in(
+                &wave_analyses,
+                Some(&wave_unverified),
+            ) {
+                Ok(ends) => ends,
+                Err(error) => {
+                    // Error path only: ensure deterministic lowest-ID reporting if a
+                    // lower-ID machine in another wave also fails reference-end analysis.
+                    let earlier_ids: Vec<_> = module
+                        .machines
+                        .iter()
+                        .map(|machine| machine.id)
+                        .filter(|&machine| {
+                            machine < error.machine && requires_reference_ends(machine)
+                        })
+                        .collect();
+                    for earlier_wave in earlier_ids.chunks(DISCHARGE_WAVE_MACHINES) {
+                        if let Err(earlier_error) =
+                            terminal_semantics::reference_ends::candidates_for_machines_in(
+                                &wave_analyses,
+                                Some(earlier_wave),
+                            )
                         {
                             return Err(
                                 crate::verdict::affine::AffineStreamFailure::ReferenceEndError(
@@ -2158,14 +2146,12 @@ pub(crate) fn finish_discharge_with_reuse(
                                 ),
                             );
                         }
-                        return Err(
-                            crate::verdict::affine::AffineStreamFailure::ReferenceEndError(error),
-                        );
                     }
+                    return Err(
+                        crate::verdict::affine::AffineStreamFailure::ReferenceEndError(error),
+                    );
                 }
             }
-        } else {
-            IdTable::default()
         };
         let wave_summaries = ModuleCheckContext {
             analyses: &wave_analyses,
@@ -2175,31 +2161,10 @@ pub(crate) fn finish_discharge_with_reuse(
             field_overlaps: &field_overlaps,
             type_clauses: &type_clauses,
         };
-        let active_machines = wave_entries
-            .iter()
-            .filter(|(id, _)| {
-                let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
-                let skipped = prelude_plan
-                    .and_then(|plan| plan.hit_for_slot(slot))
-                    .is_some()
-                    || reuse_ref.is_some_and(|reuse| {
-                        reuse.machine_changed(slot) == Some(false)
-                            && affected_by_cfg_change
-                                .as_ref()
-                                .and_then(|flags| flags.get(slot).copied())
-                                == Some(false)
-                            && reuse.can_reuse_machine(slot)
-                    });
-                !skipped
-            })
-            .count();
-        let prefer_serial = active_machines < 2;
-        let mut wave_out_pos = 0usize;
-        let _ = machine_batch::check_wave_with_scratch(
+        machine_batch::check_wave_with_scratch(
             wave_entries,
             wave_formed,
             &mut lane_scratches,
-            prefer_serial,
             activity,
             |id, tables, owned_formed, activity| -> Checked<StreamedMachineOutcome> {
                 use std::sync::atomic::Ordering;
@@ -2323,7 +2288,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 } else if let Some(affine_ctx) = streamed_affine.as_ref() {
                     let _affine_guard = monitor.machine("check_affine", id, 0, 0);
                     let fallback_ends;
-                    let candidates = match wave_reference_ends.get(id) {
+                    let candidates = match requested_reference_ends(&wave_unverified, &wave_reference_ends, id) {
                         Some(found) => Some(found),
                         None => {
                             match terminal_semantics::reference_ends::candidates_for_machines_in(
@@ -2522,8 +2487,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 let mut machine_facts = None;
                 if let DischargeRetention::ReleaseProofEvidence {
                     seal_operations,
-                    retain_branch_warnings,
-                    eager_branch_warnings,
+                    advisories,
                     fact_accounting,
                 } = retention
                 {
@@ -2565,8 +2529,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     if all_ok {
                         result.uses = Vec::new();
                         result.windows = Vec::new();
-                        if retain_branch_warnings
-                            && eager_branch_warnings
+                        if advisories == crate::AdvisoryRequest::Eager
                             && !inputs.branches.is_empty()
                             && !result.branch_warnings.is_materialized()
                         {
@@ -2623,30 +2586,41 @@ pub(crate) fn finish_discharge_with_reuse(
                     prelude_affine,
                 })
             },
-            |outcome| {
-                let slot_index = wave_slot_indices[wave_out_pos];
-                wave_out_pos += 1;
+            |rank, outcome| {
+                let (_, slot_index) = wave_chunk[rank];
                 outcome_slots[slot_index] = Some(outcome);
             },
-        );
+        ).map_err(crate::verdict::affine::AffineStreamFailure::Refused)?;
         drop(wave_reference_ends);
-        let reusable = wave_analyses.into_reusable();
-        borrowed_storage_summaries.evict_validated_graphs();
-        carried_analyses = Some(CarriedPreparedAnalyses {
-            analyses: reusable,
-            provider_candidates_len: module.interfaces.provider_candidates.len(),
-            closed_conformances_len: module.proofs.closed_conformance_applications.len(),
-        });
-        if wave_count > 1 {
-            lane_scratches.clear();
-            worker_budget::purge_phase_memory();
+        if let Some(batch) = batch.as_mut() {
+            for &((_, _, machine), _) in wave_chunk {
+                batch.release_decoded_inputs(machine).map_err(|detail| {
+                    crate::verdict::affine::AffineStreamFailure::Refused(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Machine,
+                        detail,
+                    ))
+                })?;
+            }
+        }
+        processed += wave_chunk.len();
+        if processed < total_machines {
+            wave_analyses.evict_descriptor_rows();
+            borrowed_storage_summaries.evict_validated_graphs();
+            // Return the large transient pages before another heavy wave.
+            if total_machines >= DISCHARGE_WAVE_MACHINES
+                && (processed <= DISCHARGE_WAVE_MACHINES || processed.is_multiple_of(2048))
+            {
+                worker_budget::purge_phase_memory();
+            }
         }
     }
-    drop(carried_analyses);
-    drop(borrowed_storage_summaries);
     drop(lane_scratches);
     drop(table_slots);
-    drop(formed_slots);
+    drop(structures);
+    drop(wave_analyses);
+    drop(borrowed_storage_summaries);
     if total_machines >= 1024 {
         worker_budget::purge_phase_memory();
     }
@@ -2826,6 +2800,7 @@ pub(crate) fn discharge_inner(
 /// Only inferred conditions propagate this across calls. Written contracts
 /// stay the program's own claim: unestablished arrivals or returns fail where
 /// the operation occurs, and callers needing more than the contract are rejected.
+#[derive(Default)]
 pub(crate) struct Unreached {
     pub(crate) formals: IdTable<MachineId, Vec<ValueId>>,
     pub(crate) results: IdTable<MachineId, bool>,
@@ -2833,18 +2808,13 @@ pub(crate) struct Unreached {
 }
 
 impl Unreached {
-    pub(crate) fn new(elaboration: &Elaboration) -> Self {
-        Self {
-            formals: elaboration.tables.machines.map(|_, _| Vec::new()),
-            results: elaboration.tables.machines.map(|_, _| false),
-            witnesses: elaboration.tables.machines.map(|_, _| Vec::new()),
-        }
-    }
-
     /// The unreached values of the machine `lowered`: its marked formals and
     /// the results of its calls of marked helpers.
     pub(crate) fn values(&self, lowered: &TerminalMachine, tables: &MachineTables) -> Vec<ValueId> {
         let mut values = self.formals.get(lowered.id).cloned().unwrap_or_default();
+        if self.results.is_empty() {
+            return values;
+        }
         for call in tables.invocations.values() {
             if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
                 call.callee
@@ -2866,6 +2836,9 @@ impl Unreached {
         tables: &MachineTables,
     ) -> Vec<prove::CallResultWitness> {
         let mut call_result_witnesses = Vec::new();
+        if self.witnesses.is_empty() {
+            return call_result_witnesses;
+        }
         for call in tables.invocations.values() {
             if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
                 call.callee

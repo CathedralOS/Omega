@@ -620,8 +620,7 @@ impl<'a> Storage<'a> {
         // `Each::borrow_one*` referent), let the ordinary walk supply that
         // boundary value while still respecting any intervening writes.
         if matches!(asked, Asked::Contents(_))
-            && (original.segments.contains(&Segment::Referent)
-                || self.is_borrowed_arrival(original.root, concerns)?)
+            && external_split.is_some()
             && let Some(at) = self.descriptor_position((block, up_to))
             && matches!(
                 self.external_referent(references, original, at, concerns)?,
@@ -638,7 +637,7 @@ impl<'a> Storage<'a> {
             budget.add_supply(address, Supply::Direct(Reached::Unknown));
             return Ok(Supply::transfer(address));
         }
-        if original.segments.contains(&Segment::Referent) {
+        if matches!(external_split, Some((Some(_), _))) {
             budget.context_dependent = true;
         }
         let resolved = match asked {
@@ -647,7 +646,17 @@ impl<'a> Storage<'a> {
             // lose the debt or redirect it to a different referent.
             Asked::Window { backing, .. } => {
                 budget.context_dependent = true;
-                backing.clone()
+                return self.reaching_backing_supply_with_solved(
+                    references,
+                    tables,
+                    asked,
+                    backing,
+                    (block, up_to),
+                    0,
+                    budget,
+                    solved_init,
+                    concerns,
+                );
             }
             Asked::Contents(_) | Asked::Case(..) => {
                 let cleanup = budget.used.and_then(|point| match point {
@@ -665,17 +674,16 @@ impl<'a> Storage<'a> {
                 {
                     budget.context_dependent = true;
                     self.cleanup_backing(references, original, edge, ordinal, concerns)?
-                } else if !original.segments.contains(&Segment::Referent)
-                    && !self.is_borrowed_arrival(original.root, concerns)?
-                {
+                } else if external_split.is_none() {
                     let query = match asked {
                         Asked::Contents(_) => QueryKind::Contents,
                         Asked::Case(_, excluded) => QueryKind::Case(excluded),
                         Asked::Window { .. } => unreachable!(),
                     };
-                    if let Ok(address) = budget.keys.lookup((block, up_to), original, query, None) {
-                        return Ok(Supply::transfer(address));
-                    }
+                    let key_hash = match budget.keys.lookup((block, up_to), original, query, None) {
+                        Ok(address) => return Ok(Supply::transfer(address)),
+                        Err(key_hash) => key_hash,
+                    };
                     let has_runtime_index = original
                         .segments
                         .iter()
@@ -718,7 +726,23 @@ impl<'a> Storage<'a> {
                         budget.record_remaining(remaining_after);
                         return self.entry_parameter_supply(tables, leaf, budget, concerns);
                     }
-                    Backing::direct(original.clone())
+                    // A direct place resolves to itself without a window. The
+                    // lookup above is already for the exact equation we need.
+                    return budget.with_walk(|budget, scratch| {
+                        self.walk_new_supply(
+                            references,
+                            tables,
+                            asked,
+                            scratch.direct.for_place(original),
+                            (block, up_to),
+                            usize::MAX,
+                            Some((query, key_hash)),
+                            budget,
+                            solved_init,
+                            concerns,
+                            &mut scratch.walked,
+                        )
+                    });
                 } else {
                     budget.context_dependent = true;
                     self.backing(references, original, block, up_to, concerns)?
@@ -892,7 +916,7 @@ impl<'a> Storage<'a> {
         (block, up_to): (BlockId, usize),
         rebase_depth: usize,
         budget: &mut Reaching,
-        mut solved_init: Option<&mut SolvedInitialization>,
+        solved_init: Option<&mut SolvedInitialization>,
         concerns: Construct,
     ) -> Checked<Supply> {
         let original = asked.place();
@@ -931,6 +955,37 @@ impl<'a> Storage<'a> {
             },
             None => None,
         };
+        budget.with_walk(|budget, scratch| {
+            self.walk_new_supply(
+                references,
+                tables,
+                asked,
+                resolved,
+                (block, up_to),
+                projection,
+                key_miss,
+                budget,
+                solved_init,
+                concerns,
+                &mut scratch.walked,
+            )
+        })
+    }
+
+    fn walk_new_supply(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        asked: Asked<'_>,
+        resolved: &Backing,
+        (block, up_to): (BlockId, usize),
+        projection: usize,
+        key_miss: Option<(QueryKind, u64)>,
+        budget: &mut Reaching,
+        mut solved_init: Option<&mut SolvedInitialization>,
+        concerns: Construct,
+        walked: &mut InlineBitset,
+    ) -> Checked<Supply> {
         let address = budget.add_equation();
         if budget.initialization == Initialization::WholeArray
             && resolved.single_place().is_none()
@@ -969,7 +1024,6 @@ impl<'a> Storage<'a> {
         // The limit still bounds walks whose projected source keeps changing.
         // Alternative arrivals start with the same remaining depth.
         let remaining = budget.remaining;
-        let mut walked = budget.checkout_walked();
         let pending_mark = budget.pending_mark();
         let discovered = (|| {
             budget.remaining = budget
@@ -1260,12 +1314,17 @@ impl<'a> Storage<'a> {
                             position,
                             concerns,
                             |predecessor, actual| {
-                                let mut source = actual.clone();
                                 let beneath = &asked.place().segments;
-                                source.segments.extend_from_slice(beneath);
+                                let projected;
+                                let source = if beneath.is_empty() {
+                                    actual
+                                } else {
+                                    projected = actual.beneath(beneath);
+                                    &projected
+                                };
                                 let asked = match asked {
-                                    Asked::Contents(_) => Asked::Contents(&source),
-                                    Asked::Case(_, excluded) => Asked::Case(&source, excluded),
+                                    Asked::Contents(_) => Asked::Contents(source),
+                                    Asked::Case(_, excluded) => Asked::Case(source, excluded),
                                     Asked::Window { .. } => {
                                         unreachable!("windows close at the binding")
                                     }
@@ -1370,7 +1429,6 @@ impl<'a> Storage<'a> {
             }
             Ok(())
         })();
-        budget.recycle_walked(walked);
         budget.restore_pending(pending_mark);
         budget.remaining = remaining;
         discovered?;

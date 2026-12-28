@@ -6,6 +6,20 @@ use diagnostics::Diagnostic;
 use std::sync::{Arc, Mutex, OnceLock};
 use terminal_check_tables::program::Elaboration;
 
+/// Whether the publication consumer will report optional warnings. This
+/// choice never changes which obligations are checked or which errors are reported.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AdvisoryRequest {
+    /// Keep warning inputs until the first read of `AcceptedAdvisories::get`.
+    #[default]
+    Deferred,
+    /// Collect branch warnings during discharge, then release machine tables.
+    Eager,
+    /// A transient invocation has no warning consumer. Release machine tables
+    /// after validation without searching for warnings or retaining their inputs.
+    Discard,
+}
+
 /// The advisories of an accepted compilation: warnings and their notes, none
 /// of which is an error. They are data for whoever reports the compilation;
 /// no verdict and no later stage reads them.
@@ -40,6 +54,13 @@ impl std::fmt::Debug for AcceptedAdvisories {
 }
 
 impl AcceptedAdvisories {
+    pub(super) fn discarded() -> Self {
+        Self {
+            pending: Mutex::default(),
+            cached: OnceLock::from(Vec::new()),
+        }
+    }
+
     pub(super) fn new(
         root: Arc<CheckedProgram>,
         discharge: Discharge,
@@ -228,9 +249,8 @@ mod tests {
         advisories
     }
 
-    #[test]
-    fn authored_advisories_wait_for_read_and_release_additional_forms_once() {
-        let extra = crate::test_pipeline::lower_entry_with_core(
+    fn entry_with_unreachable_arm() -> Elaboration {
+        crate::test_pipeline::lower_entry_with_core(
             r#"
 machine entry(count: u64) -> u64
 requires count >= 10u64
@@ -241,7 +261,48 @@ requires count >= 10u64
     }
 }
 "#,
-        );
+        )
+    }
+
+    #[test]
+    fn transient_build_releases_branch_inputs_without_changing_publication() {
+        let root = entry_with_unreachable_arm();
+        let entry = root.module.machines[0].id;
+        let judge = |advisories| {
+            crate::judge_publication(
+                crate::SideTableTestCompilation::from_elaboration(root.clone()),
+                crate::PublicationJudgmentRequest {
+                    advisories,
+                    ..Default::default()
+                },
+            )
+            .expect("a proved entry with an unreachable arm")
+        };
+        let (deferred, deferred_warnings) = judge(AdvisoryRequest::Deferred);
+        let (eager, eager_warnings) = judge(AdvisoryRequest::Eager);
+        let (transient, discarded) = judge(AdvisoryRequest::Discard);
+        assert_eq!(transient.program().module(), deferred.program().module());
+        assert_eq!(transient.program().module(), eager.program().module());
+        assert_eq!(transient.obligation_count(), deferred.obligation_count());
+        assert!(!deferred_warnings.get().is_empty());
+        assert_eq!(eager_warnings.get(), deferred_warnings.get());
+        assert!(discarded.pending.lock().unwrap().root.is_none());
+        assert!(discarded.get().is_empty());
+        let tables = transient
+            .program()
+            .elaboration()
+            .tables
+            .machines
+            .get(entry)
+            .unwrap();
+        assert!(tables.knowledge.is_empty());
+        assert!(tables.places.is_empty());
+        assert!(tables.values.is_empty());
+    }
+
+    #[test]
+    fn authored_advisories_wait_for_read_and_release_additional_forms_once() {
+        let extra = entry_with_unreachable_arm();
         let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
         let compilation = crate::SideTableTestCompilation {
             program: terminal_check_tables::TerminalCompilation::Prepared(

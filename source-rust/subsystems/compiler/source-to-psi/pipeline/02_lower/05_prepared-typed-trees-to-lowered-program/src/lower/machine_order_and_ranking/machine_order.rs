@@ -99,6 +99,12 @@ impl<'m> ModuleWalks<'m> {
         }
     }
 
+    pub(crate) fn evict_storage_wave(&mut self) {
+        if let Some(analyses) = &mut self.analyses {
+            analyses.evict_storage_wave();
+        }
+    }
+
     pub(crate) fn module(&self) -> &'m TerminalModule {
         self.module
     }
@@ -212,7 +218,7 @@ pub(crate) struct MachineOrderPass<'a> {
 }
 
 /// Stream planning and application in bounded bottom-up call-graph waves so
-/// at most `MAX_WAVE_MACHINES` `Plan`s, `ClaimsPlan`s, and adapted
+/// at most `crate::MACHINE_WAVE` `Plan`s, `ClaimsPlan`s, and adapted
 /// `DescriptorMachine` rows are resident at once while preserving exact
 /// callees-first ordering and stale-dependency re-planning.
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
@@ -225,7 +231,6 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, DirtySlots), Error> {
-    const MAX_WAVE_MACHINES: usize = 1024;
     let MachineOrderPass {
         module,
         nominal_calls,
@@ -248,17 +253,17 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
         module,
         &all_slots,
-        MAX_WAVE_MACHINES,
+        crate::MACHINE_WAVE,
     );
     let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_mutated = false;
     let mut local_dirty = local_only_dirty.to_vec();
     let mut summary_dirty = summary_changed_dirty.to_vec();
-    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(MAX_WAVE_MACHINES);
-    let mut from_settled: Vec<bool> = Vec::with_capacity(MAX_WAVE_MACHINES);
+    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(crate::MACHINE_WAVE);
+    let mut from_settled: Vec<bool> = Vec::with_capacity(crate::MACHINE_WAVE);
     let mut stale_positions: Vec<usize> = Vec::new();
     let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
-    let mut apply_order: Vec<usize> = Vec::with_capacity(MAX_WAVE_MACHINES);
+    let mut apply_order: Vec<usize> = Vec::with_capacity(crate::MACHINE_WAVE);
     for wave in waves {
         wave_plans.clear();
         from_settled.clear();
@@ -270,7 +275,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         if wave_plans.iter().any(Option::is_none) {
             let next_carried = {
                 let module = &*module;
-                let walks = ModuleWalks::from_reusable_split(
+                let mut walks = ModuleWalks::from_reusable_split(
                     module,
                     nominal_calls,
                     carried.take(),
@@ -287,6 +292,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 } else {
                     wave_plans.iter_mut().enumerate().for_each(fill);
                 }
+                walks.evict_storage_wave();
                 walks.into_reusable()
             };
             carried = next_carried;
@@ -413,7 +419,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 }
                 let (refreshed, next_carried) = {
                     let module = &*module;
-                    let walks = ModuleWalks::from_reusable_split(
+                    let mut walks = ModuleWalks::from_reusable_split(
                         module,
                         nominal_calls,
                         carried.take(),
@@ -423,6 +429,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
                         (tail, plan(&walks, &module.machines[wave[tail]]))
                     });
+                    walks.evict_storage_wave();
                     (refreshed, walks.into_reusable())
                 };
                 carried = next_carried;

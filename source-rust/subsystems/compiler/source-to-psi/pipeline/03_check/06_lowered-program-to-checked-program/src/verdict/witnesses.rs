@@ -21,7 +21,7 @@ pub(super) fn examine_witnesses(
     selection_witnesses: &[(usize, usize)],
     laws: &[crate::laws::LawJudgment],
     retain_all: bool,
-    eager_branch_warnings: bool,
+    advisories: crate::AdvisoryRequest,
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
     let selection_witness_mask =
@@ -58,8 +58,7 @@ pub(super) fn examine_witnesses(
         } else {
             crate::discharge::DischargeRetention::ReleaseProofEvidence {
                 seal_operations: false,
-                retain_branch_warnings: true,
-                eager_branch_warnings,
+                advisories,
                 fact_accounting: crate::FactAccountingMode::Disabled,
             }
         };

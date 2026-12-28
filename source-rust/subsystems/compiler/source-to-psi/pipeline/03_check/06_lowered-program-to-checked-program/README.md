@@ -1,5 +1,9 @@
 # 06 - Lowered program to checked program
 
+[Discharge](src/discharge/discharge.rs) ranks active machines before candidates for proof reuse. It checks up to 256 machines per wave and restores machine order for refusals and proof seals. A reuse candidate must still match the current proof inputs. [Write-frame validation](../../../../psi/semantics/src/storage/regions/borrowed_storage/write_frames.rs) uses the same traversal for source admission and received artifacts.
+
+[Publication](src/publication/publication.rs) computes Product branch warnings while proof tables are available. Build execution discards these optional warnings. A caller that requests deferred warnings retains the inputs needed to compute them later.
+
 [Examination](src/verdict/examination.rs) includes lowered calling requests in
 the portable module before verification and optimization. Their source
 locations stay in the checked program for publication. Counterexample

@@ -768,7 +768,7 @@ impl<'a> DescriptorAnalysis<'a> {
     }
 
     pub(crate) fn has_machine(&self, identity: MachineId) -> bool {
-        self.dataflow.machine(identity).is_some()
+        self.dataflow.has_machine(identity)
     }
 }
 

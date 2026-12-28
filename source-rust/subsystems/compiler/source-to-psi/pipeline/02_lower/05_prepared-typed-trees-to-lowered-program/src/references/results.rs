@@ -15,8 +15,8 @@ use terminal_semantics::{DescriptorRows, ModuleAnalyses};
 use worker_budget::prelude::*;
 
 /// A descriptor handle owns the flows and snapshots it has inspected.
-/// Keep summaries on the shared graph, but retire private state at the same
-/// cadence as reference-end planning. Worker scratch survives the rotation.
+/// Keep call summaries and worker scratch warm. A completed machine no
+/// longer needs private flows, position snapshots or result-call indexes.
 fn map_with_analysis<'a, Input: Send, Output: Send, Scratch>(
     parallel: bool,
     inputs: Vec<Input>,
@@ -24,15 +24,11 @@ fn map_with_analysis<'a, Input: Send, Output: Send, Scratch>(
     scratch: impl Fn() -> Scratch + Sync,
     solve: impl Fn(&mut DescriptorAnalysis<'a>, &mut Scratch, Input) -> Output + Sync,
 ) -> Vec<Output> {
-    const MACHINES_PER_ANALYSIS: usize = 128;
-    let init = || (analysis(), scratch(), 0usize);
-    let run = |(handle, local, count): &mut (DescriptorAnalysis<'a>, Scratch, usize), input| {
-        if *count == MACHINES_PER_ANALYSIS {
-            *handle = analysis();
-            *count = 0;
-        }
-        *count += 1;
-        solve(handle, local, input)
+    let init = || (analysis(), scratch());
+    let run = |(handle, local): &mut (DescriptorAnalysis<'a>, Scratch), input| {
+        let result = solve(handle, local, input);
+        handle.release_storage_snapshots();
+        result
     };
     if parallel {
         inputs.into_par_iter().map_init(init, run).collect()
@@ -150,42 +146,82 @@ pub(crate) fn publish(
         if !seeded_semantics.is_empty() {
             analyses.seed_borrowed_storage_semantics(seeded_semantics);
         }
-        let (mut upgraded_views, precomputed_retained_calls) = publish_retained_call_loans(
-            &mut analyses,
-            &mut elaboration.tables,
-            &mut elaboration.sources,
-            finished_slots,
-            parallel,
-        )?;
-        let mut successor_loans = publish_successor_loans(
-            module,
-            analyses.type_index(),
-            &mut elaboration.tables,
-            &mut elaboration.sources,
-            finished_slots,
-            parallel,
-        )?;
-        // Some library callers supply sparse or reordered catalogs. Keep the
-        // original order within each machine when grouping those rows.
-        if !successor_loans.is_sorted_by_key(|loan| loan.machine) {
-            successor_loans.sort_by_key(|loan| loan.machine);
-        }
-        if !upgraded_views.is_sorted_by_key(|view| view.machine) {
-            upgraded_views.sort_by_key(|view| view.machine);
-        }
-        publish_parents(
-            &mut analyses,
-            &elaboration.nominal_calls,
-            &mut elaboration.tables,
-            &elaboration.sources,
-            &elaboration.names,
-            &successor_loans,
-            &upgraded_views,
-            precomputed_retained_calls,
+        let scoped = terminal_check_tables::contracts::scoped_requirement_addresses(
+            &module.machines,
             &elaboration.static_schemas,
-            finished_slots,
-            parallel,
-        )?;
+        );
+        let (callers, dynamic_roots) = retained_callers(&analyses, finished_slots, parallel);
+        // Loans and their lenders are machine-local. Only the published
+        // contracts and descriptor summaries cross a wave boundary. Preserve
+        // the priority of retained-loan errors over successors and then parents.
+        let mut successor_error = None;
+        let mut parent_error = None;
+        for start in (0..module.machines.len()).step_by(crate::MACHINE_WAVE) {
+            // Release the preceding wave even when a deferred diagnostic
+            // skipped its successor or parent pass.
+            if start != 0 {
+                analyses.evict_storage_wave();
+            }
+            let end = (start + crate::MACHINE_WAVE).min(module.machines.len());
+            let slots = start..end;
+            let (mut upgraded_views, precomputed_retained_calls) = publish_retained_call_loans(
+                &analyses,
+                &mut elaboration.tables,
+                &mut elaboration.sources,
+                slots.clone(),
+                &callers,
+                &dynamic_roots,
+                parallel,
+            )?;
+            if successor_error.is_some() {
+                continue;
+            }
+            let mut successor_loans = match publish_successor_loans(
+                module,
+                analyses.type_index(),
+                &mut elaboration.tables,
+                &mut elaboration.sources,
+                slots.clone(),
+                finished_slots,
+                parallel,
+            ) {
+                Ok(loans) => loans,
+                Err(error) => {
+                    successor_error = Some(error);
+                    continue;
+                }
+            };
+            if parent_error.is_some() {
+                continue;
+            }
+            // Some library callers supply sparse or reordered catalogs. Keep the
+            // original order within each machine when grouping those rows.
+            if !successor_loans.is_sorted_by_key(|loan| loan.machine) {
+                successor_loans.sort_by_key(|loan| loan.machine);
+            }
+            if !upgraded_views.is_sorted_by_key(|view| view.machine) {
+                upgraded_views.sort_by_key(|view| view.machine);
+            }
+            parent_error = publish_parents(
+                &analyses,
+                &elaboration.nominal_calls,
+                &mut elaboration.tables,
+                &elaboration.sources,
+                &elaboration.names,
+                &successor_loans,
+                &upgraded_views,
+                precomputed_retained_calls,
+                &scoped,
+                slots,
+                finished_slots,
+                parallel,
+            )
+            .err();
+        }
+        if let Some(error) = successor_error.or(parent_error) {
+            return Err(error);
+        }
+        analyses.evict_storage_wave();
         Ok(Some(analyses.into_reusable()))
     })();
     published.map_err(|mut refusal| {
@@ -279,112 +315,121 @@ type PrecomputedRetainedCalls = Vec<(
     Vec<terminal_semantics::RetainedCallLoan>,
 )>;
 
+fn call_may_retain(analyses: &ModuleAnalyses<'_>, operation: &terminal_psi::Operation) -> bool {
+    let module = analyses.module();
+    let is_call =
+        operation.declared_invocation().is_some() || operation.kind.callable_invocation().is_some();
+    if !is_call
+        || !operation
+            .kind
+            .structural_arguments()
+            .iter()
+            .any(|argument| reference_access(argument.access).is_some())
+    {
+        return false;
+    }
+    if operation.result.as_structural().is_some_and(|result| {
+        analyses
+            .type_index()
+            .has_borrowed_storage(result.structural_type)
+    }) {
+        return true;
+    }
+    operation.declared_invocation().is_some_and(|call| {
+        matches!(
+            call.callee,
+            terminal_psi::TargetMachineCallable::Machine(callee)
+                if module.machine_position(callee).is_some_and(|slot| analyses.callee_may_store()[slot])
+                    && !analyses.callee_has_no_stored_effects(callee)
+        )
+            })
+}
+
+/// Record caller eligibility once. An indirect call can also
+/// select any body returning or storing borrowed values, so include those
+/// roots in the descriptor closure for each applicable wave.
+fn retained_callers(
+    analyses: &ModuleAnalyses<'_>,
+    finished_slots: &[bool],
+    parallel: bool,
+) -> (Vec<bool>, Vec<MachineId>) {
+    let module = analyses.module();
+    let caller_flags = map_ordered(parallel, 0..module.machines.len(), |slot| {
+        !finished_slots.get(slot).copied().unwrap_or(false)
+            && module.machines[slot]
+                .operations()
+                .any(|operation| call_may_retain(analyses, operation))
+    });
+    let mut worklist: Vec<usize> = caller_flags
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &is_caller)| is_caller.then_some(slot))
+        .collect();
+    if worklist.is_empty() {
+        return (caller_flags, Vec::new());
+    }
+    let mut visited = caller_flags.clone();
+    let mut has_dynamic_call = false;
+    while let Some(slot) = worklist.pop() {
+        let body = &module.machines[slot];
+        if body
+            .operations()
+            .any(|operation| operation.kind.callable_invocation().is_some())
+        {
+            has_dynamic_call = true;
+            break;
+        }
+        for call in body.module_invocations() {
+            if let Some(callee_slot) = module.machine_position(call.inputs.callee)
+                && !visited[callee_slot]
+                && !module.machines[callee_slot].blocks.is_empty()
+            {
+                visited[callee_slot] = true;
+                worklist.push(callee_slot);
+            }
+        }
+    }
+    if !has_dynamic_call && analyses.has_no_dynamic_calls() {
+        return (caller_flags, Vec::new());
+    }
+    let types = analyses.type_index();
+    let may_store = analyses.callee_may_store();
+    let select_body = |slot: usize| {
+        if !has_dynamic_call && !visited[slot] {
+            return None;
+        }
+        let machine = &module.machines[slot];
+        (!machine.blocks.is_empty()
+            && (caller_flags[slot]
+                || machine
+                    .result
+                    .structural()
+                    .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
+                || may_store[slot]))
+            .then_some(machine.id)
+    };
+    let roots = (0..module.machines.len()).filter_map(select_body).collect();
+    (caller_flags, roots)
+}
+
 fn publish_retained_call_loans(
-    analyses: &mut ModuleAnalyses<'_>,
+    analyses: &ModuleAnalyses<'_>,
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
-    finished_slots: &[bool],
+    slots: std::ops::Range<usize>,
+    caller_flags: &[bool],
+    dynamic_roots: &[MachineId],
     parallel: bool,
 ) -> Checked<(Vec<UpgradedViewLoan>, Vec<PrecomputedRetainedCalls>)> {
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let module = analyses.module();
     let mut precomputed_calls: Vec<PrecomputedRetainedCalls> =
-        (0..module.machines.len()).map(|_| Vec::new()).collect();
-    let (caller_slots, can_wave_stream, bodies) = {
-        let types = analyses.type_index();
-        let may_store_table = analyses.callee_may_store();
-        let may_store = |slot: usize| may_store_table[slot];
-        let retains_borrowed = |operation: &terminal_psi::Operation| {
-            let is_call = operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some();
-            if !is_call
-                || !operation
-                    .kind
-                    .structural_arguments()
-                    .iter()
-                    .any(|argument| reference_access(argument.access).is_some())
-            {
-                return false;
-            }
-            if operation
-                .result
-                .as_structural()
-                .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
-            {
-                return true;
-            }
-            operation.declared_invocation().is_some_and(|call| {
-                matches!(
-                    call.callee,
-                    terminal_psi::TargetMachineCallable::Machine(callee)
-                        if module.machine_position(callee).is_some_and(may_store)
-                            && !analyses.callee_has_no_stored_effects(callee)
-                )
-            })
-        };
-        let scan_caller = |(slot, machine): (usize, &terminal_psi::TerminalMachine)| {
-            !finished_slots.get(slot).copied().unwrap_or(false)
-                && machine
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.operations)
-                    .any(retains_borrowed)
-        };
-        let caller_flags = map_ordered(parallel, 0..module.machines.len(), |slot| {
-            scan_caller((slot, &module.machines[slot]))
-        });
-        let caller_slots: Vec<usize> = caller_flags
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, &is_caller)| is_caller.then_some(slot))
-            .collect();
-        if caller_slots.is_empty() {
-            return Ok((Vec::new(), precomputed_calls));
-        }
-        let mut visited = caller_flags.clone();
-        let mut worklist = caller_slots.clone();
-        let mut has_dynamic_call = false;
-        while let Some(slot) = worklist.pop() {
-            let body = &module.machines[slot];
-            if body
-                .operations()
-                .any(|operation| operation.kind.callable_invocation().is_some())
-            {
-                has_dynamic_call = true;
-                break;
-            }
-            for call in body.module_invocations() {
-                if let Some(callee_slot) = module.machine_position(call.inputs.callee)
-                    && !visited[callee_slot]
-                    && !module.machines[callee_slot].blocks.is_empty()
-                {
-                    visited[callee_slot] = true;
-                    worklist.push(callee_slot);
-                }
-            }
-        }
-        let can_wave_stream = !has_dynamic_call && analyses.has_no_dynamic_calls();
-        let bodies = if can_wave_stream {
-            Vec::new()
-        } else {
-            let select_body = |slot: usize| {
-                if !has_dynamic_call && !visited[slot] {
-                    return None;
-                }
-                let machine = &module.machines[slot];
-                (!machine.blocks.is_empty()
-                    && (caller_flags[slot]
-                        || machine.result.structural().is_some_and(|result| {
-                            types.has_borrowed_storage(result.structural_type)
-                        })
-                        || may_store(slot)))
-                .then_some(machine.id)
-            };
-            map_ordered(parallel, 0..module.machines.len(), select_body)
-        };
-        (caller_slots, can_wave_stream, bodies)
-    };
+        slots.clone().map(|_| Vec::new()).collect();
+    let caller_slots: Vec<_> = slots.clone().filter(|&slot| caller_flags[slot]).collect();
+    if caller_slots.is_empty() {
+        return Ok((Vec::new(), precomputed_calls));
+    }
     struct RetainedLoanInsert {
         parent_view: Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation>,
         captured_arg: terminal_psi::StructuralArgument,
@@ -408,35 +453,6 @@ fn publish_retained_call_loans(
         PrecomputedRetainedCalls,
     )> {
         let types = analyses.type_index();
-        let may_store_table = analyses.callee_may_store();
-        let retains_borrowed = |operation: &terminal_psi::Operation| {
-            let is_call = operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some();
-            if !is_call
-                || !operation
-                    .kind
-                    .structural_arguments()
-                    .iter()
-                    .any(|argument| reference_access(argument.access).is_some())
-            {
-                return false;
-            }
-            if operation
-                .result
-                .as_structural()
-                .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
-            {
-                return true;
-            }
-            operation.declared_invocation().is_some_and(|call| {
-                matches!(
-                    call.callee,
-                    terminal_psi::TargetMachineCallable::Machine(callee)
-                        if module.machine_position(callee).is_some_and(|s| may_store_table[s])
-                            && !analyses.callee_has_no_stored_effects(callee)
-                )
-            })
-        };
         let mut loan_index: Option<MachineLoanIndex> = None;
         let mut inserts = Vec::new();
         let mut computed_calls: PrecomputedRetainedCalls = Vec::new();
@@ -447,7 +463,7 @@ fn publish_retained_call_loans(
             for (position, operation) in block.operations.iter().enumerate() {
                 let point = before;
                 before = ProgramPoint::AfterOperation(operation.id);
-                if !retains_borrowed(operation) {
+                if !call_may_retain(analyses, operation) {
                     continue;
                 }
                 let has_borrowed_result = operation
@@ -623,49 +639,18 @@ fn publish_retained_call_loans(
         }
         Ok((machine.id, inserts, computed_calls))
     };
-    let mut per_caller = Vec::with_capacity(caller_slots.len());
-    if can_wave_stream {
-        const RETAINED_LOAN_WAVE: usize = 512;
-        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &caller_slots,
-            RETAINED_LOAN_WAVE,
-        );
-        for wave_slots in waves {
-            let graph = analyses
-                .descriptor_closure(
-                    DescriptorSlotKind::BorrowedStorage,
-                    wave_slots.iter().map(|&slot| module.machines[slot].id),
-                )
-                .map_err(|error| graph_unavailable(module, error))?;
-            let analyses_ref: &ModuleAnalyses<'_> = &*analyses;
-            let wave_out = map_with_analysis(
-                parallel,
-                wave_slots,
-                || analyses_ref.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                || (vec![0; module.machines.len() + 1], Vec::new()),
-                |analysis, scratch, slot| solve_caller(analyses_ref, analysis, scratch, slot),
-            );
-            drop(graph);
-            per_caller.extend(wave_out);
-        }
-    } else {
-        let graph = analyses
-            .descriptor_closure(
-                DescriptorSlotKind::BorrowedStorage,
-                bodies.into_iter().flatten(),
-            )
-            .map_err(|error| graph_unavailable(module, error))?;
-        let analyses_ref: &ModuleAnalyses<'_> = &*analyses;
-        per_caller = map_with_analysis(
-            parallel,
-            caller_slots,
-            || analyses_ref.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-            || (vec![0; module.machines.len() + 1], Vec::new()),
-            |analysis, scratch, slot| solve_caller(analyses_ref, analysis, scratch, slot),
-        );
-        drop(graph);
-    }
+    let roots = caller_slots.iter().map(|&slot| module.machines[slot].id);
+    let graph = analyses
+        .descriptor_closure_for_wave(DescriptorSlotKind::BorrowedStorage, roots, dynamic_roots)
+        .map_err(|error| graph_unavailable(module, error))?;
+    let per_caller = map_with_analysis(
+        parallel,
+        caller_slots,
+        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+        || (vec![0; module.machines.len() + 1], Vec::new()),
+        |analysis, scratch, slot| solve_caller(analyses, analysis, scratch, slot),
+    );
+    drop(graph);
     let mut upgraded_views = Vec::new();
     let types = analyses.type_index();
     let mut solved_callers = per_caller.into_iter().collect::<Checked<Vec<_>>>()?;
@@ -679,7 +664,7 @@ fn publish_retained_call_loans(
         if !computed.is_sorted_by_key(|(operation, _)| *operation) {
             computed.sort_unstable_by_key(|(operation, _)| *operation);
         }
-        precomputed_calls[slot] = computed;
+        precomputed_calls[slot - slots.start] = computed;
         if inserts.is_empty() {
             continue;
         }
@@ -747,6 +732,7 @@ fn publish_successor_loans(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     check_tables: &mut terminal_check_tables::CheckTables,
     all_sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    slots: std::ops::Range<usize>,
     finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Vec<SuccessorLoan>> {
@@ -854,7 +840,7 @@ fn publish_successor_loans(
         }
         Ok((machine.id, pending))
     };
-    let scanned = map_ordered(parallel, 0..module.machines.len(), |slot| {
+    let scanned = map_ordered(parallel, slots, |slot| {
         scan_machine((slot, &module.machines[slot]))
     });
     let mut published = Vec::new();
@@ -1034,7 +1020,7 @@ fn publish_results(
         }
         calls
     };
-    let analyses = ModuleAnalyses::new(module)
+    let mut analyses = ModuleAnalyses::new(module)
         .map_err(|error| graph_unavailable(module, error))?
         .with_nominal_calls(nominal_calls);
     if !seeded_semantics.is_empty() {
@@ -1042,9 +1028,6 @@ fn publish_results(
     }
     let scoped =
         terminal_check_tables::contracts::scoped_requirement_addresses(&module.machines, schemas);
-    let can_wave_results = nominal_calls.is_empty()
-        && scoped.values().all(|positions| positions.is_empty())
-        && analyses.has_no_dynamic_calls();
     let solve = |analysis: &mut DescriptorAnalysis<'_>, id| {
         let machine = module
             .machine(id)
@@ -1213,54 +1196,35 @@ fn publish_results(
         }
         Ok(Some((id, mappings)))
     };
-    let results = if can_wave_results {
-        const RESULTS_WAVE: usize = 512;
-        let selected_slots: Vec<usize> = selected
+    let selected_slots: Vec<usize> = selected
+        .iter()
+        .filter_map(|&id| module.machine_position(id))
+        .collect();
+    let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+        module,
+        &selected_slots,
+        crate::MACHINE_WAVE,
+    );
+    let mut results = Vec::with_capacity(selected.len());
+    for wave_slots in waves {
+        let wave_ids: Vec<MachineId> = wave_slots
             .iter()
-            .filter_map(|&id| module.machine_position(id))
+            .map(|&slot| module.machines[slot].id)
             .collect();
-        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &selected_slots,
-            RESULTS_WAVE,
-        );
-        let mut all_results = Vec::with_capacity(selected.len());
-        for wave_slots in waves {
-            let wave_ids: Vec<MachineId> = wave_slots
-                .iter()
-                .map(|&slot| module.machines[slot].id)
-                .collect();
-            let graph = analyses
-                .descriptor_closure(
-                    DescriptorSlotKind::BorrowedStorage,
-                    wave_ids.iter().copied(),
-                )
-                .map_err(|error| graph_unavailable(module, error))?;
-            let wave_out = map_with_analysis(
-                parallel,
-                wave_ids,
-                || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                || (),
-                |analysis, (), id| solve(analysis, id),
-            );
-            drop(graph);
-            all_results.extend(wave_out);
-        }
-        all_results
-    } else {
         let graph = analyses
-            .borrowed_storage_closure(selected.iter().copied(), nominal_calls, &scoped)
+            .borrowed_storage_closure(wave_ids.iter().copied(), nominal_calls, &scoped)
             .map_err(|error| graph_unavailable(module, error))?;
-        let out = map_with_analysis(
+        let wave_out = map_with_analysis(
             parallel,
-            selected,
+            wave_ids,
             || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
             || (),
             |analysis, (), id| solve(analysis, id),
         );
         drop(graph);
-        out
-    };
+        results.extend(wave_out);
+        analyses.evict_storage_wave();
+    }
     let published = results
         .into_iter()
         .filter_map(Result::transpose)
@@ -1347,7 +1311,7 @@ impl MachineLoanIndex {
 /// available. These rows describe actual source occurrences; 06 reconstructs
 /// them before deciding any loan and grants no authority from this publication.
 fn publish_parents(
-    analyses: &mut ModuleAnalyses<'_>,
+    analyses: &ModuleAnalyses<'_>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     check_tables: &mut terminal_check_tables::CheckTables,
     sources_ref: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
@@ -1355,7 +1319,8 @@ fn publish_parents(
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
     mut precomputed_retained_calls: Vec<PrecomputedRetainedCalls>,
-    schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
+    scoped: &arena::IdTable<MachineId, &[usize]>,
+    slots: std::ops::Range<usize>,
     finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<()> {
@@ -1366,242 +1331,215 @@ fn publish_parents(
     };
     use terminal_semantics::descriptor_results::DescriptorContentsQuery;
     let module = analyses.module();
-    let queries: Vec<_> = {
-        let types = analyses.type_index();
-        let prepare = |slot: usize| -> Checked<Option<_>> {
-            if finished_slots.get(slot).copied().unwrap_or(false) {
-                return Ok(None);
-            }
-            let machine = &module.machines[slot];
-            let tables = check_tables.machines.get(machine.id).ok_or_else(|| {
-                identity(
-                    machine.id,
-                    "reference parent publication lost its machine tables",
-                )
-            })?;
-            let loan_index =
-                MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
-            if loan_index.rows.is_empty() {
-                return Ok(None);
-            }
-            let mut children = tables.obligations.map(|_, _| None);
-            for (created_at, loan) in &loan_index.rows {
-                let id = loan.id;
-                let root = loan.root;
-                let segments = loan.path.as_slice();
-                let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                    identity(machine.id, "loan parent has no source storage type")
-                })?;
-                let element = types
-                    .view_element_descriptor_prefix(root_type, segments)
-                    .map_err(|reason| identity(machine.id, reason))?;
-                if let Some(crossing) = element.or_else(|| {
-                    segments.iter().rposition(|step| {
-                        *step == terminal_check_tables::bindings::Segment::Referent
-                    })
-                }) {
-                    // A reference loaded from `values[index]` has a parent
-                    // that ranges over every element the selector may
-                    // choose; the query keeps that range instead of one
-                    // static descriptor address.
-                    let parent = contents_query_from_segments(
-                        types,
-                        &module.types.structural_types,
-                        root,
-                        root_type,
-                        &segments[..crossing],
-                    )
-                    .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "reference parent has no exact static descriptor path",
-                        )
-                    })?;
-                    *children
-                        .get_mut(id)
-                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
-                        Some((*created_at, parent));
-                } else if loan.lender == Lender::Incoming {
-                    // An invocation input's parent belongs to its caller. A
-                    // block input or new edge reborrow can instead descend
-                    // from a loan formed inside this machine.
-                    let declaration = usize::try_from(root.get())
-                        .ok()
-                        .and_then(|position| position.checked_sub(1))
-                        .and_then(|position| machine.structural_places.get(position))
-                        .filter(|place| place.id == root)
-                        .ok_or_else(|| {
-                            identity(machine.id, "loan parent has no actual storage declaration")
-                        })?;
-                    if !matches!(
-                        declaration.kind,
-                        semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
-                    ) && !matches!(created_at, ProgramPoint::Edge(_))
-                    {
-                        continue;
-                    }
-                    // The header carries the parent permission. The child
-                    // still borrows its complete captured path, including any
-                    // runtime index; that suffix does not name the parent's
-                    // descriptor. The independent loan checker reconstructs
-                    // this same header origin in `source_lender`.
-                    let parent =
-                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
-                    *children
-                        .get_mut(id)
-                        .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
-                        Some((*created_at, parent));
-                }
-            }
-            // Reborrowing an existing descriptor needs its immediate parent even
-            // when the machine only observes the new view locally.
-            let mut view_reborrows = arena::IdSet::<semantic_vocabulary::OperationId>::default();
-            let mut publish_call_payloads = |arguments, formals, before| {
-                publish_payload_children(
-                    module,
+    let types = analyses.type_index();
+    let prepare = |slot: usize| -> Checked<Option<_>> {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            return Ok(None);
+        }
+        let machine = &module.machines[slot];
+        let tables = check_tables.machines.get(machine.id).ok_or_else(|| {
+            identity(
+                machine.id,
+                "reference parent publication lost its machine tables",
+            )
+        })?;
+        let loan_index =
+            MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
+        if loan_index.rows.is_empty() {
+            return Ok(None);
+        }
+        let mut children = tables.obligations.map(|_, _| None);
+        for (created_at, loan) in &loan_index.rows {
+            let id = loan.id;
+            let root = loan.root;
+            let segments = loan.path.as_slice();
+            let root_type = machine
+                .structural_place_type(root)
+                .ok_or_else(|| identity(machine.id, "loan parent has no source storage type"))?;
+            let element = types
+                .view_element_descriptor_prefix(root_type, segments)
+                .map_err(|reason| identity(machine.id, reason))?;
+            if let Some(crossing) = element.or_else(|| {
+                segments
+                    .iter()
+                    .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent)
+            }) {
+                // A reference loaded from `values[index]` has a parent
+                // that ranges over every element the selector may
+                // choose; the query keeps that range instead of one
+                // static descriptor address.
+                let parent = contents_query_from_segments(
                     types,
-                    machine,
-                    &loan_index,
-                    arguments,
-                    formals,
-                    before,
-                    &mut children,
+                    &module.types.structural_types,
+                    root,
+                    root_type,
+                    &segments[..crossing],
                 )
-            };
-            for block in &machine.blocks {
-                let mut before = ProgramPoint::BlockEntry(block.id);
-                for operation in &block.operations {
-                    if let terminal_psi::OperationKind::EstablishElementView { source, .. }
-                    | terminal_psi::OperationKind::EstablishMutableElementView {
-                        source, ..
-                    }
-                    | terminal_psi::OperationKind::UpgradeMutability { source } = &operation.kind
-                        && let Some(root) = machine.structural_place_type(source.place)
-                        && let Some(tip) = terminal_semantics::runtime_structural_path_tip(
-                            types,
-                            root,
-                            &source.path,
-                        )
-                        && if matches!(
-                            operation.kind,
-                            terminal_psi::OperationKind::UpgradeMutability { .. }
-                        ) {
-                            tip.shape.is_view_descriptor()
-                        } else {
-                            terminal_semantics::descriptor_results::is_borrowed_view_source(
-                                machine, types, source,
-                            )
-                        }
-                    {
-                        view_reborrows.insert(operation.id);
-                    }
-                    if let Some(call) = operation.declared_invocation() {
-                        publish_call_payloads(
-                            call.structural_arguments,
-                            module.invocation_structural_parameters(
-                                call.callee,
-                                call.required_contract,
-                            ),
-                            before,
-                        )?;
-                    } else if let Some(call) = operation.kind.callable_invocation() {
-                        publish_call_payloads(
-                            call.structural_arguments,
-                            module
-                                .execution
-                                .callables
-                                .contract(call.contract)
-                                .map(|contract| contract.structural_parameters.as_slice()),
-                            before,
-                        )?;
-                    }
-                    before = ProgramPoint::AfterOperation(operation.id);
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "reference parent has no exact static descriptor path",
+                    )
+                })?;
+                *children
+                    .get_mut(id)
+                    .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
+                    Some((*created_at, parent));
+            } else if loan.lender == Lender::Incoming {
+                // An invocation input's parent belongs to its caller. A
+                // block input or new edge reborrow can instead descend
+                // from a loan formed inside this machine.
+                let declaration = usize::try_from(root.get())
+                    .ok()
+                    .and_then(|position| position.checked_sub(1))
+                    .and_then(|position| machine.structural_places.get(position))
+                    .filter(|place| place.id == root)
+                    .ok_or_else(|| {
+                        identity(machine.id, "loan parent has no actual storage declaration")
+                    })?;
+                if !matches!(
+                    declaration.kind,
+                    semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+                ) && !matches!(created_at, ProgramPoint::Edge(_))
+                {
+                    continue;
                 }
-                if let Some((_, call)) = block.terminator.declared_invocation() {
+                // The header carries the parent permission. The child
+                // still borrows its complete captured path, including any
+                // runtime index; that suffix does not name the parent's
+                // descriptor. The independent loan checker reconstructs
+                // this same header origin in `source_lender`.
+                let parent =
+                    DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
+                *children
+                    .get_mut(id)
+                    .ok_or_else(|| identity(machine.id, "parent child row disappeared"))? =
+                    Some((*created_at, parent));
+            }
+        }
+        // Reborrowing an existing descriptor needs its immediate parent even
+        // when the machine only observes the new view locally.
+        let mut view_reborrows = arena::IdSet::<semantic_vocabulary::OperationId>::default();
+        let mut publish_call_payloads = |arguments, formals, before| {
+            publish_payload_children(
+                module,
+                types,
+                machine,
+                &loan_index,
+                arguments,
+                formals,
+                before,
+                &mut children,
+            )
+        };
+        for block in &machine.blocks {
+            let mut before = ProgramPoint::BlockEntry(block.id);
+            for operation in &block.operations {
+                if let terminal_psi::OperationKind::EstablishElementView { source, .. }
+                | terminal_psi::OperationKind::EstablishMutableElementView { source, .. }
+                | terminal_psi::OperationKind::UpgradeMutability { source } = &operation.kind
+                    && let Some(root) = machine.structural_place_type(source.place)
+                    && let Some(tip) =
+                        terminal_semantics::runtime_structural_path_tip(types, root, &source.path)
+                    && if matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::UpgradeMutability { .. }
+                    ) {
+                        tip.shape.is_view_descriptor()
+                    } else {
+                        terminal_semantics::descriptor_results::is_borrowed_view_source(
+                            machine, types, source,
+                        )
+                    }
+                {
+                    view_reborrows.insert(operation.id);
+                }
+                if let Some(call) = operation.declared_invocation() {
                     publish_call_payloads(
                         call.structural_arguments,
                         module
                             .invocation_structural_parameters(call.callee, call.required_contract),
                         before,
                     )?;
+                } else if let Some(call) = operation.kind.callable_invocation() {
+                    publish_call_payloads(
+                        call.structural_arguments,
+                        module
+                            .execution
+                            .callables
+                            .contract(call.contract)
+                            .map(|contract| contract.structural_parameters.as_slice()),
+                        before,
+                    )?;
                 }
+                before = ProgramPoint::AfterOperation(operation.id);
             }
-            for successor in machine_loans(successor_loans, machine.id, |loan| loan.machine) {
-                let parameter = machine
-                    .block(&successor.target.0)
-                    .and_then(|block| {
-                        block
-                            .structural_parameters
-                            .iter()
-                            .find(|parameter| parameter.place == successor.parameter)
-                    })
-                    .ok_or_else(|| {
-                        identity(machine.id, "successor payload parent lost its header")
-                    })?;
-                if terminal_semantics::borrowed_view_payload_parameter(parameter, types) {
-                    let row = tables
-                        .obligations
-                        .get(successor.obligation)
-                        .ok_or_else(|| identity(machine.id, "successor parent lost its loan"))?;
-                    let ObligationKind::Loan { captured, .. } = row.kind else {
-                        unreachable!()
-                    };
-                    let (root, path) = captured_path(tables, captured)
-                        .map_err(|reason| identity(machine.id, reason))?;
-                    let root_type = machine.structural_place_type(root).ok_or_else(|| {
-                        identity(machine.id, "successor payload parent has no source type")
-                    })?;
-                    let descriptor = contents_query_from_segments(
-                        types,
-                        &module.types.structural_types,
-                        root,
-                        root_type,
-                        &path,
+            if let Some((_, call)) = block.terminator.declared_invocation() {
+                publish_call_payloads(
+                    call.structural_arguments,
+                    module.invocation_structural_parameters(call.callee, call.required_contract),
+                    before,
+                )?;
+            }
+        }
+        for successor in machine_loans(successor_loans, machine.id, |loan| loan.machine) {
+            let parameter = machine
+                .block(&successor.target.0)
+                .and_then(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .find(|parameter| parameter.place == successor.parameter)
+                })
+                .ok_or_else(|| identity(machine.id, "successor payload parent lost its header"))?;
+            if terminal_semantics::borrowed_view_payload_parameter(parameter, types) {
+                let row = tables
+                    .obligations
+                    .get(successor.obligation)
+                    .ok_or_else(|| identity(machine.id, "successor parent lost its loan"))?;
+                let ObligationKind::Loan { captured, .. } = row.kind else {
+                    unreachable!()
+                };
+                let (root, path) = captured_path(tables, captured)
+                    .map_err(|reason| identity(machine.id, reason))?;
+                let root_type = machine.structural_place_type(root).ok_or_else(|| {
+                    identity(machine.id, "successor payload parent has no source type")
+                })?;
+                let descriptor = contents_query_from_segments(
+                    types,
+                    &module.types.structural_types,
+                    root,
+                    root_type,
+                    &path,
+                )
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "successor payload parent has no exact descriptor",
                     )
-                    .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "successor payload parent has no exact descriptor",
-                        )
-                    })?;
-                    *children.get_mut(successor.obligation).ok_or_else(|| {
-                        identity(machine.id, "successor parent child row disappeared")
-                    })? = Some((row.created_at, descriptor));
-                }
+                })?;
+                *children.get_mut(successor.obligation).ok_or_else(|| {
+                    identity(machine.id, "successor parent child row disappeared")
+                })? = Some((row.created_at, descriptor));
             }
-            for view in machine_loans(upgraded_views, machine.id, |view| view.machine) {
-                *children.get_mut(view.obligation).ok_or_else(|| {
-                    identity(machine.id, "upgraded call result lost its child row")
-                })? = Some((
+        }
+        for view in machine_loans(upgraded_views, machine.id, |view| view.machine) {
+            *children
+                .get_mut(view.obligation)
+                .ok_or_else(|| identity(machine.id, "upgraded call result lost its child row"))? =
+                Some((
                     view.point,
                     DescriptorContentsQuery::from_location(&view.descriptor),
                 ));
-            }
-            if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
-                return Ok(None);
-            }
-            Ok(Some((
-                slot,
-                (machine, loan_index, children, view_reborrows),
-            )))
-        };
-        // Build the per-machine indexes independently. Resolve errors in catalog
-        // order before computing any parent or changing a lender.
-        let slots = 0..module.machines.len();
-        let prepared = map_ordered(parallel, slots, prepare);
-        prepared
-            .into_iter()
-            .filter_map(Result::transpose)
-            .collect::<Checked<_>>()?
+        }
+        if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
+            return Ok(None);
+        }
+        Ok(Some((
+            slot,
+            (machine, loan_index, children, view_reborrows),
+        )))
     };
-    if queries.is_empty() {
-        return Ok(());
-    }
-    let scoped =
-        terminal_check_tables::contracts::scoped_requirement_addresses(&module.machines, schemas);
-    let can_wave_parents = nominal_calls.is_empty()
-        && scoped.values().all(|positions| positions.is_empty())
-        && analyses.has_no_dynamic_calls();
     let solve_machine = |analyses: &ModuleAnalyses<'_>,
                          analysis: &mut DescriptorAnalysis<'_>,
                          precomputed: &mut PrecomputedRetainedCalls,
@@ -1615,35 +1553,6 @@ fn publish_parents(
         arena::IdSet<semantic_vocabulary::OperationId>,
     )| {
         let types = analyses.type_index();
-        let may_store_table = analyses.callee_may_store();
-        let call_may_retain = |operation: &terminal_psi::Operation| -> bool {
-            let is_call = operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some();
-            if !is_call
-                || !operation
-                    .kind
-                    .structural_arguments()
-                    .iter()
-                    .any(|argument| reference_access(argument.access).is_some())
-            {
-                return false;
-            }
-            if operation
-                .result
-                .as_structural()
-                .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
-            {
-                return true;
-            }
-            operation.declared_invocation().is_some_and(|call| {
-                matches!(
-                    call.callee,
-                    terminal_psi::TargetMachineCallable::Machine(callee)
-                        if module.machine_position(callee).is_some_and(|slot| may_store_table[slot])
-                            && !analyses.callee_has_no_stored_effects(callee)
-                )
-            })
-        };
         let (machine, loan_index, mut children, view_reborrows) = query;
         let flow = analysis
             .flow_arc(machine.id)
@@ -1799,7 +1708,7 @@ fn publish_parents(
                     }
                     parents.push((loan_id, lifetime));
                 }
-                let retained = if !call_may_retain(operation) {
+                let retained = if !call_may_retain(analyses, operation) {
                     Vec::new()
                 } else if let Ok(index) =
                     precomputed.binary_search_by_key(&operation.id, |(id, _)| *id)
@@ -1995,86 +1904,46 @@ fn publish_parents(
         }
         Ok(local_updates)
     };
-    let updates: Vec<Vec<_>> = if can_wave_parents {
-        const PARENTS_WAVE: usize = 512;
-        let mut slot_to_query: Vec<Option<_>> = (0..module.machines.len()).map(|_| None).collect();
-        let mut query_slots = Vec::with_capacity(queries.len());
-        for (slot, query) in queries {
-            let calls = std::mem::take(&mut precomputed_retained_calls[slot]);
-            slot_to_query[slot] = Some((query, calls));
-            query_slots.push(slot);
-        }
-        drop(precomputed_retained_calls);
-        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &query_slots,
-            PARENTS_WAVE,
-        );
-        let mut all_updates = Vec::with_capacity(query_slots.len());
-        for wave_slots in waves {
-            let wave_jobs: Vec<_> = wave_slots
-                .iter()
-                .filter_map(|&slot| slot_to_query[slot].take())
-                .collect();
-            let graph = analyses
-                .descriptor_closure(
-                    DescriptorSlotKind::BorrowedStorage,
-                    wave_slots.iter().map(|&slot| module.machines[slot].id),
-                )
-                .map_err(|error| graph_unavailable(module, error))?;
-            let analyses_ref: &ModuleAnalyses<'_> = &*analyses;
-            let wave_out = map_with_analysis(
-                parallel,
-                wave_jobs,
-                || shared_analysis(analyses_ref, &graph, None, nominal_calls),
-                || (),
-                |analysis, (), (query, mut calls)| {
-                    solve_machine(analyses_ref, analysis, &mut calls, query)
-                },
-            );
-            drop(graph);
-            for item in wave_out {
-                all_updates.push(item?);
-            }
-        }
-        all_updates
-    } else {
-        let roots = queries.iter().map(|(_, (machine, _, _, _))| machine.id);
-        let graph = analyses
-            .borrowed_storage_closure(roots, nominal_calls, &scoped)
-            .map_err(|error| graph_unavailable(module, error))?;
-        let summaries = match &graph {
-            DescriptorRows::Shared { .. } => None,
-            DescriptorRows::Owned(_) => {
-                Some(ModuleSummaries::borrowed_storage(module, nominal_calls))
-            }
-        };
-        let reuse_precomputed_calls = matches!(&graph, DescriptorRows::Shared { .. });
-        let jobs: Vec<_> = queries
-            .into_iter()
-            .map(|(slot, query)| {
-                let calls = if reuse_precomputed_calls {
-                    std::mem::take(&mut precomputed_retained_calls[slot])
-                } else {
-                    Vec::new()
-                };
-                (query, calls)
-            })
-            .collect();
-        drop(precomputed_retained_calls);
-        let analyses_ref: &ModuleAnalyses<'_> = &*analyses;
-        let per_machine = map_with_analysis(
-            parallel,
-            jobs,
-            || shared_analysis(analyses_ref, &graph, summaries.as_ref(), nominal_calls),
-            || (),
-            |analysis, (), (query, mut calls)| {
-                solve_machine(analyses_ref, analysis, &mut calls, query)
-            },
-        );
-        drop(graph);
-        per_machine.into_iter().collect::<Checked<Vec<_>>>()?
+    // Loan indexes own captured paths and the child table has one slot per
+    // obligation. Build and consume them within a wave. Keep only the final
+    // lender edits until all the original obligations have been inspected.
+    let start = slots.start;
+    let queries = map_ordered(parallel, slots, prepare)
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect::<Checked<Vec<_>>>()?;
+    if queries.is_empty() {
+        return Ok(());
+    }
+    let roots = queries.iter().map(|(_, (machine, _, _, _))| machine.id);
+    let graph = analyses
+        .borrowed_storage_closure(roots, nominal_calls, scoped)
+        .map_err(|error| graph_unavailable(module, error))?;
+    let summaries = match &graph {
+        DescriptorRows::Shared { .. } => None,
+        DescriptorRows::Owned(_) => Some(ModuleSummaries::borrowed_storage(module, nominal_calls)),
     };
+    let reuse_precomputed_calls = matches!(&graph, DescriptorRows::Shared { .. });
+    let jobs: Vec<_> = queries
+        .into_iter()
+        .map(|(slot, query)| {
+            let calls = if reuse_precomputed_calls {
+                std::mem::take(&mut precomputed_retained_calls[slot - start])
+            } else {
+                Vec::new()
+            };
+            (query, calls)
+        })
+        .collect();
+    let per_machine = map_with_analysis(
+        parallel,
+        jobs,
+        || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls),
+        || (),
+        |analysis, (), (query, mut calls)| solve_machine(analyses, analysis, &mut calls, query),
+    );
+    drop(graph);
+    let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;
     for (machine, child, lender) in updates.into_iter().flatten() {
         let row = check_tables
             .machines
@@ -2470,6 +2339,7 @@ mod tests {
             &type_index,
             &mut tables,
             &mut sources,
+            0..module.machines.len(),
             &[],
             false,
         ) {

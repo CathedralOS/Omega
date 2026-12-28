@@ -78,19 +78,20 @@ pub(super) fn candidates_with(
             }))
             .any(|ty| type_index.has_borrowed_storage(ty))
     };
-    let needs_analysis: Vec<bool> = module
+    let active: Vec<usize> = module
         .machines
         .iter()
-        .map(|machine| {
-            !matches!(
-                selected_filter.as_ref(),
-                Some(allowed) if !contains_machine_id(allowed, machine.id)
-            ) && !machine.blocks.is_empty()
-                && has_borrowed_storage(machine)
+        .enumerate()
+        .filter_map(|(slot, machine)| {
+            if let Some(allowed) = &selected_filter
+                && !contains_machine_id(allowed, machine.id)
+            {
+                return None;
+            }
+            (!machine.blocks.is_empty() && has_borrowed_storage(machine)).then_some(slot)
         })
         .collect();
-    let active_count = needs_analysis.iter().filter(|active| **active).count();
-    if active_count == 0 {
+    if active.is_empty() {
         let mut result = IdTable::default();
         for machine in &module.machines {
             let owner = result.push(Candidates::new());
@@ -110,12 +111,7 @@ pub(super) fn candidates_with(
     let mut graph = rows
         .closure(
             DescriptorSlotKind::BorrowedStorage,
-            module
-                .machines
-                .iter()
-                .zip(&needs_analysis)
-                .filter(|&(_, &needed)| needed)
-                .map(|(machine, _)| machine.id),
+            active.iter().map(|&slot| module.machines[slot].id),
         )
         .map_err(|error| Error::from_graph(module, error))?;
     // The analysis reads rows in identity order. Shared rows come in module
@@ -132,46 +128,12 @@ pub(super) fn candidates_with(
         .map_err(|error| Error::from_graph(module, error))?;
     let type_index = analyses.types();
     let machine_count = module.machines.len();
-    let mut slot_by_id = vec![None; machine_count + 1];
-    for (slot, machine) in module.machines.iter().enumerate() {
-        if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
-            *entry = Some(slot);
-        }
-    }
     let mut has_caller = vec![false; machine_count];
-    {
-        use crate::descriptor_results::DescriptorInvocationTarget;
-        let mut mark_called = |target: MachineId| {
-            if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize) {
-                has_caller[callee_slot] = true;
-            }
-        };
-        for machine in &module.machines {
-            let Some(prepared) = graph.machine(machine.id) else {
-                continue;
-            };
-            for (_, call) in prepared.known_invocations() {
-                match &call.target {
-                    DescriptorInvocationTarget::Machine(id) => mark_called(*id),
-                    DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
-                        mark_called(*worker)
-                    }
-                    DescriptorInvocationTarget::Public {
-                        effects_machine,
-                        realizations,
-                        ..
-                    } => {
-                        effects_machine
-                            .iter()
-                            .chain(realizations)
-                            .copied()
-                            .for_each(&mut mark_called);
-                    }
-                    DescriptorInvocationTarget::Provider { .. } => {}
-                }
-            }
+    graph.visit_callees(|id| {
+        if let Some(slot) = analyses.machine_slots().slot(id) {
+            has_caller[slot] = true;
         }
-    }
+    });
     let new_state = || {
         (
             analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
@@ -186,9 +148,6 @@ pub(super) fn candidates_with(
     ),
                            slot: usize|
      -> Result<Candidates, Error> {
-        if !needs_analysis[slot] {
-            return Ok(Candidates::new());
-        }
         let machine = &module.machines[slot];
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
             machine: machine.id,
@@ -220,21 +179,18 @@ pub(super) fn candidates_with(
     };
     // Each worker reuses its own flow scratch. Indexed collection keeps
     // identity checks and the first refusal in module order.
-    let per_machine: Vec<_> = if active_count >= 16 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        (0..machine_count)
-            .into_par_iter()
-            .map_init(new_state, compute_machine)
-            .collect()
-    } else {
-        let mut state = new_state();
-        (0..machine_count)
-            .map(|slot| compute_machine(&mut state, slot))
-            .collect()
-    };
+    let mut completed = crate::ordered_work::map_in_order(active, new_state, |scratch, slot| {
+        (slot, compute_machine(scratch, slot))
+    })
+    .into_iter()
+    .peekable();
     let mut result = IdTable::default();
-    for (machine, candidates) in module.machines.iter().zip(per_machine) {
-        let owner = result.push(candidates?);
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let candidates = match completed.next_if(|(index, _)| *index == slot) {
+            Some((_, outcome)) => outcome?,
+            None => Candidates::new(),
+        };
+        let owner = result.push(candidates);
         if owner != machine.id {
             return Err(Error {
                 machine: machine.id,

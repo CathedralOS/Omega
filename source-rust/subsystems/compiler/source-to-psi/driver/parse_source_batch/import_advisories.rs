@@ -52,12 +52,12 @@ impl FileImportAdvisories {
         self.observe(stage, DependencyScope::Build, |_| true);
     }
 
-    /// Observe Build import usage directly from frozen `SyntaxTrees` +
-    /// [`prepared_source::side_table::PreparedSideTable`] without touching
-    /// legacy `TypedTrees`.
+    /// Match prepared declarations against the frozen syntax that supplied their
+    /// dense slots. The stage can still hold only deferred import summaries.
     pub fn observe_build_from_side_tables(
         &mut self,
         stage: &ParsedStageSources,
+        syntax: &syntax_trees::SyntaxTrees,
         dense_index: &syntax_trees::DenseSyntaxIndex,
         prepared: &prepared_source::side_table::PreparedSideTable,
     ) {
@@ -69,7 +69,6 @@ impl FileImportAdvisories {
         prepared_decl_indices.sort_unstable();
         prepared_decl_indices.dedup();
 
-        let syntax = stage.syntax.trees.as_ref();
         let mut unreferenced: Vec<_> = syntax
             .root_item_handles()
             .iter()
@@ -156,69 +155,27 @@ impl FileImportAdvisories {
             if !stage.files.source_is_selected(deferred.id) || file.dependency_scope != scope {
                 continue;
             }
-            let mut shared_path: Option<Arc<Path>> = None;
-            if let Some(summary) = deferred.unit.summary_or_compute() {
-                if summary.imports.is_empty() {
-                    continue;
-                }
-                let file_path: Arc<Path> = Arc::from(file.path.as_ref());
-                incoming.reserve(summary.imports.len());
-                for import in &summary.imports {
-                    let seen = import.qualifiers.iter().any(|usage| {
-                        declaration_used(source_text::SourceSpan::new(
-                            deferred.id,
-                            usage.declaration,
-                        ))
-                    });
-                    incoming.push((
-                        AdvisoryKey {
-                            path: Arc::clone(&file_path),
-                            byte_offset: import.span.start,
-                            source: file.source.clone(),
-                        },
-                        ImportUsage {
-                            alias: Arc::from(import.target.alias.as_ref()),
-                            used: seen,
-                        },
-                    ));
-                }
-            } else if let Ok(parsed) = deferred.unit.parsed_unit() {
-                let unit_syntax = &parsed.syntax;
-                for handle in parsed.root_items() {
-                    let Item::Use(UseItem {
-                        span,
-                        alias,
-                        qualifiers,
-                        ..
-                    }) = unit_syntax.root_item(*handle)
-                    else {
-                        continue;
-                    };
-                    let seen = unit_syntax
-                        .items
-                        .file_qualifiers(*qualifiers)
-                        .iter()
-                        .any(|usage| {
-                            declaration_used(source_text::SourceSpan::new(
-                                deferred.id,
-                                usage.declaration,
-                            ))
-                        });
-                    let file_path = Arc::clone(
-                        shared_path.get_or_insert_with(|| Arc::from(file.path.as_ref())),
-                    );
-                    incoming.push((
-                        AdvisoryKey {
-                            path: file_path,
-                            byte_offset: span.span.start,
-                            source: file.source.clone(),
-                        },
-                        ImportUsage {
-                            alias: Arc::from(alias.as_str(unit_syntax)),
-                            used: seen,
-                        },
-                    ));
-                }
+            let summary = &deferred.unit;
+            if summary.imports.is_empty() {
+                continue;
+            }
+            let file_path: Arc<Path> = Arc::from(file.path.as_ref());
+            incoming.reserve(summary.imports.len());
+            for import in &summary.imports {
+                let seen = import.qualifiers.iter().any(|usage| {
+                    declaration_used(source_text::SourceSpan::new(deferred.id, usage.declaration))
+                });
+                incoming.push((
+                    AdvisoryKey {
+                        path: Arc::clone(&file_path),
+                        byte_offset: import.span.start,
+                        source: file.source.clone(),
+                    },
+                    ImportUsage {
+                        alias: Arc::from(import.target.alias.as_ref()),
+                        used: seen,
+                    },
+                ));
             }
         }
         self.merge_unsorted_incoming(incoming);
@@ -438,7 +395,11 @@ mod tests {
             path: Path::new("build.omg").into(),
             package_root: Path::new(".").into(),
             source: source_files::SlabStr::from(
-                "use helper.omg as helper;\nuse unused.omg as unused;\nmachine build_entry() -> u64 reaches none { |helper|::value() }\n",
+                "use helper.omg as helper;\n\
+                 use unused.omg as unused;\n\
+                 use skipped.omg as skipped;\n\
+                 machine build_entry() -> u64 reaches none { |helper|::value() }\n\
+                 machine unprepared() -> u64 reaches none { |skipped|::value() }\n",
             ),
             origin: SourceOrigin::User,
             package_identity: None,
@@ -447,8 +408,8 @@ mod tests {
         }]);
         let stage = ParsedStageSources::parse(Arc::new(files), vec![build_id], Vec::new())
             .expect("Build stage sources parse");
-
-        let syntax = stage.syntax.trees.as_ref();
+        assert!(!stage.syntax.deferred.is_empty());
+        let syntax = &stage.syntax.clone().into_trees();
         let dense_index = syntax_trees::DenseSyntaxIndex::from_trees(syntax);
         let mut prepared = prepared_source::side_table::PreparedSideTable::default();
         // Register `build_entry` as prepared/specialized without touching TypedTrees.
@@ -483,10 +444,11 @@ mod tests {
         }
 
         let mut advisories = FileImportAdvisories::default();
-        advisories.observe_build_from_side_tables(&stage, &dense_index, &prepared);
+        advisories.observe_build_from_side_tables(&stage, syntax, &dense_index, &prepared);
         let warnings = advisories.warnings();
-        assert_eq!(warnings.len(), 1, "only `unused` should warn: {warnings:?}");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].message.contains("unused file import `unused`"));
+        assert!(warnings[1].message.contains("unused file import `skipped`"));
     }
 
     #[test]

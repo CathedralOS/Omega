@@ -11,15 +11,34 @@ fn parse(
     first_page: u32,
     independent_units: bool,
 ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
-    SourceInput(loaded).parse_batch(
+    parse_with_timings(
+        loaded,
         first_page,
-        if independent_units {
-            Layout::Independent
-        } else {
-            Layout::Shared
-        },
+        independent_units,
         &mut CompileTimings::default(),
     )
+}
+
+fn parse_with_timings(
+    loaded: LoadedSources,
+    first_page: u32,
+    independent_units: bool,
+    timings: &mut CompileTimings,
+) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
+    let mut pages = Vec::new();
+    let mut files = Vec::new();
+    let layout = if independent_units {
+        Layout::Independent
+    } else {
+        Layout::Shared
+    };
+    batch::for_each_page(loaded, first_page, layout, timings, |syntax, parsed| {
+        pages.push(std::mem::take(syntax));
+        files.extend(parsed);
+    })?;
+    let mut sources = arena::Arena::with_capacity(files.len());
+    let batch = sources.insert_many(files);
+    Ok((pages, ParsedSources { sources, batch }))
 }
 
 fn loaded(texts: &[&str]) -> LoadedSources {
@@ -74,45 +93,15 @@ fn stage_batch_preserves_lexical_error_priority_and_source_order() {
 }
 
 #[test]
-fn reuse_errors_are_parsing_failures_after_fresh_errors() {
-    // Only standalone units may be relocated. Give the first file a second
-    // page so that reuse fails even though the new coordinates are valid.
-    let mut syntax = SyntaxTrees::new_with_generation(SourceId(0), 1);
-    syntax.begin_page(2);
-    let retained = syntax_trees::ParsedUnit {
-        syntax,
-        source: source_files::SlabStr::from(""),
-        root_items: Vec::new(),
-        import_root_range: 0..0,
-    };
-    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+fn discovery_preserves_failure_priority_across_recycled_pages() {
     for mut timings in [CompileTimings::default(), CompileTimings::enabled()] {
         let mut failure = |texts: &[&str]| {
-            let mut units = [
-                Some(ReusableUnit::Borrowed(&retained)),
-                None,
-                None,
-                None,
-                None,
-                None,
-            ];
-            let errors = budget.run(|| {
-                SourceInput(loaded(texts))
-                    .parse_batch(1, Layout::Reuse(&mut units[..texts.len()]), &mut timings)
-                    .unwrap_err()
-            });
+            let errors = SourceInput(loaded(texts))
+                .into_parsed_units(&mut timings)
+                .unwrap_err();
             assert_eq!(errors.len(), 1);
             errors.into_iter().next().unwrap()
         };
-        let reuse = failure(&[""]);
-        assert_eq!(reuse.stage, Some(DiagnosticStage::Parsing));
-        assert_eq!(
-            reuse.refusal_kind,
-            Some(RefusalKind::Driver(DriverRefusalKind::ParsedSourceMismatch))
-        );
-
-        // Five fresh files share pages two at a time. A later lexical
-        // failure on the first fresh page supersedes its earlier parse error.
         let parse = failure(&["", "machine", "", "data", "", ""]);
         assert_eq!(parse.stage, Some(DiagnosticStage::Parsing));
         assert_eq!(
@@ -138,9 +127,8 @@ fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
         .collect::<Vec<_>>();
     let input = loaded(&texts.iter().map(String::as_str).collect::<Vec<_>>());
     let mut timings = CompileTimings::enabled();
-    let (actual_pages, actual_sources) = SourceInput(input)
-        .parse_batch(FIRST_PAGE, Layout::Shared, &mut timings)
-        .unwrap();
+    let (actual_pages, actual_sources) =
+        parse_with_timings(input, FIRST_PAGE, false, &mut timings).unwrap();
     assert_eq!(timings.phases().len(), 2);
     assert_eq!(
         timings.phases()[0].phase.as_ref(),
@@ -266,7 +254,7 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
 }
 
 #[test]
-fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
+fn large_batches_keep_the_last_page() {
     let budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
     for (independent, width, page_count) in [(false, 97, 1), (true, 1, 97)] {
         let first_page = u32::MAX - page_count + 1;
@@ -282,121 +270,39 @@ fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
             );
         }
     }
-
-    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
-    let texts = ["data Item {}"; 30];
-    let retained = SourceInput(loaded(&texts))
-        .into_parsed_units(&mut CompileTimings::default())
-        .unwrap();
-    // Each contiguous fresh run shares one page, while each retained file owns its own page.
-    for (range, page_count) in [(2..20, 20), (0..30, 30)] {
-        let mut units = std::array::from_fn::<_, 30, _>(|index| {
-            range
-                .contains(&index)
-                .then(|| ReusableUnit::Borrowed(retained[index].parsed_unit().unwrap()))
-        });
-        let (pages, sources) = budget.run(|| {
-            SourceInput(loaded(&texts))
-                .parse_batch(1, Layout::Reuse(&mut units), &mut CompileTimings::default())
-                .unwrap()
-        });
-        let records = sources.sources.span_or_empty(sources.batch);
-        assert_eq!(records.len(), texts.len());
-        assert_eq!(pages.len(), page_count);
-        for (index, record) in records.iter().enumerate() {
-            let page = match index {
-                _ if range.start == 0 => index + 1,
-                0..2 => 1,
-                2..20 => index,
-                _ => 20,
-            };
-            assert_eq!(record.root_items[0].generation(), page as u32);
-        }
-    }
 }
 
-// One retained file used to put every fresh file of its batch on a page of
-// its own, so a batch of 259 bundled files became 259 pages. Fresh files now
-// share pages as an all-fresh batch would; only the retained file sits alone,
-// and pages and records stay in capture order wherever it falls.
 #[test]
-fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
-    let files: Vec<LoadedSource> = (0..13)
-        .map(|index| LoadedSource {
-            source_id: SourceId(index),
-            path: std::path::PathBuf::from(format!("File{index}.omg")).into_boxed_path(),
-            source: source_files::SlabStr::from(format!("data File{index} {{}}")),
-            ..Default::default()
-        })
-        .collect();
-    let retained = SourceInput(files.iter().cloned().collect())
+fn discovery_headers_are_file_local_and_record_roundtrips_rederive_them() {
+    let input = loaded(&[
+        "use foo.omg as foo; machine build() {}",
+        "data BuildPlan {}",
+        "machine sample(value: f64) {}",
+        "machine another() {}",
+    ]);
+    let headers = SourceInput(input)
         .into_parsed_units(&mut CompileTimings::default())
         .unwrap();
-    // Single-core parsing packs each contiguous run of fresh files onto one
-    // shared page, interrupted only where a retained file owns its own page.
-    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
-    let append_fresh = |forest: &mut SourceSyntax, range: std::ops::Range<usize>| {
-        budget.run(|| {
-            SourceInput(files[range].iter().cloned().collect())
-                .append(forest, &mut CompileTimings::default())
-                .unwrap()
-        });
-    };
-    for (retained_index, page_count, expected_pages) in [
-        (0, 2, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
-        (6, 3, [0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2]),
-        (12, 2, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
-    ] {
-        let mut forest = SourceSyntax::default();
-        let pages_before = forest.trees.page_count();
-        let batch = budget.run(|| {
-            SourceInput(files.iter().cloned().collect())
-                .append_reusing(&mut forest, &mut CompileTimings::default(), |file| {
-                    (file.source_id.0 == retained_index).then(|| &retained[retained_index])
-                })
-                .unwrap()
-        });
-        assert_eq!(
-            forest.trees.page_count() - pages_before,
-            page_count,
-            "retained file {retained_index}"
-        );
-        let records = batch.sources.span_or_empty(batch.batch);
-        assert_eq!(records.len(), files.len());
-        let first_page = records[0].root_items.handles[0].generation();
-        for (index, record) in records.iter().enumerate() {
-            assert_eq!(record.source_id, SourceId(index));
-            let [root] = record.root_items.handles.as_slice() else {
-                panic!("expected one root in {}", record.path.display());
-            };
-            assert_eq!(
-                root.generation() - first_page,
-                expected_pages[index],
-                "page of file {index} with retained file {retained_index}"
-            );
-            let syntax_trees::item::Item::Data(data) = forest.trees.root_item(*root) else {
-                panic!("expected data in {}", record.path.display());
-            };
-            assert_eq!(
-                data.name.as_str(forest.trees.as_ref()),
-                format!("File{index}")
-            );
-        }
-        // Each contiguous fresh run matches the page a fresh parse of that run
-        // would append, with the retained file isolated on its own page.
-        let mut expected = SourceSyntax::default();
-        if retained_index == 0 {
-            append_fresh(&mut expected, 0..1);
-            append_fresh(&mut expected, 1..13);
-        } else if retained_index == 6 {
-            append_fresh(&mut expected, 0..6);
-            append_fresh(&mut expected, 6..7);
-            append_fresh(&mut expected, 7..13);
-        } else {
-            append_fresh(&mut expected, 0..12);
-            append_fresh(&mut expected, 12..13);
-        }
-        assert_eq!(forest, expected, "retained file {retained_index}");
+    assert_eq!(headers.len(), 4);
+    assert!(headers[0].simple_build_entry());
+    assert_eq!(headers[0].imports.len(), 1);
+    assert_eq!(headers[0].free_machines("build").count(), 1);
+    assert!(headers[1].imports.is_empty());
+    assert!(!headers[1].simple_build_entry());
+    assert!(!headers[1].uses_floats());
+    assert!(headers[2].uses_floats());
+    assert!(!headers[2].simple_build_entry());
+    assert!(headers[3].simple_build_entry());
+    for (index, header) in headers.iter().enumerate() {
+        let source = SourceId(123 + index);
+        let declarations: Vec<_> = header.declarations(source).collect();
+        assert_eq!(declarations.len(), 1);
+        let declaration = declarations[0];
+        assert_eq!(declaration.span.source_id, source);
+        let bytes = record_storage::encode(header, Default::default()).unwrap();
+        let decoded: RetainedSourceParse =
+            record_storage::decode(&bytes, Default::default()).unwrap();
+        assert_eq!(header, &decoded);
     }
 }
 
@@ -411,31 +317,35 @@ fn selected_files_keep_equal_keys_in_capture_order_and_roots_in_file_order() {
             format!("data First{index} {{}} data Second{index} {{}}"),
         );
     }
-    let parse_files = |ids: &[usize]| {
-        let input = ids
-            .iter()
-            .map(|&index| {
-                let file = files.get(SourceId(index)).unwrap();
-                LoadedSource {
-                    source_id: file.source_id,
-                    path: file.path.clone(),
-                    source: file.source.clone(),
-                    origin: Some(file.origin),
-                    scope: file.dependency_scope,
-                }
-            })
-            .collect();
-        let mut syntax = SourceSyntax::default();
-        SourceInput(input)
-            .append(&mut syntax, &mut CompileTimings::default())
-            .unwrap();
-        syntax
+    let capture = |ids: &[usize]| {
+        SourceInput(
+            ids.iter()
+                .map(|&index| {
+                    let file = files.get(SourceId(index)).unwrap();
+                    LoadedSource {
+                        source_id: file.source_id,
+                        path: file.path.clone(),
+                        source: file.source.clone(),
+                        origin: Some(file.origin),
+                        scope: file.dependency_scope,
+                    }
+                })
+                .collect(),
+        )
     };
     // Reverse capture also exercises a duplicate-check word beyond the first.
     let mut ids: Vec<_> = (0..67).rev().collect();
     ids.swap(2, 3); // Include a cycle longer than a transposition.
-    let mut syntax = parse_files(&ids);
-    let ordered = syntax.take_selected_items(&files).unwrap();
+    let mut syntax = SourceSyntax::default();
+    capture(&ids)
+        .append_with_toolchain_store(&mut syntax, &mut Default::default())
+        .unwrap();
+    assert_eq!(syntax.trees.syntax_node_count(), 0);
+    assert_eq!(syntax.deferred.len(), ids.len());
+    let mut ordered = syntax.take_selected_items(&files).unwrap();
+    syntax
+        .materialize_deferred(&files, &mut ordered, &mut Default::default())
+        .unwrap();
     let expected = std::iter::once(66).chain(0..66);
     assert!(ordered.iter().map(|(id, _)| id.0).eq(expected));
     assert!(
@@ -445,6 +355,10 @@ fn selected_files_keep_equal_keys_in_capture_order_and_roots_in_file_order() {
     );
 
     ids[66] = 65;
-    let error = parse_files(&ids).take_selected_items(&files).unwrap_err();
+    let mut duplicate = SourceSyntax::default();
+    capture(&ids)
+        .append_with_toolchain_store(&mut duplicate, &mut Default::default())
+        .unwrap();
+    let error = duplicate.take_selected_items(&files).unwrap_err();
     assert!(error[0].message.contains("file65.omg does not match"));
 }

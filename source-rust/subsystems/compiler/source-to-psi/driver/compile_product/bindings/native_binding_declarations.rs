@@ -928,7 +928,7 @@ mod side_table_commitment_tests {
             crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![author, source], vec![])
                 .unwrap();
         let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-            Arc::unwrap_or_clone(parsed.syntax.trees),
+            parsed.syntax.into_trees(),
         );
         request.sources = Some(Arc::new(files.clone()));
         request.top_level_bindings = ["workers", "also"]
@@ -1038,7 +1038,7 @@ mod side_table_commitment_tests {
             crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![first, second], vec![])
                 .unwrap();
         let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-            Arc::unwrap_or_clone(parsed.syntax.trees),
+            parsed.syntax.into_trees(),
         );
         request.sources = Some(Arc::new(files.clone()));
         request.top_level_bindings = vec![
@@ -1141,7 +1141,7 @@ public machine main() -> u64 { 0u64 }";
         let parsed =
             crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![source_id], vec![])
                 .unwrap();
-        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let syntax = parsed.syntax.into_trees();
         let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
         req.sources = Some(Arc::new(files.clone()));
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
@@ -1226,7 +1226,7 @@ public machine main() -> u64 { 0u64 }";
         )
         .unwrap();
         let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-            Arc::unwrap_or_clone(parsed.syntax.trees),
+            parsed.syntax.into_trees(),
         );
         request.sources = Some(Arc::new(files.clone()));
         request.top_level_bindings = vec![

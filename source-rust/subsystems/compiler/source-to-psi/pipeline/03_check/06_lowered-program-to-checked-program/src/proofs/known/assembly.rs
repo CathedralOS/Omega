@@ -82,10 +82,16 @@ impl<'source> Known<'source> {
         scratch: &mut KnownScratch,
     ) -> Self {
         let values = values.into();
+        let axioms = axioms.into_iter();
+        // Flattening records each premise before expanding its conjuncts.
+        let premises = assumptions
+            .size_hint()
+            .0
+            .saturating_add(axioms.size_hint().0);
         let initial_capacity = branch
             .as_ref()
             .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
-        let mut facts = Vec::with_capacity(initial_capacity);
+        let mut facts = Vec::with_capacity(initial_capacity.max(premises));
         scratch.conjuncts.clear();
         for (index, assumption) in assumptions.enumerate() {
             flatten(
@@ -98,7 +104,7 @@ impl<'source> Known<'source> {
             );
         }
         let assumption_count = facts.len();
-        for (index, axiom) in axioms.into_iter().enumerate() {
+        for (index, axiom) in axioms.enumerate() {
             flatten(
                 axiom,
                 FactProp::Borrowed,

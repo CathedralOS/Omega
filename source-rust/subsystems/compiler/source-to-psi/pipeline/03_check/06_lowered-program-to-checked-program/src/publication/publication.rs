@@ -24,7 +24,7 @@ mod mathematics;
 mod optimization;
 pub(crate) mod prelude_reuse;
 pub use accepted_closure::AcceptedClosure;
-pub use advisories::AcceptedAdvisories;
+pub use advisories::{AcceptedAdvisories, AdvisoryRequest};
 pub use checked_program::CheckedPublication;
 pub use prelude_reuse::{VerifiedBuildPreludes, VerifiedPreludeRequest};
 
@@ -73,10 +73,8 @@ impl From<PublicationRejection> for Vec<Diagnostic> {
 pub struct PublicationJudgmentRequest<'a> {
     pub selections: ::optimization::PsiOptimizationSelections,
     pub policy: crate::ProofWorkPolicy,
-    /// Materialize branch warnings inline per machine during discharge so
-    /// per-machine checking tables and branch-warning inputs are released
-    /// immediately instead of staying live until `AcceptedAdvisories::get`.
-    pub eager_advisories: bool,
+    /// When to collect optional warnings for the caller. Refusals always report.
+    pub advisories: AdvisoryRequest,
     /// Record accepted Stage 06 semantic facts at the publication boundary
     /// before proof trees are released (default `false`: zero overhead).
     pub fact_accounting: bool,
@@ -109,13 +107,13 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let PublicationJudgmentRequest {
         selections,
         policy,
-        eager_advisories,
+        advisories,
         fact_accounting,
         proof_session,
         verified_prelude,
     } = request;
     let options = CompilationJudgmentOptions::production(
-        eager_advisories,
+        advisories,
         if fact_accounting {
             crate::FactAccountingMode::AccountPublicationBoundary
         } else {
@@ -145,13 +143,14 @@ pub fn judge_publication<Input: CompilationForPublication>(
                 "accepted compilation lost Pass 1 reuse metadata",
             )])
         })?;
-        let warnings = closure.discharge.take_branch_warnings();
-        original_advisories = Some(crate::verdict::AcceptedProgram::advisories_from_warnings(
-            &closure.elaboration,
-            &warnings,
-        ));
-        drop(warnings);
-        // Source advisories are now materialized; strip Pass-1-only diagnostic
+        if advisories != AdvisoryRequest::Discard {
+            let warnings = closure.discharge.take_branch_warnings();
+            original_advisories = Some(crate::verdict::AcceptedProgram::advisories_from_warnings(
+                &closure.elaboration,
+                &warnings,
+            ));
+        }
+        // Requested source advisories are now materialized. Strip Pass-1-only diagnostic
         // tables (`~110 MiB` on large products) while retaining provenance
         // (`machine`, `declared`, `state`) for Pass 2 and Stage 07.
         if let Some(names_table) = closure.elaboration.names.get_mut_if_unique() {
@@ -235,7 +234,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
             },
         )
     };
-    let (program, discharge) = if original_advisories.is_some() {
+    let (program, discharge) = if optimize {
         worker_budget::join(issue_program, || {
             drop(discharge);
             crate::Discharge::default()
@@ -260,12 +259,17 @@ pub fn judge_publication<Input: CompilationForPublication>(
         .iter()
         .map(|(form, _)| Arc::clone(form))
         .collect();
-    let publication =
-        CheckedPublication::from_judgment(CHECKER, source, Arc::clone(&program), forms);
-    Ok((
-        publication,
-        AcceptedAdvisories::new(program, discharge, original_advisories, additional),
-    ))
+    let warnings = match advisories {
+        AdvisoryRequest::Discard => AcceptedAdvisories::discarded(),
+        AdvisoryRequest::Deferred | AdvisoryRequest::Eager => AcceptedAdvisories::new(
+            Arc::clone(&program),
+            discharge,
+            original_advisories,
+            additional,
+        ),
+    };
+    let publication = CheckedPublication::from_judgment(CHECKER, source, program, forms);
+    Ok((publication, warnings))
 }
 
 /// The root, generic forms and witnesses of a completely accepted compilation.
@@ -1092,7 +1096,10 @@ machine pause() suspends? {}
             program,
             CompilationJudgmentRequest {
                 policy,
-                options: CompilationJudgmentOptions::production(false, accounting),
+                options: CompilationJudgmentOptions::production(
+                    AdvisoryRequest::Deferred,
+                    accounting,
+                ),
                 retain_reuse: true,
                 proof_session: None,
                 verified_prelude: None,

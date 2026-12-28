@@ -739,7 +739,7 @@ mod tests {
             vec![],
         )
         .unwrap();
-        let syntax = std::sync::Arc::unwrap_or_clone(parsed.syntax.trees);
+        let syntax = parsed.syntax.into_trees();
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
             syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
         );

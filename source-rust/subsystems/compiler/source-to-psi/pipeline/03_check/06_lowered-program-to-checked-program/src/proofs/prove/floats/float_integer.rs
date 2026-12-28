@@ -124,7 +124,7 @@ impl Prover<'_> {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
-                    premise: Arc::new(self.facts[index].proof(&self.facts)),
+                    premise: self.facts[index].proof_arc(&self.facts),
                     computed: None,
                 },
             ));
@@ -143,7 +143,7 @@ impl Prover<'_> {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
-                    premise: Arc::new(self.facts[index].proof(&self.facts)),
+                    premise: self.facts[index].proof_arc(&self.facts),
                     computed: Some(Arc::new(proof)),
                 },
             ));

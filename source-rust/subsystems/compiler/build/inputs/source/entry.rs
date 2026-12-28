@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct NamedSource {
     pub path: Box<Path>, // Canonical path of the selected entry source file.
-    pub syntax: Arc<RetainedSourceParse>, // Parsed syntax retained so profile and `main` discovery do not re-parse.
+    pub syntax: Arc<RetainedSourceParse>, // Parser-issued headers for profile and main discovery.
 }
 
 impl record_storage::Record for NamedSource {
@@ -192,7 +192,7 @@ fn parse_entry(
     timings: &mut CompileTimings,
 ) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
     let unit = LoadedSource {
-        source_id: SourceId(usize::MAX),
+        source_id: SourceId::default(),
         path: Box::from(path),
         source,
         origin: None,
@@ -317,8 +317,7 @@ impl StageRoots {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        // Assembly adopts this retained parse. Charge the entry here, where
-        // it is actually lexed and parsed, alongside the imported files.
+        // Record discovery separately from the later admission of the chosen entry.
         let syntax = parse_entry(&path, source, timings)?;
         let requested = match entry {
             CapturedBuildEntry::Profile { name, .. } => name,

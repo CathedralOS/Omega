@@ -744,15 +744,10 @@ pub(super) fn walk(
             None,
         )
     };
-    let mut graphed_machines = if reference_graph.is_empty() {
-        Vec::new()
-    } else {
-        reference_graph
-            .iter()
-            .map(|graph| graph.id)
-            .filter(|id| *id != machine.id)
-            .collect::<Vec<_>>()
-    };
+    let mut graphed_machines: Vec<_> = reference_graph
+        .machine_ids()
+        .filter(|id| *id != machine.id)
+        .collect();
     if !graphed_machines.is_sorted() {
         graphed_machines.sort_unstable();
     }

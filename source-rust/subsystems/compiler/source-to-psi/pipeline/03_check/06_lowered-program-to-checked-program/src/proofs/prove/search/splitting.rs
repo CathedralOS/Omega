@@ -296,7 +296,7 @@ impl<'a> Prover<'a> {
                 Proposition::Falsehood,
                 ProofRule::ImplicationElimination {
                     implication: Arc::new(negation),
-                    premise: Arc::new(self.facts[index].proof(&self.facts)),
+                    premise: self.facts[index].proof_arc(&self.facts),
                 },
             );
             return Some(ex_falso(absurd, goal));

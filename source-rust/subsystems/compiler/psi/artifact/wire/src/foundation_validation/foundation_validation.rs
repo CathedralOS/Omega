@@ -317,7 +317,7 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
 }
 
 pub(crate) fn validate_structural_foundation(
-    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    analyses: &mut terminal_semantics::ModuleAnalyses<'_>,
     sealed: &[(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::ObligationId,
@@ -397,6 +397,7 @@ pub(crate) fn validate_structural_foundation(
     validate_access_view_plans(module).map_err(CodecError::AccessViewPlan)?;
     validate_access_lifecycle_plans(module).map_err(CodecError::MalformedStructuralFoundation)?;
     validate_portable_entry(analyses)?;
+    let analyses = &*analyses;
     validate_boundary_application_operations(module)?;
     validate_callback_registrars(module)?;
     installed_interrupts::validate(module)?;
@@ -893,7 +894,7 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
 }
 
 fn validate_portable_entry(
-    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    analyses: &mut terminal_semantics::ModuleAnalyses<'_>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     match module.entry {

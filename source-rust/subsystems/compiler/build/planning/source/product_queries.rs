@@ -19,10 +19,9 @@ use source_compiler::representations::declaration_selection::{
 };
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
+use source_compiler::{DeclarationHeader, DeclarationKind};
 use source_text::{SourceId, SourceSpan};
 use symbols::SymbolKind;
-use syntax_trees::SyntaxTrees;
-use syntax_trees::item::Item;
 
 impl PlanningSource {
     pub(crate) fn describe_product(
@@ -199,8 +198,8 @@ impl PlanningSource {
             .first()
             .copied()
             .ok_or_else(|| refusal("Product query assembled without a root source".into()))?;
-        let description = describe_from_syntax(
-            parsed.root_items(primary)?,
+        let description = describe_from_headers(
+            parsed.declaration_headers(primary)?,
             &parsed.files,
             &parsed.imports,
             &authors,
@@ -343,8 +342,8 @@ fn member_origin(
     Ok(selecting)
 }
 
-fn describe_from_syntax<'syntax>(
-    root_items: impl Iterator<Item = (Option<SourceId>, &'syntax SyntaxTrees, &'syntax Item)>,
+fn describe_from_headers<'syntax>(
+    headers: impl Iterator<Item = DeclarationHeader<'syntax>>,
     files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
     authors: &SourceMap,
@@ -372,23 +371,22 @@ fn describe_from_syntax<'syntax>(
     )?;
     let supplier = files.product_owner_at(occurrence);
     use TerminalBuildQueryOperation::{Entry, Provider, Schema};
-    let mut matches = root_items.filter_map(|(admitted, syntax, item)| {
-        let (identifier, public, kind) = match (query.operation, item) {
-            (Entry, Item::Machine(machine)) => {
-                (&machine.name, machine.is_public, SymbolKind::Machine)
+    let mut matches = headers.filter_map(|header| {
+        let kind = match header.kind {
+            DeclarationKind::Machine { .. } if query.operation == Entry => SymbolKind::Machine,
+            DeclarationKind::Data | DeclarationKind::TypeAlias if query.operation == Schema => {
+                SymbolKind::Data
             }
-            (Schema, Item::Data(data)) => (&data.name, data.is_public, SymbolKind::Data),
-            (Schema, Item::TypeAlias(alias)) => (&alias.name, alias.is_public, SymbolKind::Data),
-            (Provider, Item::Conformance(provider)) => (
-                provider.alias.as_ref()?,
-                provider.is_public,
-                SymbolKind::Conformance,
-            ),
-            _ => return None,
+            DeclarationKind::Provider if query.operation == Provider => SymbolKind::Conformance,
+            DeclarationKind::Machine { .. }
+            | DeclarationKind::Data
+            | DeclarationKind::TypeAlias
+            | DeclarationKind::Provider
+            | DeclarationKind::BoundaryTrait { .. } => return None,
         };
-        let written = identifier.source_span();
-        let span = SourceSpan::new(admitted.unwrap_or(written.source_id), written.span);
-        if identifier.as_str(syntax) != path.declaration
+        let span = header.span;
+        let public = header.is_public;
+        if header.name != path.declaration
             || target_source.is_some_and(|source| source != span.source_id)
         {
             return None;

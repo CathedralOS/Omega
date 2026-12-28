@@ -30,6 +30,10 @@ use source_declarations::declaration_selection;
 #[cfg(test)]
 use source_symbol_table::source_symbols;
 
+/// Shared upper bound for independent machine jobs and packed column slabs.
+/// Recursive components retain their source bodies through the last reader.
+pub(crate) const MACHINE_WAVE: usize = 256;
+
 #[path = "body/body.rs"]
 mod body;
 #[path = "callables/callables.rs"]

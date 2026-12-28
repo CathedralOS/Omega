@@ -1,5 +1,9 @@
 # 05 - Prepared typed trees to lowered program
 
+Body lowering produces a table indexed by machine identity. [Program lowering](src/elaboration/program.rs) uses that table to form the call graph. Each worker reuses its scratch while lowering up to 256 machines per wave. A body shared by a recursive component stays live until its last reader finishes. The output module and checking tables still span the selected program.
+
+[Storage planning](src/elaboration/storage.rs) retains callee edges and completed summaries across waves. A changed provider receipt can change a write effect, so [claim installation](src/publication/claims.rs) invalidates the affected caller summaries before the next wave.
+
 [Body lowering](src/side_table_lowering/bodies/bodies.rs) collects [borrowed names](src/side_table_lowering/bodies/control/borrowed_names.rs) before translating statements. It builds [ranking expressions](src/side_table_lowering/bodies/control/rankings.rs) for termination checks and records [binding spans](src/side_table_lowering/bodies/control/binding_spans.rs) for diagnostics. [Collection lowering](src/side_table_lowering/bodies/values/collections.rs) owns the default index and range contracts. [Literal conversion](src/side_table_lowering/bodies/values/literals.rs) supplies values for expressions and coercions.
 
 Lifecycle plans select base and length by resolved extent ordinals. Access issuers use resolved sibling imports, and assembly services and SIMD rounds use the selected declaration symbols.

@@ -1,6 +1,6 @@
 // Inventories a package's captured `.omg` units to discover unimported
-// operator-family homes and caches each standalone parse so first admission can
-// relocate its syntax in place under the admitted `SourceId` without re-parsing.
+// operator-family homes. The inventory retains parser-issued headers and source
+// slabs for selected files to parse at their admitted coordinates.
 
 use super::frontier::RegisteredPackageRoot;
 use crate::source_assembly::RecordedPath;
@@ -25,7 +25,7 @@ pub(crate) struct LogicalSourceInventory {
 struct LogicalSourceUnit {
     path: RecordedPath,
     declares_operator_family: bool,
-    syntax: Option<Arc<RetainedSourceParse>>, // Private-coordinate parse, moved out on first admission so `ParsedUnit::into_coordinates` relocates in place.
+    syntax: Option<Arc<RetainedSourceParse>>, // Header facts shared by discovery and admission.
 }
 
 pub(crate) trait LogicalSourceDiscovery {
@@ -1364,7 +1364,7 @@ fn lookup_sorted_by<T>(
 }
 
 /// Returns the cached parse for `path` if an owner's inventory holds it.
-/// Callers reuse it only when bytes match (`SourceInput::append_reusing`).
+/// Callers reuse it only when bytes match (`SourceInput::append_reusing_arcs`).
 #[cfg(test)]
 pub(crate) fn retained_unit<'a>(
     owners: &'a [RegisteredPackageRoot],

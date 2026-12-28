@@ -641,8 +641,7 @@ fn capture_service_descriptions_without_materializing(
         return Some(result);
     }
 
-    // Collect every selected Product boundary trait directly from retained
-    // per-file parses without merging syntax forests or running Stage 02.
+    // Service requests need only the selected boundary trait headers.
     struct FastBoundaryTrait {
         name: std::sync::Arc<str>,
         source_id: SourceId,
@@ -651,16 +650,11 @@ fn capture_service_descriptions_without_materializing(
         is_generic: bool,
     }
     let mut boundary_traits: Vec<FastBoundaryTrait> = Vec::new();
-    let root_items = source.parsed.root_items(primary).ok()?;
-    for (admitted, syntax, item) in root_items {
-        let Item::Trait(definition) = item else {
+    for header in source.parsed.declaration_headers(primary).ok()? {
+        let crate::DeclarationKind::BoundaryTrait { generic } = header.kind else {
             continue;
         };
-        if !definition.is_boundary {
-            continue;
-        }
-        let written = definition.name.source_span();
-        let source_id = admitted.unwrap_or(written.source_id);
+        let source_id = header.span.source_id;
         let Some(file) = files.get(source_id) else {
             continue;
         };
@@ -669,12 +663,11 @@ fn capture_service_descriptions_without_materializing(
             continue;
         }
         boundary_traits.push(FastBoundaryTrait {
-            name: std::sync::Arc::from(definition.name.as_str(syntax)),
+            name: std::sync::Arc::from(header.name),
             source_id,
-            span: SourceSpan::new(source_id, written.span),
-            is_public: definition.is_public,
-            is_generic: !definition.type_parameters.is_empty()
-                || !definition.lifetime_parameters.is_empty(),
+            span: header.span,
+            is_public: header.is_public,
+            is_generic: generic,
         });
     }
 
@@ -3225,7 +3218,7 @@ machine build() {}
         )
         .expect("test sources parse");
         let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-            Arc::unwrap_or_clone(parsed.syntax.trees),
+            parsed.syntax.into_trees(),
         );
         request.sources = Some(Arc::new(files.clone()));
         let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);

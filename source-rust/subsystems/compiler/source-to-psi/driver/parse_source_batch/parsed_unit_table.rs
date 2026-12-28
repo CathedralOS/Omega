@@ -5,6 +5,7 @@ use arena::{Arena, BuildIndexHasher, InlineProbeTable};
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_files::{LoadedSource, LoadedSources, SourceOrigin};
+#[cfg(test)]
 use source_text::SourceId;
 use std::hash::BuildHasher;
 use std::num::NonZeroU32;
@@ -219,17 +220,13 @@ impl ParsedUnitTable {
             return Ok(lookups.into_iter().filter_map(Result::ok).collect());
         }
 
-        // Private IDs stay inside the parse and are remapped on adoption.
         let mut sources = Arena::with_capacity(misses);
         let batch = sources.insert_many(
             lookups
                 .iter()
                 .enumerate()
                 .filter(|(_, lookup)| lookup.is_err())
-                .map(|(index, _)| LoadedSource {
-                    source_id: SourceId(usize::MAX - index),
-                    ..(*files[index]).clone()
-                }),
+                .map(|(index, _)| (*files[index]).clone()),
         );
         let mut fresh = SourceInput(LoadedSources { sources, batch })
             .into_parsed_units(timings)?
@@ -339,12 +336,11 @@ impl ParsedUnitTable {
                 }
                 if !to_parse.is_empty() {
                     let mut sources = Arena::with_capacity(to_parse.len());
-                    let batch = sources.insert_many(to_parse.iter().enumerate().map(
-                        |(offset, &(file_index, _, _))| LoadedSource {
-                            source_id: SourceId(usize::MAX - offset),
-                            ..(*files[file_index]).clone()
-                        },
-                    ));
+                    let batch = sources.insert_many(
+                        to_parse
+                            .iter()
+                            .map(|&(file_index, _, _)| (*files[file_index]).clone()),
+                    );
                     let fresh =
                         SourceInput(LoadedSources { sources, batch }).into_parsed_units(timings)?;
                     let mut guard = table.write().unwrap_or_else(|error| error.into_inner());

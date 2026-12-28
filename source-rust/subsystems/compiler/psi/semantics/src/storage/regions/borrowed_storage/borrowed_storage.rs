@@ -32,9 +32,8 @@ pub use write_frames::{
     DirectWriteFrameDependency, DirectWriteFrameRequest, ForwardedWriteFrameSite, WriteFrameError,
     bottom_up_slot_waves, direct_write_frame_dependencies, inferred_published_write_frames,
     inferred_published_write_frames_for_in, inferred_published_write_frames_in,
-    inferred_published_write_frames_streaming, inferred_write_frames, portable_write_frame,
-    portable_write_frame_dependency, portable_write_path, validate_write_frames,
-    validate_write_frames_for_machines_with_analyses, validate_write_frames_streaming,
+    inferred_write_frames, portable_write_frame, portable_write_frame_dependency,
+    portable_write_path, validate_write_frames, validate_write_frames_for_machines_with_analyses,
     validate_write_frames_with_analyses,
 };
 

@@ -52,7 +52,7 @@ pub(crate) fn publish_write_frames(
     } = dirty;
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
-        inferred_published_write_frames_streaming, portable_write_frame,
+        inferred_published_write_frames_for_in, portable_write_frame,
         portable_write_frame_dependency,
     };
     let selected = tables.machines.iter().flat_map(|(_, machine)| {
@@ -88,12 +88,12 @@ pub(crate) fn publish_write_frames(
     }) {
         Some(mut analyses) => {
             let inferred = if has_finished {
-                inferred_published_write_frames_streaming(&mut analyses, selected, &|machine| {
+                inferred_published_write_frames_for_in(&mut analyses, selected, &|machine| {
                     let slot = (machine.id.get() - 1) as usize;
                     !machine.blocks.is_empty() && !finished_slots[slot]
                 })
             } else {
-                inferred_published_write_frames_streaming(&mut analyses, selected, &|machine| {
+                inferred_published_write_frames_for_in(&mut analyses, selected, &|machine| {
                     !machine.blocks.is_empty()
                 })
             };
@@ -199,7 +199,8 @@ pub(crate) fn publish_write_frames(
         };
     // Hash independent contracts in parallel, then report the first failure in
     // machine order before editing any declaration or closed call.
-    let commitments: Vec<_> = module.machines.iter().enumerate().map(commit).collect();
+    use worker_budget::prelude::*;
+    let commitments: Vec<_> = module.machines.par_iter().enumerate().map(commit).collect();
     let commitments = commitments.into_iter().collect::<Checked<Vec<_>>>()?;
     let mut contract_updates = spliced_contract_updates.to_vec();
     for (machine, committed) in module.machines.iter_mut().zip(commitments) {

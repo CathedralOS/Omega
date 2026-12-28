@@ -502,12 +502,13 @@ impl<'m> ModuleSummaries<'m> {
                 if self.dynamic.is_empty() {
                     return true;
                 }
-                rows.all_member_ids(|id| self.dynamic.binary_search(&id).is_err())
+                rows.machine_ids()
+                    .all(|id| self.dynamic.binary_search(&id).is_err())
             }
             None => {
                 std::ptr::eq(types, self.types)
                     && std::ptr::eq(nominal_calls, self.nominal_calls)
-                    && rows.all_member_ids(|id| {
+                    && rows.machine_ids().all(|id| {
                         self.rank(id).is_some()
                             && (self.dynamic.is_empty() || self.dynamic.binary_search(&id).is_err())
                     })

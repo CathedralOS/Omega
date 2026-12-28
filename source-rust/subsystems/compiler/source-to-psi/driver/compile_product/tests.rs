@@ -128,9 +128,8 @@ fn native_supply_requires_exact_formation_and_service_commitments() {
         .source_id;
     let parsed =
         crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![source], vec![]).unwrap();
-    let mut resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
-        Arc::unwrap_or_clone(parsed.syntax.trees),
-    );
+    let mut resolution =
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(parsed.syntax.into_trees());
     resolution.sources = Some(Arc::new(files.clone()));
     let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(resolution);
     let mut services = native_binding_declarations::BoundaryServices::new(

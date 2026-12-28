@@ -401,7 +401,7 @@ impl Prover<'_> {
                 let absurd = node(
                     Proposition::Falsehood,
                     ProofRule::ImplicationElimination {
-                        implication: Arc::new(self.facts[index].proof(&self.facts)),
+                        implication: self.facts[index].proof_arc(&self.facts),
                         premise: Arc::new(premise),
                     },
                 );
@@ -435,7 +435,7 @@ impl Prover<'_> {
                             conclusion: Box::new(Proposition::Falsehood),
                         },
                         ProofRule::PredicateDenotation {
-                            premise: Arc::new(self.facts[index].proof(&self.facts)),
+                            premise: self.facts[index].proof_arc(&self.facts),
                         },
                     );
                     let absurd = node(

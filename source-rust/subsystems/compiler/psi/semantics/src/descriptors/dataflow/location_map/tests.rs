@@ -898,3 +898,31 @@ fn join_visits_dense_and_discovered_keys_in_one_order() {
         second.get(&root(4)).unwrap()
     ));
 }
+
+#[test]
+fn unchanged_positions_share_the_snapshot_until_a_real_edit() {
+    let mut entry = LocationMap::from([(root(1), 5), (root(2), 8)]);
+    entry.insert(field(1, 1), 12);
+    let mut successor = entry.clone();
+    let shares_entry = |map: &LocationMap<i32>| {
+        Arc::ptr_eq(
+            map.snapshot.as_ref().unwrap(),
+            entry.snapshot.as_ref().unwrap(),
+        )
+    };
+    successor.insert(root(1), 5);
+    successor.retain(|_, _| true);
+    assert!(!successor.remove(&root(3)));
+    assert!(shares_entry(&successor));
+    let joined = successor.join(
+        &entry,
+        |_, _, _| panic!("identical positions"),
+        |_, _, _, _| panic!("unexpected edit"),
+    );
+    assert!(joined.is_none());
+    assert!(successor.replace_subtree(root(1), 5).removed_descendants);
+    assert!(!shares_entry(&successor));
+    assert_eq!(successor.get(&field(1, 1)), None);
+    assert_eq!(entry.get(&field(1, 1)), Some(&12));
+    assert_eq!(successor.get(&root(2)), Some(&8));
+}
