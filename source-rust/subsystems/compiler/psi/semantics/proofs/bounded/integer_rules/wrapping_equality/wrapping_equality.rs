@@ -112,106 +112,78 @@ fn project_with_context(
     if term.scalar_type() != ScalarType::Integer(carrier) {
         return Ok(None);
     }
-    let (left, right) = match term {
-        ScalarTerm::Value { id, .. } => {
-            return Ok(Some(IntegerMathTerm::MathValue {
-                source_type: carrier,
-                value: *id,
-            }));
-        }
-        ScalarTerm::Integer { value, .. } if carrier.admits(*value) => {
-            return Ok(Some(IntegerMathTerm::literal(*value)));
-        }
-        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
-            // Complement flips every bit, so x + ~x is the all-ones
-            // residue for both signed and unsigned interpretations.
-            // We reset `under_wrapping` to `false` so an exact arithmetic term
-            // directly under `~` is not silently treated as modular.
-            return Ok(
-                project_with_context(operand, carrier, remaining, depth + 1, false)?.map(
-                    |operand| {
-                        IntegerMathTerm::Subtract(
-                            Box::new(IntegerMathTerm::literal(
-                                semantic_vocabulary::IntegerValue::Signed(-1),
-                            )),
-                            Box::new(operand),
-                        )
-                    },
-                ),
-            );
-        }
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerMultiply {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == carrier => (left, right),
-        ScalarTerm::ExactIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::ExactIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::ExactIntegerMultiply {
-            scalar_type,
-            left,
-            right,
-        } if under_wrapping && *scalar_type == carrier => (left, right),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
+    let (operation, left, right): (
+        fn(Box<IntegerMathTerm>, Box<IntegerMathTerm>) -> IntegerMathTerm,
+        &ScalarTerm,
+        &ScalarTerm,
+    ) = if let ScalarTerm::Value { id, .. } = term {
+        return Ok(Some(IntegerMathTerm::MathValue {
+            source_type: carrier,
+            value: *id,
+        }));
+    } else if let ScalarTerm::Integer { value, .. } = term {
+        return Ok(carrier
+            .admits(*value)
+            .then(|| IntegerMathTerm::literal(*value)));
+    } else if let ScalarTerm::IntegerBitwiseNot { operand, .. } = term {
+        // Complement flips every bit, so x + ~x is the all-ones
+        // residue for both signed and unsigned interpretations.
+        // We reset `under_wrapping` to `false` so an exact arithmetic term
+        // directly under `~` is not silently treated as modular.
+        return Ok(
+            project_with_context(operand, carrier, remaining, depth + 1, false)?.map(|operand| {
+                IntegerMathTerm::Subtract(
+                    Box::new(IntegerMathTerm::literal(
+                        semantic_vocabulary::IntegerValue::Signed(-1),
+                    )),
+                    Box::new(operand),
+                )
+            }),
+        );
+    } else if let ScalarTerm::WrappingIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    } = term
+        && *scalar_type == carrier
+        && (under_wrapping || matches!(term, ScalarTerm::WrappingIntegerAdd { .. }))
+    {
+        (IntegerMathTerm::Add, left, right)
+    } else if let ScalarTerm::WrappingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = term
+        && *scalar_type == carrier
+        && (under_wrapping || matches!(term, ScalarTerm::WrappingIntegerSubtract { .. }))
+    {
+        (IntegerMathTerm::Subtract, left, right)
+    } else if let ScalarTerm::WrappingIntegerMultiply {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerMultiply {
+        scalar_type,
+        left,
+        right,
+    } = term
+        && *scalar_type == carrier
+        && (under_wrapping || matches!(term, ScalarTerm::WrappingIntegerMultiply { .. }))
+    {
+        (IntegerMathTerm::Multiply, left, right)
+    } else {
+        return Ok(None);
     };
     let Some(left) = project_with_context(left, carrier, remaining, depth + 1, true)? else {
         return Ok(None);
@@ -219,56 +191,7 @@ fn project_with_context(
     let Some(right) = project_with_context(right, carrier, remaining, depth + 1, true)? else {
         return Ok(None);
     };
-    let (left, right) = (Box::new(left), Box::new(right));
-    Ok(Some(match term {
-        ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::ExactIntegerAdd { .. } => {
-            IntegerMathTerm::Add(left, right)
-        }
-        ScalarTerm::WrappingIntegerSubtract { .. } | ScalarTerm::ExactIntegerSubtract { .. } => {
-            IntegerMathTerm::Subtract(left, right)
-        }
-        ScalarTerm::WrappingIntegerMultiply { .. } | ScalarTerm::ExactIntegerMultiply { .. } => {
-            IntegerMathTerm::Multiply(left, right)
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => unreachable!("projected wrapping ring operation"),
-    }))
+    Ok(Some(operation(Box::new(left), Box::new(right))))
 }
 
 #[cfg(test)]

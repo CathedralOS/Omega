@@ -1,26 +1,38 @@
 // Exhaustive miniature-model, literal-boundary, and proof-evidence tests for integer/float exactness and conversion rules.
 
+use std::slice::from_ref;
+use std::sync::Arc;
+
 use super::*;
+use crate::test_dsl::{
+    assume_arc, axiom_arc, exact_add, exact_mul, float_var, int_var, proof_of, prop_eq, signed_lit,
+    signed_type, transport_proof, typed_context, unsigned_lit, unsigned_type,
+};
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,
     accept_proof_evidence, decide_primitive,
 };
-use numerics::float_semantics::{FloatSemanticOperation, FloatToIntegerError};
+use numerics::float_semantics::{
+    FloatSemanticOperation, FloatSemanticValueKind, FloatToIntegerError,
+};
+use numerics::integer_carrier::FixedInteger;
 use semantic_vocabulary::{
-    FloatIntegerConversion, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType, ValueId,
+    FloatIntegerConversion, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType,
 };
 
 fn integer(sign: IntegerSign, bits: u16) -> IntegerType {
     IntegerType::new(sign, bits).unwrap()
 }
-fn scalar(raw: u64, format: IeeeFloatFormat) -> ScalarTerm {
-    ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::IeeeFloat(format))
-}
+
 fn exact(source: ScalarTerm, target: IntegerType) -> Proposition {
     Proposition::IeeeFloatIntegerExact { source, target }
 }
-fn equal(source: ScalarTerm, literal: IeeeFloatValue) -> Proposition {
-    let mut left = source;
+
+fn int_exact(source: ScalarTerm, target: IeeeFloatFormat) -> Proposition {
+    Proposition::IntegerIeeeFloatExact { source, target }
+}
+
+fn equal(mut left: ScalarTerm, literal: IeeeFloatValue) -> Proposition {
     let mut right = ScalarTerm::IeeeFloatLiteral(literal);
     if left > right {
         std::mem::swap(&mut left, &mut right);
@@ -32,38 +44,35 @@ fn equal(source: ScalarTerm, literal: IeeeFloatValue) -> Proposition {
         right,
     }
 }
+
 fn primitive(goal: Proposition) -> ProofNode {
-    ProofNode {
-        conclusion: goal,
-        rule: ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation),
-    }
+    proof_of(
+        goal,
+        ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation),
+    )
 }
+
 fn proof_evidence(
     context: &PropositionContext,
     goal: &Proposition,
     equation: &Proposition,
 ) -> ProofNode {
-    ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::FloatIntegerConversion {
-            premise: std::sync::Arc::new(ProofNode {
-                conclusion: equation.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            }),
-            computed: Some(std::sync::Arc::new(primitive(
+    proof_of(
+        goal.clone(),
+        ProofRule::FloatIntegerConversion {
+            premise: axiom_arc(equation.clone(), 0),
+            computed: Some(Arc::new(primitive(
                 float_integer_conversion_substitution(context, goal, equation).unwrap(),
             ))),
         },
-    }
+    )
 }
 
 #[test]
 fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
-    let source = scalar(1, IeeeFloatFormat::Binary64);
-    let context =
-        PropositionContext::from_value_types([(ValueId::new(1).unwrap(), source.scalar_type())])
-            .unwrap();
-    let goal = exact(source.clone(), integer(IntegerSign::Signed, 32));
+    let source = float_var(1, IeeeFloatFormat::Binary64);
+    let context = typed_context(&[(1, source.scalar_type())]);
+    let goal = exact(source.clone(), signed_type(32));
     let equation = equal(
         source.clone(),
         IeeeFloatValue::Binary64(0x4045_0000_0000_0000),
@@ -89,9 +98,9 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             unreachable!()
         };
         if child == 0 {
-            std::sync::Arc::make_mut(premise).rule = ProofRule::SemanticAxiom { index: 1 };
+            Arc::make_mut(premise).rule = ProofRule::SemanticAxiom { index: 1 };
         } else {
-            std::sync::Arc::make_mut(computed.as_mut().unwrap()).rule =
+            Arc::make_mut(computed.as_mut().unwrap()).rule =
                 ProofRule::Primitive(PrimitiveJudgment::Truth);
         }
         assert!(accept_proof_evidence(&context, &goal, &[], &axioms, &forged).is_err());
@@ -106,29 +115,29 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             float_integer_conversion_substitution(
                 &context,
                 &goal,
-                &equal(source.clone(), IeeeFloatValue::Binary64(bits))
+                &equal(source.clone(), IeeeFloatValue::Binary64(bits)),
             )
             .is_err()
         );
     }
-    let raw = Proposition::Equal(
-        source.clone(),
+    let raw = prop_eq(
+        source,
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x4045_0000_0000_0000)),
     );
     assert!(float_integer_conversion_substitution(&context, &goal, &raw).is_err());
+
     let mut changed = proof;
     let ProofRule::FloatIntegerConversion { computed, .. } = &mut changed.rule else {
         unreachable!()
     };
-    std::sync::Arc::make_mut(computed.as_mut().unwrap()).conclusion = exact(
+    Arc::make_mut(computed.as_mut().unwrap()).conclusion = exact(
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x4045_0000_0000_0000)),
-        integer(IntegerSign::Signed, 16),
+        signed_type(16),
     );
     assert!(accept_proof_evidence(&context, &goal, &[], &axioms, &changed).is_err());
 }
 
 fn graph(value: IeeeFloatValue, result: i128, saturating: bool) -> Proposition {
-    let target = integer(IntegerSign::Signed, 32);
     let operation = FloatSemanticOperation::from_source_identity(
         "FloatSemantics",
         if saturating {
@@ -136,19 +145,14 @@ fn graph(value: IeeeFloatValue, result: i128, saturating: bool) -> Proposition {
         } else {
             "to_i32"
         },
-        &[numerics::float_semantics::FloatSemanticValueKind::Meaning],
-        numerics::float_semantics::FloatSemanticValueKind::Integer(
-            numerics::integer_carrier::FixedInteger::signed(32),
-        ),
+        &[FloatSemanticValueKind::Meaning],
+        FloatSemanticValueKind::Integer(FixedInteger::signed(32)),
     )
     .unwrap();
     Proposition::FloatIntegerConversion(Box::new(
         FloatIntegerConversion::new(
             ScalarTerm::IeeeFloatLiteral(value),
-            ScalarTerm::Integer {
-                scalar_type: target,
-                value: IntegerValue::Signed(result),
-            },
+            signed_lit(signed_type(32), result),
             operation.contract_identity(),
         )
         .unwrap(),
@@ -159,7 +163,7 @@ fn graph(value: IeeeFloatValue, result: i128, saturating: bool) -> Proposition {
 fn boundary_guards_check_the_observed_float_conversion_result() {
     use closed_predicates::{ClosedIntegerEvaluator, closed_guard_with_float_meanings};
 
-    let input = IeeeFloatValue::Binary64(68.75f64.to_bits());
+    let input = IeeeFloatValue::Binary64(68.75_f64.to_bits());
     let evaluate = |clause: &Proposition| {
         closed_guard_with_float_meanings(clause, &mut ClosedIntegerEvaluator::default(), &|_| None)
             .unwrap()
@@ -171,7 +175,7 @@ fn boundary_guards_check_the_observed_float_conversion_result() {
     let Proposition::FloatIntegerConversion(conversion) = &mut clause else {
         unreachable!()
     };
-    conversion.source = scalar(1, IeeeFloatFormat::Binary64);
+    conversion.source = float_var(1, IeeeFloatFormat::Binary64);
     assert_eq!(evaluate(&clause), None);
     assert_eq!(
         closed_guard_with_float_meanings(&clause, &mut ClosedIntegerEvaluator::default(), &|_| {
@@ -184,7 +188,7 @@ fn boundary_guards_check_the_observed_float_conversion_result() {
 
 #[test]
 fn exactness_is_stronger_than_the_named_graph_and_resources_never_mean_false() {
-    let target = integer(IntegerSign::Signed, 32);
+    let target = signed_type(32);
     for (bits, result, eligible) in [
         (0x3ff8_0000_0000_0000, 1, false), // 1.5 truncates
         (0x8000_0000_0000_0000, 0, false), // negative zero loses meaning
@@ -231,7 +235,7 @@ fn exactness_is_stronger_than_the_named_graph_and_resources_never_mean_false() {
         ))
     ));
     assert_eq!(
-        closed_float_integer_relation(&exact(scalar(1, IeeeFloatFormat::Binary64), target))
+        closed_float_integer_relation(&exact(float_var(1, IeeeFloatFormat::Binary64), target))
             .unwrap(),
         None
     );
@@ -247,6 +251,7 @@ enum Mini {
     Infinity,
     NaN,
 }
+
 fn mini(bits: u32) -> Mini {
     let negative = bits & 16 != 0;
     let exponent = bits >> 2 & 3;
@@ -268,6 +273,7 @@ fn mini(bits: u32) -> Mini {
     } as i32;
     Mini::Finite(if negative { -quarters } else { quarters })
 }
+
 fn embedded(bits: u32, format: IeeeFloatFormat) -> IeeeFloatValue {
     let (fraction_bits, exponent_bits, bias) = match format {
         IeeeFloatFormat::Binary32 => (23, 8, 127),
@@ -303,12 +309,8 @@ fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
     for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
         for (sign, lower, upper) in [(IntegerSign::Signed, -2, 1), (IntegerSign::Unsigned, 0, 3)] {
             let target = integer(sign, 2);
-            let source = scalar(1, format);
-            let context = PropositionContext::from_value_types([(
-                ValueId::new(1).unwrap(),
-                source.scalar_type(),
-            )])
-            .unwrap();
+            let source = float_var(1, format);
+            let context = typed_context(&[(1, source.scalar_type())]);
             let mut successes = 0;
             for bits in 0..32 {
                 let expected = match mini(bits) {
@@ -318,8 +320,8 @@ fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
                     }
                     Mini::Infinity | Mini::NaN => false,
                 };
-                let literal = embedded(bits, format);
-                let closed = exact(ScalarTerm::IeeeFloatLiteral(literal), target);
+                let float_lit = embedded(bits, format);
+                let closed = exact(ScalarTerm::IeeeFloatLiteral(float_lit), target);
                 assert_eq!(
                     decide_primitive(
                         &context,
@@ -332,7 +334,7 @@ fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
                 );
                 if let Mini::Finite(_) = mini(bits) {
                     let goal = exact(source.clone(), target);
-                    let equation = equal(source.clone(), literal);
+                    let equation = equal(source.clone(), float_lit);
                     let proof = proof_evidence(&context, &goal, &equation);
                     assert_eq!(
                         accept_proof_evidence(&context, &goal, &[], &[equation], &proof).is_ok(),
@@ -341,20 +343,19 @@ fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
                 }
                 // Exact eligibility must independently justify every original
                 // converter precondition, including its IEEE NaN exclusion.
-                let closed_source = ScalarTerm::IeeeFloatLiteral(literal);
                 for goal in semantic_vocabulary::float_integer_preconditions(
-                    closed_source,
+                    ScalarTerm::IeeeFloatLiteral(float_lit),
                     semantic_vocabulary::fixed_integer_type(target).unwrap(),
                 )
                 .unwrap()
                 {
-                    let proof = ProofNode {
-                        conclusion: goal.clone(),
-                        rule: ProofRule::FloatIntegerConversion {
-                            premise: std::sync::Arc::new(primitive(closed.clone())),
+                    let proof = proof_of(
+                        goal.clone(),
+                        ProofRule::FloatIntegerConversion {
+                            premise: Arc::new(primitive(closed.clone())),
                             computed: None,
                         },
-                    };
+                    );
                     assert_eq!(
                         accept_proof_evidence(&context, &goal, &[], &[], &proof).is_ok(),
                         expected
@@ -380,13 +381,9 @@ fn conversion_proof_evidence_match_all_independent_miniature_encodings() {
 
 #[test]
 fn converter_preconditions_need_the_checked_exact_source_and_destination() {
-    let source = scalar(1, IeeeFloatFormat::Binary64);
-    let target = integer(IntegerSign::Signed, 32);
-    let context = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), source.scalar_type()),
-        (ValueId::new(2).unwrap(), source.scalar_type()),
-    ])
-    .unwrap();
+    let source = float_var(1, IeeeFloatFormat::Binary64);
+    let target = signed_type(32);
+    let context = typed_context(&[(1, source.scalar_type()), (2, source.scalar_type())]);
     let eligibility = exact(source.clone(), target);
     let goal = semantic_vocabulary::float_integer_preconditions(
         source.clone(),
@@ -394,40 +391,32 @@ fn converter_preconditions_need_the_checked_exact_source_and_destination() {
     )
     .unwrap()
     .remove(1);
-    let make = |premise: &Proposition| ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::FloatIntegerConversion {
-            premise: std::sync::Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            computed: None,
-        },
+    let make = |premise: &Proposition| {
+        proof_of(
+            goal.clone(),
+            ProofRule::FloatIntegerConversion {
+                premise: assume_arc(premise.clone(), 0),
+                computed: None,
+            },
+        )
     };
     assert!(
         accept_proof_evidence(
             &context,
             &goal,
-            std::slice::from_ref(&eligibility),
+            from_ref(&eligibility),
             &[],
             &make(&eligibility)
         )
         .is_ok()
     );
     for wrong in [
-        exact(scalar(2, IeeeFloatFormat::Binary64), target),
-        exact(source.clone(), integer(IntegerSign::Unsigned, 32)),
-        equal(source.clone(), IeeeFloatValue::Binary64(0)),
+        exact(float_var(2, IeeeFloatFormat::Binary64), target),
+        exact(source.clone(), unsigned_type(32)),
+        equal(source, IeeeFloatValue::Binary64(0)),
     ] {
         assert!(
-            accept_proof_evidence(
-                &context,
-                &goal,
-                std::slice::from_ref(&wrong),
-                &[],
-                &make(&wrong)
-            )
-            .is_err()
+            accept_proof_evidence(&context, &goal, from_ref(&wrong), &[], &make(&wrong)).is_err()
         );
     }
 }
@@ -454,21 +443,21 @@ fn converter_lower_bound_switches_only_when_minimum_minus_one_rounds_to_minimum(
             true,
         ),
     ] {
-        let target = integer(IntegerSign::Signed, bits);
         let term = ScalarTerm::IeeeFloatLiteral(source);
         assert_eq!(term.scalar_type(), ScalarType::IeeeFloat(format));
         let conditions = semantic_vocabulary::float_integer_preconditions(
             term,
-            semantic_vocabulary::fixed_integer_type(target).unwrap(),
+            semantic_vocabulary::fixed_integer_type(signed_type(bits)).unwrap(),
         )
         .unwrap();
         let Proposition::ScalarIeeeFloatComparison { kind, .. } = conditions[2] else {
             unreachable!()
         };
         assert_eq!(kind == IeeeFloatComparisonKind::LessOrEqual, inclusive);
+        let empty = PropositionContext::default();
         for condition in conditions {
             decide_primitive(
-                &PropositionContext::from_value_types([]).unwrap(),
+                &empty,
                 &condition,
                 PrimitiveJudgment::ClosedIeeeFloatRelation,
             )
@@ -482,13 +471,13 @@ fn converter_lower_bound_switches_only_when_minimum_minus_one_rounds_to_minimum(
 // FloatSemantics, and visits the complete signed eight-bit integer carrier.
 #[test]
 fn integer_float_exact_matches_an_independent_small_integer_model() {
-    let mut represented = std::collections::BTreeSet::from([0u128, 1, 2, 3]);
-    for significand in 4u128..8 {
+    let mut represented = std::collections::BTreeSet::from([0_u128, 1, 2, 3]);
+    for significand in 4_u128..8 {
         for exponent in 0..=4 {
             represented.insert(significand << exponent);
         }
     }
-    for value in -128i128..128 {
+    for value in -128_i128..128 {
         assert_eq!(
             integer_magnitude_exact(value.unsigned_abs(), 3, 6),
             represented.contains(&value.unsigned_abs()),
@@ -500,7 +489,7 @@ fn integer_float_exact_matches_an_independent_small_integer_model() {
 #[test]
 fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
     for (format, precision) in [
-        (IeeeFloatFormat::Binary32, 24u16),
+        (IeeeFloatFormat::Binary32, 24_u16),
         (IeeeFloatFormat::Binary64, 53),
     ] {
         for (sign, width, expected) in [
@@ -510,21 +499,16 @@ fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
             (IntegerSign::Unsigned, precision + 1, false),
         ] {
             let carrier = integer(sign, width);
-            let source = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(carrier));
-            let context = PropositionContext::from_value_types([(
-                ValueId::new(1).unwrap(),
-                source.scalar_type(),
-            )])
-            .unwrap();
-            let goal = Proposition::IntegerIeeeFloatExact {
-                source,
-                target: format,
-            };
-            let proof = ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::IntegerFloatExact,
-            };
-            let result = accept_proof_evidence(&context, &goal, &[], &[], &proof);
+            let source = int_var(1, carrier);
+            let context = typed_context(&[(1, source.scalar_type())]);
+            let goal = int_exact(source, format);
+            let result = accept_proof_evidence(
+                &context,
+                &goal,
+                &[],
+                &[],
+                &proof_of(goal.clone(), ProofRule::IntegerFloatExact),
+            );
             assert_eq!(result.is_ok(), expected, "{sign:?}/{width}/{format:?}");
             if let Ok(accepted) = result {
                 assert!(
@@ -541,43 +525,42 @@ fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
     }
     // Expected eligibility was computed with an independent integer nearest-
     // even oracle and Fraction decoding, including sign and zero categories.
+    let carrier = signed_type(128);
+    let empty = PropositionContext::default();
     for (format, value, expected) in [
-        (IeeeFloatFormat::Binary32, 0i128, true),
-        (IeeeFloatFormat::Binary32, 1i128, true),
-        (IeeeFloatFormat::Binary32, -1i128, true),
-        (IeeeFloatFormat::Binary32, 16777215i128, true),
-        (IeeeFloatFormat::Binary32, 16777216i128, true),
-        (IeeeFloatFormat::Binary32, 16777217i128, false),
-        (IeeeFloatFormat::Binary32, 16777218i128, true),
-        (IeeeFloatFormat::Binary32, 16777219i128, false),
-        (IeeeFloatFormat::Binary32, -16777217i128, false),
-        (IeeeFloatFormat::Binary32, 9223372036854775808i128, true),
-        (IeeeFloatFormat::Binary32, 18446744073709551615i128, false),
-        (IeeeFloatFormat::Binary32, -9223372036854775808i128, true),
-        (IeeeFloatFormat::Binary64, 0i128, true),
-        (IeeeFloatFormat::Binary64, 1i128, true),
-        (IeeeFloatFormat::Binary64, -1i128, true),
-        (IeeeFloatFormat::Binary64, 9007199254740991i128, true),
-        (IeeeFloatFormat::Binary64, 9007199254740992i128, true),
-        (IeeeFloatFormat::Binary64, 9007199254740993i128, false),
-        (IeeeFloatFormat::Binary64, 9007199254740994i128, true),
-        (IeeeFloatFormat::Binary64, 9007199254740995i128, false),
-        (IeeeFloatFormat::Binary64, -9007199254740993i128, false),
-        (IeeeFloatFormat::Binary64, 9223372036854775808i128, true),
-        (IeeeFloatFormat::Binary64, 18446744073709551615i128, false),
-        (IeeeFloatFormat::Binary64, -9223372036854775808i128, true),
+        (IeeeFloatFormat::Binary32, 0_i128, true),
+        (IeeeFloatFormat::Binary32, 1, true),
+        (IeeeFloatFormat::Binary32, -1, true),
+        (IeeeFloatFormat::Binary32, 16777215, true),
+        (IeeeFloatFormat::Binary32, 16777216, true),
+        (IeeeFloatFormat::Binary32, 16777217, false),
+        (IeeeFloatFormat::Binary32, 16777218, true),
+        (IeeeFloatFormat::Binary32, 16777219, false),
+        (IeeeFloatFormat::Binary32, -16777217, false),
+        (IeeeFloatFormat::Binary32, 9223372036854775808, true),
+        (IeeeFloatFormat::Binary32, 18446744073709551615, false),
+        (IeeeFloatFormat::Binary32, -9223372036854775808, true),
+        (IeeeFloatFormat::Binary64, 0, true),
+        (IeeeFloatFormat::Binary64, 1, true),
+        (IeeeFloatFormat::Binary64, -1, true),
+        (IeeeFloatFormat::Binary64, 9007199254740991, true),
+        (IeeeFloatFormat::Binary64, 9007199254740992, true),
+        (IeeeFloatFormat::Binary64, 9007199254740993, false),
+        (IeeeFloatFormat::Binary64, 9007199254740994, true),
+        (IeeeFloatFormat::Binary64, 9007199254740995, false),
+        (IeeeFloatFormat::Binary64, -9007199254740993, false),
+        (IeeeFloatFormat::Binary64, 9223372036854775808, true),
+        (IeeeFloatFormat::Binary64, 18446744073709551615, false),
+        (IeeeFloatFormat::Binary64, -9223372036854775808, true),
     ] {
-        let carrier = integer(IntegerSign::Signed, 128);
-        let source = ScalarTerm::integer(carrier, IntegerValue::Signed(value)).unwrap();
-        let goal = Proposition::IntegerIeeeFloatExact {
-            source,
-            target: format,
-        };
-        let proof = ProofNode {
-            conclusion: goal.clone(),
-            rule: ProofRule::IntegerFloatExact,
-        };
-        let result = accept_proof_evidence(&PropositionContext::default(), &goal, &[], &[], &proof);
+        let goal = int_exact(signed_lit(carrier, value), format);
+        let result = accept_proof_evidence(
+            &empty,
+            &goal,
+            &[],
+            &[],
+            &proof_of(goal.clone(), ProofRule::IntegerFloatExact),
+        );
         assert_eq!(result.is_ok(), expected, "{value}/{format:?}");
         if let Ok(accepted) = result {
             let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
@@ -591,106 +574,85 @@ fn integer_float_exact_checks_complete_carriers_and_literal_proof_evidence() {
 
 #[test]
 fn integer_float_exact_uses_checked_integer_equality_and_refuses_wrong_sources() {
-    let carrier = integer(IntegerSign::Unsigned, 64);
-    let source = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(carrier));
-    let literal = ScalarTerm::integer(carrier, IntegerValue::Unsigned(1u128 << 63)).unwrap();
-    let goal = Proposition::IntegerIeeeFloatExact {
-        source: source.clone(),
-        target: IeeeFloatFormat::Binary64,
-    };
-    let computed = Proposition::IntegerIeeeFloatExact {
-        source: literal.clone(),
-        target: IeeeFloatFormat::Binary64,
-    };
-    let equation = Proposition::Equal(source.clone(), literal);
-    let context =
-        PropositionContext::from_value_types([(ValueId::new(1).unwrap(), source.scalar_type())])
-            .unwrap();
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(ProofNode {
-                conclusion: computed,
-                rule: ProofRule::IntegerFloatExact,
-            }),
-            equalities: vec![std::sync::Arc::new(ProofNode {
-                conclusion: equation.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let carrier = unsigned_type(64);
+    let source = int_var(1, carrier);
+    let literal = unsigned_lit(carrier, 1_u128 << 63);
+    let goal = int_exact(source.clone(), IeeeFloatFormat::Binary64);
+    let computed = int_exact(literal.clone(), IeeeFloatFormat::Binary64);
+    let equation = prop_eq(source.clone(), literal);
+    let context = typed_context(&[(1, source.scalar_type())]);
+    let proof = transport_proof(
+        goal.clone(),
+        proof_of(computed, ProofRule::IntegerFloatExact),
+        vec![axiom_arc(equation.clone(), 0)],
+    );
     let accepted = accept_proof_evidence(&context, &goal, &[], &[equation], &proof).unwrap();
     assert_eq!(accepted.semantic_axioms.len(), 1);
     assert!(accept_proof_evidence(&context, &goal, &[], &[Proposition::Truth], &proof).is_err());
-    let direct = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::IntegerFloatExact,
-    };
-    assert!(accept_proof_evidence(&context, &goal, &[], &[], &direct).is_err());
-    let wrong = Proposition::IntegerIeeeFloatExact {
-        source: ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
-        target: IeeeFloatFormat::Binary64,
-    };
-    assert!(wrong.validate().is_err());
+    assert!(
+        accept_proof_evidence(
+            &context,
+            &goal,
+            &[],
+            &[],
+            &proof_of(goal.clone(), ProofRule::IntegerFloatExact),
+        )
+        .is_err()
+    );
+    assert!(
+        int_exact(
+            ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
+            IeeeFloatFormat::Binary64
+        )
+        .validate()
+        .is_err()
+    );
 }
 
 #[test]
 fn integer_float_exact_refuses_unguarded_exact_arithmetic_on_narrow_carriers() {
-    let u16_ty = integer(IntegerSign::Unsigned, 16);
-    let fifty_k = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(50_000)).unwrap();
-    let one = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(1)).unwrap();
+    let u16_type = unsigned_type(16);
+    let fifty_k = unsigned_lit(u16_type, 50_000);
     // `50_000 * 50_000 + 1 = 2_500_000_001` has `scalar_type() == u16`, but is
     // outside `u16` and NOT exact in `Binary32` (requires 32 significand bits).
-    let product = ScalarTerm::exact_integer_multiply(u16_ty, fifty_k.clone(), fifty_k).unwrap();
-    let non_exact_expression = ScalarTerm::exact_integer_add(u16_ty, product, one).unwrap();
-    let unsound = Proposition::IntegerIeeeFloatExact {
-        source: non_exact_expression,
-        target: IeeeFloatFormat::Binary32,
-    };
-    let proof = ProofNode {
-        conclusion: unsound.clone(),
-        rule: ProofRule::IntegerFloatExact,
-    };
-    assert!(check_integer_float_exact(&PropositionContext::default(), &unsound).is_err());
+    let product = exact_mul(u16_type, fifty_k.clone(), fifty_k);
+    let unsound = int_exact(
+        exact_add(u16_type, product, unsigned_lit(u16_type, 1)),
+        IeeeFloatFormat::Binary32,
+    );
+    let empty = PropositionContext::default();
+    assert!(check_integer_float_exact(&empty, &unsound).is_err());
     assert!(
-        accept_proof_evidence(&PropositionContext::default(), &unsound, &[], &[], &proof).is_err()
+        accept_proof_evidence(
+            &empty,
+            &unsound,
+            &[],
+            &[],
+            &proof_of(unsound.clone(), ProofRule::IntegerFloatExact)
+        )
+        .is_err()
     );
 
     // Positive twins: declared `u16` values and closed `u16` literals remain accepted.
-    let value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u16_ty));
-    let context =
-        PropositionContext::from_value_types([(ValueId::new(1).unwrap(), value.scalar_type())])
-            .unwrap();
-    let sound_val = Proposition::IntegerIeeeFloatExact {
-        source: value,
-        target: IeeeFloatFormat::Binary32,
-    };
+    let declared = int_var(1, u16_type);
+    let context = typed_context(&[(1, declared.scalar_type())]);
+    let sound_val = int_exact(declared, IeeeFloatFormat::Binary32);
     accept_proof_evidence(
         &context,
         &sound_val,
         &[],
         &[],
-        &ProofNode {
-            conclusion: sound_val.clone(),
-            rule: ProofRule::IntegerFloatExact,
-        },
+        &proof_of(sound_val.clone(), ProofRule::IntegerFloatExact),
     )
     .expect("declared u16 value embeds exactly in Binary32");
 
-    let literal_50k = ScalarTerm::integer(u16_ty, IntegerValue::Unsigned(50_000)).unwrap();
-    let sound_lit = Proposition::IntegerIeeeFloatExact {
-        source: literal_50k,
-        target: IeeeFloatFormat::Binary32,
-    };
+    let sound_lit = int_exact(unsigned_lit(u16_type, 50_000), IeeeFloatFormat::Binary32);
     let accepted = accept_proof_evidence(
-        &PropositionContext::default(),
+        &empty,
         &sound_lit,
         &[],
         &[],
-        &ProofNode {
-            conclusion: sound_lit.clone(),
-            rule: ProofRule::IntegerFloatExact,
-        },
+        &proof_of(sound_lit.clone(), ProofRule::IntegerFloatExact),
     )
     .expect("closed u16 literal embeds exactly in Binary32");
     let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;

@@ -1,214 +1,136 @@
 // Unit tests for `ValueEqualityTransport` across integer comparison/conjunction bridges,
 // closed quot/rem/bitwise/wrapping-shift folding, raw float bits, and hardware-write predicates.
 
-use crate::bounded_denotation::denote_bounded_proof_evidence;
-use crate::proof::{assumption_proof, semantic_axiom_proof};
-use crate::{proof_node, value_context};
-use mathematical_kernel::proof_evidence_assumption_closure;
-use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-    ScalarType, ValueId,
-};
 use std::sync::Arc;
-use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
-fn transport(
-    conclusion: Proposition,
-    premise: ProofNode,
-    equalities: Vec<Arc<ProofNode>>,
-) -> ProofNode {
-    ProofNode {
-        conclusion,
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(premise),
-            equalities,
-        },
-    }
-}
+use mathematical_kernel::Budget;
+use semantic_vocabulary::{IntegerMathTerm, Proposition, ScalarTerm, ScalarType};
+use terminal_psi::{ProofNode, ProofRule};
 
-fn closed_relation(conclusion: Proposition) -> ProofNode {
-    ProofNode {
-        conclusion,
-        rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-    }
-}
-
-fn axiom_nodes(equations: &[Proposition]) -> Vec<Arc<ProofNode>> {
-    equations
-        .iter()
-        .enumerate()
-        .map(|(index, equation)| Arc::new(semantic_axiom_proof(equation.clone(), index)))
-        .collect()
-}
+use crate::bounded_denotation::{denote_bounded_proof_evidence, verify_bounded_proof_evidence};
+use crate::proof::assumption_proof;
+use crate::test_dsl::*;
 
 #[test]
 fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradictions() {
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let value_1 = ValueId::new(1).unwrap();
-    let value_2 = ValueId::new(2).unwrap();
-    let value_3 = ValueId::new(3).unwrap();
-    let x = ScalarTerm::value(value_1, ScalarType::Integer(u64_ty));
-    let y = ScalarTerm::value(value_2, ScalarType::Integer(u64_ty));
-    let b = ScalarTerm::value(value_3, ScalarType::Boolean);
-    let context = PropositionContext::from_value_types([
-        (value_1, ScalarType::Integer(u64_ty)),
-        (value_2, ScalarType::Integer(u64_ty)),
-        (value_3, ScalarType::Boolean),
-    ])
-    .unwrap();
-
-    // 1. `v3 == true` with `v3 == (v1 < v2)` proves `v1 < v2` with zero arithmetic law assumptions.
-    let lt_eq = Proposition::Equal(
-        b.clone(),
-        ScalarTerm::integer_less_than(u64_ty, x.clone(), y.clone()).unwrap(),
-    );
-    let prem_true = Proposition::Equal(b.clone(), ScalarTerm::boolean(true));
-    let goal_lt = Proposition::LessThan(x.clone(), y.clone());
-    let proof_lt = transport(
-        goal_lt.clone(),
-        assumption_proof(prem_true.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(lt_eq.clone(), 0))],
-    );
-    let checked = denote_bounded_proof_evidence(
-        &context,
-        &goal_lt,
-        std::slice::from_ref(&prem_true),
-        std::slice::from_ref(&lt_eq),
-        &proof_lt,
-    )
-    .expect("v3 == true with v3 == (v1 < v2) proves v1 < v2");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
-        3,
-        "only the two integer inputs and boolean input belong in the assumption closure"
-    );
-
-    // 2. `v3 == false` with `v3 == (v1 == v2)` proves `(v1 < v2) || (v2 < v1)`.
-    let eq_def = Proposition::Equal(
-        b.clone(),
-        ScalarTerm::integer_equal(u64_ty, x.clone(), y.clone()).unwrap(),
-    );
-    let prem_false = Proposition::Equal(b.clone(), ScalarTerm::boolean(false));
-    let goal_ne = Proposition::Disjunction(vec![
-        Proposition::LessThan(x.clone(), y.clone()),
-        Proposition::LessThan(y.clone(), x.clone()),
+    let u64_type = unsigned_type(64);
+    let (left, right, flag) = (int_var(1, u64_type), int_var(2, u64_type), bool_var(3));
+    let context = typed_context(&[
+        (1, ScalarType::Integer(u64_type)),
+        (2, ScalarType::Integer(u64_type)),
+        (3, ScalarType::Boolean),
     ]);
-    let proof_ne = transport(
-        goal_ne.clone(),
-        assumption_proof(prem_false.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(eq_def.clone(), 0))],
-    );
-    let checked_ne = denote_bounded_proof_evidence(
-        &context,
-        &goal_ne,
-        std::slice::from_ref(&prem_false),
-        std::slice::from_ref(&eq_def),
-        &proof_ne,
-    )
-    .expect("v3 == false with v3 == (v1 == v2) proves v1 < v2 || v2 < v1");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked_ne.arena, &checked_ne.proof_evidence).len(),
-        3,
-        "disjunctive inequality transport uses zero extra assumptions"
-    );
 
-    // 3. `v1 < v1` refutes an arbitrary impossible equality `v3 == true` with `v3 == (v1 == v1 == false)`.
-    let refl_lt = Proposition::LessThan(x.clone(), x.clone());
-    let eq_refl_def = Proposition::Equal(
-        b.clone(),
-        ScalarTerm::integer_equal(u64_ty, x.clone(), x.clone()).unwrap(),
+    // 1. `flag == true` with `flag == (left < right)` proves `left < right` with zero arithmetic law assumptions.
+    let less_than_definition = prop_eq(
+        flag.clone(),
+        int_lt_term(u64_type, left.clone(), right.clone()),
     );
-    let proof_contra = transport(
-        prem_false.clone(),
-        assumption_proof(refl_lt.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(eq_refl_def.clone(), 0))],
-    );
-    let checked_contra = denote_bounded_proof_evidence(
+    let premise_true = prop_eq(flag.clone(), ScalarTerm::boolean(true));
+    let goal_less_than = prop_lt(left.clone(), right.clone());
+    let checked = denote_transport_ok(
         &context,
-        &prem_false,
-        std::slice::from_ref(&refl_lt),
-        std::slice::from_ref(&eq_refl_def),
-        &proof_contra,
-    )
-    .expect("open irreflexive v1 < v1 refutes impossible goal");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked_contra.arena, &checked_contra.proof_evidence)
-            .len(),
-        2,
-        "irreflexive contradiction uses only v1 and v3"
+        Some(&premise_true),
+        std::slice::from_ref(&less_than_definition),
+        &goal_less_than,
+        assumption_proof(premise_true.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&less_than_definition)),
+        "flag == true with flag == (left < right) proves left < right",
     );
+    assert_eq!(closure_len(&checked), 3);
 
-    // 4. Negative twin: `v3 == false` with `v3 == (v1 < v2)` cannot prove `v1 < v2`.
-    let bad = transport(
-        goal_lt.clone(),
-        assumption_proof(prem_false.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(lt_eq.clone(), 0))],
+    // 2. `flag == false` with `flag == (left == right)` proves `(left < right) || (right < left)`.
+    let equal_definition = prop_eq(
+        flag.clone(),
+        int_eq_term(u64_type, left.clone(), right.clone()),
+    );
+    let premise_false = prop_eq(flag.clone(), ScalarTerm::boolean(false));
+    let goal_not_equal = disjunction([
+        prop_lt(left.clone(), right.clone()),
+        prop_lt(right.clone(), left.clone()),
+    ]);
+    let checked_not_equal = denote_transport_ok(
+        &context,
+        Some(&premise_false),
+        std::slice::from_ref(&equal_definition),
+        &goal_not_equal,
+        assumption_proof(premise_false.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&equal_definition)),
+        "flag == false with flag == (left == right) proves left < right || right < left",
+    );
+    assert_eq!(closure_len(&checked_not_equal), 3);
+
+    // 3. `left < left` refutes an arbitrary impossible equality `flag == false` with `flag == (left == left)`.
+    let reflexive_less = prop_lt(left.clone(), left.clone());
+    let reflexive_equal_def = prop_eq(flag, int_eq_term(u64_type, left.clone(), left));
+    let checked_contradiction = denote_transport_ok(
+        &context,
+        Some(&reflexive_less),
+        std::slice::from_ref(&reflexive_equal_def),
+        &premise_false,
+        assumption_proof(reflexive_less.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&reflexive_equal_def)),
+        "open irreflexive left < left refutes impossible goal",
+    );
+    assert_eq!(closure_len(&checked_contradiction), 2);
+
+    // 4. Negative twin: `flag == false` with `flag == (left < right)` cannot prove `left < right`.
+    let forged = transport_proof(
+        goal_less_than.clone(),
+        assumption_proof(premise_false.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&less_than_definition)),
     );
     assert!(
         denote_bounded_proof_evidence(
             &context,
-            &goal_lt,
-            std::slice::from_ref(&prem_false),
-            std::slice::from_ref(&lt_eq),
-            &bad,
+            &goal_less_than,
+            std::slice::from_ref(&premise_false),
+            std::slice::from_ref(&less_than_definition),
+            &forged,
         )
         .is_err()
     );
-    let _ = IntegerValue::Unsigned(0);
 }
 
 #[test]
 fn value_equality_transport_refutes_inhabited_negation() {
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let value_1 = ValueId::new(1).unwrap();
-    let x = ScalarTerm::value(value_1, ScalarType::Integer(u64_ty));
-    let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
-    let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
-    let context =
-        PropositionContext::from_value_types([(value_1, ScalarType::Integer(u64_ty))]).unwrap();
+    let u64_type = unsigned_type(64);
+    let subject = int_var(1, u64_type);
+    let zero = unsigned_lit(u64_type, 0);
+    let one = unsigned_lit(u64_type, 1);
+    let context = int_context(1, u64_type);
 
-    let not_x_zero = Proposition::Implication {
-        premise: Box::new(Proposition::Equal(x.clone(), zero.clone())),
-        conclusion: Box::new(Proposition::Falsehood),
-    };
-    let refuted = Proposition::Implication {
-        premise: Box::new(Proposition::Truth),
-        conclusion: Box::new(Proposition::Falsehood),
-    };
-    let x_eq_zero = Proposition::Equal(x.clone(), zero);
-    let proof = transport(
-        refuted.clone(),
-        assumption_proof(not_x_zero.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(x_eq_zero.clone(), 0))],
+    let not_zero = implication(
+        prop_eq(subject.clone(), zero.clone()),
+        Proposition::Falsehood,
     );
-    let checked = denote_bounded_proof_evidence(
+    let refuted = implication(Proposition::Truth, Proposition::Falsehood);
+    let equals_zero = prop_eq(subject.clone(), zero);
+    let checked = denote_transport_ok(
         &context,
+        Some(&not_zero),
+        std::slice::from_ref(&equals_zero),
         &refuted,
-        std::slice::from_ref(&not_x_zero),
-        std::slice::from_ref(&x_eq_zero),
-        &proof,
-    )
-    .expect("!(x == 0) with x == 0 transports to Truth -> Falsehood");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
-        1,
-        "only the single integer input belongs in the assumption closure"
+        assumption_proof(not_zero.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&equals_zero)),
+        "!(subject == 0) with subject == 0 transports to Truth -> Falsehood",
     );
+    assert_eq!(closure_len(&checked), 1);
 
-    // Negative twin: `x == 1` does not inhabit `x == 0`, so `!(x == 0)` cannot become `Truth -> Falsehood`.
-    let x_eq_one = Proposition::Equal(x, one);
-    let bad = transport(
+    // Negative twin: `subject == 1` does not inhabit `subject == 0`.
+    let equals_one = prop_eq(subject, one);
+    let forged = transport_proof(
         refuted.clone(),
-        assumption_proof(not_x_zero.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(x_eq_one.clone(), 0))],
+        assumption_proof(not_zero.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&equals_one)),
     );
     assert!(
         denote_bounded_proof_evidence(
             &context,
             &refuted,
-            std::slice::from_ref(&not_x_zero),
-            std::slice::from_ref(&x_eq_one),
-            &bad,
+            std::slice::from_ref(&not_zero),
+            std::slice::from_ref(&equals_one),
+            &forged,
         )
         .is_err()
     );
@@ -216,526 +138,368 @@ fn value_equality_transport_refutes_inhabited_negation() {
 
 #[test]
 fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
-    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let value_1 = ValueId::new(1).unwrap();
-    let value_2 = ValueId::new(2).unwrap();
-    let value_3 = ValueId::new(3).unwrap();
-    let s0 = ScalarTerm::value(value_1, ScalarType::Integer(i32_ty));
-    let s1 = ScalarTerm::value(value_2, ScalarType::Integer(i32_ty));
-    let x_u32 = ScalarTerm::value(value_3, ScalarType::Integer(u32_ty));
-    let context = PropositionContext::from_value_types([
-        (value_1, ScalarType::Integer(i32_ty)),
-        (value_2, ScalarType::Integer(i32_ty)),
-        (value_3, ScalarType::Integer(u32_ty)),
-    ])
-    .unwrap();
-
-    // 1. Closed `int_rem` (and `int_quot` inside it): `s0 = 42`, `s1 = (s0 * 1103 + 12345) % 65536`
-    //    proves `s1 == 58671` (and refuses `s1 == 58670`).
-    let lit_i32 = |n: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(n)).unwrap();
-    let eq_s0 = Proposition::Equal(s0.clone(), lit_i32(42));
-    let lcg_rem = |seed: ScalarTerm| ScalarTerm::ExactIntegerRemainder {
-        scalar_type: i32_ty,
-        left: Box::new(ScalarTerm::ExactIntegerAdd {
-            scalar_type: i32_ty,
-            left: Box::new(ScalarTerm::ExactIntegerMultiply {
-                scalar_type: i32_ty,
-                left: Box::new(seed),
-                right: Box::new(lit_i32(1103)),
-            }),
-            right: Box::new(lit_i32(12345)),
-        }),
-        right: Box::new(lit_i32(65536)),
-    };
-    let eq_s1 = Proposition::Equal(s1.clone(), lcg_rem(s0.clone()));
-    let closed_rem_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58671));
-    let goal_rem = Proposition::Equal(s1.clone(), lit_i32(58671));
-    let axioms = vec![eq_s0.clone(), eq_s1.clone()];
-    let proof_rem = transport(
-        goal_rem.clone(),
-        closed_relation(closed_rem_prop),
-        vec![
-            Arc::new(semantic_axiom_proof(eq_s0.clone(), 0)),
-            Arc::new(semantic_axiom_proof(eq_s1.clone(), 1)),
-        ],
+    let i32_type = signed_type(32);
+    let u32_type = unsigned_type(32);
+    let (state0, state1, unsigned_value) = (
+        int_var(1, i32_type),
+        int_var(2, i32_type),
+        int_var(3, u32_type),
     );
-    denote_bounded_proof_evidence(&context, &goal_rem, &[], &axioms, &proof_rem)
-        .expect("closed LCG remainder folds to 58671");
+    let context = typed_context(&[
+        (1, ScalarType::Integer(i32_type)),
+        (2, ScalarType::Integer(i32_type)),
+        (3, ScalarType::Integer(u32_type)),
+    ]);
+
+    let signed = |value: i128| signed_lit(i32_type, value);
+    let unsigned = |value: u128| unsigned_lit(u32_type, value);
+
+    // 1. Closed `int_rem`: `state0 = 42`, `state1 = (state0 * 1103 + 12345) % 65536` proves `state1 == 58671`.
+    let lcg_remainder = |seed: ScalarTerm| {
+        exact_rem(
+            i32_type,
+            exact_add(
+                i32_type,
+                exact_mul(i32_type, seed, signed(1103)),
+                signed(12345),
+            ),
+            signed(65536),
+        )
+    };
+    let axioms = [
+        prop_eq(state0.clone(), signed(42)),
+        prop_eq(state1.clone(), lcg_remainder(state0.clone())),
+    ];
+    let goal_rem = prop_eq(state1.clone(), signed(58671));
+    denote_transport_ok(
+        &context,
+        None,
+        &axioms,
+        &goal_rem,
+        closed_int_proof(prop_eq(lcg_remainder(signed(42)), signed(58671))),
+        axiom_arcs(&axioms),
+        "closed LCG remainder folds to 58671",
+    );
 
     // Negative twin for closed remainder.
-    let bad_rem = Proposition::Equal(s1.clone(), lit_i32(58670));
-    let bad_closed_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58670));
-    let bad_proof_rem = transport(
-        bad_rem.clone(),
-        closed_relation(bad_closed_prop),
-        vec![
-            Arc::new(semantic_axiom_proof(eq_s0, 0)),
-            Arc::new(semantic_axiom_proof(eq_s1, 1)),
-        ],
+    let wrong_rem = prop_eq(state1.clone(), signed(58670));
+    let wrong_proof = transport_proof(
+        wrong_rem.clone(),
+        closed_int_proof(prop_eq(lcg_remainder(signed(42)), signed(58670))),
+        axiom_arcs(&axioms),
     );
     assert!(
-        denote_bounded_proof_evidence(&context, &bad_rem, &[], &axioms, &bad_proof_rem).is_err()
+        denote_bounded_proof_evidence(&context, &wrong_rem, &[], &axioms, &wrong_proof).is_err()
     );
 
-    // 2. Signed negative dividend & negative divisor quotient/remainder: `(-17) % (-5) == -2`.
-    let eq_neg_s0 = Proposition::Equal(s0.clone(), lit_i32(-17));
-    let neg_rem = |seed: ScalarTerm| ScalarTerm::ExactIntegerRemainder {
-        scalar_type: i32_ty,
-        left: Box::new(seed),
-        right: Box::new(lit_i32(-5)),
-    };
-    let eq_neg_s1 = Proposition::Equal(s1.clone(), neg_rem(s0));
-    let closed_neg_prop = Proposition::Equal(neg_rem(lit_i32(-17)), lit_i32(-2));
-    let goal_neg = Proposition::Equal(s1, lit_i32(-2));
-    let neg_axioms = vec![eq_neg_s0.clone(), eq_neg_s1.clone()];
-    let proof_neg = transport(
-        goal_neg.clone(),
-        closed_relation(closed_neg_prop),
-        vec![
-            Arc::new(semantic_axiom_proof(eq_neg_s0, 0)),
-            Arc::new(semantic_axiom_proof(eq_neg_s1, 1)),
-        ],
-    );
-    denote_bounded_proof_evidence(&context, &goal_neg, &[], &neg_axioms, &proof_neg)
-        .expect("closed signed (-17) % (-5) folds to -2");
-
-    // 3. Open-left bitwise AND mask bound: `(x ^ (x << 13)) & 255 <= 2147483647` with zero extra axioms.
-    let lit_u32 = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
-    let shifted = ScalarTerm::WrappingIntegerShiftLeft {
-        value_type: u32_ty,
-        count_type: u32_ty,
-        value: Box::new(lit_u32(2463534242)),
-        count: Box::new(lit_u32(13)),
-    };
-    let xored = ScalarTerm::IntegerBitwiseXor {
-        scalar_type: u32_ty,
-        left: Box::new(lit_u32(2463534242)),
-        right: Box::new(shifted),
-    };
-    let masked = ScalarTerm::IntegerBitwiseAnd {
-        scalar_type: u32_ty,
-        left: Box::new(xored),
-        right: Box::new(lit_u32(255)),
-    };
-    let eq_mask = Proposition::Equal(x_u32.clone(), masked.clone());
-    let closed_mask_le = Proposition::LessOrEqual(masked, lit_u32(2147483647));
-    let goal_le = Proposition::LessOrEqual(x_u32.clone(), lit_u32(2147483647));
-    let proof_mask = transport(
-        goal_le.clone(),
-        closed_relation(closed_mask_le),
-        vec![Arc::new(semantic_axiom_proof(eq_mask.clone(), 0))],
-    );
-    denote_bounded_proof_evidence(
+    // 2. Signed negative dividend & negative divisor remainder: `(-17) % (-5) == -2`.
+    let neg_rem = |seed: ScalarTerm| exact_rem(i32_type, seed, signed(-5));
+    let neg_axioms = [
+        prop_eq(state0.clone(), signed(-17)),
+        prop_eq(state1.clone(), neg_rem(state0)),
+    ];
+    let goal_neg = prop_eq(state1, signed(-2));
+    denote_transport_ok(
         &context,
-        &goal_le,
-        &[],
+        None,
+        &neg_axioms,
+        &goal_neg,
+        closed_int_proof(prop_eq(neg_rem(signed(-17)), signed(-2))),
+        axiom_arcs(&neg_axioms),
+        "closed signed (-17) % (-5) folds to -2",
+    );
+
+    // 3. Open-left bitwise AND mask bound: `(x ^ (x << 13)) & 255 <= 2147483647`.
+    let seed_u32 = unsigned(2463534242);
+    let masked = bit_and(
+        u32_type,
+        bit_xor(
+            u32_type,
+            seed_u32.clone(),
+            wrapping_shl(u32_type, u32_type, seed_u32, unsigned(13)),
+        ),
+        unsigned(255),
+    );
+    let eq_mask = prop_eq(unsigned_value.clone(), masked.clone());
+    let goal_mask = prop_le(unsigned_value.clone(), unsigned(2147483647));
+    denote_transport_ok(
+        &context,
+        None,
         std::slice::from_ref(&eq_mask),
-        &proof_mask,
-    )
-    .expect("(closed xor & 255) <= 2147483647 checks via int_and_le_right_any_left");
+        &goal_mask,
+        closed_int_proof(prop_le(masked, unsigned(2147483647))),
+        axiom_arcs(std::slice::from_ref(&eq_mask)),
+        "(closed xor & 255) <= 2147483647 checks via int_and_le_right_any_left",
+    );
 
     // 4. Closed nonnegative bitwise AND/OR folding (`12 & 10 == 8`, `12 | 10 == 14`).
-    let and_term = ScalarTerm::IntegerBitwiseAnd {
-        scalar_type: u32_ty,
-        left: Box::new(lit_u32(12)),
-        right: Box::new(lit_u32(10)),
-    };
-    let eq_and = Proposition::Equal(x_u32.clone(), and_term.clone());
-    let closed_and = Proposition::Equal(and_term, lit_u32(8));
-    let goal_and = Proposition::Equal(x_u32.clone(), lit_u32(8));
-    let proof_and = transport(
-        goal_and.clone(),
-        closed_relation(closed_and),
-        vec![Arc::new(semantic_axiom_proof(eq_and.clone(), 0))],
-    );
-    denote_bounded_proof_evidence(
-        &context,
-        &goal_and,
-        &[],
-        std::slice::from_ref(&eq_and),
-        &proof_and,
-    )
-    .expect("closed 12 & 10 folds to 8");
-
-    let or_term = ScalarTerm::IntegerBitwiseOr {
-        scalar_type: u32_ty,
-        left: Box::new(lit_u32(12)),
-        right: Box::new(lit_u32(10)),
-    };
-    let eq_or = Proposition::Equal(x_u32.clone(), or_term.clone());
-    let closed_or = Proposition::Equal(or_term, lit_u32(14));
-    let goal_or = Proposition::Equal(x_u32, lit_u32(14));
-    let proof_or = transport(
-        goal_or.clone(),
-        closed_relation(closed_or),
-        vec![Arc::new(semantic_axiom_proof(eq_or.clone(), 0))],
-    );
-    denote_bounded_proof_evidence(
-        &context,
-        &goal_or,
-        &[],
-        std::slice::from_ref(&eq_or),
-        &proof_or,
-    )
-    .expect("closed 12 | 10 folds to 14");
+    for (term, expected, label) in [
+        (
+            bit_and(u32_type, unsigned(12), unsigned(10)),
+            8u128,
+            "closed 12 & 10 folds to 8",
+        ),
+        (
+            bit_or(u32_type, unsigned(12), unsigned(10)),
+            14u128,
+            "closed 12 | 10 folds to 14",
+        ),
+    ] {
+        let eq_axiom = prop_eq(unsigned_value.clone(), term.clone());
+        let goal = prop_eq(unsigned_value.clone(), unsigned(expected));
+        denote_transport_ok(
+            &context,
+            None,
+            std::slice::from_ref(&eq_axiom),
+            &goal,
+            closed_int_proof(prop_eq(term, unsigned(expected))),
+            axiom_arcs(std::slice::from_ref(&eq_axiom)),
+            label,
+        );
+    }
 }
 
 #[test]
 fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality() {
-    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let value_1 = ValueId::new(1).unwrap();
-    let value_2 = ValueId::new(2).unwrap();
-    let value_3 = ValueId::new(3).unwrap();
-    let value_4 = ValueId::new(4).unwrap();
-    let a = ScalarTerm::value(value_1, ScalarType::Integer(i32_ty));
-    let b = ScalarTerm::value(value_2, ScalarType::Integer(i32_ty));
-    let level = ScalarTerm::value(value_3, ScalarType::Integer(i32_ty));
-    let flag = ScalarTerm::value(value_4, ScalarType::Boolean);
-    let context = PropositionContext::from_value_types([
-        (value_1, ScalarType::Integer(i32_ty)),
-        (value_2, ScalarType::Integer(i32_ty)),
-        (value_3, ScalarType::Integer(i32_ty)),
-        (value_4, ScalarType::Boolean),
-    ])
-    .unwrap();
-
-    let cmp_a = ScalarTerm::integer_less_than(i32_ty, level.clone(), a.clone()).unwrap();
-    let cmp_b = ScalarTerm::integer_less_than(i32_ty, level.clone(), b.clone()).unwrap();
-    let neq_bool = ScalarTerm::BooleanNot {
-        operand: Box::new(ScalarTerm::BooleanEqual {
-            left: Box::new(cmp_a.clone()),
-            right: Box::new(cmp_b.clone()),
-        }),
-    };
-    let flag_def = Proposition::Equal(flag.clone(), neq_bool);
-
-    // `((level < a /\ level < b) \/ (a <= level /\ b <= level))` proves `flag == false`.
-    let prem = Proposition::Disjunction(vec![
-        Proposition::Conjunction(vec![
-            Proposition::LessThan(level.clone(), a.clone()),
-            Proposition::LessThan(level.clone(), b.clone()),
-        ]),
-        Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(a.clone(), level.clone()),
-            Proposition::LessOrEqual(b.clone(), level.clone()),
-        ]),
+    let i32_type = signed_type(32);
+    let (left, right, level, flag) = (
+        int_var(1, i32_type),
+        int_var(2, i32_type),
+        int_var(3, i32_type),
+        bool_var(4),
+    );
+    let context = typed_context(&[
+        (1, ScalarType::Integer(i32_type)),
+        (2, ScalarType::Integer(i32_type)),
+        (3, ScalarType::Integer(i32_type)),
+        (4, ScalarType::Boolean),
     ]);
-    let goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(false));
-    let proof = transport(
-        goal.clone(),
-        assumption_proof(prem.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(flag_def.clone(), 0))],
+
+    let flag_definition = prop_eq(
+        flag.clone(),
+        bool_not(bool_eq(
+            int_lt_term(i32_type, level.clone(), left.clone()),
+            int_lt_term(i32_type, level.clone(), right.clone()),
+        )),
     );
-    let checked = denote_bounded_proof_evidence(
+    // `((level < left /\ level < right) \/ (left <= level /\ right <= level))` proves `flag == false`.
+    let premise = disjunction([
+        conjunction([
+            prop_lt(level.clone(), left.clone()),
+            prop_lt(level.clone(), right.clone()),
+        ]),
+        conjunction([prop_le(left.clone(), level.clone()), prop_le(right, level)]),
+    ]);
+    let goal = prop_eq(flag.clone(), ScalarTerm::boolean(false));
+    let checked = denote_transport_ok(
         &context,
+        Some(&premise),
+        std::slice::from_ref(&flag_definition),
         &goal,
-        std::slice::from_ref(&prem),
-        std::slice::from_ref(&flag_def),
-        &proof,
-    )
-    .expect("same-side comparison disjunction proves ((a > level) != (b > level)) == false");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence).len(),
-        4,
-        "conjunction-to-Two transport uses zero extra assumptions"
+        assumption_proof(premise.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&flag_definition)),
+        "same-side comparison disjunction proves ((left > level) != (right > level)) == false",
     );
+    assert_eq!(closure_len(&checked), 4);
 
     // Negative twin: same premise cannot prove `flag == true`.
-    let bad_goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(true));
-    let bad_proof = transport(
-        bad_goal.clone(),
-        assumption_proof(prem.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(flag_def.clone(), 0))],
+    let wrong_goal = prop_eq(flag.clone(), ScalarTerm::boolean(true));
+    let wrong_proof = transport_proof(
+        wrong_goal.clone(),
+        assumption_proof(premise.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&flag_definition)),
     );
     assert!(
         denote_bounded_proof_evidence(
             &context,
-            &bad_goal,
-            std::slice::from_ref(&prem),
-            std::slice::from_ref(&flag_def),
-            &bad_proof,
+            &wrong_goal,
+            std::slice::from_ref(&premise),
+            std::slice::from_ref(&flag_definition),
+            &wrong_proof,
         )
         .is_err()
     );
 
     // Boolean-value + integer-equality/disequality conjunction (logic_hazard_timing pattern):
-    // `((boolean_input == true /\ a == 2) \/ (boolean_input == false /\ (a < 2 \/ 2 < a)))` proves
-    // `flag == false` when `flag == !(boolean_input == (a == 2))`.
-    let value_5 = ValueId::new(5).unwrap();
-    let boolean_input = ScalarTerm::value(value_5, ScalarType::Boolean);
-    let ctx2 = PropositionContext::from_value_types([
-        (value_1, ScalarType::Integer(i32_ty)),
-        (value_4, ScalarType::Boolean),
-        (value_5, ScalarType::Boolean),
-    ])
-    .unwrap();
-    let two_lit = ScalarTerm::integer(i32_ty, IntegerValue::Signed(2)).unwrap();
-    let a_eq_2 = ScalarTerm::integer_equal(i32_ty, a.clone(), two_lit.clone()).unwrap();
-    let hazard_def = Proposition::Equal(
+    let boolean_input = bool_var(5);
+    let hazard_context = typed_context(&[
+        (1, ScalarType::Integer(i32_type)),
+        (4, ScalarType::Boolean),
+        (5, ScalarType::Boolean),
+    ]);
+    let two_literal = signed_lit(i32_type, 2);
+    let hazard_definition = prop_eq(
         flag.clone(),
-        ScalarTerm::BooleanNot {
-            operand: Box::new(ScalarTerm::BooleanEqual {
-                left: Box::new(boolean_input.clone()),
-                right: Box::new(a_eq_2),
-            }),
-        },
+        bool_not(bool_eq(
+            boolean_input.clone(),
+            int_eq_term(i32_type, left.clone(), two_literal.clone()),
+        )),
     );
-    let hazard_prem = Proposition::Disjunction(vec![
-        Proposition::Conjunction(vec![
-            Proposition::Equal(boolean_input.clone(), ScalarTerm::boolean(true)),
-            Proposition::Equal(a.clone(), two_lit.clone()),
+    let hazard_premise = disjunction([
+        conjunction([
+            prop_eq(boolean_input.clone(), ScalarTerm::boolean(true)),
+            prop_eq(left.clone(), two_literal.clone()),
         ]),
-        Proposition::Conjunction(vec![
-            Proposition::Equal(boolean_input, ScalarTerm::boolean(false)),
-            Proposition::Disjunction(vec![
-                Proposition::LessThan(a.clone(), two_lit.clone()),
-                Proposition::LessThan(two_lit, a),
+        conjunction([
+            prop_eq(boolean_input, ScalarTerm::boolean(false)),
+            disjunction([
+                prop_lt(left.clone(), two_literal.clone()),
+                prop_lt(two_literal, left),
             ]),
         ]),
     ]);
-    let hazard_goal = Proposition::Equal(flag, ScalarTerm::boolean(false));
-    let hazard_proof = transport(
-        hazard_goal.clone(),
-        assumption_proof(hazard_prem.clone(), 0),
-        vec![Arc::new(semantic_axiom_proof(hazard_def.clone(), 0))],
-    );
-    let hazard_checked = denote_bounded_proof_evidence(
-        &ctx2,
+    let hazard_goal = prop_eq(flag, ScalarTerm::boolean(false));
+    let hazard_checked = denote_transport_ok(
+        &hazard_context,
+        Some(&hazard_premise),
+        std::slice::from_ref(&hazard_definition),
         &hazard_goal,
-        std::slice::from_ref(&hazard_prem),
-        std::slice::from_ref(&hazard_def),
-        &hazard_proof,
-    )
-    .expect("mixed boolean/equality/disequality disjunction proves (boolean_input != (a == 2)) == false");
-    assert_eq!(
-        proof_evidence_assumption_closure(&hazard_checked.arena, &hazard_checked.proof_evidence)
-            .len(),
-        3,
-        "mixed conjunction-to-Two transport uses zero extra assumptions"
+        assumption_proof(hazard_premise.clone(), 0),
+        axiom_arcs(std::slice::from_ref(&hazard_definition)),
+        "mixed boolean/equality/disequality disjunction proves (boolean_input != (left == 2)) == false",
     );
+    assert_eq!(closure_len(&hazard_checked), 3);
 }
 
 #[test]
 fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
-    use crate::{Budget, proof_evidence_assumption_closure, verify_bounded_proof_evidence};
-    use semantic_vocabulary::{
-        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-        ScalarType, ValueId,
-    };
-
-    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    let lit = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
-    let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
-    let var = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty));
+    let u32_type = unsigned_type(32);
+    let i8_type = signed_type(8);
+    let unsigned = |value: u128| unsigned_lit(u32_type, value);
+    let signed = |value: i128| signed_lit(i8_type, value);
     let (s0, t1, s1, t2, s2, t3, s3, out) = (
-        var(1),
-        var(2),
-        var(3),
-        var(4),
-        var(5),
-        var(6),
-        var(7),
-        var(8),
+        int_var(1, u32_type),
+        int_var(2, u32_type),
+        int_var(3, u32_type),
+        int_var(4, u32_type),
+        int_var(5, u32_type),
+        int_var(6, u32_type),
+        int_var(7, u32_type),
+        int_var(8, u32_type),
     );
-    let context = PropositionContext::from_value_types(
-        (1..=8).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty))),
+    let context = int_context(8, u32_type);
+    let shl =
+        |value: ScalarTerm, count: u128| wrapping_shl(u32_type, u32_type, value, unsigned(count));
+    let shr =
+        |value: ScalarTerm, count: u128| wrapping_shr(u32_type, u32_type, value, unsigned(count));
+
+    // 1. Full 3-round xorshift32: only the 8 variables and BitXor (9 total) in assumption closure.
+    let equations = [
+        prop_eq(s0.clone(), unsigned(2463534242)),
+        prop_eq(t1.clone(), shl(s0.clone(), 13)),
+        prop_eq(s1.clone(), bit_xor(u32_type, s0.clone(), t1.clone())),
+        prop_eq(t2.clone(), shr(s1.clone(), 17)),
+        prop_eq(s2.clone(), bit_xor(u32_type, s1, t2)),
+        prop_eq(t3.clone(), shl(s2.clone(), 5)),
+        prop_eq(s3.clone(), bit_xor(u32_type, s2, t3)),
+        prop_eq(out.clone(), bit_and(u32_type, s3, unsigned(255))),
+    ];
+    let closed_s1 = bit_xor(
+        u32_type,
+        unsigned(2463534242),
+        shl(unsigned(2463534242), 13),
+    );
+    let closed_s2 = bit_xor(u32_type, closed_s1.clone(), shr(closed_s1, 17));
+    let closed_s3 = bit_xor(u32_type, closed_s2.clone(), shl(closed_s2, 5));
+    let closed_out = bit_and(u32_type, closed_s3, unsigned(255));
+    let equality_nodes = axiom_arcs(&equations);
+    let goal = prop_le(out.clone(), unsigned(2147483647));
+    let checked = verify_bounded_proof_evidence(
+        &context,
+        &goal,
+        &[],
+        &equations,
+        &transport_proof(
+            goal.clone(),
+            closed_int_proof(prop_le(closed_out.clone(), unsigned(2147483647))),
+            equality_nodes.clone(),
+        ),
+        &mut Budget::default(),
     )
-    .unwrap();
+    .expect("chained wrapping shifts and xor verify cleanly within default budget");
+    assert_eq!(closure_len(&checked), 9);
 
-    let shl = |v: ScalarTerm, c: u128| ScalarTerm::WrappingIntegerShiftLeft {
-        value_type: u32_ty,
-        count_type: u32_ty,
-        value: Box::new(v),
-        count: Box::new(lit(c)),
-    };
-    let shr = |v: ScalarTerm, c: u128| ScalarTerm::WrappingIntegerShiftRight {
-        value_type: u32_ty,
-        count_type: u32_ty,
-        value: Box::new(v),
-        count: Box::new(lit(c)),
-    };
-    let xor = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseXor {
-        scalar_type: u32_ty,
-        left: Box::new(l),
-        right: Box::new(r),
-    };
-    let and = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseAnd {
-        scalar_type: u32_ty,
-        left: Box::new(l),
-        right: Box::new(r),
-    };
-
-    // 1. Full 3-round xorshift32: wrapping shifts denote directly via kernel
-    //    int_wrap_range / int_mul / int_pow2 / int_floor_div, leaving only
-    //    the 8 variables and BitXor (9 total) in the assumption closure.
-    let eqs = vec![
-        Proposition::Equal(s0.clone(), lit(2463534242)),
-        Proposition::Equal(t1.clone(), shl(s0.clone(), 13)),
-        Proposition::Equal(s1.clone(), xor(s0.clone(), t1.clone())),
-        Proposition::Equal(t2.clone(), shr(s1.clone(), 17)),
-        Proposition::Equal(s2.clone(), xor(s1.clone(), t2.clone())),
-        Proposition::Equal(t3.clone(), shl(s2.clone(), 5)),
-        Proposition::Equal(s3.clone(), xor(s2.clone(), t3.clone())),
-        Proposition::Equal(out.clone(), and(s3.clone(), lit(255))),
+    // 2. Direct closed wrapping left shift (`2463534242u32 << 13 == 3516153856u32`).
+    let shl_equations = [
+        prop_eq(s0.clone(), unsigned(2463534242)),
+        prop_eq(t1.clone(), shl(s0, 13)),
     ];
-    let closed_s1 = xor(lit(2463534242), shl(lit(2463534242), 13));
-    let closed_s2 = xor(closed_s1.clone(), shr(closed_s1, 17));
-    let closed_s3 = xor(closed_s2.clone(), shl(closed_s2, 5));
-    let closed_out = and(closed_s3, lit(255));
-    let premise = Proposition::LessOrEqual(closed_out.clone(), lit(2147483647));
-    let goal = Proposition::LessOrEqual(out.clone(), lit(2147483647));
-    let eq_nodes = axiom_nodes(&eqs);
-    let proof = transport(goal.clone(), closed_relation(premise), eq_nodes.clone());
-    let checked =
-        verify_bounded_proof_evidence(&context, &goal, &[], &eqs, &proof, &mut Budget::default())
-            .expect("chained wrapping shifts and xor verify cleanly within default budget");
-    let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
-    assert_eq!(
-        closure.len(),
-        9,
-        "chained wrapping-shift/xor transport must depend only on its 8 variables and BitXor"
-    );
-
-    // 2. Direct closed wrapping left shift (`2463534242u32 << 13 == 3516153856u32`)
-    //    derives purely in the kernel with zero decision or operator axioms.
-    let shl_eqs = vec![
-        Proposition::Equal(s0.clone(), lit(2463534242)),
-        Proposition::Equal(t1.clone(), shl(s0.clone(), 13)),
-    ];
-    let shl_goal = Proposition::Equal(t1.clone(), lit(3516153856));
-    let shl_prem = Proposition::Equal(shl(lit(2463534242), 13), lit(3516153856));
-    let shl_proof = transport(
-        shl_goal.clone(),
-        closed_relation(shl_prem),
-        vec![
-            Arc::new(semantic_axiom_proof(shl_eqs[0].clone(), 0)),
-            Arc::new(semantic_axiom_proof(shl_eqs[1].clone(), 1)),
-        ],
-    );
-    let shl_ctx = value_context(ScalarType::Integer(u32_ty), 2);
+    let shl_goal = prop_eq(t1, unsigned(3516153856));
     let checked_shl = verify_bounded_proof_evidence(
-        &shl_ctx,
+        &int_context(2, u32_type),
         &shl_goal,
         &[],
-        &shl_eqs,
-        &shl_proof,
+        &shl_equations,
+        &transport_proof(
+            shl_goal.clone(),
+            closed_int_proof(prop_eq(shl(unsigned(2463534242), 13), unsigned(3516153856))),
+            axiom_arcs(&shl_equations),
+        ),
         &mut Budget::default(),
     )
     .expect("u32 wrapping shift left verifies cleanly without decisions");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked_shl.arena, &checked_shl.proof_evidence).len(),
-        2,
-        "closed wrapping shift left must depend only on its 2 variables"
-    );
+    assert_eq!(closure_len(&checked_shl), 2);
 
-    // 3. Signed wrapping shifts with wrapped counts (`-65i8 << 9 == 126i8`,
-    //    `-3i8 >> 9 == -2i8`) also derive purely in the kernel.
-    let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
-    let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
-    let ictx = value_context(ScalarType::Integer(i8_ty), 2);
-    let ishl_eqs = vec![
-        Proposition::Equal(ix.clone(), ilit(-65)),
-        Proposition::Equal(
-            iy.clone(),
-            ScalarTerm::WrappingIntegerShiftLeft {
-                value_type: i8_ty,
-                count_type: i8_ty,
-                value: Box::new(ix.clone()),
-                count: Box::new(ilit(9)),
-            },
+    // 3. Signed wrapping shifts with wrapped counts (`-65i8 << 9 == 126i8`, `-3i8 >> 9 == -2i8`).
+    let (signed_input, signed_output) = (int_var(1, i8_type), int_var(2, i8_type));
+    let signed_context = int_context(2, i8_type);
+    for (input_value, expected_value, shift_builder, label) in [
+        (
+            -65i128,
+            126i128,
+            wrapping_shl as fn(_, _, _, _) -> _,
+            "signed i8 wrapping shl with wrapped count",
         ),
-    ];
-    let ishl_goal = Proposition::Equal(iy.clone(), ilit(126));
-    let ishl_prem = Proposition::Equal(
-        ScalarTerm::WrappingIntegerShiftLeft {
-            value_type: i8_ty,
-            count_type: i8_ty,
-            value: Box::new(ilit(-65)),
-            count: Box::new(ilit(9)),
-        },
-        ilit(126),
-    );
-    let ishl_proof = transport(
-        ishl_goal.clone(),
-        closed_relation(ishl_prem),
-        vec![
-            Arc::new(semantic_axiom_proof(ishl_eqs[0].clone(), 0)),
-            Arc::new(semantic_axiom_proof(ishl_eqs[1].clone(), 1)),
-        ],
-    );
-    let checked_ishl = verify_bounded_proof_evidence(
-        &ictx,
-        &ishl_goal,
-        &[],
-        &ishl_eqs,
-        &ishl_proof,
-        &mut Budget::default(),
-    )
-    .expect("signed i8 wrapping shl with wrapped count verifies cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked_ishl.arena, &checked_ishl.proof_evidence).len(),
-        2
-    );
-
-    let ishr_eqs = vec![
-        Proposition::Equal(ix.clone(), ilit(-3)),
-        Proposition::Equal(
-            iy.clone(),
-            ScalarTerm::WrappingIntegerShiftRight {
-                value_type: i8_ty,
-                count_type: i8_ty,
-                value: Box::new(ix),
-                count: Box::new(ilit(9)),
-            },
+        (
+            -3i128,
+            -2i128,
+            wrapping_shr as fn(_, _, _, _) -> _,
+            "signed i8 wrapping shr with wrapped count",
         ),
-    ];
-    let ishr_goal = Proposition::Equal(iy, ilit(-2));
-    let ishr_prem = Proposition::Equal(
-        ScalarTerm::WrappingIntegerShiftRight {
-            value_type: i8_ty,
-            count_type: i8_ty,
-            value: Box::new(ilit(-3)),
-            count: Box::new(ilit(9)),
-        },
-        ilit(-2),
-    );
-    let ishr_proof = transport(
-        ishr_goal.clone(),
-        closed_relation(ishr_prem),
-        vec![
-            Arc::new(semantic_axiom_proof(ishr_eqs[0].clone(), 0)),
-            Arc::new(semantic_axiom_proof(ishr_eqs[1].clone(), 1)),
-        ],
-    );
-    let checked_ishr = verify_bounded_proof_evidence(
-        &ictx,
-        &ishr_goal,
-        &[],
-        &ishr_eqs,
-        &ishr_proof,
-        &mut Budget::default(),
-    )
-    .expect("signed i8 wrapping shr with wrapped count verifies cleanly");
-    assert_eq!(
-        proof_evidence_assumption_closure(&checked_ishr.arena, &checked_ishr.proof_evidence).len(),
-        2
-    );
+    ] {
+        let shift_equations = [
+            prop_eq(signed_input.clone(), signed(input_value)),
+            prop_eq(
+                signed_output.clone(),
+                shift_builder(i8_type, i8_type, signed_input.clone(), signed(9)),
+            ),
+        ];
+        let shift_goal = prop_eq(signed_output.clone(), signed(expected_value));
+        let shift_premise = prop_eq(
+            shift_builder(i8_type, i8_type, signed(input_value), signed(9)),
+            signed(expected_value),
+        );
+        let checked_shift = verify_bounded_proof_evidence(
+            &signed_context,
+            &shift_goal,
+            &[],
+            &shift_equations,
+            &transport_proof(
+                shift_goal.clone(),
+                closed_int_proof(shift_premise),
+                axiom_arcs(&shift_equations),
+            ),
+            &mut Budget::default(),
+        )
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        assert_eq!(closure_len(&checked_shift), 2);
+    }
 
-    // 4. Negative twin: after three xorshift32 rounds, the masked value is 99, so
-    //    claiming `out <= 98` is false and must be refused.
-    let bad_prem = Proposition::LessOrEqual(closed_out, lit(98));
-    let bad_goal = Proposition::LessOrEqual(out, lit(98));
-    let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
+    // 4. Negative twin: masked value is 99, so claiming `out <= 98` must be refused.
+    let bad_goal = prop_le(out, unsigned(98));
+    let bad_proof = transport_proof(
+        bad_goal.clone(),
+        closed_int_proof(prop_le(closed_out, unsigned(98))),
+        equality_nodes,
+    );
     assert!(
         verify_bounded_proof_evidence(
             &context,
             &bad_goal,
             &[],
-            &eqs,
+            &equations,
             &bad_proof,
-            &mut Budget::default()
+            &mut Budget::default(),
         )
         .is_err()
     );
@@ -743,88 +507,60 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
 
 #[test]
 fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
-    use crate::Budget;
-    use crate::bounded_denotation::verify_bounded_proof_evidence;
-    use semantic_vocabulary::IntegerMathTerm;
+    let u32_type = unsigned_type(32);
+    let unsigned = |value: u128| unsigned_lit(u32_type, value);
+    let (left, right, bit, count) = (
+        int_var(1, u32_type),
+        int_var(2, u32_type),
+        int_var(3, u32_type),
+        int_var(4, u32_type),
+    );
+    let context = int_context(4, u32_type);
 
-    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let v_a = ValueId::new(1).unwrap();
-    let v_b = ValueId::new(2).unwrap();
-    let v_bit = ValueId::new(3).unwrap();
-    let v_cnt = ValueId::new(4).unwrap();
-    let integer_term_for = |id| ScalarTerm::value(id, ScalarType::Integer(u32_ty));
-    let lit = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
-    let mlit = |n: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(n));
-    let a = integer_term_for(v_a);
-    let b = integer_term_for(v_b);
-    let bit = integer_term_for(v_bit);
-    let cnt = integer_term_for(v_cnt);
-    let context = PropositionContext::from_value_types([
-        (v_a, ScalarType::Integer(u32_ty)),
-        (v_b, ScalarType::Integer(u32_ty)),
-        (v_bit, ScalarType::Integer(u32_ty)),
-        (v_cnt, ScalarType::Integer(u32_ty)),
-    ])
-    .unwrap();
-
-    // `bit = a ^ b` where `a = 3`, `b = 2` so `bit` evaluates to `1`, yet
-    // contains an opaque `IntegerBitwiseXor`. `ShiftLeft { value: Embed(3 ^ 2), count: 2 }`
-    // must keep the compositional `int_mul(3 ^ 2, pow2(2))` form instead of
-    // collapsing to `pow2(2)` so transport from `bit << cnt` meets it cleanly.
-    let xor = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseXor {
-        scalar_type: u32_ty,
-        left: Box::new(l),
-        right: Box::new(r),
-    };
-    let eqs = vec![
-        Proposition::Equal(a.clone(), lit(3)),
-        Proposition::Equal(b.clone(), lit(2)),
-        Proposition::Equal(bit.clone(), xor(a, b)),
-        Proposition::Equal(cnt.clone(), lit(2)),
+    // `bit = left ^ right` where `left = 3`, `right = 2` evaluates to `1` yet contains an opaque
+    // `IntegerBitwiseXor`. `ShiftLeft` must keep its compositional form so transport meets it cleanly.
+    let equations = [
+        prop_eq(left.clone(), unsigned(3)),
+        prop_eq(right.clone(), unsigned(2)),
+        prop_eq(bit, bit_xor(u32_type, left, right)),
+        prop_eq(count, unsigned(2)),
     ];
-    let eq_nodes = axiom_nodes(&eqs);
+    let equality_nodes = axiom_arcs(&equations);
+    let closed_shift = math_shl(
+        IntegerMathTerm::Embed(Box::new(bit_xor(u32_type, unsigned(3), unsigned(2)))),
+        math_unsigned(2),
+    );
+    let open_shift = math_shl(math_var(3, u32_type), math_var(4, u32_type));
 
-    let closed_shift = IntegerMathTerm::ShiftLeft {
-        value: Box::new(IntegerMathTerm::Embed(Box::new(xor(lit(3), lit(2))))),
-        count: Box::new(mlit(2)),
-    };
-    let open_shift = IntegerMathTerm::ShiftLeft {
-        value: Box::new(IntegerMathTerm::MathValue {
-            source_type: u32_ty,
-            value: v_bit,
-        }),
-        count: Box::new(IntegerMathTerm::MathValue {
-            source_type: u32_ty,
-            value: v_cnt,
-        }),
-    };
-    let ok_bound = mlit(4);
-    let ok_prem = Proposition::IntegerMathLessOrEqual(closed_shift.clone(), ok_bound.clone());
-    let ok_goal = Proposition::IntegerMathLessOrEqual(open_shift.clone(), ok_bound);
-    let ok_proof = transport(ok_goal.clone(), closed_relation(ok_prem), eq_nodes.clone());
+    let ok_goal = math_le(open_shift.clone(), math_unsigned(4));
     verify_bounded_proof_evidence(
         &context,
         &ok_goal,
         &[],
-        &eqs,
-        &ok_proof,
+        &equations,
+        &transport_proof(
+            ok_goal.clone(),
+            closed_int_proof(math_le(closed_shift.clone(), math_unsigned(4))),
+            equality_nodes.clone(),
+        ),
         &mut Budget::default(),
     )
     .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
 
     // Negative twin: `(3 ^ 2) << 2 = 4`, so `<= 3` must be refused.
-    let bad_bound = mlit(3);
-    let bad_prem = Proposition::IntegerMathLessOrEqual(closed_shift, bad_bound.clone());
-    let bad_goal = Proposition::IntegerMathLessOrEqual(open_shift, bad_bound);
-    let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
+    let bad_goal = math_le(open_shift, math_unsigned(3));
     assert!(
         verify_bounded_proof_evidence(
             &context,
             &bad_goal,
             &[],
-            &eqs,
-            &bad_proof,
-            &mut Budget::default()
+            &equations,
+            &transport_proof(
+                bad_goal.clone(),
+                closed_int_proof(math_le(closed_shift, math_unsigned(3))),
+                equality_nodes,
+            ),
+            &mut Budget::default(),
         )
         .is_err()
     );
@@ -832,175 +568,126 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
 
 #[test]
 fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
-    use crate::{Budget, verify_bounded_proof_evidence};
-    use semantic_vocabulary::{
-        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-        ScalarType, ValueId,
-    };
+    let i64_type = signed_type(64);
+    let u64_type = unsigned_type(64);
+    let signed = |value: i128| signed_lit(i64_type, value);
+    let unsigned = |value: u128| unsigned_lit(u64_type, value);
+    let context = typed_context(&[
+        (1, ScalarType::Integer(i64_type)),
+        (2, ScalarType::Integer(u64_type)),
+        (4, ScalarType::Integer(u64_type)),
+        (5, ScalarType::Integer(u64_type)),
+        (6, ScalarType::Integer(i64_type)),
+        (7, ScalarType::Integer(i64_type)),
+        (8, ScalarType::Integer(i64_type)),
+        (9, ScalarType::Integer(i64_type)),
+        (10, ScalarType::Integer(i64_type)),
+        (11, ScalarType::Integer(i64_type)),
+        (12, ScalarType::Integer(i64_type)),
+        (14, ScalarType::Boolean),
+        (15, ScalarType::Boolean),
+        (16, ScalarType::Boolean),
+        (18, ScalarType::Boolean),
+        (19, ScalarType::Boolean),
+    ]);
 
-    let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let lit = |n: i128| ScalarTerm::integer(i64_ty, IntegerValue::Signed(n)).unwrap();
-    let ulit = |n: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(n)).unwrap();
-    let ivar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(i64_ty));
-    let uvar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u64_ty));
-    let bvar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
-    let context = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(i64_ty)), // sum
-        (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)), // extra
-        (ValueId::new(4).unwrap(), ScalarType::Integer(u64_ty)), // 20u64
-        (ValueId::new(5).unwrap(), ScalarType::Integer(u64_ty)), // 20 + extra
-        (ValueId::new(6).unwrap(), ScalarType::Integer(i64_ty)), // shift
-        (ValueId::new(7).unwrap(), ScalarType::Integer(i64_ty)), // 1
-        (ValueId::new(8).unwrap(), ScalarType::Integer(i64_ty)), // shift -% 1
-        (ValueId::new(9).unwrap(), ScalarType::Integer(i64_ty)), // 1 <<% (shift -% 1)
-        (ValueId::new(10).unwrap(), ScalarType::Integer(i64_ty)), // sum +% half
-        (ValueId::new(11).unwrap(), ScalarType::Integer(i64_ty)), // rounded
-        (ValueId::new(12).unwrap(), ScalarType::Integer(i64_ty)), // 0
-        (ValueId::new(14).unwrap(), ScalarType::Boolean),        // rounded <= 0
-        (ValueId::new(15).unwrap(), ScalarType::Boolean),        // true
-        (ValueId::new(16).unwrap(), ScalarType::Boolean),        // (rounded <= 0) == true
-        (ValueId::new(18).unwrap(), ScalarType::Boolean),        // false
-        (ValueId::new(19).unwrap(), ScalarType::Boolean),        // (rounded <= 0) == false
-    ])
-    .unwrap();
-
-    let (extra, v4, v5) = (uvar(2), uvar(4), uvar(5));
-    let (sum, shift, v7, v8, v9, v10, v11, v12) = (
-        ivar(1),
-        ivar(6),
-        ivar(7),
-        ivar(8),
-        ivar(9),
-        ivar(10),
-        ivar(11),
-        ivar(12),
+    let (extra, v4, v5) = (
+        int_var(2, u64_type),
+        int_var(4, u64_type),
+        int_var(5, u64_type),
     );
-    let (v14, v15, v16, v18, v19) = (bvar(14), bvar(15), bvar(16), bvar(18), bvar(19));
+    let (sum, shift, v7, v8, v9, v10, v11, v12) = (
+        int_var(1, i64_type),
+        int_var(6, i64_type),
+        int_var(7, i64_type),
+        int_var(8, i64_type),
+        int_var(9, i64_type),
+        int_var(10, i64_type),
+        int_var(11, i64_type),
+        int_var(12, i64_type),
+    );
+    let (v14, v15, v16, v18, v19) = (
+        bool_var(14),
+        bool_var(15),
+        bool_var(16),
+        bool_var(18),
+        bool_var(19),
+    );
 
-    let wsub = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::WrappingIntegerSubtract {
-        scalar_type: i64_ty,
-        left: Box::new(l),
-        right: Box::new(r),
-    };
-    let wadd = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::WrappingIntegerAdd {
-        scalar_type: i64_ty,
-        left: Box::new(l),
-        right: Box::new(r),
-    };
-    let wshl = |v: ScalarTerm, c: ScalarTerm| ScalarTerm::WrappingIntegerShiftLeft {
-        value_type: i64_ty,
-        count_type: i64_ty,
-        value: Box::new(v),
-        count: Box::new(c),
-    };
-    let wshr = |v: ScalarTerm, c: ScalarTerm| ScalarTerm::WrappingIntegerShiftRight {
-        value_type: i64_ty,
-        count_type: i64_ty,
-        value: Box::new(v),
-        count: Box::new(c),
-    };
-
-    let expanded_shift = ScalarTerm::IntegerExactCast {
-        source_type: u64_ty,
-        target_type: i64_ty,
-        operand: Box::new(ScalarTerm::ExactIntegerAdd {
-            scalar_type: u64_ty,
-            left: Box::new(ulit(20)),
-            right: Box::new(extra.clone()),
-        }),
-    };
-    let expanded_rounded = wshr(
-        wadd(
+    let expanded_shift = exact_cast(
+        u64_type,
+        i64_type,
+        exact_add(u64_type, unsigned(20), extra.clone()),
+    );
+    let expanded_rounded = wrapping_shr(
+        i64_type,
+        i64_type,
+        wrapping_add(
+            i64_type,
             sum.clone(),
-            wshl(lit(1), wsub(expanded_shift.clone(), lit(1))),
+            wrapping_shl(
+                i64_type,
+                i64_type,
+                signed(1),
+                wrapping_sub(i64_type, expanded_shift.clone(), signed(1)),
+            ),
         ),
         expanded_shift,
     );
-    let axioms = vec![
-        Proposition::Equal(v4.clone(), ulit(20)),
-        Proposition::Equal(
-            v5.clone(),
-            ScalarTerm::ExactIntegerAdd {
-                scalar_type: u64_ty,
-                left: Box::new(v4.clone()),
-                right: Box::new(extra.clone()),
-            },
+    let axioms = [
+        prop_eq(v4.clone(), unsigned(20)),
+        prop_eq(v5.clone(), exact_add(u64_type, v4, extra)),
+        prop_eq(shift.clone(), exact_cast(u64_type, i64_type, v5)),
+        prop_eq(v7.clone(), signed(1)),
+        prop_eq(
+            v8.clone(),
+            wrapping_sub(i64_type, shift.clone(), v7.clone()),
         ),
-        Proposition::Equal(
-            shift.clone(),
-            ScalarTerm::IntegerExactCast {
-                source_type: u64_ty,
-                target_type: i64_ty,
-                operand: Box::new(v5.clone()),
-            },
-        ),
-        Proposition::Equal(v7.clone(), lit(1)),
-        Proposition::Equal(v8.clone(), wsub(shift.clone(), v7.clone())),
-        Proposition::Equal(v9.clone(), wshl(v7.clone(), v8.clone())),
-        Proposition::Equal(v10.clone(), wadd(sum.clone(), v9.clone())),
-        Proposition::Equal(v11.clone(), wshr(v10.clone(), shift.clone())),
-        Proposition::Equal(v12.clone(), lit(0)),
-        Proposition::Equal(
-            v14.clone(),
-            ScalarTerm::IntegerLessOrEqual {
-                scalar_type: i64_ty,
-                left: Box::new(v11.clone()),
-                right: Box::new(v12.clone()),
-            },
-        ),
-        Proposition::Equal(v15.clone(), ScalarTerm::Boolean(true)),
-        Proposition::Equal(
-            v16.clone(),
-            ScalarTerm::BooleanEqual {
-                left: Box::new(v14.clone()),
-                right: Box::new(v15.clone()),
-            },
-        ),
-        Proposition::Equal(v18.clone(), ScalarTerm::Boolean(false)),
-        Proposition::Equal(
-            v19.clone(),
-            ScalarTerm::BooleanEqual {
-                left: Box::new(v14.clone()),
-                right: Box::new(v18.clone()),
-            },
-        ),
+        prop_eq(v9.clone(), wrapping_shl(i64_type, i64_type, v7, v8)),
+        prop_eq(v10.clone(), wrapping_add(i64_type, sum, v9)),
+        prop_eq(v11.clone(), wrapping_shr(i64_type, i64_type, v10, shift)),
+        prop_eq(v12.clone(), signed(0)),
+        prop_eq(v14.clone(), int_le_term(i64_type, v11, v12)),
+        prop_eq(v15.clone(), ScalarTerm::Boolean(true)),
+        prop_eq(v16.clone(), bool_eq(v14.clone(), v15)),
+        prop_eq(v18.clone(), ScalarTerm::Boolean(false)),
+        prop_eq(v19.clone(), bool_eq(v14, v18)),
     ];
-    let eq_nodes = axiom_nodes(&axioms);
-    let assms = vec![Proposition::Equal(v16.clone(), ScalarTerm::Boolean(false))];
-    let mid = Proposition::LessThan(lit(0), expanded_rounded.clone());
-    let conj1 = Proposition::Equal(v19.clone(), ScalarTerm::Boolean(true));
-    let conj2 = Proposition::Equal(
-        v19.clone(),
-        ScalarTerm::BooleanEqual {
-            left: Box::new(ScalarTerm::IntegerLessOrEqual {
-                scalar_type: i64_ty,
-                left: Box::new(expanded_rounded.clone()),
-                right: Box::new(lit(0)),
-            }),
-            right: Box::new(ScalarTerm::Boolean(false)),
-        },
+    let equality_nodes = axiom_arcs(&axioms);
+    let assumptions = [prop_eq(v16, ScalarTerm::Boolean(false))];
+    let middle = prop_lt(signed(0), expanded_rounded.clone());
+    let first_conjunct = prop_eq(v19.clone(), ScalarTerm::Boolean(true));
+    let second_conjunct = prop_eq(
+        v19,
+        bool_eq(
+            int_le_term(i64_type, expanded_rounded, signed(0)),
+            ScalarTerm::Boolean(false),
+        ),
     );
-    let goal = Proposition::Conjunction(vec![conj1.clone(), conj2.clone()]);
+    let goal = conjunction([first_conjunct.clone(), second_conjunct.clone()]);
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::ConjunctionIntroduction(vec![
-            Arc::new(transport(
-                conj1,
-                transport(mid, assumption_proof(assms[0].clone(), 0), eq_nodes.clone()),
-                eq_nodes.clone(),
+            Arc::new(transport_proof(
+                first_conjunct,
+                transport_proof(
+                    middle,
+                    assumption_proof(assumptions[0].clone(), 0),
+                    equality_nodes.clone(),
+                ),
+                equality_nodes.clone(),
             )),
-            Arc::new(transport(
-                conj2,
-                proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
-                eq_nodes,
+            Arc::new(transport_proof(
+                second_conjunct,
+                truth_proof(),
+                equality_nodes,
             )),
         ]),
     };
     verify_bounded_proof_evidence(
         &context,
         &goal,
-        &assms,
+        &assumptions,
         &axioms,
         &proof,
         &mut Budget::default(),
@@ -1013,28 +700,27 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
 #[test]
 fn value_equality_transport_preserves_raw_float_bits() {
     use semantic_vocabulary::IeeeFloatValue::{Binary32, Binary64};
+
     for (literal, different) in [
         (Binary32(0x80000000), Binary32(0)),
         (Binary32(0x7f800001), Binary32(0x7f800002)),
         (Binary64(0xfff8000000000001), Binary64(0x7ff8000000000001)),
         (Binary64(0x8000000000000000), Binary64(0)),
     ] {
-        let id = ValueId::new(1).unwrap();
         let format = literal.format();
-        let value_type = ScalarType::IeeeFloat(format);
-        let context = PropositionContext::from_value_types([(id, value_type)]).unwrap();
-        let source = ScalarTerm::value(id, value_type);
-        let binding = Proposition::Equal(source.clone(), ScalarTerm::IeeeFloatLiteral(literal));
+        let context = typed_context(&[(1, ScalarType::IeeeFloat(format))]);
+        let source = float_var(1, format);
+        let binding = prop_eq(source.clone(), ScalarTerm::IeeeFloatLiteral(literal));
         for expected in [literal, different] {
-            let goal = Proposition::Equal(
+            let goal = prop_eq(
                 ScalarTerm::ieee_float_bits(format, source.clone()).unwrap(),
                 ScalarTerm::ieee_float_bits(format, ScalarTerm::IeeeFloatLiteral(expected))
                     .unwrap(),
             );
-            let proof = transport(
+            let proof = transport_proof(
                 goal.clone(),
-                proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
-                vec![Arc::new(semantic_axiom_proof(binding.clone(), 0))],
+                truth_proof(),
+                axiom_arcs(std::slice::from_ref(&binding)),
             );
             let result = denote_bounded_proof_evidence(
                 &context,
@@ -1058,92 +744,66 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
     use numerics::integer_carrier::FixedInteger;
     use semantic_vocabulary::{FloatIntegerConversion, IeeeFloatFormat};
 
-    let unsigned64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let unsigned64 = unsigned_type(64);
     let float64 = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
     let integer64 = ScalarType::Integer(unsigned64);
+    let (source_first, source_second, result_first, result_second) = (
+        float_var(1, IeeeFloatFormat::Binary64),
+        float_var(2, IeeeFloatFormat::Binary64),
+        int_var(3, unsigned64),
+        int_var(4, unsigned64),
+    );
+    let context = typed_context(&[(1, float64), (2, float64), (3, integer64), (4, integer64)]);
 
-    let source_first_id = ValueId::new(1).unwrap();
-    let source_second_id = ValueId::new(2).unwrap();
-    let result_first_id = ValueId::new(3).unwrap();
-    let result_second_id = ValueId::new(4).unwrap();
-
-    let source_first = ScalarTerm::value(source_first_id, float64);
-    let source_second = ScalarTerm::value(source_second_id, float64);
-    let result_first = ScalarTerm::value(result_first_id, integer64);
-    let result_second = ScalarTerm::value(result_second_id, integer64);
-
-    let context = PropositionContext::from_value_types([
-        (source_first_id, float64),
-        (source_second_id, float64),
-        (result_first_id, integer64),
-        (result_second_id, integer64),
-    ])
-    .unwrap();
-
-    let saturating_operation = FloatSemanticOperation::from_source_identity(
-        "FloatSemantics",
-        "to_u64_saturating",
-        &[FloatSemanticValueKind::Meaning],
-        FloatSemanticValueKind::Integer(FixedInteger::unsigned(64)),
-    )
-    .unwrap()
-    .contract_identity();
-    let exact_operation = FloatSemanticOperation::from_source_identity(
-        "FloatSemantics",
-        "to_u64",
-        &[FloatSemanticValueKind::Meaning],
-        FloatSemanticValueKind::Integer(FixedInteger::unsigned(64)),
-    )
-    .unwrap()
-    .contract_identity();
-
-    let conversion_first = Proposition::FloatIntegerConversion(Box::new(
-        FloatIntegerConversion::new(
-            source_first.clone(),
-            result_first.clone(),
-            saturating_operation,
+    let make_operation = |name| {
+        FloatSemanticOperation::from_source_identity(
+            "FloatSemantics",
+            name,
+            &[FloatSemanticValueKind::Meaning],
+            FloatSemanticValueKind::Integer(FixedInteger::unsigned(64)),
         )
-        .unwrap(),
-    ));
-    let conversion_second_result = Proposition::FloatIntegerConversion(Box::new(
-        FloatIntegerConversion::new(
-            source_first.clone(),
-            result_second.clone(),
-            saturating_operation,
-        )
-        .unwrap(),
-    ));
-    let conversion_second_source = Proposition::FloatIntegerConversion(Box::new(
-        FloatIntegerConversion::new(
-            source_second.clone(),
-            result_first.clone(),
-            saturating_operation,
-        )
-        .unwrap(),
-    ));
-    let conversion_exact_result = Proposition::FloatIntegerConversion(Box::new(
-        FloatIntegerConversion::new(source_first.clone(), result_second.clone(), exact_operation)
-            .unwrap(),
-    ));
+        .unwrap()
+        .contract_identity()
+    };
+    let saturating_operation = make_operation("to_u64_saturating");
+    let exact_operation = make_operation("to_u64");
+    let make_conversion = |source, result, operation| {
+        Proposition::FloatIntegerConversion(Box::new(
+            FloatIntegerConversion::new(source, result, operation).unwrap(),
+        ))
+    };
 
-    let result_equality = Proposition::Equal(result_first.clone(), result_second.clone());
-    let source_equality = Proposition::Equal(source_first.clone(), source_second.clone());
+    let conversion_first = make_conversion(
+        source_first.clone(),
+        result_first.clone(),
+        saturating_operation,
+    );
+    let conversion_second_result = make_conversion(
+        source_first.clone(),
+        result_second.clone(),
+        saturating_operation,
+    );
+    let conversion_second_source = make_conversion(
+        source_second.clone(),
+        result_first.clone(),
+        saturating_operation,
+    );
+    let conversion_exact_result =
+        make_conversion(source_first.clone(), result_second.clone(), exact_operation);
 
-    // 1. Rewriting an unflattened conjunction containing `FloatIntegerConversion`
-    //    across `result_first == result_second` and projecting the rewritten
-    //    reflexive equality must verify without extra assumptions.
-    let premise_conjunction =
-        Proposition::Conjunction(vec![result_equality.clone(), conversion_first.clone()]);
-    let transported_conjunction = Proposition::Conjunction(vec![
-        Proposition::Equal(result_second.clone(), result_second.clone()),
-        conversion_second_result.clone(),
-    ]);
-    let reflexive_goal = Proposition::Equal(result_second.clone(), result_second.clone());
+    let result_equality = prop_eq(result_first, result_second.clone());
+    let source_equality = prop_eq(source_first, source_second);
+
+    // 1. Rewriting an unflattened conjunction containing `FloatIntegerConversion`.
+    let premise_conjunction = conjunction([result_equality.clone(), conversion_first.clone()]);
+    let reflexive_goal = prop_eq(result_second.clone(), result_second);
+    let transported_conjunction =
+        conjunction([reflexive_goal.clone(), conversion_second_result.clone()]);
     let conjunction_assumptions = [premise_conjunction.clone(), result_equality.clone()];
     let conjunction_proof = ProofNode {
         conclusion: reflexive_goal.clone(),
         rule: ProofRule::ConjunctionElimination {
-            conjunction: Arc::new(transport(
+            conjunction: Arc::new(transport_proof(
                 transported_conjunction,
                 assumption_proof(premise_conjunction, 0),
                 vec![Arc::new(assumption_proof(result_equality.clone(), 1))],
@@ -1162,53 +822,49 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
 
     // 2. Rewriting the floating-point source operand across a raw float equality.
     let source_assumptions = [conversion_first.clone(), source_equality.clone()];
-    let source_proof = transport(
-        conversion_second_source.clone(),
-        assumption_proof(conversion_first.clone(), 0),
-        vec![Arc::new(assumption_proof(source_equality, 1))],
-    );
     denote_bounded_proof_evidence(
         &context,
         &conversion_second_source,
         &source_assumptions,
         &[],
-        &source_proof,
+        &transport_proof(
+            conversion_second_source.clone(),
+            assumption_proof(conversion_first.clone(), 0),
+            vec![Arc::new(assumption_proof(source_equality, 1))],
+        ),
     )
     .expect("transport over FloatIntegerConversion source via float equality must verify");
 
-    // 3. Negative twin: distinct conversion operations (`to_u64_saturating` vs `to_u64`)
-    //    must not unify under equality transport.
-    let mismatched_operation_assumptions = [conversion_first.clone(), result_equality.clone()];
-    let mismatched_operation_proof = transport(
-        conversion_exact_result.clone(),
-        assumption_proof(conversion_first.clone(), 0),
-        vec![Arc::new(assumption_proof(result_equality, 1))],
-    );
+    // 3. Negative twin: distinct conversion operations must not unify under equality transport.
+    let mismatched_assumptions = [conversion_first.clone(), result_equality.clone()];
     assert!(
         denote_bounded_proof_evidence(
             &context,
             &conversion_exact_result,
-            &mismatched_operation_assumptions,
+            &mismatched_assumptions,
             &[],
-            &mismatched_operation_proof,
+            &transport_proof(
+                conversion_exact_result.clone(),
+                assumption_proof(conversion_first.clone(), 0),
+                vec![Arc::new(assumption_proof(result_equality, 1))],
+            ),
         )
         .is_err(),
         "transport across mismatched FloatIntegerConversion operations must be rejected"
     );
 
     // 4. Negative twin: changing the result without an equality must be rejected.
-    let missing_equality_proof = transport(
-        conversion_second_result.clone(),
-        assumption_proof(conversion_first.clone(), 0),
-        Vec::new(),
-    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
             &conversion_second_result,
             std::slice::from_ref(&conversion_first),
             &[],
-            &missing_equality_proof,
+            &transport_proof(
+                conversion_second_result.clone(),
+                assumption_proof(conversion_first.clone(), 0),
+                Vec::new(),
+            ),
         )
         .is_err(),
         "transport of FloatIntegerConversion result without equality must be rejected"
@@ -1217,40 +873,26 @@ fn value_equality_transport_rewrites_float_integer_conversion_and_rejects_mismat
 
 #[test]
 fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects_kind_confusion() {
-    let unsigned16 = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
-    let unsigned8 = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let unsigned32 = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let unsigned64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-
-    let port_first_id = ValueId::new(1).unwrap();
-    let port_second_id = ValueId::new(2).unwrap();
-    let byte_first_id = ValueId::new(3).unwrap();
-    let byte_second_id = ValueId::new(4).unwrap();
-    let index_first_id = ValueId::new(5).unwrap();
-    let index_second_id = ValueId::new(6).unwrap();
-    let value_first_id = ValueId::new(7).unwrap();
-    let value_second_id = ValueId::new(8).unwrap();
-
-    let port_first = ScalarTerm::value(port_first_id, ScalarType::Integer(unsigned16));
-    let port_second = ScalarTerm::value(port_second_id, ScalarType::Integer(unsigned16));
-    let byte_first = ScalarTerm::value(byte_first_id, ScalarType::Integer(unsigned8));
-    let byte_second = ScalarTerm::value(byte_second_id, ScalarType::Integer(unsigned8));
-    let index_first = ScalarTerm::value(index_first_id, ScalarType::Integer(unsigned32));
-    let index_second = ScalarTerm::value(index_second_id, ScalarType::Integer(unsigned32));
-    let value_first = ScalarTerm::value(value_first_id, ScalarType::Integer(unsigned64));
-    let value_second = ScalarTerm::value(value_second_id, ScalarType::Integer(unsigned64));
-
-    let context = PropositionContext::from_value_types([
-        (port_first_id, ScalarType::Integer(unsigned16)),
-        (port_second_id, ScalarType::Integer(unsigned16)),
-        (byte_first_id, ScalarType::Integer(unsigned8)),
-        (byte_second_id, ScalarType::Integer(unsigned8)),
-        (index_first_id, ScalarType::Integer(unsigned32)),
-        (index_second_id, ScalarType::Integer(unsigned32)),
-        (value_first_id, ScalarType::Integer(unsigned64)),
-        (value_second_id, ScalarType::Integer(unsigned64)),
-    ])
-    .unwrap();
+    let (u16_type, u8_type, u32_type, u64_type) = (
+        unsigned_type(16),
+        unsigned_type(8),
+        unsigned_type(32),
+        unsigned_type(64),
+    );
+    let (port_first, port_second) = (int_var(1, u16_type), int_var(2, u16_type));
+    let (byte_first, byte_second) = (int_var(3, u8_type), int_var(4, u8_type));
+    let (index_first, index_second) = (int_var(5, u32_type), int_var(6, u32_type));
+    let (value_first, value_second) = (int_var(7, u64_type), int_var(8, u64_type));
+    let context = typed_context(&[
+        (1, ScalarType::Integer(u16_type)),
+        (2, ScalarType::Integer(u16_type)),
+        (3, ScalarType::Integer(u8_type)),
+        (4, ScalarType::Integer(u8_type)),
+        (5, ScalarType::Integer(u32_type)),
+        (6, ScalarType::Integer(u32_type)),
+        (7, ScalarType::Integer(u64_type)),
+        (8, ScalarType::Integer(u64_type)),
+    ]);
 
     let port_written_first = Proposition::PortWritten {
         port: port_first.clone(),
@@ -1260,27 +902,24 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         port: port_second.clone(),
         byte: byte_second.clone(),
     };
-    let port_equality = Proposition::Equal(port_first.clone(), port_second);
-    let byte_equality = Proposition::Equal(byte_first.clone(), byte_second);
     let port_assumptions = [
         port_written_first.clone(),
-        port_equality.clone(),
-        byte_equality.clone(),
+        prop_eq(port_first, port_second),
+        prop_eq(byte_first, byte_second),
     ];
-    let port_proof = transport(
-        port_written_second.clone(),
-        assumption_proof(port_written_first, 0),
-        vec![
-            Arc::new(assumption_proof(port_equality, 1)),
-            Arc::new(assumption_proof(byte_equality, 2)),
-        ],
-    );
     denote_bounded_proof_evidence(
         &context,
         &port_written_second,
         &port_assumptions,
         &[],
-        &port_proof,
+        &transport_proof(
+            port_written_second.clone(),
+            assumption_proof(port_written_first, 0),
+            vec![
+                Arc::new(assumption_proof(port_assumptions[1].clone(), 1)),
+                Arc::new(assumption_proof(port_assumptions[2].clone(), 2)),
+            ],
+        ),
     )
     .expect("transport over PortWritten operands must verify");
 
@@ -1292,48 +931,43 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         index: index_second.clone(),
         value: value_second.clone(),
     };
-    let index_equality = Proposition::Equal(index_first.clone(), index_second);
-    let value_equality = Proposition::Equal(value_first.clone(), value_second);
     let msr_assumptions = [
         msr_written_first.clone(),
-        index_equality.clone(),
-        value_equality.clone(),
+        prop_eq(index_first.clone(), index_second),
+        prop_eq(value_first.clone(), value_second),
     ];
-    let msr_proof = transport(
-        msr_written_second.clone(),
-        assumption_proof(msr_written_first.clone(), 0),
-        vec![
-            Arc::new(assumption_proof(index_equality, 1)),
-            Arc::new(assumption_proof(value_equality, 2)),
-        ],
-    );
     denote_bounded_proof_evidence(
         &context,
         &msr_written_second,
         &msr_assumptions,
         &[],
-        &msr_proof,
+        &transport_proof(
+            msr_written_second.clone(),
+            assumption_proof(msr_written_first.clone(), 0),
+            vec![
+                Arc::new(assumption_proof(msr_assumptions[1].clone(), 1)),
+                Arc::new(assumption_proof(msr_assumptions[2].clone(), 2)),
+            ],
+        ),
     )
     .expect("transport over ModelSpecificWritten operands must verify");
 
-    // Negative twin: even with identical operand terms, PortWritten and ModelSpecificWritten
-    // denote distinct predicates and must not substitute for each other.
+    // Negative twin: PortWritten and ModelSpecificWritten denote distinct predicates.
     let same_carrier_port = Proposition::PortWritten {
         port: index_first,
         byte: value_first,
     };
-    let confused_proof = transport(
-        msr_written_first.clone(),
-        assumption_proof(same_carrier_port.clone(), 0),
-        Vec::new(),
-    );
     assert!(
         denote_bounded_proof_evidence(
             &context,
             &msr_written_first,
             std::slice::from_ref(&same_carrier_port),
             &[],
-            &confused_proof,
+            &transport_proof(
+                msr_written_first.clone(),
+                assumption_proof(same_carrier_port.clone(), 0),
+                Vec::new(),
+            ),
         )
         .is_err(),
         "PortWritten must not transport into ModelSpecificWritten"

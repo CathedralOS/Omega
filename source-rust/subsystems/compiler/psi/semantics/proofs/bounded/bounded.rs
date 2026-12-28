@@ -47,6 +47,8 @@ pub use mismatch::StatementMismatch;
 #[path = "proof/proof.rs"]
 mod proof;
 pub(crate) mod term_matchers;
+#[cfg(test)]
+pub(crate) mod test_dsl;
 
 pub use admission::{
     AcceptedFact, AcceptedFactRoute, AdmissionEvidence, AdmissionKind, AuthorizedAdmission,

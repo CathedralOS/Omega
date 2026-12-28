@@ -1,33 +1,38 @@
 // Integration tests for `ValueEqualityTransport` over boolean, byte-sequence, IEEE float
 // field/meaning, and declaration-identity equalities, including cycle and resource bounds.
 
-use crate::common::*;
-use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
-use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 use std::iter::repeat;
+use std::slice::from_ref;
+use std::sync::Arc;
 
-fn context() -> PropositionContext {
+use crate::common::*;
+use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
+use numerics::integer_carrier::FixedInteger;
+use proof_admission::{
+    MathematicalCoreDecision, PredicateDenotationError, PrimitiveJudgment, ProofNode, ProofRule,
+    accept_proof_evidence, check_value_equality_denotation,
+};
+use semantic_vocabulary::{
+    ByteSequencePredicate, CanonicalStructuralPathSegment, ClauseCarrier, ClauseDeclaration,
+    ClauseIdentity, ClauseOperand, ClauseValue, IeeeFloatComparisonKind, IeeeFloatFormat,
+    IeeeFloatValue, Proposition, PropositionContext, ScalarApplicationId, ScalarTerm, ScalarType,
+    StructuralFieldId, StructuralPlaceKind,
+};
+
+fn bool_context() -> PropositionContext {
     PropositionContext::from_value_types(
-        (1..=32).map(|identity| (ValueId::new(identity).unwrap(), ScalarType::Boolean)),
+        (1..=32).map(|identity| (value_id(identity), ScalarType::Boolean)),
     )
     .unwrap()
 }
 
-fn equal(left: ScalarTerm, right: ScalarTerm) -> ScalarTerm {
-    ScalarTerm::boolean_equal(left, right).unwrap()
-}
-
-fn truth() -> ProofNode {
-    ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-    }
+fn transport_from_truth(goal: Proposition, equalities: Vec<Arc<ProofNode>>) -> ProofNode {
+    transport_proof(goal, truth_proof(), equalities)
 }
 
 #[test]
 fn byte_content_equations_require_the_exact_observation_and_evidence() {
-    use semantic_vocabulary::{ByteSequencePredicate, PlaceId, StructuralPlaceKind};
-    let roots = [PlaceId::new(1).unwrap(), PlaceId::new(2).unwrap()];
+    let roots = [place_id(1), place_id(2)];
     let context = PropositionContext::from_value_types_and_places(
         [],
         roots.into_iter().enumerate().map(|(position, root)| {
@@ -45,62 +50,42 @@ fn byte_content_equations_require_the_exact_observation_and_evidence() {
         root,
         path: Vec::new(),
     };
-    let goal = Proposition::Equal(observation(roots[0]), ScalarTerm::Boolean(true));
-    let equations = vec![goal.clone()];
-    let proof = transport(goal.clone(), axiom_proofs(&equations));
+    let goal = prop_eq(observation(roots[0]), ScalarTerm::Boolean(true));
+    let equations = [goal.clone()];
+    let proof = transport_from_truth(goal.clone(), axiom_arcs(&equations));
     assert!(accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_ok());
     assert!(accept_proof_evidence(&context, &goal, &[], &[], &proof).is_err());
     for equation in [
-        Proposition::Equal(observation(roots[1]), ScalarTerm::Boolean(true)),
-        Proposition::Equal(observation(roots[0]), ScalarTerm::Boolean(false)),
+        prop_eq(observation(roots[1]), ScalarTerm::Boolean(true)),
+        prop_eq(observation(roots[0]), ScalarTerm::Boolean(false)),
     ] {
-        let equations = vec![equation];
-        let proof = transport(goal.clone(), axiom_proofs(&equations));
+        let equations = [equation];
+        let proof = transport_from_truth(goal.clone(), axiom_arcs(&equations));
         assert!(accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_err());
-    }
-}
-
-fn axiom_proofs(equations: &[Proposition]) -> Vec<ProofNode> {
-    equations
-        .iter()
-        .enumerate()
-        .map(|(index, conclusion)| ProofNode {
-            conclusion: conclusion.clone(),
-            rule: ProofRule::SemanticAxiom { index },
-        })
-        .collect()
-}
-
-fn transport(goal: Proposition, equalities: Vec<ProofNode>) -> ProofNode {
-    ProofNode {
-        conclusion: goal,
-        rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(truth()),
-            equalities: equalities.into_iter().map(std::sync::Arc::new).collect(),
-        },
     }
 }
 
 fn fixture() -> (Proposition, Vec<Proposition>, ProofNode) {
     let equations = vec![
         Proposition::Truth,
-        Proposition::Equal(value(3), equal(value(1), value(2))),
-        Proposition::Equal(value(6), equal(value(4), value(5))),
-        Proposition::Equal(value(7), equal(value(3), value(6))),
+        prop_eq(value(3), bool_eq(value(1), value(2))),
+        prop_eq(value(6), bool_eq(value(4), value(5))),
+        prop_eq(value(7), bool_eq(value(3), value(6))),
     ];
-    let goal = Proposition::Equal(
+    let goal = prop_eq(
         value(7),
-        equal(equal(value(1), value(2)), equal(value(4), value(5))),
+        bool_eq(bool_eq(value(1), value(2)), bool_eq(value(4), value(5))),
     );
-    let proof = transport(
+    let proof = transport_from_truth(
         goal.clone(),
-        axiom_proofs(&equations).into_iter().skip(1).collect(),
+        axiom_arcs(&equations).into_iter().skip(1).collect(),
     );
     (goal, equations, proof)
 }
 
 #[test]
 fn ambient_equations_cannot_replace_missing_or_unproved_children() {
+    let context = bool_context();
     let (goal, equations, original) = fixture();
     for mutation in 0..5 {
         let mut proof = original.clone();
@@ -116,133 +101,99 @@ fn ambient_equations_cannot_replace_missing_or_unproved_children() {
                 equalities.remove(0);
             }
             1 => equalities.clear(),
-            2 => {
-                std::sync::Arc::make_mut(&mut equalities[0]).rule =
-                    ProofRule::SemanticAxiom { index: 2 }
-            }
+            2 => Arc::make_mut(&mut equalities[0]).rule = ProofRule::SemanticAxiom { index: 2 },
             3 => {
-                std::sync::Arc::make_mut(&mut equalities[0]).rule =
+                Arc::make_mut(&mut equalities[0]).rule =
                     ProofRule::Primitive(PrimitiveJudgment::Truth)
             }
-            4 => std::sync::Arc::make_mut(premise).conclusion = Proposition::Falsehood,
+            4 => Arc::make_mut(premise).conclusion = Proposition::Falsehood,
             _ => unreachable!(),
         }
         assert!(
-            accept_proof_evidence(&context(), &goal, &[], &equations, &proof).is_err(),
+            accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_err(),
             "mutation {mutation}"
         );
     }
-    let mut changed = equations.clone();
-    changed[1] = Proposition::Equal(value(3), equal(value(1), value(4)));
-    assert!(accept_proof_evidence(&context(), &goal, &[], &changed, &original).is_err());
+    let mut changed = equations;
+    changed[1] = prop_eq(value(3), bool_eq(value(1), value(4)));
+    assert!(accept_proof_evidence(&context, &goal, &[], &changed, &original).is_err());
 }
 
 #[test]
 fn guarded_or_unoriented_equations_are_not_definitions() {
-    let equality = Proposition::Equal(value(2), ScalarTerm::boolean_not(value(1)).unwrap());
-    let goal = Proposition::Equal(
-        ScalarTerm::boolean_not(value(2)).unwrap(),
-        ScalarTerm::boolean_not(ScalarTerm::boolean_not(value(1)).unwrap()).unwrap(),
-    );
-    let Proposition::Equal(left, right) = &equality else {
-        unreachable!()
-    };
+    let context = bool_context();
+    let left = value(2);
+    let right = bool_not(value(1));
+    let equality = prop_eq(left.clone(), right.clone());
+    let goal = prop_eq(bool_not(value(2)), bool_not(bool_not(value(1))));
+    let reversed = prop_eq(right, left);
     for original in [
-        Proposition::Implication {
-            premise: Box::new(Proposition::Falsehood),
-            conclusion: Box::new(equality.clone()),
-        },
-        Proposition::Equal(right.clone(), left.clone()),
+        implication(Proposition::Falsehood, equality.clone()),
+        reversed.clone(),
     ] {
-        let proof = transport(
-            goal.clone(),
-            vec![ProofNode {
-                conclusion: original.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }],
-        );
-        assert!(accept_proof_evidence(&context(), &goal, &[original], &[], &proof).is_err());
+        let proof = transport_from_truth(goal.clone(), vec![assume_arc(original.clone(), 0)]);
+        assert!(accept_proof_evidence(&context, &goal, &[original], &[], &proof).is_err());
     }
-    let reversed = Proposition::Equal(right.clone(), left.clone());
-    let proof = transport(
-        goal.clone(),
-        vec![ProofNode {
-            conclusion: equality,
-            rule: ProofRule::EqualitySymmetry {
-                equality: std::sync::Arc::new(ProofNode {
-                    conclusion: reversed.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                }),
-            },
-        }],
+    let symmetric = proof_of(
+        equality,
+        ProofRule::EqualitySymmetry {
+            equality: assume_arc(reversed.clone(), 0),
+        },
     );
-    assert!(accept_proof_evidence(&context(), &goal, &[reversed], &[], &proof).is_ok());
+    let proof = transport_from_truth(goal.clone(), vec![Arc::new(symmetric)]);
+    assert!(accept_proof_evidence(&context, &goal, &[reversed], &[], &proof).is_ok());
 }
 
 #[test]
 fn cyclic_and_expanding_equations_fail_with_bounded_work() {
+    let context = bool_context();
     for equations in [
-        vec![
-            Proposition::Equal(value(1), value(2)),
-            Proposition::Equal(value(2), value(1)),
-        ],
+        vec![prop_eq(value(1), value(2)), prop_eq(value(2), value(1))],
         (1..=20)
             .map(|identity| {
-                Proposition::Equal(
+                prop_eq(
                     value(identity),
-                    equal(value(identity + 1), value(identity + 1)),
+                    bool_eq(value(identity + 1), value(identity + 1)),
                 )
             })
             .collect(),
     ] {
-        let goal = Proposition::Equal(value(1), value(1));
-        let proof = transport(goal.clone(), axiom_proofs(&equations));
-        assert!(accept_proof_evidence(&context(), &goal, &[], &equations, &proof).is_err());
+        let goal = prop_eq(value(1), value(1));
+        let proof = transport_from_truth(goal.clone(), axiom_arcs(&equations));
+        assert!(accept_proof_evidence(&context, &goal, &[], &equations, &proof).is_err());
     }
 }
 
 #[test]
 fn borrowed_equations_are_bounded_before_cloning_or_traversing_the_whole_roster() {
-    use proof_admission::{PredicateDenotationError, check_value_equality_denotation};
-    let equation = Proposition::Equal(value(1), value(2));
+    let context = bool_context();
+    let equation = prop_eq(value(1), value(2));
     // An unbounded borrowed iterator must terminate at the shared input limit,
     // without first materializing a roster or cloning all of its terms.
     assert_eq!(
-        check_value_equality_denotation(&context(), &Proposition::Truth, repeat(&equation)),
-        Err(PredicateDenotationError::ResourceLimitExceeded),
+        check_value_equality_denotation(&context, &Proposition::Truth, repeat(&equation)),
+        Err(PredicateDenotationError::ResourceLimitExceeded)
     );
     let mut deep = value(2);
     for _ in 0..65 {
-        deep = ScalarTerm::BooleanNot {
-            operand: Box::new(deep),
-        };
+        deep = bool_not(deep);
     }
-    let equation = Proposition::Equal(value(1), deep);
+    let equation = prop_eq(value(1), deep);
     assert_eq!(
-        check_value_equality_denotation(&context(), &Proposition::Truth, [&equation]),
-        Err(PredicateDenotationError::ResourceLimitExceeded),
+        check_value_equality_denotation(&context, &Proposition::Truth, [&equation]),
+        Err(PredicateDenotationError::ResourceLimitExceeded)
     );
 }
 
 mod float_fields {
-    use super::{ProofNode, ProofRule, accept_proof_evidence, axiom_proofs, transport};
-    use semantic_vocabulary::{
-        CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue,
-        PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralFieldId,
-        StructuralPlaceKind, ValueId,
-    };
+    use super::*;
 
     fn context(format: IeeeFloatFormat) -> PropositionContext {
         PropositionContext::from_value_types_and_places(
+            (1..=2).map(|identity| (value_id(identity), ScalarType::IeeeFloat(format))),
             (1..=2).map(|identity| {
                 (
-                    ValueId::new(identity).unwrap(),
-                    ScalarType::IeeeFloat(format),
-                )
-            }),
-            (1..=2).map(|identity| {
-                (
-                    PlaceId::new(identity).unwrap(),
+                    place_id(identity),
                     StructuralPlaceKind::Parameter {
                         position: identity as u32 - 1,
                     },
@@ -254,7 +205,7 @@ mod float_fields {
 
     fn field(root: u64, member: u64, format: IeeeFloatFormat) -> ScalarTerm {
         ScalarTerm::ieee_float_field_path(
-            PlaceId::new(root).unwrap(),
+            place_id(root),
             vec![CanonicalStructuralPathSegment::Field(
                 StructuralFieldId::new(member).unwrap(),
             )],
@@ -262,87 +213,69 @@ mod float_fields {
         )
     }
 
-    fn value(identity: u64, format: IeeeFloatFormat) -> ScalarTerm {
-        ScalarTerm::value(
-            ValueId::new(identity).unwrap(),
-            ScalarType::IeeeFloat(format),
-        )
-    }
-
-    fn proof(goal: Proposition, equations: &[Proposition]) -> ProofNode {
+    fn field_transport_proof(goal: Proposition, equations: &[Proposition]) -> ProofNode {
+        // Exact float identity remains an identity after denotation.
+        // A closed IEEE comparison stays that comparison, so Truth does not discharge it.
         let premise = match &goal {
-            // Exact float identity remains an identity after denotation.
-            // A closed IEEE comparison stays that comparison, so Truth does not discharge it.
-            Proposition::Equal(_, right) => ProofNode {
-                conclusion: Proposition::Equal(right.clone(), right.clone()),
-                rule: ProofRule::Primitive(super::PrimitiveJudgment::ReflexiveEquality),
-            },
-            _ => super::truth(),
+            Proposition::Equal(_, right) => proof_of(
+                prop_eq(right.clone(), right.clone()),
+                ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+            ),
+            _ => truth_proof(),
         };
-        let mut proof = transport(goal, axiom_proofs(equations));
-        let ProofRule::ValueEqualityTransport {
-            premise: supplied, ..
-        } = &mut proof.rule
-        else {
-            unreachable!()
-        };
-        *std::sync::Arc::make_mut(supplied) = premise;
-        proof
+        transport_proof(goal, premise, axiom_arcs(equations))
     }
 
     #[test]
     fn store_and_read_equations_transport_through_the_same_exact_field() {
-        for literal in [
+        for float_lit in [
             IeeeFloatValue::Binary32(0x3f00_0000),
             IeeeFloatValue::Binary64(0x3fe0_0000_0000_0000),
         ] {
-            let format = literal.format();
-            let literal = ScalarTerm::IeeeFloatLiteral(literal);
+            let format = float_lit.format();
+            let literal = ScalarTerm::IeeeFloatLiteral(float_lit);
             let equations = [
-                Proposition::Equal(value(1, format), literal.clone()),
-                Proposition::Equal(field(1, 1, format), value(1, format)),
-                Proposition::Equal(value(2, format), field(1, 1, format)),
+                prop_eq(float_var(1, format), literal.clone()),
+                prop_eq(field(1, 1, format), float_var(1, format)),
+                prop_eq(float_var(2, format), field(1, 1, format)),
             ];
-            for subject in [field(1, 1, format), value(2, format)] {
-                let goal = Proposition::Equal(subject, literal.clone());
+            let ctx = context(format);
+            for subject in [field(1, 1, format), float_var(2, format)] {
+                let goal = prop_eq(subject, literal.clone());
                 let accepted = accept_proof_evidence(
-                    &context(format),
+                    &ctx,
                     &goal,
                     &[],
                     &equations,
-                    &proof(goal.clone(), &equations),
+                    &field_transport_proof(goal.clone(), &equations),
                 )
                 .unwrap();
                 assert!(matches!(
                     accepted.mathematical_core,
-                    proof_admission::MathematicalCoreDecision::Judged(_)
+                    MathematicalCoreDecision::Judged(_)
                 ));
             }
-            let goal = Proposition::Equal(value(2, format), literal);
-            let mut missing = proof(goal.clone(), &equations);
+            let goal = prop_eq(float_var(2, format), literal);
+            let mut missing = field_transport_proof(goal.clone(), &equations);
             let ProofRule::ValueEqualityTransport { equalities, .. } = &mut missing.rule else {
                 unreachable!()
             };
             equalities.remove(1);
-            assert!(
-                accept_proof_evidence(&context(format), &goal, &[], &equations, &missing).is_err()
-            );
+            assert!(accept_proof_evidence(&ctx, &goal, &[], &equations, &missing).is_err());
         }
     }
 
     #[test]
     fn conditional_wrong_identity_and_wrong_format_equations_cannot_rewrite_a_field() {
         let format = IeeeFloatFormat::Binary32;
+        let ctx = context(format);
         let literal = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0x3f00_0000));
-        let goal = Proposition::Equal(field(1, 1, format), literal.clone());
+        let goal = prop_eq(field(1, 1, format), literal.clone());
         for equation in [
-            Proposition::Implication {
-                premise: Box::new(Proposition::Falsehood),
-                conclusion: Box::new(goal.clone()),
-            },
-            Proposition::Equal(field(2, 1, format), literal.clone()),
-            Proposition::Equal(field(1, 2, format), literal),
-            Proposition::Equal(
+            implication(Proposition::Falsehood, goal.clone()),
+            prop_eq(field(2, 1, format), literal.clone()),
+            prop_eq(field(1, 2, format), literal),
+            prop_eq(
                 field(1, 1, IeeeFloatFormat::Binary64),
                 ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x3fe0_0000_0000_0000)),
             ),
@@ -350,11 +283,11 @@ mod float_fields {
             let equations = [equation];
             assert!(
                 accept_proof_evidence(
-                    &context(format),
+                    &ctx,
                     &goal,
                     &[],
                     &equations,
-                    &proof(goal.clone(), &equations)
+                    &field_transport_proof(goal.clone(), &equations)
                 )
                 .is_err()
             );
@@ -363,24 +296,24 @@ mod float_fields {
 
     #[test]
     fn field_value_cycles_fail_with_bounded_work() {
-        use proof_admission::{PredicateDenotationError, check_value_equality_denotation};
         let format = IeeeFloatFormat::Binary32;
+        let ctx = context(format);
         let equations = [
-            Proposition::Equal(field(1, 1, format), value(1, format)),
-            Proposition::Equal(value(1, format), field(1, 1, format)),
+            prop_eq(field(1, 1, format), float_var(1, format)),
+            prop_eq(float_var(1, format), field(1, 1, format)),
         ];
-        let goal = Proposition::Equal(field(1, 1, format), field(1, 1, format));
+        let goal = prop_eq(field(1, 1, format), field(1, 1, format));
         assert_eq!(
-            check_value_equality_denotation(&context(format), &goal, &equations),
+            check_value_equality_denotation(&ctx, &goal, &equations),
             Err(PredicateDenotationError::CyclicValueEquality)
         );
         assert!(
             accept_proof_evidence(
-                &context(format),
+                &ctx,
                 &goal,
                 &[],
                 &equations,
-                &proof(goal.clone(), &equations)
+                &field_transport_proof(goal.clone(), &equations)
             )
             .is_err()
         );
@@ -407,21 +340,22 @@ mod float_fields {
             ),
         ] {
             let format = bits.format();
+            let ctx = context(format);
             let subject = field(1, 1, format);
             let literal = ScalarTerm::IeeeFloatLiteral(bits);
-            let equations = [Proposition::Equal(subject.clone(), literal.clone())];
+            let equations = [prop_eq(subject.clone(), literal.clone())];
             for (right, accepted) in [
                 (literal, true),
                 (ScalarTerm::IeeeFloatLiteral(other_bits), false),
             ] {
-                let goal = Proposition::Equal(subject.clone(), right);
+                let goal = prop_eq(subject.clone(), right);
                 assert_eq!(
                     accept_proof_evidence(
-                        &context(format),
+                        &ctx,
                         &goal,
                         &[],
                         &equations,
-                        &proof(goal.clone(), &equations)
+                        &field_transport_proof(goal.clone(), &equations)
                     )
                     .is_ok(),
                     accepted
@@ -439,11 +373,11 @@ mod float_fields {
                 };
                 assert!(
                     accept_proof_evidence(
-                        &context(format),
+                        &ctx,
                         &goal,
                         &[],
                         &equations,
-                        &proof(goal.clone(), &equations)
+                        &field_transport_proof(goal.clone(), &equations)
                     )
                     .is_err(),
                     "{format:?} {kind:?} stays a relation, so Truth does not discharge it"
@@ -455,369 +389,207 @@ mod float_fields {
 
 #[test]
 fn application_reads_use_only_the_exact_proved_application_equality() {
-    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarApplicationId};
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let carrier = ScalarType::Integer(integer);
-    let id = ValueId::new(1).unwrap();
-    let context = PropositionContext::from_value_types([(id, carrier)]).unwrap();
+    let integer_type = unsigned_type(64);
+    let carrier = ScalarType::Integer(integer_type);
+    let context = int_context(&[1], integer_type);
     let application = |identity| ScalarTerm::Application {
         application: ScalarApplicationId::new(identity).unwrap(),
         scalar_type: carrier,
     };
-    let value = ScalarTerm::value(id, carrier);
-    let four = ScalarTerm::integer(integer, IntegerValue::Unsigned(4)).unwrap();
-    let read = Proposition::Equal(value.clone(), application(1));
-    let goal = Proposition::Equal(value, four.clone());
-    let observed = [
+    let variable = int_var(1, integer_type);
+    let four = typed_lit(integer_type, 4);
+    let read = prop_eq(variable.clone(), application(1));
+    let goal = prop_eq(variable, four.clone());
+    for (name, requirement, include_read, accepted) in [
         (
             "exact application",
-            Proposition::Equal(application(1), four.clone()),
+            prop_eq(application(1), four.clone()),
             true,
             true,
         ),
         (
             "another application",
-            Proposition::Equal(application(2), four.clone()),
+            prop_eq(application(2), four.clone()),
             true,
             false,
         ),
-        (
-            "missing read",
-            Proposition::Equal(application(1), four),
-            false,
-            false,
-        ),
-    ]
-    .map(|(name, requirement, include_read, accepted)| {
-        let assumptions = [requirement.clone()];
-        let axioms = [read.clone()];
-        let mut equalities = vec![ProofNode {
-            conclusion: requirement,
-            rule: ProofRule::Assumption { index: 0 },
-        }];
+        ("missing read", prop_eq(application(1), four), false, false),
+    ] {
+        let mut equalities = vec![assume_arc(requirement.clone(), 0)];
         if include_read {
-            equalities.push(ProofNode {
-                conclusion: read.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            });
+            equalities.push(axiom_arc(read.clone(), 0));
         }
-        let proof = transport(goal.clone(), equalities);
-        let result = accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof);
-        let missing = accept_proof_evidence(&context, &goal, &[], &axioms, &proof);
-        eprintln!("{name}: {result:?}; missing requirement: {missing:?}");
-        (name, result.is_ok(), missing.is_err(), accepted)
-    });
-    for (name, result, missing_refused, accepted) in observed {
-        assert_eq!(result, accepted, "{name}");
-        assert!(missing_refused, "{name} must retain its proved requirement");
+        let proof = transport_from_truth(goal.clone(), equalities);
+        let result = accept_proof_evidence(
+            &context,
+            &goal,
+            from_ref(&requirement),
+            from_ref(&read),
+            &proof,
+        );
+        let missing = accept_proof_evidence(&context, &goal, &[], from_ref(&read), &proof);
+        assert_eq!(result.is_ok(), accepted, "{name}");
+        assert!(
+            missing.is_err(),
+            "{name} must retain its proved requirement"
+        );
     }
 }
 
 #[test]
 fn float_meaning_applications_transport_across_float_and_integer_equalities() {
-    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
-    use numerics::integer_carrier::FixedInteger;
-    use semantic_vocabulary::{
-        ClauseIdentity, IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue, IntegerType,
-    };
-    use std::sync::Arc;
+    use FloatSemanticValueKind::{Format, Integer, Meaning};
 
     let format = IeeeFloatFormat::Binary64;
     let f64_ty = ScalarType::IeeeFloat(format);
     let i32_carrier = FixedInteger::signed(32);
-    let i32_ty = ScalarType::Integer(IntegerType::from_fixed(i32_carrier).unwrap());
+    let i32_type = signed_type(32);
+    let i32_ty = ScalarType::Integer(i32_type);
+    let context = typed_context(&[
+        (1, f64_ty),
+        (2, f64_ty),
+        (3, f64_ty),
+        (4, i32_ty),
+        (5, i32_ty),
+        (6, i32_ty),
+    ]);
 
-    let value_id = ValueId::new(1).unwrap();
-    let result_id = ValueId::new(2).unwrap();
-    let other_float_id = ValueId::new(3).unwrap();
-    let int_a_id = ValueId::new(4).unwrap();
-    let int_b_id = ValueId::new(5).unwrap();
-    let int_other_id = ValueId::new(6).unwrap();
-
-    let context = PropositionContext::from_value_types([
-        (value_id, f64_ty),
-        (result_id, f64_ty),
-        (other_float_id, f64_ty),
-        (int_a_id, i32_ty),
-        (int_b_id, i32_ty),
-        (int_other_id, i32_ty),
-    ])
-    .unwrap();
-
-    let value = ScalarTerm::value(value_id, f64_ty);
-    let result = ScalarTerm::value(result_id, f64_ty);
-    let other_float = ScalarTerm::value(other_float_id, f64_ty);
+    let [subject, result, other_float] = [1, 2, 3].map(|raw| float_var(raw, format));
+    let [int_first, int_second, int_other] = [4, 5, 6].map(|raw| int_var(raw, i32_type));
     let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0));
-    let int_a = ScalarTerm::value(int_a_id, i32_ty);
-    let int_b = ScalarTerm::value(int_b_id, i32_ty);
-    let int_other = ScalarTerm::value(int_other_id, i32_ty);
-
-    let negate = FloatSemanticOperation::from_source_identity(
-        "FloatSemantics",
-        "negate",
-        &[
-            FloatSemanticValueKind::Format,
-            FloatSemanticValueKind::Meaning,
-        ],
-        FloatSemanticValueKind::Meaning,
-    )
-    .unwrap()
-    .contract_identity();
-    let sqrt = FloatSemanticOperation::from_source_identity(
-        "FloatSemantics",
-        "square_root",
-        &[
-            FloatSemanticValueKind::Format,
-            FloatSemanticValueKind::Meaning,
-        ],
-        FloatSemanticValueKind::Meaning,
-    )
-    .unwrap()
-    .contract_identity();
-    let from_i32 = FloatSemanticOperation::from_source_identity(
-        "FloatSemantics",
-        "from_integer",
-        &[
-            FloatSemanticValueKind::Format,
-            FloatSemanticValueKind::Integer(i32_carrier),
-        ],
-        FloatSemanticValueKind::Meaning,
-    )
-    .unwrap()
-    .contract_identity();
+    let float_op = |name, params: &[FloatSemanticValueKind]| {
+        FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
+            .unwrap()
+            .contract_identity()
+    };
+    let negate = float_op("negate", &[Format, Meaning]);
+    let sqrt = float_op("square_root", &[Format, Meaning]);
+    let from_i32 = float_op("from_integer", &[Format, Integer(i32_carrier)]);
+    let proj_eq = |left, right| {
+        Proposition::DeclarationIdentity(
+            ClauseIdentity::float_projection_equality(left, right).unwrap(),
+        )
+    };
+    let result_eq = |out, contract, arg| {
+        Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(out, contract, format, [arg]).unwrap(),
+        )
+    };
 
     // Disjunction matching `core::math::abs_f64`: transporting `result = 0.0`
-    // or `result = value` rewrites `result` inside the inactive `negate` arm too.
+    // or `result = subject` rewrites `result` inside the inactive `negate` arm too.
     let eq_zero_cmp = Proposition::ScalarIeeeFloatComparison {
         kind: IeeeFloatComparisonKind::Equal,
         format,
         left: zero.clone(),
-        right: value.clone(),
+        right: subject.clone(),
     };
     let lt_zero_cmp = Proposition::ScalarIeeeFloatComparison {
         kind: IeeeFloatComparisonKind::LessThan,
         format,
-        left: value.clone(),
+        left: subject.clone(),
         right: zero.clone(),
     };
-    let abs_arm_zero = |subject: ScalarTerm| {
-        Proposition::Conjunction(vec![
-            eq_zero_cmp.clone(),
-            Proposition::DeclarationIdentity(
-                ClauseIdentity::float_projection_equality(subject, zero.clone()).unwrap(),
-            ),
-        ])
-    };
-    let abs_arm_neg = |subject: ScalarTerm| {
-        Proposition::Conjunction(vec![
+    let abs_arm_zero =
+        |target: ScalarTerm| conjunction([eq_zero_cmp.clone(), proj_eq(target, zero.clone())]);
+    let abs_arm_neg = |target: ScalarTerm| {
+        conjunction([
             lt_zero_cmp.clone(),
-            Proposition::DeclarationIdentity(
-                ClauseIdentity::float_result_equation(subject, negate, format, [value.clone()])
-                    .unwrap(),
-            ),
+            result_eq(target, negate, subject.clone()),
         ])
     };
-    let abs_arm_pos = |subject: ScalarTerm| {
-        Proposition::DeclarationIdentity(
-            ClauseIdentity::float_projection_equality(subject, value.clone()).unwrap(),
-        )
-    };
-    let abs_goal = Proposition::Disjunction(vec![
+    let abs_arm_pos = |target: ScalarTerm| proj_eq(target, subject.clone());
+    let abs_goal = disjunction([
         abs_arm_zero(result.clone()),
         abs_arm_neg(result.clone()),
         abs_arm_pos(result.clone()),
     ]);
 
-    // Case 1: `result == 0.0` with `value == 0.0` discharges arm 0 while
+    // Case 1: `result == 0.0` with `subject == 0.0` discharges arm 0 while
     // rewriting `result -> 0.0` in the inactive `negate` and positive arms.
-    let eq_result_zero = Proposition::Equal(result.clone(), zero.clone());
-    let prem_zero = Proposition::Disjunction(vec![
+    let eq_result_zero = prop_eq(result.clone(), zero.clone());
+    let prem_zero = disjunction([
         eq_zero_cmp.clone(),
         abs_arm_neg(zero.clone()),
         abs_arm_pos(zero.clone()),
     ]);
-    let proof_zero = ProofNode {
-        conclusion: abs_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem_zero,
-                rule: ProofRule::DisjunctionIntroduction {
-                    index: 0,
-                    disjunct: std::sync::Arc::new(ProofNode {
-                        conclusion: eq_zero_cmp.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_result_zero.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_zero = transport_proof(
+        abs_goal.clone(),
+        disj_intro_proof(prem_zero, assumption_proof(eq_zero_cmp.clone(), 0), 0),
+        vec![axiom_arc(eq_result_zero.clone(), 0)],
+    );
     accept_proof_evidence(
         &context,
         &abs_goal,
-        std::slice::from_ref(&eq_zero_cmp),
-        std::slice::from_ref(&eq_result_zero),
+        from_ref(&eq_zero_cmp),
+        from_ref(&eq_result_zero),
         &proof_zero,
     )
     .unwrap();
 
-    // Case 2: `result == value` aliases `result` and `value` inside the
+    // Case 2: `result == subject` aliases `result` and `subject` inside the
     // inactive `negate` arm (re-interning the shared projection slot).
-    let eq_result_value = Proposition::Equal(result.clone(), value.clone());
-    let prem_value = Proposition::Disjunction(vec![
-        abs_arm_zero(value.clone()),
-        abs_arm_neg(value.clone()),
+    let eq_result_subject = prop_eq(result.clone(), subject.clone());
+    let prem_subject = disjunction([
+        abs_arm_zero(subject.clone()),
+        abs_arm_neg(subject.clone()),
         Proposition::Truth,
     ]);
-    let proof_value = ProofNode {
-        conclusion: abs_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: prem_value,
-                rule: ProofRule::DisjunctionIntroduction {
-                    index: 2,
-                    disjunct: std::sync::Arc::new(truth()),
-                },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_result_value.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
+    let proof_subject = transport_proof(
+        abs_goal.clone(),
+        disj_intro_proof(prem_subject, truth_proof(), 2),
+        vec![axiom_arc(eq_result_subject.clone(), 0)],
+    );
     accept_proof_evidence(
         &context,
         &abs_goal,
         &[],
-        std::slice::from_ref(&eq_result_value),
-        &proof_value,
+        from_ref(&eq_result_subject),
+        &proof_subject,
     )
     .unwrap();
 
     // Case 3: Direct transport of a `FloatMeaning` application with both float
     // and integer operands (`from_integer`), plus negative twins.
-    let from_int_premise = Proposition::DeclarationIdentity(
-        ClauseIdentity::float_result_equation(value.clone(), from_i32, format, [int_b.clone()])
-            .unwrap(),
-    );
-    let from_int_goal = Proposition::DeclarationIdentity(
-        ClauseIdentity::float_result_equation(result.clone(), from_i32, format, [int_a.clone()])
-            .unwrap(),
-    );
-    let eq_int = Proposition::Equal(int_a.clone(), int_b.clone());
-    let direct_axioms = [eq_result_value.clone(), eq_int.clone()];
-    let direct_proof = ProofNode {
-        conclusion: from_int_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: from_int_premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: axiom_proofs(&direct_axioms)
-                .into_iter()
-                .map(Arc::new)
-                .collect(),
-        },
-    };
-    accept_proof_evidence(
-        &context,
-        &from_int_goal,
-        std::slice::from_ref(&from_int_premise),
-        &direct_axioms,
-        &direct_proof,
-    )
-    .unwrap();
-
-    // Negative twin 1: wrong float equality (`other_float == value`).
-    let wrong_float_axioms = [
-        Proposition::Equal(other_float.clone(), value.clone()),
-        eq_int,
-    ];
-    let wrong_float_proof = ProofNode {
-        conclusion: from_int_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: from_int_premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: axiom_proofs(&wrong_float_axioms)
-                .into_iter()
-                .map(Arc::new)
-                .collect(),
-        },
-    };
-    assert!(
+    let from_int_premise = result_eq(subject.clone(), from_i32, int_second.clone());
+    let from_int_goal = result_eq(result.clone(), from_i32, int_first.clone());
+    let eq_int = prop_eq(int_first, int_second.clone());
+    let check_from_int = |axioms: &[Proposition]| {
+        let proof = transport_proof(
+            from_int_goal.clone(),
+            assumption_proof(from_int_premise.clone(), 0),
+            axiom_arcs(axioms),
+        );
         accept_proof_evidence(
             &context,
             &from_int_goal,
-            std::slice::from_ref(&from_int_premise),
-            &wrong_float_axioms,
-            &wrong_float_proof,
+            from_ref(&from_int_premise),
+            axioms,
+            &proof,
         )
-        .is_err()
-    );
-
-    // Negative twin 2: wrong integer equality (`int_other == int_b`).
-    let wrong_int_axioms = [
-        eq_result_value.clone(),
-        Proposition::Equal(int_other, int_b),
-    ];
-    let wrong_int_proof = ProofNode {
-        conclusion: from_int_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: from_int_premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: axiom_proofs(&wrong_int_axioms)
-                .into_iter()
-                .map(Arc::new)
-                .collect(),
-        },
     };
-    assert!(
-        accept_proof_evidence(
-            &context,
-            &from_int_goal,
-            std::slice::from_ref(&from_int_premise),
-            &wrong_int_axioms,
-            &wrong_int_proof,
-        )
-        .is_err()
-    );
+    check_from_int(&[eq_result_subject.clone(), eq_int.clone()]).unwrap();
+    // Negative twin 1: wrong float equality (`other_float == subject`).
+    assert!(check_from_int(&[prop_eq(other_float.clone(), subject.clone()), eq_int]).is_err());
+    // Negative twin 2: wrong integer equality (`int_other == int_second`).
+    assert!(check_from_int(&[eq_result_subject.clone(), prop_eq(int_other, int_second)]).is_err());
 
     // Negative twin 3: mismatched semantic operation (`negate` premise cannot
     // transport into a `square_root` conclusion).
-    let neg_premise = Proposition::DeclarationIdentity(
-        ClauseIdentity::float_result_equation(value.clone(), negate, format, [other_float.clone()])
-            .unwrap(),
+    let neg_premise = result_eq(subject, negate, other_float.clone());
+    let sqrt_goal = result_eq(result, sqrt, other_float);
+    let wrong_op_proof = transport_proof(
+        sqrt_goal.clone(),
+        assumption_proof(neg_premise.clone(), 0),
+        vec![axiom_arc(eq_result_subject.clone(), 0)],
     );
-    let sqrt_goal = Proposition::DeclarationIdentity(
-        ClauseIdentity::float_result_equation(result, sqrt, format, [other_float]).unwrap(),
-    );
-    let wrong_op_proof = ProofNode {
-        conclusion: sqrt_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: neg_premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![Arc::new(ProofNode {
-                conclusion: eq_result_value.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
     assert!(
         accept_proof_evidence(
             &context,
             &sqrt_goal,
-            std::slice::from_ref(&neg_premise),
-            std::slice::from_ref(&eq_result_value),
-            &wrong_op_proof,
+            from_ref(&neg_premise),
+            from_ref(&eq_result_subject),
+            &wrong_op_proof
         )
         .is_err()
     );
@@ -825,216 +597,80 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
 
 #[test]
 fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
-    use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
-    use std::sync::Arc;
+    use IeeeFloatComparisonKind::{Equal, LessOrEqual, LessThan, NotEqual};
 
     for (format, zero_val) in [
         (IeeeFloatFormat::Binary32, IeeeFloatValue::Binary32(0)),
         (IeeeFloatFormat::Binary64, IeeeFloatValue::Binary64(0)),
     ] {
-        let fty = ScalarType::IeeeFloat(format);
-        let value_id = ValueId::new(1).unwrap();
-        let temp_zero_id = ValueId::new(2).unwrap();
-        let other_id = ValueId::new(3).unwrap();
-        let context = PropositionContext::from_value_types([
-            (value_id, fty),
-            (temp_zero_id, fty),
-            (other_id, fty),
-        ])
-        .unwrap();
-
-        let value = ScalarTerm::value(value_id, fty);
-        let temp_zero = ScalarTerm::value(temp_zero_id, fty);
-        let other = ScalarTerm::value(other_id, fty);
+        let float_ty = ScalarType::IeeeFloat(format);
+        let context = typed_context(&[(1, float_ty), (2, float_ty), (3, float_ty)]);
+        let [subject, temp_zero, other] = [1, 2, 3].map(|raw| float_var(raw, format));
         let zero = ScalarTerm::IeeeFloatLiteral(zero_val);
-        let eq_temp_zero = Proposition::Equal(temp_zero.clone(), zero.clone());
-        let eq_other_zero = Proposition::Equal(other, zero.clone());
-
-        // Positive 1 & 2: `Equal` and `NotEqual` swap `(value, temp_zero)` -> `(0.0, value)`
-        // when `temp_zero = 0.0` moves the literal before the value in canonical order.
-        for kind in [
-            IeeeFloatComparisonKind::Equal,
-            IeeeFloatComparisonKind::NotEqual,
-        ] {
-            let premise = Proposition::ScalarIeeeFloatComparison {
-                kind,
-                format,
-                left: value.clone(),
-                right: temp_zero.clone(),
-            };
-            let goal = Proposition::ScalarIeeeFloatComparison {
-                kind,
-                format,
-                left: zero.clone(),
-                right: value.clone(),
-            };
-            let proof = ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: premise.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: eq_temp_zero.clone(),
-                        rule: ProofRule::SemanticAxiom { index: 0 },
-                    })],
-                },
-            };
-            accept_proof_evidence(
-                &context,
-                &goal,
-                std::slice::from_ref(&premise),
-                std::slice::from_ref(&eq_temp_zero),
-                &proof,
-            )
-            .unwrap();
-
-            // Negative twin: unrelated equality `other == 0.0` cannot swap `temp_zero`.
-            let bad_proof = ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: premise.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: eq_other_zero.clone(),
-                        rule: ProofRule::SemanticAxiom { index: 0 },
-                    })],
-                },
-            };
-            assert!(
-                accept_proof_evidence(
-                    &context,
-                    &goal,
-                    std::slice::from_ref(&premise),
-                    std::slice::from_ref(&eq_other_zero),
-                    &bad_proof,
-                )
-                .is_err()
+        let eq_temp_zero = prop_eq(temp_zero.clone(), zero.clone());
+        let eq_other_zero = prop_eq(other, zero.clone());
+        let cmp = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        };
+        let run_transport = |premise: &Proposition, goal: &Proposition, axiom: &Proposition| {
+            let proof = transport_proof(
+                goal.clone(),
+                assumption_proof(premise.clone(), 0),
+                vec![axiom_arc(axiom.clone(), 0)],
             );
+            accept_proof_evidence(&context, goal, from_ref(premise), from_ref(axiom), &proof)
+        };
+
+        // Positive 1 & 2: `Equal` and `NotEqual` swap `(subject, temp_zero)` -> `(0.0, subject)`
+        // when `temp_zero = 0.0` moves the literal before the value in canonical order.
+        for kind in [Equal, NotEqual] {
+            let premise = cmp(kind, subject.clone(), temp_zero.clone());
+            let goal = cmp(kind, zero.clone(), subject.clone());
+            run_transport(&premise, &goal, &eq_temp_zero).unwrap();
+            assert!(run_transport(&premise, &goal, &eq_other_zero).is_err());
         }
 
-        // Positive 3: `!(value == temp_zero)` transports across `temp_zero == 0.0`
-        // to `0.0 != value` and `!(0.0 == value)`.
-        let neg_premise = Proposition::Implication {
-            premise: Box::new(Proposition::ScalarIeeeFloatComparison {
-                kind: IeeeFloatComparisonKind::Equal,
-                format,
-                left: value.clone(),
-                right: temp_zero.clone(),
-            }),
-            conclusion: Box::new(Proposition::Falsehood),
-        };
+        // Positive 3: `!(subject == temp_zero)` transports across `temp_zero == 0.0`
+        // to `0.0 != subject` and `!(0.0 == subject)`.
+        let neg_premise = implication(
+            cmp(Equal, subject.clone(), temp_zero.clone()),
+            Proposition::Falsehood,
+        );
         for goal in [
-            Proposition::ScalarIeeeFloatComparison {
-                kind: IeeeFloatComparisonKind::NotEqual,
-                format,
-                left: zero.clone(),
-                right: value.clone(),
-            },
-            Proposition::Implication {
-                premise: Box::new(Proposition::ScalarIeeeFloatComparison {
-                    kind: IeeeFloatComparisonKind::Equal,
-                    format,
-                    left: zero.clone(),
-                    right: value.clone(),
-                }),
-                conclusion: Box::new(Proposition::Falsehood),
-            },
+            cmp(NotEqual, zero.clone(), subject.clone()),
+            implication(
+                cmp(Equal, zero.clone(), subject.clone()),
+                Proposition::Falsehood,
+            ),
         ] {
-            let proof = ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: neg_premise.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: eq_temp_zero.clone(),
-                        rule: ProofRule::SemanticAxiom { index: 0 },
-                    })],
-                },
-            };
-            accept_proof_evidence(
-                &context,
-                &goal,
-                std::slice::from_ref(&neg_premise),
-                std::slice::from_ref(&eq_temp_zero),
-                &proof,
-            )
-            .unwrap();
+            run_transport(&neg_premise, &goal, &eq_temp_zero).unwrap();
         }
 
         // Negative twins: asymmetric comparisons (`<`, `<=`) must never swap operands.
-        for kind in [
-            IeeeFloatComparisonKind::LessThan,
-            IeeeFloatComparisonKind::LessOrEqual,
-        ] {
-            let premise = Proposition::ScalarIeeeFloatComparison {
-                kind,
-                format,
-                left: value.clone(),
-                right: temp_zero.clone(),
-            };
-            let swapped_goal = Proposition::ScalarIeeeFloatComparison {
-                kind,
-                format,
-                left: zero.clone(),
-                right: value.clone(),
-            };
-            let bad_proof = ProofNode {
-                conclusion: swapped_goal.clone(),
-                rule: ProofRule::ValueEqualityTransport {
-                    premise: Arc::new(ProofNode {
-                        conclusion: premise.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    }),
-                    equalities: vec![Arc::new(ProofNode {
-                        conclusion: eq_temp_zero.clone(),
-                        rule: ProofRule::SemanticAxiom { index: 0 },
-                    })],
-                },
-            };
-            assert!(
-                accept_proof_evidence(
-                    &context,
-                    &swapped_goal,
-                    std::slice::from_ref(&premise),
-                    std::slice::from_ref(&eq_temp_zero),
-                    &bad_proof,
-                )
-                .is_err()
-            );
+        for kind in [LessThan, LessOrEqual] {
+            let premise = cmp(kind, subject.clone(), temp_zero.clone());
+            let swapped_goal = cmp(kind, zero.clone(), subject.clone());
+            assert!(run_transport(&premise, &swapped_goal, &eq_temp_zero).is_err());
         }
     }
 }
 
 #[test]
 fn declaration_identity_scalar_operands_transport_with_negative_twins() {
-    use semantic_vocabulary::{
-        ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
-        IntegerType, IntegerValue,
-    };
-    use std::sync::Arc;
-
-    let kept_id = ValueId::new(1).unwrap();
-    let result_id = ValueId::new(2).unwrap();
-    let count_id = ValueId::new(3).unwrap();
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = unsigned_type(64);
     let u64_scalar = ScalarType::Integer(u64_ty);
-    let context = PropositionContext::from_value_types([
-        (kept_id, ScalarType::Boolean),
-        (result_id, ScalarType::Boolean),
-        (count_id, u64_scalar),
-    ])
-    .unwrap();
-
-    let kept = ScalarTerm::value(kept_id, ScalarType::Boolean);
-    let result = ScalarTerm::value(result_id, ScalarType::Boolean);
-    let count = ScalarTerm::value(count_id, u64_scalar);
-    let seven = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(7)).unwrap();
+    let context = typed_context(&[
+        (1, ScalarType::Boolean),
+        (2, ScalarType::Boolean),
+        (3, u64_scalar),
+    ]);
+    let kept = value(1);
+    let result = value(2);
+    let count = int_var(3, u64_ty);
+    let seven = typed_lit(u64_ty, 7);
 
     let ensures_clause = |declaration: &str, arg_bool: ScalarTerm, arg_int: ScalarTerm| {
         Proposition::DeclarationIdentity(ClauseIdentity {
@@ -1074,101 +710,26 @@ fn declaration_identity_scalar_operands_transport_with_negative_twins() {
 
     let premise = ensures_clause("A::ensures", result.clone(), count.clone());
     let goal = ensures_clause("A::ensures", ScalarTerm::Boolean(true), seven.clone());
-    let eq_bool = Proposition::Equal(result.clone(), ScalarTerm::Boolean(true));
-    let eq_int = Proposition::Equal(count.clone(), seven.clone());
-
-    // Positive: rewriting both boolean and integer scalar operands via proved
-    // equalities checks cleanly through the mathematical kernel.
-    let proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: eq_bool.clone(),
-                    rule: ProofRule::Assumption { index: 1 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_int.clone(),
-                    rule: ProofRule::Assumption { index: 2 },
-                }),
+    let eq_bool = prop_eq(result.clone(), ScalarTerm::Boolean(true));
+    let eq_int = prop_eq(count, seven.clone());
+    let run_case = |target: &Proposition, first_eq: &Proposition| {
+        let assumptions = [premise.clone(), first_eq.clone(), eq_int.clone()];
+        let proof = transport_proof(
+            target.clone(),
+            assumption_proof(premise.clone(), 0),
+            vec![
+                assume_arc(first_eq.clone(), 1),
+                assume_arc(eq_int.clone(), 2),
             ],
-        },
+        );
+        accept_proof_evidence(&context, target, &assumptions, &[], &proof)
     };
-    accept_proof_evidence(
-        &context,
-        &goal,
-        &[premise.clone(), eq_bool.clone(), eq_int.clone()],
-        &[],
-        &proof,
-    )
-    .unwrap();
 
+    run_case(&goal, &eq_bool).unwrap();
     // Negative twin 1: wrong equality (`result == false`) must be refused.
-    let wrong_eq = Proposition::Equal(result, ScalarTerm::Boolean(false));
-    let bad_eq_proof = ProofNode {
-        conclusion: goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: wrong_eq.clone(),
-                    rule: ProofRule::Assumption { index: 1 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_int.clone(),
-                    rule: ProofRule::Assumption { index: 2 },
-                }),
-            ],
-        },
-    };
-    assert!(
-        accept_proof_evidence(
-            &context,
-            &goal,
-            &[premise.clone(), wrong_eq, eq_int.clone()],
-            &[],
-            &bad_eq_proof,
-        )
-        .is_err()
-    );
-
+    assert!(run_case(&goal, &prop_eq(result, ScalarTerm::Boolean(false))).is_err());
     // Negative twin 2: distinct declaration (`B::ensures` vs `A::ensures`) must
     // never share a skeleton predicate even with valid equalities.
     let other_decl_goal = ensures_clause("B::ensures", ScalarTerm::Boolean(true), seven);
-    let bad_decl_proof = ProofNode {
-        conclusion: other_decl_goal.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: Arc::new(ProofNode {
-                conclusion: premise.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            }),
-            equalities: vec![
-                Arc::new(ProofNode {
-                    conclusion: eq_bool.clone(),
-                    rule: ProofRule::Assumption { index: 1 },
-                }),
-                Arc::new(ProofNode {
-                    conclusion: eq_int.clone(),
-                    rule: ProofRule::Assumption { index: 2 },
-                }),
-            ],
-        },
-    };
-    assert!(
-        accept_proof_evidence(
-            &context,
-            &other_decl_goal,
-            &[premise, eq_bool, eq_int],
-            &[],
-            &bad_decl_proof,
-        )
-        .is_err()
-    );
+    assert!(run_case(&other_decl_goal, &eq_bool).is_err());
 }

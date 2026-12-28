@@ -30,6 +30,7 @@ pub(super) enum SolveOutcome {
 }
 
 impl Denotation {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn chain_congruence(
         &mut self,
         int: TermHandle,
@@ -39,19 +40,9 @@ impl Denotation {
         from: TermHandle,
         to: TermHandle,
         proof: TermHandle,
-        source_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let bound_variable = self.var(1);
-        let rewritten_term = if fixed_left {
-            self.binary_terms(operation, fixed, bound_variable)?
-        } else {
-            self.binary_terms(operation, bound_variable, fixed)?
-        };
-        let (body, base) = (
-            self.id(int, source_term, rewritten_term),
-            self.refl(int, source_term),
-        );
-        Ok(self.id_elim(int, from, to, proof, base, body))
+        let op_decl = self.binary_op_position(operation)?;
+        Ok(self.cong_binary_decl_side(int, op_decl, fixed_left, fixed, from, to, proof))
     }
 
     pub(super) fn chain_steps(
@@ -80,72 +71,32 @@ impl Denotation {
             let Some((current, expr)) = definition_proposition.as_equal() else {
                 return Ok(None);
             };
-            let (binary_op, next, sibling) = match expr {
-                ScalarTerm::ExactIntegerAdd {
-                    scalar_type: term_type,
-                    left: left_term,
-                    right: right_term,
-                } if *term_type == integer_type => {
-                    (BinaryOp::Add, left_term.as_ref(), right_term.as_ref())
-                }
-                ScalarTerm::ExactIntegerSubtract {
-                    scalar_type: term_type,
-                    left: left_term,
-                    right: right_term,
-                } if *term_type == integer_type => {
-                    (BinaryOp::Sub, left_term.as_ref(), right_term.as_ref())
-                }
-                ScalarTerm::ExactIntegerMultiply {
-                    scalar_type: term_type,
-                    left: left_term,
-                    right: right_term,
-                } if *term_type == integer_type => {
-                    (BinaryOp::Mul, left_term.as_ref(), right_term.as_ref())
-                }
-                ScalarTerm::DeclarationApplication { .. }
-                | ScalarTerm::Application { .. }
-                | ScalarTerm::StructuralRead { .. }
-                | ScalarTerm::IeeeFloatLiteral(_)
-                | ScalarTerm::Value { .. }
-                | ScalarTerm::BooleanField { .. }
-                | ScalarTerm::IntegerField { .. }
-                | ScalarTerm::IeeeFloatField { .. }
-                | ScalarTerm::ViewExtent { .. }
-                | ScalarTerm::Boolean(_)
-                | ScalarTerm::BooleanNot { .. }
-                | ScalarTerm::BooleanEqual { .. }
-                | ScalarTerm::IntegerEqual { .. }
-                | ScalarTerm::IntegerLessThan { .. }
-                | ScalarTerm::IntegerLessOrEqual { .. }
-                | ScalarTerm::IntegerBitwiseAnd { .. }
-                | ScalarTerm::IntegerBitwiseNot { .. }
-                | ScalarTerm::IntegerWiden { .. }
-                | ScalarTerm::IntegerExactCast { .. }
-                | ScalarTerm::IntegerBitwiseOr { .. }
-                | ScalarTerm::IntegerBitwiseXor { .. }
-                | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                | ScalarTerm::WrappingIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerShiftLeft { .. }
-                | ScalarTerm::ExactIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerAdd { .. }
-                | ScalarTerm::ExactIntegerSubtract { .. }
-                | ScalarTerm::ExactIntegerMultiply { .. }
-                | ScalarTerm::ExactIntegerDivide { .. }
-                | ScalarTerm::ExactIntegerRemainder { .. }
-                | ScalarTerm::WrappingIntegerDivide { .. }
-                | ScalarTerm::WrappingIntegerRemainder { .. }
-                | ScalarTerm::SaturatingIntegerDivide { .. }
-                | ScalarTerm::SaturatingIntegerRemainder { .. }
-                | ScalarTerm::Integer { .. }
-                | ScalarTerm::WrappingIntegerAdd { .. }
-                | ScalarTerm::SaturatingIntegerAdd { .. }
-                | ScalarTerm::WrappingIntegerSubtract { .. }
-                | ScalarTerm::SaturatingIntegerSubtract { .. }
-                | ScalarTerm::WrappingIntegerMultiply { .. }
-                | ScalarTerm::SaturatingIntegerMultiply { .. }
-                | ScalarTerm::ByteSequencePredicate { .. }
-                | ScalarTerm::WideInteger { .. }
-                | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
+            let (binary_op, next, sibling) = if let ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } = expr
+                && *scalar_type == integer_type
+            {
+                (BinaryOp::Add, left.as_ref(), right.as_ref())
+            } else if let ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } = expr
+                && *scalar_type == integer_type
+            {
+                (BinaryOp::Sub, left.as_ref(), right.as_ref())
+            } else if let ScalarTerm::ExactIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } = expr
+                && *scalar_type == integer_type
+            {
+                (BinaryOp::Mul, left.as_ref(), right.as_ref())
+            } else {
+                return Ok(None);
             };
             let (current_term, next_term, sibling_term) = (
                 self.fixed_scalar_term(current)?,
@@ -202,39 +153,40 @@ impl Denotation {
         Ok(Some(steps))
     }
 
-    fn lift_step_in_place(&mut self, step: &mut ChainStep, amt: u32) {
-        let mut sh = |handle| shift(&mut self.arena, handle, 0, amt);
-        step.definition = sh(step.definition);
-        step.literal = step.literal.map(&mut sh);
-        step.next = sh(step.next);
-        step.sibling = sh(step.sibling);
-        step.literal_term = sh(step.literal_term);
-        step.expression = sh(step.expression);
-        step.current = sh(step.current);
+    fn lift_step_in_place(&mut self, step: &mut ChainStep, amount: u32) {
+        let mut lift = |handle| shift(&mut self.arena, handle, 0, amount);
+        step.definition = lift(step.definition);
+        step.literal = step.literal.map(&mut lift);
+        step.next = lift(step.next);
+        step.sibling = lift(step.sibling);
+        step.literal_term = lift(step.literal_term);
+        step.expression = lift(step.expression);
+        step.current = lift(step.current);
     }
 
     pub(super) fn solve_divisor(
         &mut self,
-        ity: IntegerType,
+        integer_type: IntegerType,
         steps: &[ChainStep],
         target: TermHandle,
-        hyp: TermHandle,
+        hypothesis: TermHandle,
         mut current_value: i128,
         root: TermHandle,
     ) -> Result<Option<SolveOutcome>, BoundedDenotationError> {
-        let (int, mut current_term, mut eq, mut vt) = (
+        let (int, mut current_term, mut eq, mut value_term) = (
             self.integer_constant()?,
             target,
-            hyp,
+            hypothesis,
             self.integer_numeral(current_value)?,
         );
         for step in steps {
-            let fl = self.symmetry(int, current_term, step.expression, step.definition);
-            let mut bd = self.transitivity(int, step.expression, current_term, vt, fl, eq);
-            let mut expression = step.expression;
+            let flipped = self.symmetry(int, current_term, step.expression, step.definition);
+            let mut bound_eq =
+                self.transitivity(int, step.expression, current_term, value_term, flipped, eq);
+            let mut expr = step.expression;
             if let Some(lit) = step.literal {
-                let rw = self.binary_terms(step.op, step.next, step.literal_term)?;
-                let cg = self.chain_congruence(
+                let rewritten = self.binary_terms(step.op, step.next, step.literal_term)?;
+                let cong = self.chain_congruence(
                     int,
                     step.op,
                     step.next,
@@ -242,15 +194,21 @@ impl Denotation {
                     step.sibling,
                     step.literal_term,
                     lit,
-                    step.expression,
                 )?;
-                let cg = self.symmetry(int, step.expression, rw, cg);
-                bd = self.transitivity(int, rw, step.expression, vt, cg, bd);
-                expression = rw;
+                let cong_sym = self.symmetry(int, step.expression, rewritten, cong);
+                bound_eq = self.transitivity(
+                    int,
+                    rewritten,
+                    step.expression,
+                    value_term,
+                    cong_sym,
+                    bound_eq,
+                );
+                expr = rewritten;
             }
             match step.op {
                 BinaryOp::Add | BinaryOp::Sub => {
-                    let (iop, ilaw, nv) = if step.op == BinaryOp::Add {
+                    let (inv_op, inv_law, next_value) = if step.op == BinaryOp::Add {
                         let Some(next_value) = current_value.checked_sub(step.literal_value) else {
                             return Ok(None);
                         };
@@ -261,26 +219,30 @@ impl Denotation {
                         };
                         (BinaryOp::Add, CoreLaw::SubRightInv, next_value)
                     };
-                    let (nt, result_term) = (
-                        self.integer_numeral(nv)?,
-                        self.binary_terms(iop, vt, step.literal_term)?,
+                    let (next_val_t, result_term) = (
+                        self.integer_numeral(next_value)?,
+                        self.binary_terms(inv_op, value_term, step.literal_term)?,
                     );
-                    let inv = self.law(ilaw, &[step.next, step.literal_term, vt, bd])?;
-                    let Some(es) = self.numeral_binary_equation(
-                        iop,
+                    let inv_eq = self.law(
+                        inv_law,
+                        &[step.next, step.literal_term, value_term, bound_eq],
+                    )?;
+                    let Some(eval_eq) = self.numeral_binary_equation(
+                        inv_op,
                         IntegerValue::Signed(current_value),
                         IntegerValue::Signed(step.literal_value),
-                        IntegerValue::Signed(nv),
-                        vt,
+                        IntegerValue::Signed(next_value),
+                        value_term,
                         step.literal_term,
-                        nt,
+                        next_val_t,
                     )?
                     else {
                         return Ok(None);
                     };
-                    eq = self.transitivity(int, step.next, result_term, nt, inv, es);
-                    current_value = nv;
-                    vt = nt;
+                    eq =
+                        self.transitivity(int, step.next, result_term, next_val_t, inv_eq, eval_eq);
+                    current_value = next_value;
+                    value_term = next_val_t;
                 }
                 BinaryOp::Mul => {
                     if step.literal_value == 0 {
@@ -289,12 +251,12 @@ impl Denotation {
                     let Some(quotient_value) = current_value.checked_div(step.literal_value) else {
                         return Ok(None);
                     };
-                    let (qt, le_pv) = (
+                    let (quot_t, le_pv) = (
                         self.integer_numeral(quotient_value)?,
-                        self.le_of_eq(expression, vt, bd)?,
+                        self.le_of_eq(expr, value_term, bound_eq)?,
                     );
-                    let fl = self.symmetry(int, expression, vt, bd);
-                    let le_vp = self.le_of_eq(vt, expression, fl)?;
+                    let sym_bd = self.symmetry(int, expr, value_term, bound_eq);
+                    let le_vp = self.le_of_eq(value_term, expr, sym_bd)?;
                     let literal_is_positive = step.literal_value > 0;
                     let Some(literal_sign_evidence) = (if literal_is_positive {
                         self.integer_le_numeral(
@@ -309,7 +271,8 @@ impl Denotation {
                     }) else {
                         return Ok(None);
                     };
-                    let quotient_application = self.int_quot_terms(vt, step.literal_term)?;
+                    let quotient_application =
+                        self.int_quot_terms(value_term, step.literal_term)?;
                     let (upper_bound_input, lower_bound_input) = if literal_is_positive {
                         (le_pv, le_vp)
                     } else {
@@ -317,13 +280,13 @@ impl Denotation {
                     };
                     let upper = self.law(
                         CoreLaw::QuotBound {
-                            ty: ity,
+                            ty: integer_type,
                             upper: true,
                             positive: literal_is_positive,
                         },
                         &[
                             step.literal_term,
-                            vt,
+                            value_term,
                             step.next,
                             literal_sign_evidence,
                             upper_bound_input,
@@ -331,13 +294,13 @@ impl Denotation {
                     )?;
                     let lower = self.law(
                         CoreLaw::QuotBound {
-                            ty: ity,
+                            ty: integer_type,
                             upper: false,
                             positive: literal_is_positive,
                         },
                         &[
                             step.literal_term,
-                            vt,
+                            value_term,
                             step.next,
                             literal_sign_evidence,
                             lower_bound_input,
@@ -348,13 +311,13 @@ impl Denotation {
                         &[step.next, quotient_application, upper, lower],
                     )?;
                     let Some(numeral_quotient_evidence) = self.numeral_quotient(
-                        ity,
+                        integer_type,
                         IntegerValue::Signed(current_value),
                         IntegerValue::Signed(step.literal_value),
                         IntegerValue::Signed(quotient_value),
-                        vt,
+                        value_term,
                         step.literal_term,
-                        qt,
+                        quot_t,
                     )?
                     else {
                         return Ok(None);
@@ -363,49 +326,69 @@ impl Denotation {
                         int,
                         step.next,
                         quotient_application,
-                        qt,
+                        quot_t,
                         quotient_bound_equality,
                         numeral_quotient_evidence,
                     );
                     if quotient_value.checked_mul(step.literal_value) != Some(current_value) {
-                        let Some(pv) = quotient_value.checked_mul(step.literal_value) else {
+                        let Some(product_value) = quotient_value.checked_mul(step.literal_value)
+                        else {
                             return Ok(None);
                         };
-                        let bv = self.var(1);
-                        let pb = self.binary_terms(BinaryOp::Mul, bv, step.literal_term)?;
-                        let body = self.id(int, pb, vt);
-                        let rw = self.id_elim(int, step.next, qt, eq, bd, body);
-                        let pt = self.integer_numeral(pv)?;
-                        let Some(peq) = self.numeral_binary_equation(
+                        let bound_var = self.var(1);
+                        let prod_bound =
+                            self.binary_terms(BinaryOp::Mul, bound_var, step.literal_term)?;
+                        let body = self.id(int, prod_bound, value_term);
+                        let rewritten_eq = self.id_elim(int, step.next, quot_t, eq, bound_eq, body);
+                        let product_term = self.integer_numeral(product_value)?;
+                        let Some(product_eval_eq) = self.numeral_binary_equation(
                             BinaryOp::Mul,
                             IntegerValue::Signed(quotient_value),
                             IntegerValue::Signed(step.literal_value),
-                            IntegerValue::Signed(pv),
-                            qt,
+                            IntegerValue::Signed(product_value),
+                            quot_t,
                             step.literal_term,
-                            pt,
+                            product_term,
                         )?
                         else {
                             return Ok(None);
                         };
-                        let pa = self.binary_terms(BinaryOp::Mul, qt, step.literal_term)?;
-                        let fl = self.symmetry(int, pa, vt, rw);
-                        let to_p = self.transitivity(int, vt, pa, pt, fl, peq);
-                        let fl2 = self.symmetry(int, vt, pt, to_p);
-                        let (low_val, high_val, ls) = if pv < current_value {
-                            (pv, current_value, true)
+                        let product_app =
+                            self.binary_terms(BinaryOp::Mul, quot_t, step.literal_term)?;
+                        let sym_rw = self.symmetry(int, product_app, value_term, rewritten_eq);
+                        let to_prod = self.transitivity(
+                            int,
+                            value_term,
+                            product_app,
+                            product_term,
+                            sym_rw,
+                            product_eval_eq,
+                        );
+                        let prod_eq_val = self.symmetry(int, value_term, product_term, to_prod);
+                        let (low_val, high_val, left_side) = if product_value < current_value {
+                            (product_value, current_value, true)
                         } else {
-                            (current_value, pv, false)
+                            (current_value, product_value, false)
                         };
-                        let st = self.literal_order(
+                        let strict_ord = self.literal_order(
                             IntegerValue::Signed(low_val),
                             IntegerValue::Signed(high_val),
                         )?;
-                        let diag = self.ord_subst(true, ls, pt, vt, vt, fl2, st)?;
-                        return Ok(Some(SolveOutcome::Refuted(self.irreflexive(vt, diag)?)));
+                        let diag = self.ord_subst(
+                            true,
+                            left_side,
+                            product_term,
+                            value_term,
+                            value_term,
+                            prod_eq_val,
+                            strict_ord,
+                        )?;
+                        return Ok(Some(SolveOutcome::Refuted(
+                            self.irreflexive(value_term, diag)?,
+                        )));
                     }
                     current_value = quotient_value;
-                    vt = qt;
+                    value_term = quot_t;
                 }
             }
             current_term = step.next;
@@ -416,7 +399,7 @@ impl Denotation {
             .then_some(SolveOutcome::Root {
                 equality: eq,
                 quotient: current_value,
-                quotient_term: vt,
+                quotient_term: value_term,
             }))
     }
 
@@ -426,100 +409,154 @@ impl Denotation {
         mut eq: TermHandle,
         root: TermHandle,
         mut current_value: i128,
-        divd: TermHandle,
+        dividend_term: TermHandle,
     ) -> Result<Option<(i128, TermHandle)>, BoundedDenotationError> {
-        let (int, mut inner, mut vt) = (
+        let (int, mut inner, mut value_term) = (
             self.integer_constant()?,
             root,
             self.integer_numeral(current_value)?,
         );
         for step in steps {
-            let source_term = self.binary_terms(step.op, inner, step.sibling)?;
-            let cg = self.chain_congruence(
-                int,
-                step.op,
-                step.sibling,
-                false,
-                inner,
-                vt,
-                eq,
-                source_term,
-            )?;
-            let esib = self.binary_terms(step.op, vt, step.sibling)?;
-            let mut bd = self.transitivity(
+            let cong =
+                self.chain_congruence(int, step.op, step.sibling, false, inner, value_term, eq)?;
+            let with_sibling = self.binary_terms(step.op, value_term, step.sibling)?;
+            let mut bound_eq = self.transitivity(
                 int,
                 step.current,
                 step.expression,
-                esib,
+                with_sibling,
                 step.definition,
-                cg,
+                cong,
             );
-            let mut expression = esib;
+            let mut expr = with_sibling;
             if let Some(lit) = step.literal {
-                let cg = self.chain_congruence(
+                let lit_cong = self.chain_congruence(
                     int,
                     step.op,
-                    vt,
+                    value_term,
                     true,
                     step.sibling,
                     step.literal_term,
                     lit,
-                    esib,
                 )?;
-                let elit = self.binary_terms(step.op, vt, step.literal_term)?;
-                bd = self.transitivity(int, step.current, esib, elit, bd, cg);
-                expression = elit;
+                let with_literal = self.binary_terms(step.op, value_term, step.literal_term)?;
+                bound_eq = self.transitivity(
+                    int,
+                    step.current,
+                    with_sibling,
+                    with_literal,
+                    bound_eq,
+                    lit_cong,
+                );
+                expr = with_literal;
             }
-            let Some(ev) = step.op.eval_i128(current_value, step.literal_value) else {
+            let Some(eval_val) = step.op.eval_i128(current_value, step.literal_value) else {
                 return Ok(None);
             };
-            let evt = self.integer_numeral(ev)?;
-            let Some(es) = self.numeral_binary_equation(
+            let eval_term = self.integer_numeral(eval_val)?;
+            let Some(eval_eq) = self.numeral_binary_equation(
                 step.op,
                 IntegerValue::Signed(current_value),
                 IntegerValue::Signed(step.literal_value),
-                IntegerValue::Signed(ev),
-                vt,
+                IntegerValue::Signed(eval_val),
+                value_term,
                 step.literal_term,
-                evt,
+                eval_term,
             )?
             else {
                 return Ok(None);
             };
-            eq = self.transitivity(int, step.current, expression, evt, bd, es);
+            eq = self.transitivity(int, step.current, expr, eval_term, bound_eq, eval_eq);
             inner = step.current;
-            current_value = ev;
-            vt = evt;
+            current_value = eval_val;
+            value_term = eval_term;
         }
         Ok(self
             .arena
-            .structurally_equal(inner, divd)
+            .structurally_equal(inner, dividend_term)
             .then_some((current_value, eq)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn endpoint_contradiction(
         &mut self,
         below: bool,
-        subj: TermHandle,
-        v: i128,
-        vt: TermHandle,
-        bv: i128,
-        bt: TermHandle,
-        bev: TermHandle,
-        veq: TermHandle,
+        subject: TermHandle,
+        value: i128,
+        value_term: TermHandle,
+        bound_value: i128,
+        bound_term: TermHandle,
+        bound_ev: TermHandle,
+        value_eq: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let tr = self.ord_subst(false, !below, subj, vt, bt, veq, bev)?;
-        let (low_val, high_val) = if below { (v, bv) } else { (bv, v) };
-        let st = self.literal_order(
+        let transported = self.ord_subst(
+            false, !below, subject, value_term, bound_term, value_eq, bound_ev,
+        )?;
+        let (low_val, high_val) = if below {
+            (value, bound_value)
+        } else {
+            (bound_value, value)
+        };
+        let strict_ord = self.literal_order(
             IntegerValue::Signed(low_val),
             IntegerValue::Signed(high_val),
         )?;
         let contradiction = if below {
-            self.ord_trans(false, true, bt, vt, bt, tr, st)?
+            self.ord_trans(
+                false,
+                true,
+                bound_term,
+                value_term,
+                bound_term,
+                transported,
+                strict_ord,
+            )?
         } else {
-            self.ord_trans(true, false, bt, vt, bt, st, tr)?
+            self.ord_trans(
+                true,
+                false,
+                bound_term,
+                value_term,
+                bound_term,
+                strict_ord,
+                transported,
+            )?
         };
-        self.irreflexive(bt, contradiction)
+        self.irreflexive(bound_term, contradiction)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refute_out_of_interval_root(
+        &mut self,
+        target_ty: TermHandle,
+        root_t: TermHandle,
+        quotient_val: i128,
+        quotient_t: TermHandle,
+        equality: TermHandle,
+        low_val: i128,
+        lo_t: TermHandle,
+        lo_ev: TermHandle,
+        high_val: i128,
+        hi_t: TermHandle,
+        hi_ev: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let below = quotient_val < low_val;
+        let (bound_val, bound_t, bound_ev) = if below {
+            (low_val, lo_t, lo_ev)
+        } else {
+            (high_val, hi_t, hi_ev)
+        };
+        let empty_proof = self.endpoint_contradiction(
+            below,
+            root_t,
+            quotient_val,
+            quotient_t,
+            bound_val,
+            bound_t,
+            bound_ev,
+            equality,
+        )?;
+        Ok(self.empty_elim(target_ty, empty_proof))
     }
 
     pub(super) fn disjunct_3(&mut self, disjunct_index: usize, payload: TermHandle) -> TermHandle {
@@ -538,259 +575,271 @@ impl Denotation {
 
     pub(super) fn correlated_forbidden_roots_evidence(
         &mut self,
-        integer_correlated_forbidden_root_witness: &IntegerCorrelatedForbiddenRootWitness,
-        chk: &CheckedIntegerCorrelatedForbiddenRoots,
-        ax_ev: &[(Proposition, TermHandle)],
-        bd_ev: &[(Proposition, TermHandle)],
-        concl: &Proposition,
+        witness: &IntegerCorrelatedForbiddenRootWitness,
+        checked: &CheckedIntegerCorrelatedForbiddenRoots,
+        axiom_ev: &[(Proposition, TermHandle)],
+        bound_ev: &[(Proposition, TermHandle)],
+        conclusion: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let ity = chk.integer_type();
-        if ity.carrier() != IntegerCarrier::Fixed || ity.sign() != IntegerSign::Signed {
+        let integer_type = checked.integer_type();
+        if integer_type.carrier() != IntegerCarrier::Fixed
+            || integer_type.sign() != IntegerSign::Signed
+        {
             return Ok(None);
         }
         let (Some(IntegerValue::Signed(min)), Some(IntegerValue::Signed(max))) =
-            (ity.minimum_value(), ity.maximum_value())
+            (integer_type.minimum_value(), integer_type.maximum_value())
         else {
             return Ok(None);
         };
-        let Some(min_p1) = min.checked_add(1) else {
+        let Some(min_plus_one) = min.checked_add(1) else {
             return Ok(None);
         };
-        let [lo_b, hi_b] = bd_ev else {
+        let [lo_bound, hi_bound] = bound_ev else {
             return Ok(None);
         };
-        let expected_ax_len: usize = [
-            &integer_correlated_forbidden_root_witness.dividend,
-            &integer_correlated_forbidden_root_witness.divisor,
-        ]
-        .into_iter()
-        .map(|branch| {
-            branch.steps.len()
-                + branch
-                    .steps
-                    .iter()
-                    .filter(|step| step.literal_axiom.is_some())
-                    .count()
-        })
-        .sum();
-        if ax_ev.len() != expected_ax_len {
+        let expected_ax_len: usize = [&witness.dividend, &witness.divisor]
+            .into_iter()
+            .map(|branch| {
+                branch.steps.len()
+                    + branch
+                        .steps
+                        .iter()
+                        .filter(|step| step.literal_axiom.is_some())
+                        .count()
+            })
+            .sum();
+        if axiom_ev.len() != expected_ax_len {
             return Ok(None);
         }
-        let (int, root_t, divd_t, divr_t, (low_val, high_val)) = (
+        let (int, root_t, dividend_t, divisor_t, (low_val, high_val)) = (
             self.integer_constant()?,
-            self.fixed_scalar_term(chk.root())?,
-            self.fixed_scalar_term(chk.dividend())?,
-            self.fixed_scalar_term(chk.divisor())?,
-            chk.interval(),
+            self.fixed_scalar_term(checked.root())?,
+            self.fixed_scalar_term(checked.dividend())?,
+            self.fixed_scalar_term(checked.divisor())?,
+            checked.interval(),
         );
         let mut cursor = 0;
-        let (Some(mut d_steps), Some(mut r_steps)) = (
-            self.chain_steps(
-                &integer_correlated_forbidden_root_witness.dividend,
-                ity,
-                ax_ev,
-                &mut cursor,
-            )?,
-            self.chain_steps(
-                &integer_correlated_forbidden_root_witness.divisor,
-                ity,
-                ax_ev,
-                &mut cursor,
-            )?,
+        let (Some(mut dividend_steps), Some(mut divisor_steps)) = (
+            self.chain_steps(&witness.dividend, integer_type, axiom_ev, &mut cursor)?,
+            self.chain_steps(&witness.divisor, integer_type, axiom_ev, &mut cursor)?,
         ) else {
             return Ok(None);
         };
-        let ok = |step: &Self, xs: &[ChainStep], target_term: TermHandle| {
-            !xs.is_empty()
-                && step.arena.structurally_equal(xs[0].next, root_t)
-                && xs
-                    .windows(2)
-                    .all(|pair| step.arena.structurally_equal(pair[0].current, pair[1].next))
-                && step
+        let chain_valid = |denotation: &Self, steps: &[ChainStep], target_term: TermHandle| {
+            !steps.is_empty()
+                && denotation.arena.structurally_equal(steps[0].next, root_t)
+                && steps.windows(2).all(|pair| {
+                    denotation
+                        .arena
+                        .structurally_equal(pair[0].current, pair[1].next)
+                })
+                && denotation
                     .arena
-                    .structurally_equal(xs.last().expect("nonempty").current, target_term)
+                    .structurally_equal(steps.last().expect("nonempty").current, target_term)
         };
-        if cursor != ax_ev.len() || !ok(self, &d_steps, divd_t) || !ok(self, &r_steps, divr_t) {
+        if cursor != axiom_ev.len()
+            || !chain_valid(self, &dividend_steps, dividend_t)
+            || !chain_valid(self, &divisor_steps, divisor_t)
+        {
             return Ok(None);
         }
-        let mut bside = |pair: &Proposition,
-                         bound_value: i128,
-                         rr: bool|
+        let mut check_bound_side = |prop: &Proposition,
+                                    bound_value: i128,
+                                    root_on_right: bool|
          -> Result<Option<TermHandle>, BoundedDenotationError> {
-            let denoted = self.denote(pair)?;
+            let denoted = self.denote(prop)?;
             let Some(IntegerRelation::LessOrEqual { left, right }) = self.integer_relation(denoted)
             else {
                 return Ok(None);
             };
-            let bt = self.integer_numeral(bound_value)?;
-            let (ep, operand_term) = if rr { (left, right) } else { (right, left) };
-            Ok((self.arena.structurally_equal(ep, bt)
+            let bound_t = self.integer_numeral(bound_value)?;
+            let (endpoint, operand_term) = if root_on_right {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            Ok((self.arena.structurally_equal(endpoint, bound_t)
                 && self.arena.structurally_equal(operand_term, root_t))
-            .then_some(bt))
+            .then_some(bound_t))
         };
         let (Some(lo_t), Some(hi_t)) = (
-            bside(&lo_b.0, low_val, true)?,
-            bside(&hi_b.0, high_val, false)?,
+            check_bound_side(&lo_bound.0, low_val, true)?,
+            check_bound_side(&hi_bound.0, high_val, false)?,
         ) else {
             return Ok(None);
         };
-        let (z_t, one_t, m1_t, m2_t, mp1_t) = (
+        let (zero_t, one_t, neg1_t, neg2_t, min_p1_t) = (
             self.integer_numeral(0)?,
             self.integer_numeral(1)?,
             self.integer_numeral(-1)?,
             self.integer_numeral(-2)?,
-            self.integer_numeral(min_p1)?,
+            self.integer_numeral(min_plus_one)?,
         );
-        let (d0, d1, cb, dlm1) = (
-            self.order_term(false, divr_t, m2_t)?,
-            self.order_term(false, one_t, divr_t)?,
-            self.order_term(false, mp1_t, divd_t)?,
-            self.order_term(false, divr_t, m1_t)?,
+        let (divr_le_neg2, one_le_divr, dividend_safe, divr_le_neg1) = (
+            self.order_term(false, divisor_t, neg2_t)?,
+            self.order_term(false, one_t, divisor_t)?,
+            self.order_term(false, min_p1_t, dividend_t)?,
+            self.order_term(false, divisor_t, neg1_t)?,
         );
-        let conj = self.sigma(dlm1, cb);
-        let rest = self.tagged_sum(d1, conj);
-        let expected = self.tagged_sum(d0, rest);
-        let goal = self.denote(concl)?;
+        let conj = self.sigma(divr_le_neg1, dividend_safe);
+        let rest = self.tagged_sum(one_le_divr, conj);
+        let expected = self.tagged_sum(divr_le_neg2, rest);
+        let goal = self.denote(conclusion)?;
         if !self.arena.structurally_equal(expected, goal) {
             return Ok(None);
         }
-        let (cm1, c0) = (self.id(int, divr_t, m1_t), self.id(int, divr_t, z_t));
-        r_steps.reverse();
-        for step in &mut r_steps {
+        let (eq_neg1, eq_zero) = (
+            self.id(int, divisor_t, neg1_t),
+            self.id(int, divisor_t, zero_t),
+        );
+        divisor_steps.reverse();
+        for step in &mut divisor_steps {
             self.lift_step_in_place(step, 1);
         }
         let (lo_ev, hi_ev, hyp) = (
-            shift(&mut self.arena, lo_b.1, 0, 1),
-            shift(&mut self.arena, hi_b.1, 0, 1),
+            shift(&mut self.arena, lo_bound.1, 0, 1),
+            shift(&mut self.arena, hi_bound.1, 0, 1),
             self.var(0),
         );
 
-        let Some(outcome) = self.solve_divisor(ity, &r_steps, divr_t, hyp, 0, root_t)? else {
+        let Some(zero_outcome) =
+            self.solve_divisor(integer_type, &divisor_steps, divisor_t, hyp, 0, root_t)?
+        else {
             return Ok(None);
         };
-        let zbody = match outcome {
+        let zero_body = match zero_outcome {
             SolveOutcome::Refuted(empty_proof) => self.empty_elim(goal, empty_proof),
             SolveOutcome::Root {
                 equality,
                 quotient: quotient_val,
-                quotient_term: qt,
+                quotient_term: quotient_t,
             } => {
                 if quotient_val >= low_val && quotient_val <= high_val {
                     return Ok(None);
                 }
-                let below = quotient_val < low_val;
-                let (bv, bt, be) = if below {
-                    (low_val, lo_t, lo_ev)
-                } else {
-                    (high_val, hi_t, hi_ev)
-                };
-                let empty_proof = self.endpoint_contradiction(
-                    below,
+                self.refute_out_of_interval_root(
+                    goal,
                     root_t,
                     quotient_val,
-                    qt,
-                    bv,
-                    bt,
-                    be,
+                    quotient_t,
                     equality,
-                )?;
-                self.empty_elim(goal, empty_proof)
+                    low_val,
+                    lo_t,
+                    lo_ev,
+                    high_val,
+                    hi_t,
+                    hi_ev,
+                )?
             }
         };
-        let zbr = self.lam(c0, zbody);
-        let Some(m1_out) = self.solve_divisor(ity, &r_steps, divr_t, hyp, -1, root_t)? else {
+        let zero_branch = self.lam(eq_zero, zero_body);
+        let Some(neg1_outcome) =
+            self.solve_divisor(integer_type, &divisor_steps, divisor_t, hyp, -1, root_t)?
+        else {
             return Ok(None);
         };
-        let bproof = match m1_out {
-            SolveOutcome::Refuted(empty_proof) => self.empty_elim(cb, empty_proof),
+        let dividend_proof = match neg1_outcome {
+            SolveOutcome::Refuted(empty_proof) => self.empty_elim(dividend_safe, empty_proof),
             SolveOutcome::Root {
                 equality,
                 quotient: quotient_val,
-                quotient_term: qt,
+                quotient_term: quotient_t,
             } => {
                 if quotient_val < low_val || quotient_val > high_val {
-                    let below = quotient_val < low_val;
-                    let (bv, bt, be) = if below {
-                        (low_val, lo_t, lo_ev)
-                    } else {
-                        (high_val, hi_t, hi_ev)
-                    };
-                    let empty_proof = self.endpoint_contradiction(
-                        below,
+                    self.refute_out_of_interval_root(
+                        dividend_safe,
                         root_t,
                         quotient_val,
-                        qt,
-                        bv,
-                        bt,
-                        be,
+                        quotient_t,
                         equality,
-                    )?;
-                    self.empty_elim(cb, empty_proof)
+                        low_val,
+                        lo_t,
+                        lo_ev,
+                        high_val,
+                        hi_t,
+                        hi_ev,
+                    )?
                 } else {
-                    for step in &mut d_steps {
+                    for step in &mut dividend_steps {
                         self.lift_step_in_place(step, 1);
                     }
-                    let Some((ev, eeq)) =
-                        self.eval_dividend(&d_steps, equality, root_t, quotient_val, divd_t)?
+                    let Some((eval_val, eval_eq)) = self.eval_dividend(
+                        &dividend_steps,
+                        equality,
+                        root_t,
+                        quotient_val,
+                        dividend_t,
+                    )?
                     else {
                         return Ok(None);
                     };
-                    if ev == min {
+                    if eval_val == min {
                         return Ok(None);
                     }
-                    let evt = self.integer_numeral(ev)?;
-                    if ev > min && ev <= max {
+                    let eval_t = self.integer_numeral(eval_val)?;
+                    if eval_val > min && eval_val <= max {
                         let Some(ord) = self.integer_le_numeral(
-                            IntegerValue::Signed(min_p1),
-                            IntegerValue::Signed(ev),
+                            IntegerValue::Signed(min_plus_one),
+                            IntegerValue::Signed(eval_val),
                         )?
                         else {
                             return Ok(None);
                         };
-                        let fl = self.symmetry(int, divd_t, evt, eeq);
-                        self.ord_subst(false, false, evt, divd_t, mp1_t, fl, ord)?
+                        let sym_eq = self.symmetry(int, dividend_t, eval_t, eval_eq);
+                        self.ord_subst(false, false, eval_t, dividend_t, min_p1_t, sym_eq, ord)?
                     } else {
-                        let below = ev < min;
-                        let (ep, memory) = self.carrier_bound(chk.dividend(), below, &ity)?;
-                        let ept = self.fixed_scalar_term(&ep)?;
+                        let below = eval_val < min;
+                        let (ep, mem) =
+                            self.carrier_bound(checked.dividend(), below, &integer_type)?;
+                        let ep_t = self.fixed_scalar_term(&ep)?;
                         let empty_proof = self.endpoint_contradiction(
                             below,
-                            divd_t,
-                            ev,
-                            evt,
+                            dividend_t,
+                            eval_val,
+                            eval_t,
                             if below { min } else { max },
-                            ept,
-                            memory,
-                            eeq,
+                            ep_t,
+                            mem,
+                            eval_eq,
                         )?;
-                        self.empty_elim(cb, empty_proof)
+                        self.empty_elim(dividend_safe, empty_proof)
                     }
                 }
             }
         };
-        let dlm1_ev = self.le_of_eq(divr_t, m1_t, hyp)?;
-        let cpay = self.pair(dlm1_ev, bproof);
-        let (m1b, nb, pb) = (
-            self.disjunct_3(2, cpay),
+        let divr_le_neg1_ev = self.le_of_eq(divisor_t, neg1_t, hyp)?;
+        let neg1_payload = self.pair(divr_le_neg1_ev, dividend_proof);
+        let (neg1_body, neg_body, pos_body) = (
+            self.disjunct_3(2, neg1_payload),
             self.disjunct_3(0, hyp),
             self.disjunct_3(1, hyp),
         );
-        let (m1br, nbr, pbr) = (self.lam(cm1, m1b), self.lam(d0, nb), self.lam(d1, pb));
-        let split = self.law(CoreLaw::DivisorCaseSplit, &[divr_t])?;
-        let inner = self.tagged_sum(c0, d1);
-        let mid = self.tagged_sum(cm1, inner);
-        let s0 = self.var(0);
-        let (zb2, pb2) = (
-            shift(&mut self.arena, zbr, 0, 2),
-            shift(&mut self.arena, pbr, 0, 2),
+        let (neg1_branch, neg_branch, pos_branch) = (
+            self.lam(eq_neg1, neg1_body),
+            self.lam(divr_le_neg2, neg_body),
+            self.lam(one_le_divr, pos_body),
         );
-        let l3 = self.tagged_sum_elim(c0, d1, s0, zb2, pb2, goal);
-        let m1_one = self.lam(inner, l3);
-        let m1l = shift(&mut self.arena, m1br, 0, 1);
-        let l2 = self.tagged_sum_elim(cm1, inner, s0, m1l, m1_one, goal);
-        let top_one = self.lam(mid, l2);
-        Ok(Some(
-            self.tagged_sum_elim(d0, mid, split, nbr, top_one, goal),
-        ))
+        let split = self.law(CoreLaw::DivisorCaseSplit, &[divisor_t])?;
+        let inner = self.tagged_sum(eq_zero, one_le_divr);
+        let mid = self.tagged_sum(eq_neg1, inner);
+        let s0 = self.var(0);
+        let (zero_br_s2, pos_br_s2) = (
+            shift(&mut self.arena, zero_branch, 0, 2),
+            shift(&mut self.arena, pos_branch, 0, 2),
+        );
+        let level_3 = self.tagged_sum_elim(eq_zero, one_le_divr, s0, zero_br_s2, pos_br_s2, goal);
+        let neg1_one = self.lam(inner, level_3);
+        let neg1_br_s1 = shift(&mut self.arena, neg1_branch, 0, 1);
+        let level_2 = self.tagged_sum_elim(eq_neg1, inner, s0, neg1_br_s1, neg1_one, goal);
+        let top_one = self.lam(mid, level_2);
+        Ok(Some(self.tagged_sum_elim(
+            divr_le_neg2,
+            mid,
+            split,
+            neg_branch,
+            top_one,
+            goal,
+        )))
     }
 }

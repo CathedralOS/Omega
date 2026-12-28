@@ -1,55 +1,35 @@
 // Tests signed and unsigned wrapping subtraction bound mapping, minuend-floor evidence, and in-place target witnesses.
 
-use super::{literal, unsigned_literal, value};
+use super::{check_direct_witness, typed_lit};
 use crate::affine_witness;
 use crate::integer_rules::integer_affine::{
-    CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitness,
-    IntegerAffineWitnessError, check_integer_affine_witness, integer_affine_wrapping_evidence,
-    map_integer_affine_bound,
+    CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitnessError,
+    check_integer_affine_witness, integer_affine_wrapping_evidence, map_integer_affine_bound,
+};
+use crate::test_dsl::{
+    conjunction, int_context, int_var, prop_eq, prop_le, prop_lt, signed_type, typed_context,
+    unsigned_lit, unsigned_type, wrapping_add, wrapping_sub,
 };
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
-    ScalarType, ValueId,
+    IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
 };
-
-fn context(integer_type: IntegerType, values: u64) -> PropositionContext {
-    PropositionContext::from_value_types(
-        (1..=values).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(integer_type))),
-    )
-    .unwrap()
-}
-
-fn typed_literal(integer_type: IntegerType, number: i128) -> ScalarTerm {
-    match integer_type.sign() {
-        IntegerSign::Signed => literal(integer_type, number),
-        IntegerSign::Unsigned => unsigned_literal(integer_type, number as u128),
-    }
-}
-
-fn subtract(integer_type: IntegerType, left: ScalarTerm, right: ScalarTerm) -> ScalarTerm {
-    ScalarTerm::wrapping_integer_subtract(integer_type, left, right).unwrap()
-}
-
-fn add(integer_type: IntegerType, left: ScalarTerm, right: ScalarTerm) -> ScalarTerm {
-    ScalarTerm::wrapping_integer_add(integer_type, left, right).unwrap()
-}
 
 fn subtraction_row(
     integer_type: IntegerType,
     subtrahend: i128,
 ) -> (ScalarTerm, ScalarTerm, CheckedIntegerAffineForm) {
-    let operand = value(1, integer_type);
-    let defined = value(2, integer_type);
-    let axioms = [Proposition::Equal(
+    let operand = int_var(1, integer_type);
+    let defined = int_var(2, integer_type);
+    let axioms = [prop_eq(
         defined.clone(),
-        subtract(
+        wrapping_sub(
             integer_type,
             operand.clone(),
-            typed_literal(integer_type, subtrahend),
+            typed_lit(integer_type, subtrahend),
         ),
     )];
     let form = check_integer_affine_witness(
-        &context(integer_type, 2),
+        &int_context(2, integer_type),
         &axioms,
         &affine_witness(operand.clone(), defined.clone(), vec![0], vec![None]),
     )
@@ -57,47 +37,28 @@ fn subtraction_row(
     (operand, defined, form)
 }
 
-fn holds(relation: &Proposition, operand: &ScalarTerm, x: i128) -> bool {
+fn holds(relation: &Proposition, operand: &ScalarTerm, input: i128) -> bool {
     let number = |term: &ScalarTerm| match term.integer_value() {
         Some((_, IntegerValue::Signed(value))) => value,
         Some((_, IntegerValue::Unsigned(value))) => value as i128,
         None => panic!("one side of {relation:?} is a literal"),
     };
-    match relation {
-        Proposition::LessOrEqual(left, right) if left == operand => x <= number(right),
-        Proposition::LessOrEqual(left, right) if right == operand => number(left) <= x,
-        Proposition::LessThan(left, right) if left == operand => x < number(right),
-        Proposition::LessThan(left, right) if right == operand => number(left) < x,
-        other @ Proposition::Truth
-        | other @ Proposition::Falsehood
-        | other @ Proposition::Atom(_)
-        | other @ Proposition::CpuSupports(_)
-        | other @ Proposition::Equal(..)
-        | other @ Proposition::LessThan(..)
-        | other @ Proposition::LessOrEqual(..)
-        | other @ Proposition::IntegerMathEqual(..)
-        | other @ Proposition::IntegerMathLessThan(..)
-        | other @ Proposition::IntegerMathLessOrEqual(..)
-        | other @ Proposition::IeeeFloatComparison { .. }
-        | other @ Proposition::ScalarIeeeFloatComparison { .. }
-        | other @ Proposition::StructuralCaseMembership { .. }
-        | other @ Proposition::Conjunction(_)
-        | other @ Proposition::Disjunction(_)
-        | other @ Proposition::Implication { .. }
-        | other @ Proposition::ContentConservation(_)
-        | other @ Proposition::FloatIntegerConversion(_)
-        | other @ Proposition::IeeeFloatIntegerExact { .. }
-        | other @ Proposition::IntegerIeeeFloatExact { .. }
-        | other @ Proposition::DeclarationIdentity(_)
-        | other @ Proposition::IsMere(_)
-        | other @ Proposition::Squash(_)
-        | other @ Proposition::Boxed(_)
-        | other @ Proposition::Universal { .. }
-        | other @ Proposition::PortWritten { .. }
-        | other @ Proposition::ModelSpecificWritten { .. } => {
-            panic!("unexpected relation {other:?}")
+    if let Proposition::LessOrEqual(left, right) = relation {
+        if left == operand {
+            return input <= number(right);
+        }
+        if right == operand {
+            return number(left) <= input;
+        }
+    } else if let Proposition::LessThan(left, right) = relation {
+        if left == operand {
+            return input < number(right);
+        }
+        if right == operand {
+            return number(left) < input;
         }
     }
+    panic!("unexpected relation {relation:?}");
 }
 
 fn assert_subtraction_mapping_is_sound(integer_type: IntegerType, subtrahends: &[i128]) {
@@ -114,288 +75,246 @@ fn assert_subtraction_mapping_is_sound(integer_type: IntegerType, subtrahends: &
         let mut accepted = 0;
         for bound in minimum..=maximum {
             for (lower, strict) in [(true, false), (false, false), (true, true), (false, true)] {
-                let endpoint = typed_literal(integer_type, bound);
+                let endpoint = typed_lit(integer_type, bound);
                 let relation = match (lower, strict) {
-                    (true, false) => Proposition::LessOrEqual(endpoint, operand.clone()),
-                    (false, false) => Proposition::LessOrEqual(operand.clone(), endpoint),
-                    (true, true) => Proposition::LessThan(endpoint, operand.clone()),
-                    (false, true) => Proposition::LessThan(operand.clone(), endpoint),
+                    (true, false) => prop_le(endpoint, operand.clone()),
+                    (false, false) => prop_le(operand.clone(), endpoint),
+                    (true, true) => prop_lt(endpoint, operand.clone()),
+                    (false, true) => prop_lt(operand.clone(), endpoint),
                 };
                 let required = integer_affine_wrapping_evidence(&form, &relation)
                     .expect("one literal relation on the operand");
                 let expected_side = (subtrahend > 0 && !lower) || (subtrahend < 0 && lower);
-                assert_eq!(!required.is_empty(), expected_side, "c={subtrahend}");
+                assert_eq!(
+                    !required.is_empty(),
+                    expected_side,
+                    "subtrahend={subtrahend}"
+                );
                 if !required.is_empty() {
                     assert_eq!(
                         map_integer_affine_bound(&form, &relation),
                         Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing),
-                        "c={subtrahend} bound={bound}",
+                        "subtrahend={subtrahend} bound={bound}",
                     );
                 }
                 let premise = if required.is_empty() {
                     relation.clone()
                 } else {
-                    Proposition::Conjunction(
+                    conjunction(
                         std::iter::once(relation.clone())
                             .chain(required.iter().cloned())
-                            .collect(),
+                            .collect::<Vec<_>>(),
                     )
                 };
                 let Ok(conclusion) = map_integer_affine_bound(&form, &premise) else {
                     continue;
                 };
                 accepted += 1;
-                for minuend in minimum..=maximum {
-                    if !holds(&relation, &operand, minuend)
-                        || !required.iter().all(|fact| holds(fact, &operand, minuend))
+                for input in minimum..=maximum {
+                    if !holds(&relation, &operand, input)
+                        || !required.iter().all(|fact| holds(fact, &operand, input))
                     {
                         continue;
                     }
-                    let wrapped_difference = wrap(minuend - subtrahend);
+                    let difference = wrap(input - subtrahend);
                     assert!(
-                        holds(&conclusion, &defined, wrapped_difference),
-                        "{premise:?} admits x={minuend}, whose difference {wrapped_difference} breaks {conclusion:?}",
+                        holds(&conclusion, &defined, difference),
+                        "{premise:?} admits input={input}, whose difference {difference} breaks {conclusion:?}",
                     );
                 }
             }
         }
-        assert!(accepted > 0, "c={subtrahend} maps some bound");
+        assert!(accepted > 0, "subtrahend={subtrahend} maps some bound");
     }
 }
 
 #[test]
 fn unsigned_wrapping_subtraction_maps_every_accepted_bound_soundly() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    assert_subtraction_mapping_is_sound(integer_type, &[0, 1, 5, 200, 255]);
+    assert_subtraction_mapping_is_sound(unsigned_type(8), &[0, 1, 5, 200, 255]);
 }
 
 #[test]
 fn signed_wrapping_subtraction_maps_every_accepted_bound_soundly() {
-    let integer_type = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-    assert_subtraction_mapping_is_sound(integer_type, &[-128, -3, -1, 0, 1, 5, 127]);
+    assert_subtraction_mapping_is_sound(signed_type(8), &[-128, -3, -1, 0, 1, 5, 127]);
 }
 
 #[test]
 fn unsigned_wrapping_subtraction_demands_exactly_the_minuend_floor() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let bound = |number| unsigned_literal(integer_type, number);
+    let integer_type = unsigned_type(8);
+    let lit = |number| unsigned_lit(integer_type, number);
     let (operand, defined, form) = subtraction_row(integer_type, 1);
 
-    let upper = Proposition::LessOrEqual(operand.clone(), bound(10));
-    let floor = Proposition::LessOrEqual(bound(1), operand.clone());
+    let upper = prop_le(operand.clone(), lit(10));
+    let floor = prop_le(lit(1), operand.clone());
     assert_eq!(
         integer_affine_wrapping_evidence(&form, &upper),
         Ok(vec![floor.clone()])
     );
     assert_eq!(
         map_integer_affine_bound(&form, &upper),
-        Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing),
+        Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing)
+    );
+    assert_eq!(
+        map_integer_affine_bound(&form, &conjunction([upper.clone(), floor.clone()])),
+        Ok(prop_le(defined.clone(), lit(9)))
     );
     assert_eq!(
         map_integer_affine_bound(
             &form,
-            &Proposition::Conjunction(vec![upper.clone(), floor.clone()])
+            &conjunction([prop_lt(operand.clone(), lit(10)), floor.clone()])
         ),
-        Ok(Proposition::LessOrEqual(defined.clone(), bound(9))),
-    );
-    let strict = Proposition::LessThan(operand.clone(), bound(10));
-    assert_eq!(
-        map_integer_affine_bound(
-            &form,
-            &Proposition::Conjunction(vec![strict, floor.clone()])
-        ),
-        Ok(Proposition::LessThan(defined.clone(), bound(9))),
+        Ok(prop_lt(defined.clone(), lit(9)))
     );
 
     for wrong in [
-        Proposition::LessOrEqual(bound(2), operand.clone()),
-        Proposition::LessOrEqual(bound(0), operand.clone()),
-        Proposition::LessOrEqual(operand.clone(), bound(254)),
-        Proposition::LessOrEqual(bound(1), defined.clone()),
+        prop_le(lit(2), operand.clone()),
+        prop_le(lit(0), operand.clone()),
+        prop_le(operand.clone(), lit(254)),
+        prop_le(lit(1), defined.clone()),
     ] {
         assert_eq!(
-            map_integer_affine_bound(
-                &form,
-                &Proposition::Conjunction(vec![upper.clone(), wrong.clone()])
-            ),
+            map_integer_affine_bound(&form, &conjunction([upper.clone(), wrong.clone()])),
             Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected),
             "{wrong:?}",
         );
     }
 
-    let lower = Proposition::LessOrEqual(bound(3), operand.clone());
+    let lower = prop_le(lit(3), operand.clone());
     assert_eq!(integer_affine_wrapping_evidence(&form, &lower), Ok(vec![]));
     assert_eq!(
         map_integer_affine_bound(&form, &lower),
-        Ok(Proposition::LessOrEqual(bound(2), defined.clone())),
+        Ok(prop_le(lit(2), defined))
     );
     assert_eq!(
-        map_integer_affine_bound(&form, &Proposition::Conjunction(vec![lower, floor])),
-        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected),
+        map_integer_affine_bound(&form, &conjunction([lower, floor])),
+        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected)
     );
     assert_eq!(
-        map_integer_affine_bound(&form, &Proposition::LessOrEqual(bound(0), operand.clone())),
-        Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
+        map_integer_affine_bound(&form, &prop_le(lit(0), operand)),
+        Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
     );
 }
 
 #[test]
 fn a_wrapping_target_spelled_in_place_is_its_own_definition() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let bound = |number| unsigned_literal(integer_type, number);
-    let operand = value(1, integer_type);
-    let context = context(integer_type, 2);
-    let in_place = |target: ScalarTerm| {
-        check_integer_affine_witness(
-            &context,
-            &[],
-            &IntegerAffineWitness {
-                root: operand.clone(),
-                target,
-                definition_axioms: vec![],
-                literal_axioms: vec![],
-            },
-        )
-    };
+    let integer_type = unsigned_type(8);
+    let lit = |number| unsigned_lit(integer_type, number);
+    let operand = int_var(1, integer_type);
+    let context = int_context(2, integer_type);
 
-    let difference = subtract(integer_type, operand.clone(), bound(1));
-    let form = in_place(difference.clone()).expect("an in-place difference checks");
-    let upper = Proposition::LessOrEqual(operand.clone(), bound(4));
-    let floor = Proposition::LessOrEqual(bound(1), operand.clone());
+    let difference = wrapping_sub(integer_type, operand.clone(), lit(1));
+    let form = check_direct_witness(&context, &operand, &difference)
+        .expect("an in-place difference checks");
+    let upper = prop_le(operand.clone(), lit(4));
+    let floor = prop_le(lit(1), operand.clone());
     assert_eq!(
         map_integer_affine_bound(&form, &upper),
-        Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing),
+        Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing)
+    );
+    assert_eq!(
+        map_integer_affine_bound(&form, &conjunction([upper.clone(), floor])),
+        Ok(prop_le(difference.clone(), lit(3)))
     );
     assert_eq!(
         map_integer_affine_bound(
             &form,
-            &Proposition::Conjunction(vec![upper.clone(), floor.clone()])
+            &conjunction([upper.clone(), prop_le(lit(1), difference)])
         ),
-        Ok(Proposition::LessOrEqual(difference.clone(), bound(3))),
-    );
-    assert_eq!(
-        map_integer_affine_bound(
-            &form,
-            &Proposition::Conjunction(vec![
-                upper.clone(),
-                Proposition::LessOrEqual(bound(1), difference.clone()),
-            ])
-        ),
-        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected),
+        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected)
     );
 
     for sum in [
-        add(integer_type, operand.clone(), bound(1)),
-        add(integer_type, bound(1), operand.clone()),
+        wrapping_add(integer_type, operand.clone(), lit(1)),
+        wrapping_add(integer_type, lit(1), operand.clone()),
     ] {
-        let form = in_place(sum.clone()).expect("an in-place sum checks");
+        let form = check_direct_witness(&context, &operand, &sum).expect("an in-place sum checks");
         assert_eq!(
             map_integer_affine_bound(&form, &upper),
-            Ok(Proposition::LessOrEqual(sum.clone(), bound(5))),
+            Ok(prop_le(sum.clone(), lit(5)))
         );
-        let lower = Proposition::LessOrEqual(bound(2), operand.clone());
+        let lower = prop_le(lit(2), operand.clone());
         assert_eq!(
             map_integer_affine_bound(&form, &lower),
-            Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing),
+            Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing)
         );
         assert_eq!(
             map_integer_affine_bound(
                 &form,
-                &Proposition::Conjunction(vec![
-                    lower,
-                    Proposition::LessOrEqual(operand.clone(), bound(254)),
-                ])
+                &conjunction([lower, prop_le(operand.clone(), lit(254))])
             ),
-            Ok(Proposition::LessOrEqual(bound(3), sum)),
+            Ok(prop_le(lit(3), sum))
         );
     }
 }
 
 #[test]
 fn an_in_place_step_follows_the_chain_it_extends() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let bound = |number| unsigned_literal(integer_type, number);
-    let operand = value(1, integer_type);
-    let defined = value(2, integer_type);
-    let context = context(integer_type, 2);
-    let axioms = [Proposition::Equal(
+    let integer_type = unsigned_type(8);
+    let lit = |number| unsigned_lit(integer_type, number);
+    let operand = int_var(1, integer_type);
+    let defined = int_var(2, integer_type);
+    let context = int_context(2, integer_type);
+    let axioms = [prop_eq(
         defined.clone(),
-        add(integer_type, operand.clone(), bound(2)),
+        wrapping_add(integer_type, operand.clone(), lit(2)),
     )];
-    let difference = subtract(integer_type, defined.clone(), bound(1));
+    let difference = wrapping_sub(integer_type, defined.clone(), lit(1));
     let form = check_integer_affine_witness(
         &context,
         &axioms,
         &affine_witness(operand.clone(), difference.clone(), vec![0], vec![None]),
     )
     .expect("an in-place step extends a cited chain");
-    let upper = Proposition::LessOrEqual(operand.clone(), bound(10));
-    let floor = Proposition::LessOrEqual(bound(1), defined.clone());
+    let upper = prop_le(operand.clone(), lit(10));
+    let floor = prop_le(lit(1), defined);
     assert_eq!(
         integer_affine_wrapping_evidence(&form, &upper),
         Ok(vec![floor.clone()])
     );
     assert_eq!(
-        map_integer_affine_bound(&form, &Proposition::Conjunction(vec![upper.clone(), floor])),
-        Ok(Proposition::LessOrEqual(difference, bound(11))),
+        map_integer_affine_bound(&form, &conjunction([upper.clone(), floor])),
+        Ok(prop_le(difference, lit(11)))
     );
     assert_eq!(
         map_integer_affine_bound(
             &form,
-            &Proposition::Conjunction(vec![
-                upper,
-                Proposition::LessOrEqual(bound(1), operand.clone()),
-            ])
+            &conjunction([upper, prop_le(lit(1), operand.clone())])
         ),
-        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected),
+        Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected)
     );
-
     assert_eq!(
         check_integer_affine_witness(
             &context,
             &axioms,
             &affine_witness(
                 operand.clone(),
-                subtract(integer_type, operand, bound(1)),
+                wrapping_sub(integer_type, operand, lit(1)),
                 vec![0],
-                vec![None]
+                vec![None],
             ),
         ),
-        Err(IntegerAffineWitnessError::TargetMismatch),
+        Err(IntegerAffineWitnessError::TargetMismatch)
     );
 }
 
 #[test]
 fn in_place_targets_outside_one_literal_step_reject() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let wide = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
-    let bound = |number| unsigned_literal(integer_type, number);
-    let operand = value(1, integer_type);
-    let other = value(2, integer_type);
-    let context = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Integer(integer_type)),
-        (ValueId::new(2).unwrap(), ScalarType::Integer(integer_type)),
-        (ValueId::new(3).unwrap(), ScalarType::Integer(wide)),
-    ])
-    .unwrap();
-    let in_place = |root: &ScalarTerm, target: ScalarTerm| {
-        check_integer_affine_witness(
-            &context,
-            &[],
-            &IntegerAffineWitness {
-                root: root.clone(),
-                target,
-                definition_axioms: vec![],
-                literal_axioms: vec![],
-            },
-        )
-    };
+    let integer_type = unsigned_type(8);
+    let wide = unsigned_type(16);
+    let lit = |number| unsigned_lit(integer_type, number);
+    let operand = int_var(1, integer_type);
+    let other = int_var(2, integer_type);
+    let context = typed_context(&[
+        (1, ScalarType::Integer(integer_type)),
+        (2, ScalarType::Integer(integer_type)),
+        (3, ScalarType::Integer(wide)),
+    ]);
     for target in [
-        subtract(integer_type, bound(10), operand.clone()),
-        subtract(integer_type, other.clone(), bound(1)),
+        wrapping_sub(integer_type, lit(10), operand.clone()),
+        wrapping_sub(integer_type, other.clone(), lit(1)),
     ] {
         assert_eq!(
-            in_place(&operand, target.clone()),
+            check_direct_witness(&context, &operand, &target),
             Err(IntegerAffineWitnessError::EmptyDefinitionChain),
             "{target:?}",
         );
@@ -403,23 +322,20 @@ fn in_place_targets_outside_one_literal_step_reject() {
     // Two-variable wrapping add/subtract are admitted on the direct four-corner
     // route and require both lower and upper bounds on both operands.
     for target in [
-        subtract(integer_type, operand.clone(), other.clone()),
-        add(integer_type, operand.clone(), other.clone()),
-        add(integer_type, operand.clone(), operand.clone()),
+        wrapping_sub(integer_type, operand.clone(), other.clone()),
+        wrapping_add(integer_type, operand.clone(), other),
+        wrapping_add(integer_type, operand.clone(), operand.clone()),
     ] {
-        let form = in_place(&operand, target.clone()).expect("two-variable wrapping form");
+        let form =
+            check_direct_witness(&context, &operand, &target).expect("two-variable wrapping form");
         assert!(
-            map_integer_affine_bound(&form, &Proposition::LessOrEqual(operand.clone(), bound(10)),)
-                .is_err(),
+            map_integer_affine_bound(&form, &prop_le(operand.clone(), lit(10))).is_err(),
             "single-operand bound must not satisfy two-variable wrapping form {target:?}",
         );
     }
-    let wide_operand = value(3, wide);
+    let wide_target = wrapping_sub(wide, int_var(3, wide), unsigned_lit(wide, 1));
     assert_eq!(
-        in_place(
-            &operand,
-            subtract(wide, wide_operand, unsigned_literal(wide, 1))
-        ),
-        Err(IntegerAffineWitnessError::TargetTypeMismatch),
+        check_direct_witness(&context, &operand, &wide_target),
+        Err(IntegerAffineWitnessError::TargetTypeMismatch)
     );
 }

@@ -201,6 +201,7 @@ impl SourceIntegerTheory {
     /// establish nonnegativity before using this as an exact conversion.
     /// Both roots have depth zero. Only the zero root is reachable for an
     /// unsigned argument.
+    #[cfg(test)]
     pub fn natural_depth(
         arena: &mut TermArena,
         signature: &[Declaration],
@@ -425,44 +426,20 @@ impl Denotation {
         while let Term::Apply { function, .. } = self.arena.get(head) {
             head = function;
         }
-        match self.arena.get(head) {
-            Term::Variable(_) => return Ok(term),
-            Term::Constant { declaration, .. } => {
-                if let Some(decl) = self.declarations.get(declaration as usize)
-                    && (retained(declaration)
-                        || (decl.body.is_none()
-                            && !matches!(
-                                decl.kind,
-                                mathematical_kernel::DeclarationKind::Recursor { .. }
-                            )))
-                {
-                    return Ok(term);
-                }
-            }
-            Term::Dummy
-            | Term::Sort(_)
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Apply { .. }
-            | Term::Sigma { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::CaseTwo { .. }
-            | Term::Id { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => {}
+        let head_term = self.arena.get(head);
+        if matches!(head_term, Term::Variable(_)) {
+            return Ok(term);
+        }
+        if let Term::Constant { declaration, .. } = head_term
+            && let Some(decl) = self.declarations.get(declaration as usize)
+            && (retained(declaration)
+                || (decl.body.is_none()
+                    && !matches!(
+                        decl.kind,
+                        mathematical_kernel::DeclarationKind::Recursor { .. }
+                    )))
+        {
+            return Ok(term);
         }
         let signature = Signature::from_declarations(self.declarations.clone());
         weak_head_normalize_retaining(
@@ -690,54 +667,30 @@ impl Denotation {
                 .ord_subst(strict, false, rc, right_term, left_term, rr, first)
                 .map(Some);
         }
-        match self.arena.get(goal) {
-            Term::Sigma { domain, codomain } => {
-                let Some(first_proof) = self.closed_source_predicate(domain, depth + 1)? else {
-                    return Ok(None);
-                };
-                let rest = substitute(&mut self.arena, codomain, first_proof);
-                let Some(second_proof) = self.closed_source_predicate(rest, depth + 1)? else {
-                    return Ok(None);
-                };
-                Ok(Some(self.pair(first_proof, second_proof)))
+        let goal_term = self.arena.get(goal);
+        if let Term::Sigma { domain, codomain } = goal_term {
+            let Some(first_proof) = self.closed_source_predicate(domain, depth + 1)? else {
+                return Ok(None);
+            };
+            let rest = substitute(&mut self.arena, codomain, first_proof);
+            let Some(second_proof) = self.closed_source_predicate(rest, depth + 1)? else {
+                return Ok(None);
+            };
+            Ok(Some(self.pair(first_proof, second_proof)))
+        } else if let Term::Box { ty } = goal_term {
+            let Term::Pi { domain, codomain } = self.arena.get(ty) else {
+                return Ok(None);
+            };
+            if !matches!(self.arena.get(domain), Term::Empty)
+                || !matches!(self.arena.get(codomain), Term::Empty)
+            {
+                return Ok(None);
             }
-            Term::Box { ty } => {
-                let Term::Pi { domain, codomain } = self.arena.get(ty) else {
-                    return Ok(None);
-                };
-                if !matches!(self.arena.get(domain), Term::Empty)
-                    || !matches!(self.arena.get(codomain), Term::Empty)
-                {
-                    return Ok(None);
-                }
-                let body = self.var(0);
-                let value = self.lam(domain, body);
-                Ok(Some(self.arena.insert(Term::BoxIntro { ty, value })))
-            }
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Sort(_)
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Apply { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::CaseTwo { .. }
-            | Term::Id { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
-            | Term::Constant { .. } => Ok(None),
+            let body = self.var(0);
+            let value = self.lam(domain, body);
+            Ok(Some(self.arena.insert(Term::BoxIntro { ty, value })))
+        } else {
+            Ok(None)
         }
     }
 
@@ -750,66 +703,44 @@ impl Denotation {
             return Err(BoundedDenotationError::DepthLimitExceeded);
         }
         let head = self.source_head(term)?;
-        let node = match self.arena.get(head) {
-            Term::Constant { levels, .. } if levels.is_empty() => return Ok(head),
-            Term::Apply { function, argument } => {
-                let nf = self.source_normal_proposition(function, depth + 1)?;
-                let na = self.source_normal_proposition(argument, depth + 1)?;
-                if nf == function && na == argument {
-                    return Ok(head);
-                }
-                Term::Apply {
-                    function: nf,
-                    argument: na,
-                }
+        let node = if let Term::Constant { levels, .. } = self.arena.get(head)
+            && levels.is_empty()
+        {
+            return Ok(head);
+        } else if let Term::Apply { function, argument } = self.arena.get(head) {
+            let nf = self.source_normal_proposition(function, depth + 1)?;
+            let na = self.source_normal_proposition(argument, depth + 1)?;
+            if nf == function && na == argument {
+                return Ok(head);
             }
-            Term::Id { ty, left, right } => {
-                let nt = self.source_normal_proposition(ty, depth + 1)?;
-                let nl = self.source_normal_proposition(left, depth + 1)?;
-                let nr = self.source_normal_proposition(right, depth + 1)?;
-                if nt == ty && nl == left && nr == right {
-                    return Ok(head);
-                }
-                Term::Id {
-                    ty: nt,
-                    left: nl,
-                    right: nr,
-                }
+            Term::Apply {
+                function: nf,
+                argument: na,
             }
-            Term::Sigma { domain, codomain } => {
-                let nd = self.source_normal_proposition(domain, depth + 1)?;
-                let nc = self.source_normal_proposition(codomain, depth + 1)?;
-                if nd == domain && nc == codomain {
-                    return Ok(head);
-                }
-                Term::Sigma {
-                    domain: nd,
-                    codomain: nc,
-                }
+        } else if let Term::Id { ty, left, right } = self.arena.get(head) {
+            let nt = self.source_normal_proposition(ty, depth + 1)?;
+            let nl = self.source_normal_proposition(left, depth + 1)?;
+            let nr = self.source_normal_proposition(right, depth + 1)?;
+            if nt == ty && nl == left && nr == right {
+                return Ok(head);
             }
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Sort(_)
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::CaseTwo { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
-            | Term::Constant { .. } => return Ok(head),
+            Term::Id {
+                ty: nt,
+                left: nl,
+                right: nr,
+            }
+        } else if let Term::Sigma { domain, codomain } = self.arena.get(head) {
+            let nd = self.source_normal_proposition(domain, depth + 1)?;
+            let nc = self.source_normal_proposition(codomain, depth + 1)?;
+            if nd == domain && nc == codomain {
+                return Ok(head);
+            }
+            Term::Sigma {
+                domain: nd,
+                codomain: nc,
+            }
+        } else {
+            return Ok(head);
         };
         Ok(self.arena.insert(node))
     }

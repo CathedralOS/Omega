@@ -8,33 +8,9 @@ use semantic_vocabulary::{
 pub(crate) fn establishes(premise: &Proposition, conclusion: &Proposition) -> bool {
     // When either cancellation identity proves `left == right`, it equally proves
     // `left <= right` (and `right <= left` by the symmetric checks below).
-    let (left, right) = match conclusion {
-        Proposition::Equal(left, right) | Proposition::LessOrEqual(left, right) => (left, right),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return false,
+    let (Proposition::Equal(left, right) | Proposition::LessOrEqual(left, right)) = conclusion
+    else {
+        return false;
     };
     let mut conjuncts = Vec::new();
     collect_conjuncts(premise, &mut conjuncts);
@@ -46,38 +22,15 @@ pub(crate) fn establishes(premise: &Proposition, conclusion: &Proposition) -> bo
 }
 
 fn collect_conjuncts<'a>(proposition: &'a Proposition, out: &mut Vec<&'a Proposition>) {
-    match proposition {
-        Proposition::Truth => {}
-        Proposition::Conjunction(parts) => {
-            for part in parts {
-                collect_conjuncts(part, out);
-            }
+    if matches!(proposition, Proposition::Truth) {
+        return;
+    }
+    if let Proposition::Conjunction(parts) = proposition {
+        for part in parts {
+            collect_conjuncts(part, out);
         }
-        other @ Proposition::Falsehood
-        | other @ Proposition::Atom(_)
-        | other @ Proposition::CpuSupports(_)
-        | other @ Proposition::Equal(..)
-        | other @ Proposition::LessThan(..)
-        | other @ Proposition::LessOrEqual(..)
-        | other @ Proposition::IntegerMathEqual(..)
-        | other @ Proposition::IntegerMathLessThan(..)
-        | other @ Proposition::IntegerMathLessOrEqual(..)
-        | other @ Proposition::IeeeFloatComparison { .. }
-        | other @ Proposition::ScalarIeeeFloatComparison { .. }
-        | other @ Proposition::StructuralCaseMembership { .. }
-        | other @ Proposition::Disjunction(_)
-        | other @ Proposition::Implication { .. }
-        | other @ Proposition::ContentConservation(_)
-        | other @ Proposition::FloatIntegerConversion(_)
-        | other @ Proposition::IeeeFloatIntegerExact { .. }
-        | other @ Proposition::IntegerIeeeFloatExact { .. }
-        | other @ Proposition::DeclarationIdentity(_)
-        | other @ Proposition::IsMere(_)
-        | other @ Proposition::Squash(_)
-        | other @ Proposition::Boxed(_)
-        | other @ Proposition::Universal { .. }
-        | other @ Proposition::PortWritten { .. }
-        | other @ Proposition::ModelSpecificWritten { .. } => out.push(other),
+    } else {
+        out.push(proposition);
     }
 }
 
@@ -88,58 +41,40 @@ fn is_unsigned_fixed_carrier(carrier: IntegerType) -> bool {
 }
 
 fn term_in_unsigned_carrier_range(term: &ScalarTerm, carrier: IntegerType) -> bool {
-    match term {
-        ScalarTerm::Value { scalar_type, .. } | ScalarTerm::StructuralRead { scalar_type, .. } => {
-            *scalar_type == ScalarType::Integer(carrier)
-        }
-        ScalarTerm::Integer { scalar_type, value } => {
-            *scalar_type == carrier && carrier.admits(*value)
-        }
+    if let ScalarTerm::Value { scalar_type, .. } | ScalarTerm::StructuralRead { scalar_type, .. } =
+        term
+    {
+        *scalar_type == ScalarType::Integer(carrier)
+    } else if let ScalarTerm::Integer { scalar_type, value } = term {
+        *scalar_type == carrier && carrier.admits(*value)
+    } else if let ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
+    | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. }
+    | ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+    | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+    | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. } = term
+    {
         // `SaturatingIntegerSubtract` is intentionally omitted here: unsigned saturating
         // subtraction clamps at 0 but not at `max`, so an unguarded upper operand (e.g.
         // `ExactIntegerAdd(x, 10) -| 0`) can exceed `max` and must prove its bounds in
         // `has_unsigned_range`.
-        ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
-        | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. }
-        | ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
-        | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
-        | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. } => *scalar_type == carrier,
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => false,
+        *scalar_type == carrier
+    } else {
+        false
+    }
+}
+
+fn conjunct_matches_less_or_equal(
+    conjunct: &Proposition,
+    scalar_left: &ScalarTerm,
+    scalar_right: &ScalarTerm,
+    math_pair: Option<(&IntegerMathTerm, &IntegerMathTerm)>,
+) -> bool {
+    if let Proposition::LessOrEqual(left, right) = conjunct {
+        left == scalar_left && right == scalar_right
+    } else if let Proposition::IntegerMathLessOrEqual(left, right) = conjunct {
+        math_pair.is_some_and(|(math_left, math_right)| left == math_left && right == math_right)
+    } else {
+        false
     }
 }
 
@@ -161,67 +96,11 @@ fn has_unsigned_range(term: &ScalarTerm, carrier: IntegerType, conjuncts: &[&Pro
     let Ok(max_scalar) = ScalarTerm::integer(carrier, max_value) else {
         return false;
     };
-    let has_lower = conjuncts.iter().any(|conjunct| match conjunct {
-        Proposition::LessOrEqual(left, right) => left == &zero_scalar && right == term,
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            left == &zero_math && right == &math_term
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
+    let has_lower = conjuncts.iter().any(|conjunct| {
+        conjunct_matches_less_or_equal(conjunct, &zero_scalar, term, Some((&zero_math, &math_term)))
     });
-    let has_upper = conjuncts.iter().any(|conjunct| match conjunct {
-        Proposition::LessOrEqual(left, right) => left == term && right == &max_scalar,
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            left == &math_term && right == &max_math
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
+    let has_upper = conjuncts.iter().any(|conjunct| {
+        conjunct_matches_less_or_equal(conjunct, term, &max_scalar, Some((&math_term, &max_math)))
     });
     has_lower && has_upper
 }
@@ -233,37 +112,10 @@ fn has_less_or_equal(
 ) -> bool {
     let math_pair =
         IntegerMathTerm::embed(left_term.clone()).zip(IntegerMathTerm::embed(right_term.clone()));
-    conjuncts.iter().any(|conjunct| match conjunct {
-        Proposition::LessOrEqual(left, right) => left == left_term && right == right_term,
-        Proposition::IntegerMathLessOrEqual(left, right) => math_pair
-            .as_ref()
-            .is_some_and(|(math_left, math_right)| left == math_left && right == math_right),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
-    })
+    let math_refs = math_pair.as_ref().map(|(left, right)| (left, right));
+    conjuncts
+        .iter()
+        .any(|conjunct| conjunct_matches_less_or_equal(conjunct, left_term, right_term, math_refs))
 }
 
 fn has_sum_at_most_carrier_max(

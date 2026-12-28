@@ -566,36 +566,31 @@ fn closed_integer_relation_parts(
 
 /// The denotation of a comparison between two integer literals on one closed carrier.
 pub fn closed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
-    let (kind, left, right) = match proposition {
-        Proposition::Equal(left, right) => (OrderedComparisonKind::Equal, left, right),
-        Proposition::LessThan(left, right) => (OrderedComparisonKind::LessThan, left, right),
-        Proposition::LessOrEqual(left, right) => (OrderedComparisonKind::LessOrEqual, left, right),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return None,
+    let (kind, left, right) = if let Proposition::Equal(left, right) = proposition {
+        (OrderedComparisonKind::Equal, left, right)
+    } else if let Proposition::LessThan(left, right) = proposition {
+        (OrderedComparisonKind::LessThan, left, right)
+    } else if let Proposition::LessOrEqual(left, right) = proposition {
+        (OrderedComparisonKind::LessOrEqual, left, right)
+    } else {
+        return None;
     };
     closed_integer_relation_parts(kind, left, right)
+}
+
+fn integer_comparison_or_closed(
+    kind: OrderedComparisonKind,
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+) -> Proposition {
+    if let Some(denotation) = closed_integer_relation_parts(kind, left, right) {
+        return denotation;
+    }
+    match kind {
+        OrderedComparisonKind::Equal => equality(left.clone(), right.clone()),
+        OrderedComparisonKind::LessThan => Proposition::LessThan(left.clone(), right.clone()),
+        OrderedComparisonKind::LessOrEqual => Proposition::LessOrEqual(left.clone(), right.clone()),
+    }
 }
 
 fn boolean_equality(
@@ -663,141 +658,53 @@ fn boolean(
     if let Some(proposition) = term.mathematical_comparison(positive) {
         return normalize_owned(proposition, budget, depth + 1);
     }
-    match term {
-        ScalarTerm::IntegerEqual { left, right, .. }
-        | ScalarTerm::IntegerLessThan { left, right, .. }
-        | ScalarTerm::IntegerLessOrEqual { left, right, .. }
-            if left.scalar_type() != right.scalar_type() =>
-        {
-            Ok(equality(term.clone(), ScalarTerm::Boolean(positive)))
-        }
-        ScalarTerm::Boolean(value) => Ok(if *value == positive {
+    if let ScalarTerm::IntegerEqual { left, right, .. }
+    | ScalarTerm::IntegerLessThan { left, right, .. }
+    | ScalarTerm::IntegerLessOrEqual { left, right, .. } = term
+        && left.scalar_type() != right.scalar_type()
+    {
+        return Ok(equality(term.clone(), ScalarTerm::Boolean(positive)));
+    }
+    if let ScalarTerm::Boolean(value) = term {
+        Ok(if *value == positive {
             Proposition::Truth
         } else {
             Proposition::Falsehood
-        }),
-        ScalarTerm::BooleanNot { operand } => boolean(operand, !positive, budget, depth + 1),
-        ScalarTerm::BooleanEqual { left, right } => {
-            boolean_equality(left, right, positive, budget, depth + 1)
-        }
-        ScalarTerm::IntegerEqual { left, right, .. } => {
-            if positive {
-                budget.step(depth + 1)?;
-                if let Some(denotation) =
-                    closed_integer_relation_parts(OrderedComparisonKind::Equal, left, right)
-                {
-                    Ok(denotation)
-                } else {
-                    Ok(equality(left.as_ref().clone(), right.as_ref().clone()))
-                }
-            } else {
-                budget.step(depth + 1)?;
-                let lt = if let Some(denotation) =
-                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, left, right)
-                {
-                    denotation
-                } else {
-                    Proposition::LessThan(left.as_ref().clone(), right.as_ref().clone())
-                };
-                budget.step(depth + 1)?;
-                let gt = if let Some(denotation) =
-                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, right, left)
-                {
-                    denotation
-                } else {
-                    Proposition::LessThan(right.as_ref().clone(), left.as_ref().clone())
-                };
-                Ok(connective(vec![lt, gt], false))
-            }
-        }
-        ScalarTerm::IntegerLessThan { left, right, .. } => {
+        })
+    } else if let ScalarTerm::BooleanNot { operand } = term {
+        boolean(operand, !positive, budget, depth + 1)
+    } else if let ScalarTerm::BooleanEqual { left, right } = term {
+        boolean_equality(left, right, positive, budget, depth + 1)
+    } else if let ScalarTerm::IntegerEqual { left, right, .. } = term {
+        budget.step(depth + 1)?;
+        if positive {
+            Ok(integer_comparison_or_closed(
+                OrderedComparisonKind::Equal,
+                left,
+                right,
+            ))
+        } else {
+            let lt = integer_comparison_or_closed(OrderedComparisonKind::LessThan, left, right);
             budget.step(depth + 1)?;
-            if positive {
-                if let Some(denotation) =
-                    closed_integer_relation_parts(OrderedComparisonKind::LessThan, left, right)
-                {
-                    Ok(denotation)
-                } else {
-                    Ok(Proposition::LessThan(
-                        left.as_ref().clone(),
-                        right.as_ref().clone(),
-                    ))
-                }
-            } else if let Some(denotation) =
-                closed_integer_relation_parts(OrderedComparisonKind::LessOrEqual, right, left)
-            {
-                Ok(denotation)
-            } else {
-                Ok(Proposition::LessOrEqual(
-                    right.as_ref().clone(),
-                    left.as_ref().clone(),
-                ))
-            }
+            let gt = integer_comparison_or_closed(OrderedComparisonKind::LessThan, right, left);
+            Ok(connective(vec![lt, gt], false))
         }
-        ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
-            budget.step(depth + 1)?;
-            if positive {
-                if let Some(denotation) =
-                    closed_integer_relation_parts(OrderedComparisonKind::LessOrEqual, left, right)
-                {
-                    Ok(denotation)
-                } else {
-                    Ok(Proposition::LessOrEqual(
-                        left.as_ref().clone(),
-                        right.as_ref().clone(),
-                    ))
-                }
-            } else if let Some(denotation) =
-                closed_integer_relation_parts(OrderedComparisonKind::LessThan, right, left)
-            {
-                Ok(denotation)
-            } else {
-                Ok(Proposition::LessThan(
-                    right.as_ref().clone(),
-                    left.as_ref().clone(),
-                ))
-            }
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
-            Ok(equality(term.clone(), ScalarTerm::Boolean(positive)))
-        }
+    } else if let ScalarTerm::IntegerLessThan { left, right, .. } = term {
+        budget.step(depth + 1)?;
+        Ok(if positive {
+            integer_comparison_or_closed(OrderedComparisonKind::LessThan, left, right)
+        } else {
+            integer_comparison_or_closed(OrderedComparisonKind::LessOrEqual, right, left)
+        })
+    } else if let ScalarTerm::IntegerLessOrEqual { left, right, .. } = term {
+        budget.step(depth + 1)?;
+        Ok(if positive {
+            integer_comparison_or_closed(OrderedComparisonKind::LessOrEqual, left, right)
+        } else {
+            integer_comparison_or_closed(OrderedComparisonKind::LessThan, right, left)
+        })
+    } else {
+        Ok(equality(term.clone(), ScalarTerm::Boolean(positive)))
     }
 }
 
@@ -820,41 +727,17 @@ fn connective(mut children: Vec<Proposition>, conjunction: bool) -> Proposition 
     } else {
         let mut out = Vec::with_capacity(children.len());
         for mut child in children.drain(..) {
-            match &mut child {
-                Proposition::Falsehood if conjunction => return Proposition::Falsehood,
-                Proposition::Truth if !conjunction => return Proposition::Truth,
-                Proposition::Truth | Proposition::Falsehood => {}
-                Proposition::Conjunction(nested) if conjunction => {
-                    out.extend(std::mem::take(nested));
-                }
-                Proposition::Disjunction(nested) if !conjunction => {
-                    out.extend(std::mem::take(nested));
-                }
-                Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::Equal(..)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => out.push(child),
+            if conjunction && matches!(child, Proposition::Falsehood) {
+                return Proposition::Falsehood;
+            } else if !conjunction && matches!(child, Proposition::Truth) {
+                return Proposition::Truth;
+            } else if matches!(child, Proposition::Truth | Proposition::Falsehood) {
+            } else if conjunction && let Proposition::Conjunction(nested) = &mut child {
+                out.extend(std::mem::take(nested));
+            } else if !conjunction && let Proposition::Disjunction(nested) = &mut child {
+                out.extend(std::mem::take(nested));
+            } else {
+                out.push(child);
             }
         }
         out
@@ -908,51 +791,14 @@ crate::debug_display!(PredicateDenotationError);
 impl std::error::Error for PredicateDenotationError {}
 
 fn comparison_with_representable_literal(term: &ScalarTerm) -> Option<ScalarTerm> {
-    let (kind, left, right) = match term {
-        ScalarTerm::IntegerEqual { left, right, .. } => (0, left.as_ref(), right.as_ref()),
-        ScalarTerm::IntegerLessThan { left, right, .. } => (1, left.as_ref(), right.as_ref()),
-        ScalarTerm::IntegerLessOrEqual { left, right, .. } => (2, left.as_ref(), right.as_ref()),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => return None,
+    let (kind, left, right) = if let ScalarTerm::IntegerEqual { left, right, .. } = term {
+        (0, left.as_ref(), right.as_ref())
+    } else if let ScalarTerm::IntegerLessThan { left, right, .. } = term {
+        (1, left.as_ref(), right.as_ref())
+    } else if let ScalarTerm::IntegerLessOrEqual { left, right, .. } = term {
+        (2, left.as_ref(), right.as_ref())
+    } else {
+        return None;
     };
     let (ScalarType::Integer(left_type), ScalarType::Integer(right_type)) =
         (left.scalar_type(), right.scalar_type())

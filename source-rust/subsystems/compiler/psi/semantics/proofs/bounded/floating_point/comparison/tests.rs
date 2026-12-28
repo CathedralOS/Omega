@@ -1,13 +1,16 @@
 // Exhaustive miniature-model and proof-evidence tests for IEEE floating-point comparison and order chains.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::test_dsl::{assume_arc, float_var, implication, proof_of, value_id};
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,
     accept_proof_evidence, decide_primitive,
 };
-use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{
-    ContentPlaceVersion, PlaceId, PropositionContext, StructuralPlaceKind, ValueId,
+    ContentPlaceVersion, IeeeFloatValue, PlaceId, PropositionContext, ScalarType,
+    StructuralPlaceKind,
 };
 
 #[path = "model.rs"]
@@ -51,32 +54,43 @@ fn order_kind(value: model::Ordered) -> IeeeFloatComparisonKind {
     }
 }
 
+fn proof_evidence(goal: Proposition, premises: &[Proposition]) -> ProofNode {
+    proof_of(
+        goal,
+        ProofRule::IeeeFloatOrderChain(
+            premises
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(index, premise)| assume_arc(premise, index))
+                .collect(),
+        ),
+    )
+}
+
 #[test]
 fn closed_ieee_judgments_match_every_pair_of_the_small_model() {
+    use IeeeFloatComparisonKind as Kind;
+
     let model = model::Model::new();
     let context = PropositionContext::default();
     for embedding in [model::Format::F32, model::Format::F64] {
-        for (a, left) in model.values.iter().enumerate() {
-            for (b, right) in model.values.iter().enumerate() {
-                assert_eq!(usize::from(left.encoding), a);
-                let expected = model.pairs[a][b];
+        let declared = format(embedding);
+        for (left_index, left) in model.values.iter().enumerate() {
+            assert_eq!(usize::from(left.encoding), left_index);
+            let left_term = literal(*left, embedding);
+            for (right_index, right) in model.values.iter().enumerate() {
+                let right_term = literal(*right, embedding);
+                let expected = model.pairs[left_index][right_index];
                 for (kind, truth) in [
-                    (IeeeFloatComparisonKind::Equal, expected.equal),
-                    (IeeeFloatComparisonKind::NotEqual, expected.not_equal),
-                    (IeeeFloatComparisonKind::LessThan, expected.less),
-                    (IeeeFloatComparisonKind::LessOrEqual, expected.less_or_equal),
-                    (IeeeFloatComparisonKind::NotLessThan, !expected.less),
-                    (
-                        IeeeFloatComparisonKind::NotLessOrEqual,
-                        !expected.less_or_equal,
-                    ),
+                    (Kind::Equal, expected.equal),
+                    (Kind::NotEqual, expected.not_equal),
+                    (Kind::LessThan, expected.less),
+                    (Kind::LessOrEqual, expected.less_or_equal),
+                    (Kind::NotLessThan, !expected.less),
+                    (Kind::NotLessOrEqual, !expected.less_or_equal),
                 ] {
-                    let goal = relation(
-                        kind,
-                        format(embedding),
-                        literal(*left, embedding),
-                        literal(*right, embedding),
-                    );
+                    let goal = relation(kind, declared, left_term.clone(), right_term.clone());
                     assert_eq!(
                         decide_primitive(
                             &context,
@@ -85,12 +99,9 @@ fn closed_ieee_judgments_match_every_pair_of_the_small_model() {
                         )
                         .is_ok(),
                         truth,
-                        "{embedding:?} {a} {b} {kind:?}"
+                        "{embedding:?} {left_index} {right_index} {kind:?}"
                     );
-                    let negative = Proposition::Implication {
-                        premise: Box::new(goal.clone()),
-                        conclusion: Box::new(Proposition::Falsehood),
-                    };
+                    let negative = implication(goal.clone(), Proposition::Falsehood);
                     assert_eq!(
                         decide_primitive(
                             &context,
@@ -110,18 +121,10 @@ fn closed_ieee_judgments_match_every_pair_of_the_small_model() {
                     );
                 }
                 for (kind, truth) in [
-                    (IeeeFloatComparisonKind::LessThan, expected.greater),
-                    (
-                        IeeeFloatComparisonKind::LessOrEqual,
-                        expected.greater_or_equal,
-                    ),
+                    (Kind::LessThan, expected.greater),
+                    (Kind::LessOrEqual, expected.greater_or_equal),
                 ] {
-                    let goal = relation(
-                        kind,
-                        format(embedding),
-                        literal(*right, embedding),
-                        literal(*left, embedding),
-                    );
+                    let goal = relation(kind, declared, right_term.clone(), left_term.clone());
                     assert_eq!(
                         decide_primitive(
                             &context,
@@ -144,8 +147,8 @@ fn ordered_chains_match_all_small_model_triples_in_both_formats() {
         let mut triples = 0;
         for triple in model.triples(embedding) {
             triples += 1;
-            let declared_format = format(triple.format);
-            let [a, b, c] = triple.values.map(|value| literal(value, embedding));
+            let declared = format(triple.format);
+            let [first, middle, last] = triple.values.map(|value| literal(value, embedding));
             for chain in triple.chains() {
                 if !chain.premises_hold.into_iter().all(|truth| truth) {
                     continue;
@@ -153,93 +156,75 @@ fn ordered_chains_match_all_small_model_triples_in_both_formats() {
                 let premises = [
                     relation(
                         order_kind(chain.left),
-                        declared_format,
-                        a.clone(),
-                        b.clone(),
+                        declared,
+                        first.clone(),
+                        middle.clone(),
                     ),
                     relation(
                         order_kind(chain.right),
-                        declared_format,
-                        b.clone(),
-                        c.clone(),
+                        declared,
+                        middle.clone(),
+                        last.clone(),
                     ),
                 ];
                 let goal = relation(
                     order_kind(chain.conclusion),
-                    declared_format,
-                    a.clone(),
-                    c.clone(),
+                    declared,
+                    first.clone(),
+                    last.clone(),
                 );
                 assert!(
                     chain.conclusion_holds,
                     "independent model disproves ordered transitivity"
                 );
                 check_chain(&goal, &premises).unwrap();
-                // Pair judgments above independently check every closed
-                // premise. Keep the exhaustive triple loop to cheap composition;
-                // actual proof evidence traversal is checked by the controls below.
             }
         }
         assert_eq!(triples, model::TRIPLES_PER_FORMAT);
     }
 }
 
-fn assume(conclusion: Proposition, index: usize) -> ProofNode {
-    ProofNode {
-        conclusion,
-        rule: ProofRule::Assumption { index },
-    }
-}
-
-fn proof_evidence(goal: Proposition, premises: &[Proposition]) -> ProofNode {
-    ProofNode {
-        conclusion: goal,
-        rule: ProofRule::IeeeFloatOrderChain(
-            premises
-                .iter()
-                .cloned()
-                .enumerate()
-                .map(|(index, premise)| std::sync::Arc::new(assume(premise, index)))
-                .collect(),
-        ),
-    }
-}
-
 #[test]
 fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
-    let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-    let [a, middle, c, other] =
-        [1, 2, 3, 4].map(|id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar));
-    let context =
-        PropositionContext::from_value_types((1..=4).map(|id| (ValueId::new(id).unwrap(), scalar)))
-            .unwrap();
-    let eq = |left, right| {
-        relation(
-            IeeeFloatComparisonKind::Equal,
-            IeeeFloatFormat::Binary64,
-            left,
-            right,
-        )
-    };
-    let goal = eq(a.clone(), c.clone());
-    let reverse = [eq(c.clone(), middle.clone()), eq(middle.clone(), a.clone())];
-    let proof = proof_evidence(goal.clone(), &reverse);
-    let accepted = accept_proof_evidence(&context, &goal, &reverse, &[], &proof).unwrap();
-    assert_eq!(accepted.assumptions.len(), 2);
-    let disconnected = [reverse[0].clone(), eq(other.clone(), a.clone())];
-    let proof = proof_evidence(goal.clone(), &disconnected);
-    assert!(accept_proof_evidence(&context, &goal, &disconnected, &[], &proof).is_err());
+    use IeeeFloatComparisonKind::{Equal, LessOrEqual, LessThan};
 
-    let le = |left, right| {
-        relation(
-            IeeeFloatComparisonKind::LessOrEqual,
-            IeeeFloatFormat::Binary64,
-            left,
-            right,
+    let f64_format = IeeeFloatFormat::Binary64;
+    let [first, middle, last, other] = [1, 2, 3, 4].map(|raw| float_var(raw, f64_format));
+    let context = PropositionContext::from_value_types(
+        (1..=4).map(|raw| (value_id(raw), ScalarType::IeeeFloat(f64_format))),
+    )
+    .unwrap();
+    let eq = |left, right| relation(Equal, f64_format, left, right);
+    let le = |left, right| relation(LessOrEqual, f64_format, left, right);
+
+    let eq_goal = eq(first.clone(), last.clone());
+    let reverse = [
+        eq(last.clone(), middle.clone()),
+        eq(middle.clone(), first.clone()),
+    ];
+    let accepted = accept_proof_evidence(
+        &context,
+        &eq_goal,
+        &reverse,
+        &[],
+        &proof_evidence(eq_goal.clone(), &reverse),
+    )
+    .unwrap();
+    assert_eq!(accepted.assumptions.len(), 2);
+    let disconnected = [reverse[0].clone(), eq(other.clone(), first.clone())];
+    assert!(
+        accept_proof_evidence(
+            &context,
+            &eq_goal,
+            &disconnected,
+            &[],
+            &proof_evidence(eq_goal.clone(), &disconnected)
         )
-    };
-    let premises = [le(a.clone(), middle.clone()), le(middle.clone(), c.clone())];
-    let goal = le(a.clone(), c.clone());
+        .is_err()
+    );
+
+    let premises = [le(first.clone(), middle.clone()), le(middle, last.clone())];
+    let goal = le(first.clone(), last.clone());
     let proof = proof_evidence(goal.clone(), &premises);
     let accepted = accept_proof_evidence(&context, &goal, &premises, &[], &proof).unwrap();
     assert_eq!(
@@ -259,11 +244,12 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
     ));
+
     let mut with_axiom = proof.clone();
     let ProofRule::IeeeFloatOrderChain(children) = &mut with_axiom.rule else {
         unreachable!()
     };
-    std::sync::Arc::make_mut(&mut children[1]).rule = ProofRule::SemanticAxiom { index: 0 };
+    Arc::make_mut(&mut children[1]).rule = ProofRule::SemanticAxiom { index: 0 };
     let accepted = accept_proof_evidence(
         &context,
         &goal,
@@ -288,18 +274,19 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
             .collect::<Vec<_>>(),
         vec![0]
     );
+
     for changed in 0..2 {
         let mut forged = proof.clone();
         let ProofRule::IeeeFloatOrderChain(children) = &mut forged.rule else {
             unreachable!()
         };
-        std::sync::Arc::make_mut(&mut children[changed]).rule = ProofRule::Assumption { index: 99 };
+        Arc::make_mut(&mut children[changed]).rule = ProofRule::Assumption { index: 99 };
         assert!(
             accept_proof_evidence(&context, &goal, &premises, &[], &forged).is_err(),
             "every child must be independently checked"
         );
     }
-    let disconnected = [premises[0].clone(), le(other, c.clone())];
+    let disconnected = [premises[0].clone(), le(other, last.clone())];
     assert!(
         accept_proof_evidence(
             &context,
@@ -322,7 +309,7 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
             .is_err()
         );
     }
-    let self_order = le(a.clone(), a.clone());
+    let self_order = le(first.clone(), first.clone());
     assert!(
         accept_proof_evidence(
             &context,
@@ -341,12 +328,7 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
         )
         .is_err()
     );
-    let strict = relation(
-        IeeeFloatComparisonKind::LessThan,
-        IeeeFloatFormat::Binary64,
-        a,
-        c,
-    );
+    let strict = relation(LessThan, f64_format, first, last);
     assert!(
         accept_proof_evidence(
             &context,
@@ -361,74 +343,51 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
 
 #[test]
 fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
-    let float_format = IeeeFloatFormat::Binary64;
+    use IeeeFloatComparisonKind::{LessOrEqual, NotLessThan};
+
+    let f64_format = IeeeFloatFormat::Binary64;
     let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0));
     let nan = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x7ff8_0000_0000_0042));
-    let complement = relation(
-        IeeeFloatComparisonKind::NotLessThan,
-        float_format,
-        nan.clone(),
-        zero.clone(),
-    );
+    let empty = PropositionContext::default();
+    let complement = relation(NotLessThan, f64_format, nan.clone(), zero.clone());
     decide_primitive(
-        &PropositionContext::default(),
+        &empty,
         &complement,
         PrimitiveJudgment::ClosedIeeeFloatRelation,
     )
     .unwrap();
-    let false_order = relation(
-        IeeeFloatComparisonKind::LessOrEqual,
-        float_format,
-        nan,
-        zero.clone(),
-    );
-    assert!(check_chain(&false_order, [&complement]).is_err());
-    let mixed = relation(
-        IeeeFloatComparisonKind::LessOrEqual,
-        float_format,
-        ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
-        zero.clone(),
-    );
     assert!(
-        decide_primitive(
-            &PropositionContext::default(),
-            &mixed,
-            PrimitiveJudgment::ClosedIeeeFloatRelation
+        check_chain(
+            &relation(LessOrEqual, f64_format, nan, zero.clone()),
+            [&complement]
         )
         .is_err()
     );
+    let mixed = relation(
+        LessOrEqual,
+        f64_format,
+        ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
+        zero.clone(),
+    );
+    assert!(decide_primitive(&empty, &mixed, PrimitiveJudgment::ClosedIeeeFloatRelation).is_err());
+
     let root = PlaceId::new(1).unwrap();
-    let current = ScalarTerm::ieee_float_field_path(root, Vec::new(), float_format);
+    let current = ScalarTerm::ieee_float_field_path(root, Vec::new(), f64_format);
     let entry = ScalarTerm::IeeeFloatField {
         version: ContentPlaceVersion::Entry,
         root,
         path: Vec::new(),
-        format: float_format,
+        format: f64_format,
     };
     let context = PropositionContext::from_value_types_and_places(
         [],
         [(root, StructuralPlaceKind::Parameter { position: 0 })],
     )
     .unwrap();
-    let goal = relation(
-        IeeeFloatComparisonKind::LessOrEqual,
-        float_format,
-        zero.clone(),
-        zero.clone(),
-    );
+    let goal = relation(LessOrEqual, f64_format, zero.clone(), zero.clone());
     let premises = [
-        relation(
-            IeeeFloatComparisonKind::LessOrEqual,
-            float_format,
-            zero.clone(),
-            current,
-        ),
-        relation(
-            IeeeFloatComparisonKind::LessOrEqual,
-            float_format,
-            entry,
-            zero,
-        ),
+        relation(LessOrEqual, f64_format, zero.clone(), current),
+        relation(LessOrEqual, f64_format, entry, zero),
     ];
     assert!(
         accept_proof_evidence(
@@ -444,118 +403,59 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
 
 #[test]
 fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_triples() {
+    use IeeeFloatComparisonKind::{Equal, LessOrEqual, LessThan};
+
     let model = model::Model::new();
     for embedding in [model::Format::F32, model::Format::F64] {
         let declared = format(embedding);
-        for (a_idx, a_val) in model.values.iter().enumerate() {
-            let first_literal = literal(*a_val, embedding);
-            for (b_idx, b_val) in model.values.iter().enumerate() {
-                let second_literal = literal(*b_val, embedding);
-                let ab = model.pairs[a_idx][b_idx];
-                for (c_idx, c_val) in model.values.iter().enumerate() {
-                    let third_literal = literal(*c_val, embedding);
-                    let bc = model.pairs[b_idx][c_idx];
-                    let ac = model.pairs[a_idx][c_idx];
-                    // `a == b && b < c => a < c` and `a == b && b <= c => a <= c`
-                    if ab.equal {
-                        if bc.less {
-                            assert!(ac.less);
-                            let premises = [
-                                relation(
-                                    IeeeFloatComparisonKind::Equal,
-                                    declared,
-                                    first_literal.clone(),
-                                    second_literal.clone(),
-                                ),
-                                relation(
-                                    IeeeFloatComparisonKind::LessThan,
-                                    declared,
-                                    second_literal.clone(),
-                                    third_literal.clone(),
-                                ),
-                            ];
-                            let goal = relation(
-                                IeeeFloatComparisonKind::LessThan,
-                                declared,
-                                first_literal.clone(),
-                                third_literal.clone(),
-                            );
-                            check_chain(&goal, &premises).unwrap();
+        for (first_index, first_val) in model.values.iter().enumerate() {
+            let first = literal(*first_val, embedding);
+            for (second_index, second_val) in model.values.iter().enumerate() {
+                let second = literal(*second_val, embedding);
+                let first_second = model.pairs[first_index][second_index];
+                for (third_index, third_val) in model.values.iter().enumerate() {
+                    let third = literal(*third_val, embedding);
+                    let second_third = model.pairs[second_index][third_index];
+                    let first_third = model.pairs[first_index][third_index];
+                    let rel = |kind, left: &ScalarTerm, right: &ScalarTerm| {
+                        relation(kind, declared, left.clone(), right.clone())
+                    };
+                    if first_second.equal {
+                        if second_third.less {
+                            assert!(first_third.less);
+                            check_chain(
+                                &rel(LessThan, &first, &third),
+                                &[rel(Equal, &first, &second), rel(LessThan, &second, &third)],
+                            )
+                            .unwrap();
                         }
-                        if bc.less_or_equal {
-                            assert!(ac.less_or_equal);
-                            let premises = [
-                                relation(
-                                    IeeeFloatComparisonKind::Equal,
-                                    declared,
-                                    second_literal.clone(),
-                                    first_literal.clone(),
-                                ),
-                                relation(
-                                    IeeeFloatComparisonKind::LessOrEqual,
-                                    declared,
-                                    second_literal.clone(),
-                                    third_literal.clone(),
-                                ),
-                            ];
-                            let goal = relation(
-                                IeeeFloatComparisonKind::LessOrEqual,
-                                declared,
-                                first_literal.clone(),
-                                third_literal.clone(),
-                            );
-                            check_chain(&goal, &premises).unwrap();
+                        if second_third.less_or_equal {
+                            assert!(first_third.less_or_equal);
+                            check_chain(
+                                &rel(LessOrEqual, &first, &third),
+                                &[
+                                    rel(Equal, &second, &first),
+                                    rel(LessOrEqual, &second, &third),
+                                ],
+                            )
+                            .unwrap();
                         }
                     }
-                    // `a == b && b == c => a == c`: equality chains on.
-                    if ab.equal && bc.equal {
-                        assert!(ac.equal);
-                        let premises = [
-                            relation(
-                                IeeeFloatComparisonKind::Equal,
-                                declared,
-                                first_literal.clone(),
-                                second_literal.clone(),
-                            ),
-                            relation(
-                                IeeeFloatComparisonKind::Equal,
-                                declared,
-                                third_literal.clone(),
-                                second_literal.clone(),
-                            ),
-                        ];
-                        let goal = relation(
-                            IeeeFloatComparisonKind::Equal,
-                            declared,
-                            first_literal.clone(),
-                            third_literal.clone(),
-                        );
-                        check_chain(&goal, &premises).unwrap();
+                    if first_second.equal && second_third.equal {
+                        assert!(first_third.equal);
+                        check_chain(
+                            &rel(Equal, &first, &third),
+                            &[rel(Equal, &first, &second), rel(Equal, &third, &second)],
+                        )
+                        .unwrap();
                     }
-                    // `a < b && b == c => a < c`
-                    if ab.less && bc.equal {
-                        assert!(ac.less);
-                        let premises = [
-                            relation(
-                                IeeeFloatComparisonKind::LessThan,
-                                declared,
-                                first_literal.clone(),
-                                second_literal.clone(),
-                            ),
-                            relation(
-                                IeeeFloatComparisonKind::Equal,
-                                declared,
-                                third_literal.clone(),
-                                second_literal.clone(),
-                            ),
-                        ];
-                        let goal = relation(
-                            IeeeFloatComparisonKind::LessThan,
-                            declared,
-                            first_literal.clone(),
-                            third_literal.clone(),
-                        );
-                        check_chain(&goal, &premises).unwrap();
+                    if first_second.less && second_third.equal {
+                        assert!(first_third.less);
+                        check_chain(
+                            &rel(LessThan, &first, &third),
+                            &[rel(LessThan, &first, &second), rel(Equal, &third, &second)],
+                        )
+                        .unwrap();
                     }
                 }
             }
@@ -563,34 +463,13 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
     }
     // Negative controls: `Equal` alone never justifies strict `<`, and an
     // `Equal` conclusion needs equalities alone, never order premises.
-    let float_format = IeeeFloatFormat::Binary64;
-    let scalar = ScalarType::IeeeFloat(float_format);
-    let first_variable = ScalarTerm::value(ValueId::new(1).unwrap(), scalar);
-    let second_variable = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
-    let eq = relation(
-        IeeeFloatComparisonKind::Equal,
-        float_format,
-        first_variable.clone(),
-        second_variable.clone(),
-    );
-    let lt = relation(
-        IeeeFloatComparisonKind::LessThan,
-        float_format,
-        first_variable.clone(),
-        second_variable.clone(),
-    );
-    let le = relation(
-        IeeeFloatComparisonKind::LessOrEqual,
-        float_format,
-        first_variable.clone(),
-        second_variable.clone(),
-    );
-    let ge = relation(
-        IeeeFloatComparisonKind::LessOrEqual,
-        float_format,
-        second_variable.clone(),
-        first_variable.clone(),
-    );
+    let f64_format = IeeeFloatFormat::Binary64;
+    let first = float_var(1, f64_format);
+    let second = float_var(2, f64_format);
+    let eq = relation(Equal, f64_format, first.clone(), second.clone());
+    let lt = relation(LessThan, f64_format, first.clone(), second.clone());
+    let le = relation(LessOrEqual, f64_format, first.clone(), second.clone());
+    let ge = relation(LessOrEqual, f64_format, second, first);
     assert!(check_chain(&lt, [&eq]).is_err());
     check_chain(&eq, [&eq]).unwrap();
     assert!(check_chain(&eq, [&le, &ge]).is_err());

@@ -82,54 +82,48 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
         }
         [CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum]
         | [CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum] => BoundRoute::CorrelatedMultiply,
-        [] => match form.target() {
-            ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::SaturatingIntegerAdd { .. } => {
+        [] => {
+            if matches!(
+                form.target(),
+                ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::SaturatingIntegerAdd { .. }
+            ) {
                 BoundRoute::DirectAdd
-            }
-            ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. } => BoundRoute::DirectSubtract,
-            ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::WrappingIntegerSubtract { .. } => {
+            } else if matches!(
+                form.target(),
+                ScalarTerm::ExactIntegerSubtract { .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+            ) {
+                BoundRoute::DirectSubtract
+            } else if matches!(
+                form.target(),
+                ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::WrappingIntegerSubtract { .. }
+            ) {
                 BoundRoute::DirectWrappingAdditive
+            } else if matches!(
+                form.target(),
+                ScalarTerm::ExactIntegerMultiply { .. }
+                    | ScalarTerm::WrappingIntegerMultiply { .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+            ) {
+                BoundRoute::DirectMultiply
+            } else if matches!(
+                form.target(),
+                ScalarTerm::ExactIntegerDivide { .. }
+                    | ScalarTerm::WrappingIntegerDivide { .. }
+                    | ScalarTerm::ExactIntegerRemainder { .. }
+                    | ScalarTerm::WrappingIntegerRemainder { .. }
+            ) {
+                BoundRoute::DirectDivision
+            } else if matches!(
+                form.target(),
+                ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | ScalarTerm::ExactIntegerShiftRight { .. }
+            ) {
+                BoundRoute::DirectShift
+            } else {
+                BoundRoute::Chain
             }
-            ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
-            ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. } => BoundRoute::DirectDivision,
-            ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => BoundRoute::Chain,
-        },
+        }
         _ => BoundRoute::Chain,
     }
 }
@@ -346,70 +340,21 @@ fn destructure_chain_root_bound<'a>(
     form: &CheckedIntegerAffineForm,
     root_bound: &'a Proposition,
 ) -> Result<ChainRootBound<'a>, IntegerAffineBoundConversionError> {
-    let (relation, evidence_members) = match root_bound {
-        Proposition::Conjunction(members) => {
-            let Some((relation, evidence)) = members.split_first() else {
-                return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
-            };
-            (relation, evidence)
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => (root_bound, &[][..]),
-    };
-    let (strict, bound_left, bound_right) = match relation {
-        Proposition::LessOrEqual(left, right) => (false, left, right),
-        Proposition::LessThan(left, right) => (true, left, right),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => {
+    let (relation, evidence_members) = if let Proposition::Conjunction(members) = root_bound {
+        let Some((relation, evidence)) = members.split_first() else {
             return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
-        }
+        };
+        (relation, evidence)
+    } else {
+        (root_bound, &[][..])
+    };
+    let (strict, bound_left, bound_right) = if let Proposition::LessOrEqual(left, right) = relation
+    {
+        (false, left, right)
+    } else if let Proposition::LessThan(left, right) = relation {
+        (true, left, right)
+    } else {
+        return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
     };
     let (bound, root_is_lower_endpoint) = if bound_left == form.root() {
         (bound_right, false)
@@ -491,38 +436,15 @@ fn map_correlated_add_bound(
     else {
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
     };
-    let lower = match evidence {
-        Proposition::LessOrEqual(low, high) if low == form.root() && high == left.as_ref() => true,
-        Proposition::LessOrEqual(low, high) if high == form.root() && low == left.as_ref() => false,
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => {
-            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
-        }
+    let Proposition::LessOrEqual(low, high) = evidence else {
+        return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+    };
+    let lower = if low == form.root() && high == left.as_ref() {
+        true
+    } else if high == form.root() && low == left.as_ref() {
+        false
+    } else {
+        return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
     };
     let sum = directed_op_term(
         form,
@@ -703,81 +625,110 @@ fn map_direct_add_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    map_direct_additive_bound(form, evidence, false)
+}
+
+fn map_direct_subtract_bound(
+    form: &CheckedIntegerAffineForm,
+    evidence: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    map_direct_additive_bound(form, evidence, true)
+}
+
+fn map_direct_additive_bound(
+    form: &CheckedIntegerAffineForm,
+    evidence: &Proposition,
+    subtract: bool,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    let (mismatch, overflow) = if subtract {
+        (
+            IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
+            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
+        )
+    } else {
+        (
+            IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
+            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
+        )
+    };
     let Proposition::Conjunction(parts) = evidence else {
-        return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        return Err(mismatch);
     };
     let [left_evidence, right_evidence] = parts.as_slice() else {
-        return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        return Err(mismatch);
     };
-    let (scalar_type, left, right, saturating) = match form.target() {
-        ScalarTerm::ExactIntegerAdd {
+    let (scalar_type, left, right, saturating) = if !subtract {
+        if let ScalarTerm::ExactIntegerAdd {
             scalar_type,
             left,
             right,
-        } => (*scalar_type, left, right, false),
-        ScalarTerm::SaturatingIntegerAdd {
+        } = form.target()
+        {
+            (*scalar_type, left, right, false)
+        } else if let ScalarTerm::SaturatingIntegerAdd {
             scalar_type,
             left,
             right,
-        } => (*scalar_type, left, right, true),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
-            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        } = form.target()
+        {
+            (*scalar_type, left, right, true)
+        } else {
+            return Err(mismatch);
         }
+    } else if let ScalarTerm::ExactIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = form.target()
+    {
+        (*scalar_type, left, right, false)
+    } else if let ScalarTerm::SaturatingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = form.target()
+    {
+        (*scalar_type, left, right, true)
+    } else {
+        return Err(mismatch);
     };
     if scalar_type != form.integer_type() {
-        return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        return Err(mismatch);
     }
     let left_endpoint = direct_operand_endpoint(left, left_evidence, form.integer_type())?;
     let right_endpoint = direct_operand_endpoint(right, right_evidence, form.integer_type())?;
-    let lower = match (left_endpoint.orientation(), right_endpoint.orientation()) {
-        (Some(left), Some(right)) if left == right => left,
-        (None, Some(right)) => right,
-        (Some(left), None) => left,
-        (None, None) => {
-            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+    let lower = if !subtract {
+        match (left_endpoint.orientation(), right_endpoint.orientation()) {
+            (Some(left_orient), Some(right_orient)) if left_orient == right_orient => left_orient,
+            (None, Some(right_orient)) => right_orient,
+            (Some(left_orient), None) => left_orient,
+            _ => return Err(mismatch),
         }
-        _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
+    } else {
+        match (left_endpoint.orientation(), right_endpoint.orientation()) {
+            (Some(left_orient), Some(right_orient)) if left_orient != right_orient => left_orient,
+            (None, Some(right_orient)) => !right_orient,
+            (Some(left_orient), None) => left_orient,
+            (None, None)
+                if matches!(
+                    (&left_endpoint, &right_endpoint),
+                    (DirectAddEndpoint::Exact(exact_left), DirectAddEndpoint::Carrier)
+                        if form.integer_type().maximum_big().as_ref() == Some(exact_left)
+                ) =>
+            {
+                true
+            }
+            (None, None)
+                if matches!(
+                    (&left_endpoint, &right_endpoint),
+                    (DirectAddEndpoint::Exact(exact_left), DirectAddEndpoint::Carrier)
+                        if form.integer_type().minimum_big().as_ref() == Some(exact_left)
+                ) =>
+            {
+                false
+            }
+            _ => return Err(mismatch),
+        }
     };
     if saturating {
         let literal = saturating_additive_endpoint(
@@ -785,9 +736,9 @@ fn map_direct_add_bound(
             &left_endpoint,
             &right_endpoint,
             lower,
-            false,
+            subtract,
         )
-        .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?;
+        .ok_or(overflow)?;
         let target = form.target().clone();
         return Ok(if lower {
             Proposition::LessOrEqual(literal, target)
@@ -795,153 +746,32 @@ fn map_direct_add_bound(
             Proposition::LessOrEqual(target, literal)
         });
     }
+    let right_lower = lower ^ subtract;
     let left_literal = left_endpoint.literal(form.integer_type(), lower);
-    let right_literal = right_endpoint.literal(form.integer_type(), lower);
-    let bound = match left_literal.and_then(|left| add_math_literals(left, right_literal?)) {
+    let right_literal = right_endpoint.literal(form.integer_type(), right_lower);
+    let bound = match left_literal
+        .and_then(|left_lit| combine_math_literals(left_lit, right_literal?, subtract, overflow))
+    {
         Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
         Err(_) => {
             let left_bound = left_endpoint.big(form.integer_type(), lower)?;
-            let right_bound = right_endpoint.big(form.integer_type(), lower)?;
-            IntegerMathTerm::big_literal(&left_bound.add(&right_bound))
+            let right_bound = right_endpoint.big(form.integer_type(), right_lower)?;
+            let combined = if subtract {
+                left_bound.sub(&right_bound)
+            } else {
+                left_bound.add(&right_bound)
+            };
+            IntegerMathTerm::big_literal(&combined)
         }
     };
-    let sum = directed_op_term(
-        form,
-        left,
-        right,
-        IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
-        |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right)),
-    )?;
-    Ok(literal_endpoint_image(sum, bound, lower))
-}
-
-fn map_direct_subtract_bound(
-    form: &CheckedIntegerAffineForm,
-    evidence: &Proposition,
-) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let Proposition::Conjunction(parts) = evidence else {
-        return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-    };
-    let [left_evidence, right_evidence] = parts.as_slice() else {
-        return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-    };
-    let (scalar_type, left, right, saturating) = match form.target() {
-        ScalarTerm::ExactIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        } => (*scalar_type, left, right, false),
-        ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        } => (*scalar_type, left, right, true),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
-            return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-        }
-    };
-    if scalar_type != form.integer_type() {
-        return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-    }
-    let left_endpoint = direct_operand_endpoint(left, left_evidence, form.integer_type())?;
-    let right_endpoint = direct_operand_endpoint(right, right_evidence, form.integer_type())?;
-    let lower = match (left_endpoint.orientation(), right_endpoint.orientation()) {
-        (Some(left), Some(right)) if left != right => left,
-        (None, Some(right)) => !right,
-        (Some(left), None) => left,
-        (None, None)
-            if matches!(
-                (&left_endpoint, &right_endpoint),
-                (DirectAddEndpoint::Exact(left), DirectAddEndpoint::Carrier)
-                    if form.integer_type().maximum_big().as_ref() == Some(left)
-            ) =>
-        {
-            true
-        }
-        (None, None)
-            if matches!(
-                (&left_endpoint, &right_endpoint),
-                (DirectAddEndpoint::Exact(left), DirectAddEndpoint::Carrier)
-                    if form.integer_type().minimum_big().as_ref() == Some(left)
-            ) =>
-        {
-            false
-        }
-        (None, None) => {
-            return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-        }
-        _ => return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch),
-    };
-    if saturating {
-        let literal =
-            saturating_additive_endpoint(scalar_type, &left_endpoint, &right_endpoint, lower, true)
-                .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?;
-        let target = form.target().clone();
-        return Ok(if lower {
-            Proposition::LessOrEqual(literal, target)
+    let result_term = directed_op_term(form, left, right, mismatch, |left_math, right_math| {
+        if subtract {
+            IntegerMathTerm::Subtract(Box::new(left_math), Box::new(right_math))
         } else {
-            Proposition::LessOrEqual(target, literal)
-        });
-    }
-    let left_literal = left_endpoint.literal(form.integer_type(), lower);
-    let right_literal = right_endpoint.literal(form.integer_type(), !lower);
-    let bound = match left_literal.and_then(|left| subtract_math_literals(left, right_literal?)) {
-        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
-        Err(_) => {
-            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
-            let right_bound = right_endpoint.big(form.integer_type(), !lower)?;
-            IntegerMathTerm::big_literal(&left_bound.sub(&right_bound))
+            IntegerMathTerm::Add(Box::new(left_math), Box::new(right_math))
         }
-    };
-    let difference = directed_op_term(
-        form,
-        left,
-        right,
-        IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
-        |left, right| IntegerMathTerm::Subtract(Box::new(left), Box::new(right)),
-    )?;
-    Ok(literal_endpoint_image(difference, bound, lower))
+    })?;
+    Ok(literal_endpoint_image(result_term, bound, lower))
 }
 
 fn map_wrapping_additive_bound(
@@ -952,74 +782,38 @@ fn map_wrapping_additive_bound(
         DirectAddBoundOverflow, DirectAddEvidenceMismatch, DirectSubtractBoundOverflow,
         DirectSubtractEvidenceMismatch,
     };
-    let (integer, left, right, subtract, mismatch, overflow) = match form.target() {
-        ScalarTerm::WrappingIntegerAdd {
+    let (integer, left, right, subtract, mismatch, overflow) =
+        if let ScalarTerm::WrappingIntegerAdd {
             scalar_type,
             left,
             right,
-        } => (
-            *scalar_type,
-            left,
-            right,
-            false,
-            DirectAddEvidenceMismatch,
-            DirectAddBoundOverflow,
-        ),
-        ScalarTerm::WrappingIntegerSubtract {
+        } = form.target()
+        {
+            (
+                *scalar_type,
+                left,
+                right,
+                false,
+                DirectAddEvidenceMismatch,
+                DirectAddBoundOverflow,
+            )
+        } else if let ScalarTerm::WrappingIntegerSubtract {
             scalar_type,
             left,
             right,
-        } => (
-            *scalar_type,
-            left,
-            right,
-            true,
-            DirectSubtractEvidenceMismatch,
-            DirectSubtractBoundOverflow,
-        ),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => return Err(DirectAddEvidenceMismatch),
-    };
+        } = form.target()
+        {
+            (
+                *scalar_type,
+                left,
+                right,
+                true,
+                DirectSubtractEvidenceMismatch,
+                DirectSubtractBoundOverflow,
+            )
+        } else {
+            return Err(DirectAddEvidenceMismatch);
+        };
     if integer != form.integer_type() {
         return Err(mismatch);
     }
@@ -1047,66 +841,31 @@ fn map_direct_multiply_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let (scalar_type, left, right, wrapping, saturating) = match form.target() {
-        ScalarTerm::ExactIntegerMultiply {
+    let (scalar_type, left, right, wrapping, saturating) =
+        if let ScalarTerm::ExactIntegerMultiply {
             scalar_type,
             left,
             right,
-        } => (*scalar_type, left, right, false, false),
-        ScalarTerm::WrappingIntegerMultiply {
+        } = form.target()
+        {
+            (*scalar_type, left, right, false, false)
+        } else if let ScalarTerm::WrappingIntegerMultiply {
             scalar_type,
             left,
             right,
-        } => (*scalar_type, left, right, true, false),
-        ScalarTerm::SaturatingIntegerMultiply {
+        } = form.target()
+        {
+            (*scalar_type, left, right, true, false)
+        } else if let ScalarTerm::SaturatingIntegerMultiply {
             scalar_type,
             left,
             right,
-        } => (*scalar_type, left, right, false, true),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
+        } = form.target()
+        {
+            (*scalar_type, left, right, false, true)
+        } else {
             return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
-        }
-    };
+        };
     if scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
@@ -1162,69 +921,32 @@ fn map_direct_division_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let (scalar_type, left, right, remainder) = match form.target() {
-        ScalarTerm::ExactIntegerDivide {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerDivide {
-            scalar_type,
-            left,
-            right,
-        } => (scalar_type, left, right, false),
-        ScalarTerm::ExactIntegerRemainder {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerRemainder {
-            scalar_type,
-            left,
-            right,
-        } => (scalar_type, left, right, true),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
-            return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
-        }
+    let (scalar_type, left, right, remainder) = if let ScalarTerm::ExactIntegerDivide {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerDivide {
+        scalar_type,
+        left,
+        right,
+    } = form.target()
+    {
+        (scalar_type, left, right, false)
+    } else if let ScalarTerm::ExactIntegerRemainder {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerRemainder {
+        scalar_type,
+        left,
+        right,
+    } = form.target()
+    {
+        (scalar_type, left, right, true)
+    } else {
+        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     };
     if *scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
@@ -1423,48 +1145,28 @@ fn direct_operand_endpoint(
     })
 }
 
-fn add_math_literals(
+fn combine_math_literals(
     left: IntegerMathLiteral,
     right: IntegerMathLiteral,
+    subtract: bool,
+    overflow_error: IntegerAffineBoundConversionError,
 ) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let (negative, magnitude) = if left.negative() == right.negative() {
+    let right_negative = right.negative() ^ subtract;
+    let (negative, magnitude) = if left.negative() == right_negative {
         (
             left.negative(),
             left.magnitude()
                 .checked_add(right.magnitude())
-                .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?,
+                .ok_or_else(|| overflow_error.clone())?,
         )
     } else {
         match left.magnitude().cmp(&right.magnitude()) {
-            std::cmp::Ordering::Less => (right.negative(), right.magnitude() - left.magnitude()),
+            std::cmp::Ordering::Less => (right_negative, right.magnitude() - left.magnitude()),
             std::cmp::Ordering::Equal => (false, 0),
             std::cmp::Ordering::Greater => (left.negative(), left.magnitude() - right.magnitude()),
         }
     };
-    IntegerMathLiteral::new(negative, magnitude)
-        .map_err(|_| IntegerAffineBoundConversionError::DirectAddBoundOverflow)
-}
-
-fn subtract_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let (negative, magnitude) = if left.negative() != right.negative() {
-        (
-            left.negative(),
-            left.magnitude()
-                .checked_add(right.magnitude())
-                .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?,
-        )
-    } else {
-        match left.magnitude().cmp(&right.magnitude()) {
-            std::cmp::Ordering::Less => (!left.negative(), right.magnitude() - left.magnitude()),
-            std::cmp::Ordering::Equal => (false, 0),
-            std::cmp::Ordering::Greater => (left.negative(), left.magnitude() - right.magnitude()),
-        }
-    };
-    IntegerMathLiteral::new(negative, magnitude)
-        .map_err(|_| IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
+    IntegerMathLiteral::new(negative, magnitude).map_err(|_| overflow_error)
 }
 
 fn saturating_additive_endpoint(
@@ -1505,63 +1207,22 @@ pub(crate) fn direct_math_leaf(
     term: &ScalarTerm,
     expected: IntegerType,
 ) -> Option<IntegerMathTerm> {
-    match term {
-        ScalarTerm::Value {
-            id,
-            scalar_type: ScalarType::Integer(actual),
-        } if *actual == expected => Some(IntegerMathTerm::MathValue {
+    if let ScalarTerm::Value {
+        id,
+        scalar_type: ScalarType::Integer(actual),
+    } = term
+        && *actual == expected
+    {
+        Some(IntegerMathTerm::MathValue {
             source_type: expected,
             value: *id,
-        }),
-        semantic_vocabulary::scalar_integer_literal!()
-            if term.scalar_type().as_integer() == Some(expected) =>
-        {
-            IntegerMathTerm::embed(term.clone())
-        }
-        semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
-        | semantic_vocabulary::ScalarTerm::Application { .. }
-        | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
-        | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
-        | semantic_vocabulary::ScalarTerm::Value { .. }
-        | semantic_vocabulary::ScalarTerm::BooleanField { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerField { .. }
-        | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
-        | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
-        | semantic_vocabulary::ScalarTerm::Boolean(_)
-        | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
-        | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
-        | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
-        | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
-        | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
-        | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
-        | semantic_vocabulary::ScalarTerm::Integer { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
-        | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
-        | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
-        | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
-        | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
-        | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
-        | semantic_vocabulary::ScalarTerm::WideInteger { .. }
-        | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => None,
+        })
+    } else if matches!(term, semantic_vocabulary::scalar_integer_literal!())
+        && term.scalar_type().as_integer() == Some(expected)
+    {
+        IntegerMathTerm::embed(term.clone())
+    } else {
+        None
     }
 }
 
@@ -1612,174 +1273,82 @@ fn map_direct_shift_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let (value_type, count_type, value, count, left_shift) = match form.target() {
-        ScalarTerm::ExactIntegerShiftLeft {
+    let (value_type, count_type, value, count, left_shift) =
+        if let ScalarTerm::ExactIntegerShiftLeft {
             value_type,
             count_type,
             value,
             count,
-        } => (value_type, count_type, value, count, true),
-        ScalarTerm::ExactIntegerShiftRight {
+        } = form.target()
+        {
+            (value_type, count_type, value, count, true)
+        } else if let ScalarTerm::ExactIntegerShiftRight {
             value_type,
             count_type,
             value,
             count,
-        } => (value_type, count_type, value, count, false),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => {
+        } = form.target()
+        {
+            (value_type, count_type, value, count, false)
+        } else {
             return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
-        }
-    };
+        };
     let count: &ScalarTerm = count;
     let shifted_operand = direct_math_leaf(value, *value_type)
         .ok_or(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch)?;
     let shifted_count = direct_math_leaf(count, *count_type)
         .ok_or(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch)?;
-    let parts = match evidence {
-        Proposition::Conjunction(parts) => parts.as_slice(),
-        proposition @ Proposition::Truth
-        | proposition @ Proposition::Falsehood
-        | proposition @ Proposition::Atom(_)
-        | proposition @ Proposition::CpuSupports(_)
-        | proposition @ Proposition::Equal(..)
-        | proposition @ Proposition::LessThan(..)
-        | proposition @ Proposition::LessOrEqual(..)
-        | proposition @ Proposition::IntegerMathEqual(..)
-        | proposition @ Proposition::IntegerMathLessThan(..)
-        | proposition @ Proposition::IntegerMathLessOrEqual(..)
-        | proposition @ Proposition::IeeeFloatComparison { .. }
-        | proposition @ Proposition::ScalarIeeeFloatComparison { .. }
-        | proposition @ Proposition::StructuralCaseMembership { .. }
-        | proposition @ Proposition::Disjunction(_)
-        | proposition @ Proposition::Implication { .. }
-        | proposition @ Proposition::ContentConservation(_)
-        | proposition @ Proposition::FloatIntegerConversion(_)
-        | proposition @ Proposition::IeeeFloatIntegerExact { .. }
-        | proposition @ Proposition::IntegerIeeeFloatExact { .. }
-        | proposition @ Proposition::DeclarationIdentity(_)
-        | proposition @ Proposition::IsMere(_)
-        | proposition @ Proposition::Squash(_)
-        | proposition @ Proposition::Boxed(_)
-        | proposition @ Proposition::Universal { .. }
-        | proposition @ Proposition::PortWritten { .. }
-        | proposition @ Proposition::ModelSpecificWritten { .. } => {
-            std::slice::from_ref(proposition)
-        }
+    let parts = if let Proposition::Conjunction(parts) = evidence {
+        parts.as_slice()
+    } else {
+        std::slice::from_ref(evidence)
     };
     let mut root_bound = None;
     let mut exact_count = None;
     let mut count_lower = (count_type.sign() == IntegerSign::Unsigned).then(|| count_type.zero());
     let mut count_upper = None;
     for part in parts {
-        match part {
-            Proposition::LessOrEqual(left, right)
-                if left == form.root() || right == form.root() =>
-            {
-                if root_bound.replace(part).is_some() {
-                    return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
-                }
+        if let Proposition::LessOrEqual(left, right) = part
+            && (left == form.root() || right == form.root())
+        {
+            if root_bound.replace(part).is_some() {
+                return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
             }
-            Proposition::Equal(left, right) if left == count || right == count => {
-                let literal = if left == count { right } else { left };
-                let (actual, value) = literal
-                    .integer_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
-                if actual != *count_type || exact_count.replace(value).is_some() {
-                    return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
-                }
+        } else if let Proposition::Equal(left, right) = part
+            && (left == count || right == count)
+        {
+            let literal = if left == count { right } else { left };
+            let (actual, value) = literal
+                .integer_value()
+                .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
+            if actual != *count_type || exact_count.replace(value).is_some() {
+                return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
             }
-            Proposition::LessOrEqual(left, right) if right == count => {
-                let (actual, value) = left
-                    .integer_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
-                if actual != *count_type || integer_value_to_u128(value).is_none() {
-                    return Err(
-                        IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch,
-                    );
-                }
-                if !count_lower.is_some_and(|prior| {
-                    count_type.compare(prior, value) != Some(std::cmp::Ordering::Less)
-                }) {
-                    count_lower = Some(value);
-                }
+        } else if let Proposition::LessOrEqual(left, right) = part
+            && right == count
+        {
+            let (actual, value) = left
+                .integer_value()
+                .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
+            if actual != *count_type || integer_value_to_u128(value).is_none() {
+                return Err(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch);
             }
-            Proposition::LessOrEqual(left, right) if left == count => {
-                let (actual, value) = right
-                    .integer_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
-                if actual != *count_type || count_upper.replace(value).is_some() {
-                    return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
-                }
+            if !count_lower.is_some_and(|prior| {
+                count_type.compare(prior, value) != Some(std::cmp::Ordering::Less)
+            }) {
+                count_lower = Some(value);
             }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => {
-                return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
+        } else if let Proposition::LessOrEqual(left, right) = part
+            && left == count
+        {
+            let (actual, value) = right
+                .integer_value()
+                .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
+            if actual != *count_type || count_upper.replace(value).is_some() {
+                return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
             }
+        } else {
+            return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
         }
     }
     let root_bound =
@@ -1802,22 +1371,18 @@ fn map_direct_shift_bound(
                 .ok_or(IntegerAffineBoundConversionError::DirectShiftCountOutsideValueWidth)?,
         )
     };
-    let minimum_count = integer_value_to_u128(minimum_count)
-        .and_then(|count| u32::try_from(count).ok())
-        .filter(|count| {
-            form.integer_type()
-                .bits()
-                .is_some_and(|bits| *count < u32::from(bits))
-        })
-        .ok_or(IntegerAffineBoundConversionError::DirectShiftCountOutsideValueWidth)?;
-    let maximum_count = integer_value_to_u128(maximum_count)
-        .and_then(|count| u32::try_from(count).ok())
-        .filter(|count| {
-            form.integer_type()
-                .bits()
-                .is_some_and(|bits| *count < u32::from(bits))
-        })
-        .ok_or(IntegerAffineBoundConversionError::DirectShiftCountOutsideValueWidth)?;
+    let check_shift_count = |value: IntegerValue| {
+        integer_value_to_u128(value)
+            .and_then(|count_u128| u32::try_from(count_u128).ok())
+            .filter(|count_u32| {
+                form.integer_type()
+                    .bits()
+                    .is_some_and(|bits| *count_u32 < u32::from(bits))
+            })
+            .ok_or(IntegerAffineBoundConversionError::DirectShiftCountOutsideValueWidth)
+    };
+    let minimum_count = check_shift_count(minimum_count)?;
+    let maximum_count = check_shift_count(maximum_count)?;
     if minimum_count > maximum_count {
         return Err(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch);
     }

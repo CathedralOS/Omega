@@ -21,17 +21,7 @@ type Monomial = Vec<VarKey>;
 type Polynomial = Vec<(Monomial, BigInt)>;
 
 pub(crate) fn is_zero_math_term(term: &IntegerMathTerm) -> bool {
-    match term {
-        IntegerMathTerm::IntegerLiteral(literal) => big_integer_literal(*literal).is_zero(),
-        IntegerMathTerm::MathValue { .. }
-        | IntegerMathTerm::Embed(_)
-        | IntegerMathTerm::Add(..)
-        | IntegerMathTerm::Subtract(..)
-        | IntegerMathTerm::Multiply(..)
-        | IntegerMathTerm::ShiftLeft { .. }
-        | IntegerMathTerm::Quotient(..)
-        | IntegerMathTerm::Remainder(..) => false,
-    }
+    matches!(term, IntegerMathTerm::IntegerLiteral(literal) if big_integer_literal(*literal).is_zero())
 }
 
 pub(crate) fn extract_remainder_zero_goal(
@@ -54,16 +44,12 @@ pub(crate) fn extract_remainder_zero_goal(
 }
 
 pub(crate) fn closed_math_big(term: &IntegerMathTerm) -> Option<BigInt> {
-    match term {
-        IntegerMathTerm::IntegerLiteral(literal) => Some(big_integer_literal(*literal)),
-        IntegerMathTerm::Embed(scalar) => scalar.integer_big().map(|(_, value)| value),
-        IntegerMathTerm::MathValue { .. }
-        | IntegerMathTerm::Add(..)
-        | IntegerMathTerm::Subtract(..)
-        | IntegerMathTerm::Multiply(..)
-        | IntegerMathTerm::ShiftLeft { .. }
-        | IntegerMathTerm::Quotient(..)
-        | IntegerMathTerm::Remainder(..) => None,
+    if let IntegerMathTerm::IntegerLiteral(literal) = term {
+        Some(big_integer_literal(*literal))
+    } else if let IntegerMathTerm::Embed(scalar) = term {
+        scalar.integer_big().map(|(_, value)| value)
+    } else {
+        None
     }
 }
 
@@ -72,85 +58,53 @@ fn scalar_is_zero(term: &ScalarTerm) -> bool {
 }
 
 pub(crate) fn match_divisibility_premise(prop: &Proposition) -> Option<(VarKey, BigInt)> {
-    match prop {
-        Proposition::IntegerMathEqual(left, right) => {
-            let remainder_term = if is_zero_math_term(right) {
-                left
-            } else if is_zero_math_term(left) {
-                right
-            } else {
-                return None;
-            };
-            let IntegerMathTerm::Remainder(dividend, divisor) = remainder_term else {
-                return None;
-            };
-            let IntegerMathTerm::MathValue { source_type, value } = dividend.as_ref() else {
-                return None;
-            };
-            let divisor_big = closed_math_big(divisor)?;
-            if divisor_big.is_zero() {
-                return None;
-            }
-            Some(((*source_type, *value), divisor_big))
-        }
-        Proposition::Equal(left, right) => {
-            let remainder_term = if scalar_is_zero(right) {
-                left
-            } else if scalar_is_zero(left) {
-                right
-            } else {
-                return None;
-            };
-            let ScalarTerm::ExactIntegerRemainder {
-                scalar_type,
-                left: dividend,
-                right: divisor,
-            } = remainder_term
-            else {
-                return None;
-            };
-            let ScalarTerm::Value {
-                id,
-                scalar_type: ScalarType::Integer(var_ty),
-            } = dividend.as_ref()
-            else {
-                return None;
-            };
-            if var_ty != scalar_type {
-                return None;
-            }
-            let (_, divisor_big) = divisor.integer_big()?;
-            if divisor_big.is_zero() {
-                return None;
-            }
-            Some(((*var_ty, *id), divisor_big))
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => None,
+    if let Proposition::IntegerMathEqual(left, right) = prop {
+        let remainder_term = if is_zero_math_term(right) {
+            left
+        } else if is_zero_math_term(left) {
+            right
+        } else {
+            return None;
+        };
+        let IntegerMathTerm::Remainder(dividend, divisor) = remainder_term else {
+            return None;
+        };
+        let IntegerMathTerm::MathValue { source_type, value } = dividend.as_ref() else {
+            return None;
+        };
+        let divisor_big = closed_math_big(divisor)?;
+        return (!divisor_big.is_zero()).then_some(((*source_type, *value), divisor_big));
     }
+    if let Proposition::Equal(left, right) = prop {
+        let remainder_term = if scalar_is_zero(right) {
+            left
+        } else if scalar_is_zero(left) {
+            right
+        } else {
+            return None;
+        };
+        let ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left: dividend,
+            right: divisor,
+        } = remainder_term
+        else {
+            return None;
+        };
+        let ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(var_ty),
+        } = dividend.as_ref()
+        else {
+            return None;
+        };
+        if var_ty != scalar_type {
+            return None;
+        }
+        let (_, divisor_big) = divisor.integer_big()?;
+        return (!divisor_big.is_zero()).then_some(((*var_ty, *id), divisor_big));
+    }
+    None
 }
 
 pub(crate) fn resolve_divisor_from_premises(
@@ -161,64 +115,35 @@ pub(crate) fn resolve_divisor_from_premises(
         return (!value.is_zero()).then_some((value, None));
     }
     for (index, prop) in premises.iter().enumerate() {
-        match prop {
-            Proposition::IntegerMathEqual(left, right) => {
-                let candidate = if left == divisor {
-                    right
-                } else if right == divisor {
-                    left
-                } else {
-                    continue;
-                };
-                if let Some(value) = closed_math_big(candidate)
-                    && !value.is_zero()
-                {
-                    return Some((value, Some(index)));
-                }
+        if let Proposition::IntegerMathEqual(left, right) = prop {
+            let candidate = if left == divisor {
+                right
+            } else if right == divisor {
+                left
+            } else {
+                continue;
+            };
+            if let Some(value) = closed_math_big(candidate)
+                && !value.is_zero()
+            {
+                return Some((value, Some(index)));
             }
-            Proposition::Equal(left, right) => {
-                let IntegerMathTerm::MathValue { source_type, value } = divisor else {
-                    continue;
-                };
-                let target = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
-                let candidate = if left == &target {
-                    right
-                } else if right == &target {
-                    left
-                } else {
-                    continue;
-                };
-                if let Some((_, big)) = candidate.integer_big()
-                    && !big.is_zero()
-                {
-                    return Some((big, Some(index)));
-                }
+        } else if let Proposition::Equal(left, right) = prop
+            && let IntegerMathTerm::MathValue { source_type, value } = divisor
+        {
+            let target = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
+            let candidate = if left == &target {
+                right
+            } else if right == &target {
+                left
+            } else {
+                continue;
+            };
+            if let Some((_, big)) = candidate.integer_big()
+                && !big.is_zero()
+            {
+                return Some((big, Some(index)));
             }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => {}
         }
     }
     None
@@ -317,62 +242,34 @@ impl<'a> Expander<'a> {
             if self.active[slot] {
                 continue;
             }
-            match prop {
-                Proposition::IntegerMathEqual(left, right) => {
-                    let other = if left == &math_var && right != &math_var {
-                        right
-                    } else if right == &math_var && left != &math_var {
-                        left
-                    } else {
-                        continue;
-                    };
-                    self.active[slot] = true;
-                    let expanded = self.expand_math(other, depth + 1);
-                    self.active[slot] = false;
-                    if let Some(poly) = expanded {
-                        return Some(poly);
-                    }
+            if let Proposition::IntegerMathEqual(left, right) = prop {
+                let other = if left == &math_var && right != &math_var {
+                    right
+                } else if right == &math_var && left != &math_var {
+                    left
+                } else {
+                    continue;
+                };
+                self.active[slot] = true;
+                let expanded = self.expand_math(other, depth + 1);
+                self.active[slot] = false;
+                if let Some(poly) = expanded {
+                    return Some(poly);
                 }
-                Proposition::Equal(left, right) => {
-                    let other = if left == &scalar_var && right != &scalar_var {
-                        right
-                    } else if right == &scalar_var && left != &scalar_var {
-                        left
-                    } else {
-                        continue;
-                    };
-                    self.active[slot] = true;
-                    let expanded = self.expand_scalar(other, depth + 1);
-                    self.active[slot] = false;
-                    if let Some(poly) = expanded {
-                        return Some(poly);
-                    }
+            } else if let Proposition::Equal(left, right) = prop {
+                let other = if left == &scalar_var && right != &scalar_var {
+                    right
+                } else if right == &scalar_var && left != &scalar_var {
+                    left
+                } else {
+                    continue;
+                };
+                self.active[slot] = true;
+                let expanded = self.expand_scalar(other, depth + 1);
+                self.active[slot] = false;
+                if let Some(poly) = expanded {
+                    return Some(poly);
                 }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => {}
             }
         }
         Some(vec![(vec![(value_type, id)], BigInt::from_u64(1))])
@@ -422,115 +319,82 @@ impl<'a> Expander<'a> {
         if self.nodes > MAXIMUM_REMAINDER_NODES || depth > MAXIMUM_REMAINDER_DEPTH {
             return None;
         }
-        match term {
-            ScalarTerm::Value {
-                id,
-                scalar_type: ScalarType::Integer(ty),
-            } => self.expand_var(*ty, *id, depth),
-            ScalarTerm::Integer { value, .. } => Some(constant_poly(big_integer_literal(
-                semantic_vocabulary::IntegerMathLiteral::from_integer_value(*value),
-            ))),
-            ScalarTerm::WideInteger { .. } => {
-                let (_, value) = term.integer_big()?;
-                Some(constant_poly(value))
-            }
-            ScalarTerm::IntegerWiden {
-                source_type,
-                target_type,
-                operand,
-            } if source_type != target_type
-                && source_type.can_widen_to(*target_type)
-                && operand.scalar_type() == ScalarType::Integer(*source_type) =>
-            {
-                self.expand_scalar(operand, depth + 1)
-            }
-            ScalarTerm::IntegerExactCast {
-                source_type,
-                target_type,
-                operand,
-            } if source_type != target_type
-                && source_type.can_exact_cast_to(*target_type)
-                && !source_type.can_widen_to(*target_type)
-                && operand.scalar_type() == ScalarType::Integer(*source_type) =>
-            {
-                self.expand_scalar(operand, depth + 1)
-            }
-            ScalarTerm::ExactIntegerAdd {
-                scalar_type,
-                left,
-                right,
-            } if left.scalar_type() == ScalarType::Integer(*scalar_type)
-                && right.scalar_type() == ScalarType::Integer(*scalar_type) =>
-            {
-                let lp = self.expand_scalar(left, depth + 1)?;
-                let rp = self.expand_scalar(right, depth + 1)?;
-                combine_polynomials(lp, rp, false)
-            }
-            ScalarTerm::ExactIntegerSubtract {
-                scalar_type,
-                left,
-                right,
-            } if left.scalar_type() == ScalarType::Integer(*scalar_type)
-                && right.scalar_type() == ScalarType::Integer(*scalar_type) =>
-            {
-                let lp = self.expand_scalar(left, depth + 1)?;
-                let rp = self.expand_scalar(right, depth + 1)?;
-                combine_polynomials(lp, rp, true)
-            }
-            ScalarTerm::ExactIntegerMultiply {
-                scalar_type,
-                left,
-                right,
-            } if left.scalar_type() == ScalarType::Integer(*scalar_type)
-                && right.scalar_type() == ScalarType::Integer(*scalar_type) =>
-            {
-                let lp = self.expand_scalar(left, depth + 1)?;
-                let rp = self.expand_scalar(right, depth + 1)?;
-                multiply_polynomials(&lp, &rp)
-            }
-            ScalarTerm::Value { .. }
-            | ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => None,
+        if let ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(ty),
+        } = term
+        {
+            return self.expand_var(*ty, *id, depth);
         }
+        if let ScalarTerm::Integer { value, .. } = term {
+            return Some(constant_poly(big_integer_literal(
+                semantic_vocabulary::IntegerMathLiteral::from_integer_value(*value),
+            )));
+        }
+        if matches!(term, ScalarTerm::WideInteger { .. }) {
+            let (_, value) = term.integer_big()?;
+            return Some(constant_poly(value));
+        }
+        if let ScalarTerm::IntegerWiden {
+            source_type,
+            target_type,
+            operand,
+        } = term
+            && source_type != target_type
+            && source_type.can_widen_to(*target_type)
+            && operand.scalar_type() == ScalarType::Integer(*source_type)
+        {
+            return self.expand_scalar(operand, depth + 1);
+        }
+        if let ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            operand,
+        } = term
+            && source_type != target_type
+            && source_type.can_exact_cast_to(*target_type)
+            && !source_type.can_widen_to(*target_type)
+            && operand.scalar_type() == ScalarType::Integer(*source_type)
+        {
+            return self.expand_scalar(operand, depth + 1);
+        }
+        if let ScalarTerm::ExactIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } = term
+            && left.scalar_type() == ScalarType::Integer(*scalar_type)
+            && right.scalar_type() == ScalarType::Integer(*scalar_type)
+        {
+            let lp = self.expand_scalar(left, depth + 1)?;
+            let rp = self.expand_scalar(right, depth + 1)?;
+            return combine_polynomials(lp, rp, false);
+        }
+        if let ScalarTerm::ExactIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        } = term
+            && left.scalar_type() == ScalarType::Integer(*scalar_type)
+            && right.scalar_type() == ScalarType::Integer(*scalar_type)
+        {
+            let lp = self.expand_scalar(left, depth + 1)?;
+            let rp = self.expand_scalar(right, depth + 1)?;
+            return combine_polynomials(lp, rp, true);
+        }
+        if let ScalarTerm::ExactIntegerMultiply {
+            scalar_type,
+            left,
+            right,
+        } = term
+            && left.scalar_type() == ScalarType::Integer(*scalar_type)
+            && right.scalar_type() == ScalarType::Integer(*scalar_type)
+        {
+            let lp = self.expand_scalar(left, depth + 1)?;
+            let rp = self.expand_scalar(right, depth + 1)?;
+            return multiply_polynomials(&lp, &rp);
+        }
+        None
     }
 }
 

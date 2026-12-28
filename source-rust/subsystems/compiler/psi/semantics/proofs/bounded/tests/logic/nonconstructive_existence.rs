@@ -3,301 +3,139 @@
 
 use crate::common::*;
 use proof_admission::{
-    Context, CoreError, Declaration, Level, Sort, Term, TermArena, TermHandle, check_signature,
+    Context, CoreError, Declaration, Level, Term, TermArena, TermHandle, check_signature,
     check_type, infer_type, judgment_assumption_closure, weak_head_normalize,
 };
 
-// ── The declaration positions ───────────────────────────────────────
-//
-// The signature orders assumptions first, then the definitions that
-// cite them; `transfer` is last because it is self-contained.
-
-/// `U32 : Type 0` — declaration 0, the carrier a nonempty subset
-/// ranges over. The discriminating control names `u32`; the kernel
-/// models the machine scalar as an opaque relevant carrier exactly as
-/// the bounded denotation does.
 const U32: u32 = 0;
-/// `choice : Π(A : Type u). Π(_ : Squash A). A` — declaration 1, the
-/// admitted indefinite-description axiom (arity 1).
 const CHOICE: u32 = 1;
-/// `subset : Π(P : Π(_:U32). Strict v). Type v := λP. Σ(x:U32). Box (P
-/// x)` — declaration 2, a *definition*: it never enters a closure.
 const SUBSET: u32 = 2;
-/// `transfer` — declaration 4, the proved squash-composition (arity 3:
-/// the carrier `u`, the two predicates' strict levels `v` and `w`).
 const TRANSFER: u32 = 4;
 
-/// `U32` as a term reference (arity 0).
-fn u32(arena: &mut TermArena) -> TermHandle {
+fn u32_ty(arena: &mut TermArena) -> TermHandle {
     constant(arena, U32, Vec::new())
 }
 
-/// `Π(_ : U32). Strict p0` — the subset-predicate type inside an
-/// arity-1 declaration (closed scope: no term binders above it).
-fn predicate_domain(arena: &mut TermArena) -> TermHandle {
-    let domain = u32(arena);
-    let codomain = arena.insert(Term::Sort(Sort::Strict(Level::Parameter(0))));
+fn predicate_domain(arena: &mut TermArena, strict_param: Level) -> TermHandle {
+    let domain = u32_ty(arena);
+    let codomain = strict_level(arena, strict_param);
     pi(arena, domain, codomain)
 }
 
-/// `subset[l] P` — the subset type `Σ(x:U32). Box (P x)` instantiated at
-/// level `l` and applied to a `P` term. Declarations at arity 1 pass
-/// `Parameter(0)`; arity-0 judgments pass `Constant(0)`.
-fn subset_applied(arena: &mut TermArena, level: Level, term_handle: TermHandle) -> TermHandle {
+fn subset_applied(arena: &mut TermArena, level: Level, predicate: TermHandle) -> TermHandle {
     let subset = constant(arena, SUBSET, vec![level]);
-    apply(arena, subset, term_handle)
+    apply(arena, subset, predicate)
 }
 
-fn u32_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = type_sort(arena, 0);
-    Declaration::assumption(0, statement)
+fn witness_bundle(arena: &mut TermArena, carrier_var: u32, pred_var: u32) -> TermHandle {
+    let domain = variable(arena, carrier_var);
+    let pred = variable(arena, pred_var + 1);
+    let member = variable(arena, 0);
+    let membership = apply(arena, pred, member);
+    let boxed_membership = boxed(arena, membership);
+    sigma(arena, domain, boxed_membership)
 }
 
-/// `choice : Π(A : Type u). Π(_ : Squash A). A` at level arity 1.
-fn choice_declaration(arena: &mut TermArena) -> Declaration {
-    let domain = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-    let squashed = {
-        let a = variable(arena, 0);
-        squash(arena, a)
-    };
-    let a = variable(arena, 1);
-    let inhabited = pi(arena, squashed, a);
-    let statement = pi(arena, domain, inhabited);
-    Declaration::assumption(1, statement)
-}
-
-/// `subset : Π(P : Π(_:U32). Strict p0). Type p0` with body
-/// `λP. Σ(x:U32). Box (P x)` — a relevant carrier pair: the member and
-/// its boxed membership proof.
-fn subset_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = {
-        let domain = predicate_domain(arena);
-        let codomain = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-        pi(arena, domain, codomain)
-    };
-    let body = {
-        let domain = predicate_domain(arena);
-        // Under P: `Σ(x:U32). Box (P x)` — U32 is a constant, never a
-        // de Bruijn index; under the Σ binder P is 1, x is 0.
-        let pair = {
-            let p = variable(arena, 1);
-            let x = variable(arena, 0);
-            let membership = apply(arena, p, x);
-            boxed(arena, membership)
-        };
-        let member = u32(arena);
-        let bundle = sigma(arena, member, pair);
-        lambda(arena, domain, bundle)
-    };
-    Declaration::definition(1, statement, body)
-}
-
-/// `chosen : Π(P : Π(_:U32). Strict p0). Π(_ : Squash (subset P)).
-/// subset P := λP. λh. choice[p0] (subset[p0] P) h` — the admitted
-/// axiom applied at the subset type.
-fn chosen_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = {
-        let domain = predicate_domain(arena);
-        let codomain = {
-            // Under P: `Π(_ : Squash (subset P)). subset P` — the
-            // domain's binder shifts `P` to 1 for the codomain.
-            let p = variable(arena, 0);
-            let subset_p = subset_applied(arena, Level::Parameter(0), p);
-            let inhabited = squash(arena, subset_p);
-            let p = variable(arena, 1);
-            let landing = subset_applied(arena, Level::Parameter(0), p);
-            pi(arena, inhabited, landing)
-        };
-        pi(arena, domain, codomain)
-    };
-    let body = {
-        let domain = predicate_domain(arena);
-        let inner = {
-            // Under P: `λ(h : Squash (subset P)). choice (subset P) h`.
-            let p = variable(arena, 0);
-            let subset_p = subset_applied(arena, Level::Parameter(0), p);
-            let inhabited = squash(arena, subset_p);
-            let applied = {
-                // Under P and h: P is 1, h is 0.
-                let choice = constant(arena, CHOICE, vec![Level::Parameter(0)]);
-                let p = variable(arena, 1);
-                let subset_p = subset_applied(arena, Level::Parameter(0), p);
-                let choose_at = apply(arena, choice, subset_p);
-                let h = variable(arena, 0);
-                apply(arena, choose_at, h)
-            };
-            lambda(arena, inhabited, applied)
-        };
-        lambda(arena, domain, inner)
-    };
-    Declaration::definition(1, statement, body)
-}
-
-/// `Σ(x:A). Box (P x)` written at a scope where `A` and `P` sit at de
-/// Bruijn indices `a`/`p` — the codomain's binder shifts them once.
-fn witness_bundle(arena: &mut TermArena, a: u32, p: u32) -> TermHandle {
-    let domain = variable(arena, a);
-    let codomain = {
-        let p = variable(arena, p + 1);
-        let x = variable(arena, 0);
-        let membership = apply(arena, p, x);
-        boxed(arena, membership)
-    };
-    sigma(arena, domain, codomain)
-}
-
-/// `Squash (Σ(y:A). Box (Q y))` — the strict squash of a witness
-/// bundle, written where `A`/`Q` sit at `a`/`q`.
-fn squashed_bundle(arena: &mut TermArena, a: u32, q: u32) -> TermHandle {
-    let bundle = witness_bundle(arena, a, q);
+fn squashed_bundle(arena: &mut TermArena, carrier_var: u32, pred_var: u32) -> TermHandle {
+    let bundle = witness_bundle(arena, carrier_var, pred_var);
     squash(arena, bundle)
 }
 
-/// `Π(x:A). Π(_ : P x). Squash (Σ(y:A). Box (Q y))` — the step
-/// hypothesis's type, written where `A`, `P`, `Q` sit at `a`, `p`,
-/// `q`. The premise is the strict `P x` itself: opening its box is the
-/// eliminator's job.
-fn step_type(arena: &mut TermArena, a: u32, p: u32, q: u32) -> TermHandle {
-    let domain = variable(arena, a);
-    let codomain = {
-        // Under x: the premise `P x`, then the squashed `Q` bundle
-        // where A is a+2 and Q is q+2 inside the Σ binder.
-        let p = variable(arena, p + 1);
-        let x = variable(arena, 0);
-        let premise = apply(arena, p, x);
-        let target = squashed_bundle(arena, a + 2, q + 2);
-        pi(arena, premise, target)
-    };
-    pi(arena, domain, codomain)
+fn step_type(
+    arena: &mut TermArena,
+    carrier_var: u32,
+    pred_var: u32,
+    target_pred_var: u32,
+) -> TermHandle {
+    let domain = variable(arena, carrier_var);
+    let pred = variable(arena, pred_var + 1);
+    let member = variable(arena, 0);
+    let premise = apply(arena, pred, member);
+    let target = squashed_bundle(arena, carrier_var + 2, target_pred_var + 2);
+    pi_chain(arena, &[domain, premise], target)
 }
 
-/// `transfer : Π(A : Type u). Π(P : Π(_:A). Strict v). Π(Q : Π(_:A).
-/// Strict w). Π(_ : Squash (Σ(x:A). Box (P x))). Π(_ : Π(x:A). Π(_ : P
-/// x). Squash (Σ(y:A). Box (Q y))). Squash (Σ(y:A). Box (Q y))` at
-/// level arity 3 — proved, not admitted:
-///
-/// ```text
-/// λA. λP. λQ. λpresent. λstep.
-///   unsq (Squash (Σ(y:A). Box (Q y)))
-///        (λ(w : Σ(x:A). Box (P x)).
-///           step (fst w)
-///                (unbox (λ(_ : Box (P (fst w))). P (fst w))
-///                       (λ(p : P (fst w)). p)
-///                       (snd w)))
-///        present
-/// ```
-///
-/// The strict target is what licenses `unsq` — existence propagates to
-/// existence — and `unbox` at the constant strict motive is the plain
-/// projection `Box (P (fst w)) → P (fst w)`. The bundle's member `fst
-/// w` is *used* (it feeds `step`) but never escapes: the result stays
-/// inside `Squash`.
+fn choice_declaration(arena: &mut TermArena) -> Declaration {
+    let domain = sort_level(arena, Level::Parameter(0));
+    let type_var0 = variable(arena, 0);
+    let squashed = squash(arena, type_var0);
+    let type_var1 = variable(arena, 1);
+    Declaration::assumption(1, pi_chain(arena, &[domain, squashed], type_var1))
+}
+
+fn subset_declaration(arena: &mut TermArena) -> Declaration {
+    let pred_ty = predicate_domain(arena, Level::Parameter(0));
+    let type_p0 = sort_level(arena, Level::Parameter(0));
+    let statement = pi(arena, pred_ty, type_p0);
+    let pred = variable(arena, 1);
+    let member = variable(arena, 0);
+    let membership = apply(arena, pred, member);
+    let boxed_membership = boxed(arena, membership);
+    let carrier = u32_ty(arena);
+    let bundle = sigma(arena, carrier, boxed_membership);
+    Declaration::definition(1, statement, lambda(arena, pred_ty, bundle))
+}
+
+fn chosen_declaration(arena: &mut TermArena) -> Declaration {
+    let param0 = Level::Parameter(0);
+    let pred_ty = predicate_domain(arena, param0.clone());
+    let pred0 = variable(arena, 0);
+    let subset_p0 = subset_applied(arena, param0.clone(), pred0);
+    let inhabited = squash(arena, subset_p0);
+    let pred1 = variable(arena, 1);
+    let landing = subset_applied(arena, param0.clone(), pred1);
+    let statement = pi_chain(arena, &[pred_ty, inhabited], landing);
+
+    let choice = constant(arena, CHOICE, vec![param0]);
+    let hypothesis = variable(arena, 0);
+    let applied = apps(arena, choice, &[landing, hypothesis]);
+    let body = lambda_chain(arena, &[pred_ty, inhabited], applied);
+    Declaration::definition(1, statement, body)
+}
+
 fn transfer_declaration(arena: &mut TermArena) -> Declaration {
-    let statement = {
-        let a_sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-        let p_domain = {
-            let a = variable(arena, 0);
-            let codomain = arena.insert(Term::Sort(Sort::Strict(Level::Parameter(1))));
-            pi(arena, a, codomain)
-        };
-        let q_domain = {
-            let a = variable(arena, 1);
-            let codomain = arena.insert(Term::Sort(Sort::Strict(Level::Parameter(2))));
-            pi(arena, a, codomain)
-        };
-        let present_domain = {
-            // Under A, P, Q: A is 2, P is 1.
-            squashed_bundle(arena, 2, 1)
-        };
-        let step_domain = {
-            // Under A, P, Q, present: A is 3, P is 2, Q is 1.
-            step_type(arena, 3, 2, 1)
-        };
-        let conclusion = {
-            // Under all five: A is 4, Q is 2.
-            squashed_bundle(arena, 4, 2)
-        };
-        let telescope = pi(arena, step_domain, conclusion);
-        let telescope = pi(arena, present_domain, telescope);
-        let telescope = pi(arena, q_domain, telescope);
-        let telescope = pi(arena, p_domain, telescope);
-        pi(arena, a_sort, telescope)
+    let carrier_sort = sort_level(arena, Level::Parameter(0));
+    let carrier_var0 = variable(arena, 0);
+    let strict_p1 = strict_level(arena, Level::Parameter(1));
+    let pred_p_dom = pi(arena, carrier_var0, strict_p1);
+    let carrier_var1 = variable(arena, 1);
+    let strict_p2 = strict_level(arena, Level::Parameter(2));
+    let pred_q_dom = pi(arena, carrier_var1, strict_p2);
+    let present_dom = squashed_bundle(arena, 2, 1);
+    let step_dom = step_type(arena, 3, 2, 1);
+    let conclusion = squashed_bundle(arena, 4, 2);
+    let domains = [carrier_sort, pred_p_dom, pred_q_dom, present_dom, step_dom];
+    let statement = pi_chain(arena, &domains, conclusion);
+
+    let bundle_dom = witness_bundle(arena, 4, 3);
+    let p_fst_w = |arena: &mut TermArena, pred_idx: u32, bundle_idx: u32| {
+        let pred = variable(arena, pred_idx);
+        let bundle = variable(arena, bundle_idx);
+        let first = fst(arena, bundle);
+        apply(arena, pred, first)
     };
-    let body = {
-        // Inside the λ telescope: step is 0, present is 1, Q is 2,
-        // P is 3, A is 4.
-        let a_sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
-        let p_domain = {
-            let a = variable(arena, 0);
-            let codomain = arena.insert(Term::Sort(Sort::Strict(Level::Parameter(1))));
-            pi(arena, a, codomain)
-        };
-        let q_domain = {
-            let a = variable(arena, 1);
-            let codomain = arena.insert(Term::Sort(Sort::Strict(Level::Parameter(2))));
-            pi(arena, a, codomain)
-        };
-        let present_domain = squashed_bundle(arena, 2, 1);
-        let step_domain = step_type(arena, 3, 2, 1);
-        let elimination = {
-            let proposition = squashed_bundle(arena, 4, 2);
-            let function = {
-                // Under w (the bundle binder): w is 0, step is 1,
-                // present is 2, Q is 3, P is 4, A is 5.
-                let domain = witness_bundle(arena, 4, 3);
-                let projected = {
-                    // `unbox (λ(_:Box (P (fst w))). P (fst w)) (λp. p)
-                    // (snd w)`. The motive's domain field is ambient
-                    // to its binder — P is 4, w is 0 there; inside the
-                    // motive body they are 5 and 1.
-                    let p_fst_w_ambient = {
-                        let p = variable(arena, 4);
-                        let w = variable(arena, 0);
-                        let first = fst(arena, w);
-                        apply(arena, p, first)
-                    };
-                    let motive = {
-                        let domain = boxed(arena, p_fst_w_ambient);
-                        let body = {
-                            let p = variable(arena, 5);
-                            let w = variable(arena, 1);
-                            let first = fst(arena, w);
-                            apply(arena, p, first)
-                        };
-                        lambda(arena, domain, body)
-                    };
-                    let unbox_body = {
-                        let body = variable(arena, 0);
-                        lambda(arena, p_fst_w_ambient, body)
-                    };
-                    let w = variable(arena, 0);
-                    let second = snd(arena, w);
-                    box_elim(arena, motive, unbox_body, second)
-                };
-                let w = variable(arena, 0);
-                let first = fst(arena, w);
-                let step = variable(arena, 1);
-                let step_at = apply(arena, step, first);
-                let body = apply(arena, step_at, projected);
-                lambda(arena, domain, body)
-            };
-            let present = variable(arena, 1);
-            squash_elim(arena, proposition, function, present)
-        };
-        let inner = lambda(arena, step_domain, elimination);
-        let inner = lambda(arena, present_domain, inner);
-        let inner = lambda(arena, q_domain, inner);
-        let inner = lambda(arena, p_domain, inner);
-        lambda(arena, a_sort, inner)
-    };
-    Declaration::definition(3, statement, body)
+    let ambient_prop = p_fst_w(arena, 4, 0);
+    let motive_dom = boxed(arena, ambient_prop);
+    let motive_body = p_fst_w(arena, 5, 1);
+    let motive = lambda(arena, motive_dom, motive_body);
+    let var0 = variable(arena, 0);
+    let unbox_body = lambda(arena, ambient_prop, var0);
+    let bundle_var = variable(arena, 0);
+    let second = snd(arena, bundle_var);
+    let projected = box_elim(arena, motive, unbox_body, second);
+    let first = fst(arena, bundle_var);
+    let step = variable(arena, 1);
+    let step_call = apps(arena, step, &[first, projected]);
+    let elim_fn = lambda(arena, bundle_dom, step_call);
+    let present = variable(arena, 1);
+    let elimination = squash_elim(arena, conclusion, elim_fn, present);
+    Declaration::definition(3, statement, lambda_chain(arena, &domains, elimination))
 }
 
-/// The five-declaration producer signature: two assumptions, three
-/// checked definitions.
 fn existence_signature(arena: &mut TermArena) -> Vec<Declaration> {
+    let type0 = type_sort(arena, 0);
     vec![
-        u32_declaration(arena),
+        Declaration::assumption(0, type0),
         choice_declaration(arena),
         subset_declaration(arena),
         chosen_declaration(arena),
@@ -305,28 +143,18 @@ fn existence_signature(arena: &mut TermArena) -> Vec<Declaration> {
     ]
 }
 
-/// The arity-0 context `P : Π(_:U32). Strict 0, h : Squash (subset[0]
-/// P)` — a subset predicate and the squashed evidence that its subset
-/// is inhabited — over the checked signature.
 fn subset_context(arena: &mut TermArena) -> (Context, Vec<TermHandle>) {
-    let p_binding = {
-        let domain = u32(arena);
-        let codomain = strict_sort(arena, 0);
-        pi(arena, domain, codomain)
-    };
-    let h_binding = {
-        // Under P alone: P is 0.
-        let p = variable(arena, 0);
-        let subset_p = subset_applied(arena, Level::Constant(0), p);
-        squash(arena, subset_p)
-    };
+    let pred_binding = predicate_domain(arena, Level::Constant(0));
+    let pred0 = variable(arena, 0);
+    let subset_p = subset_applied(arena, Level::Constant(0), pred0);
+    let inhabited_binding = squash(arena, subset_p);
     let declarations = existence_signature(arena);
     let signature = check_signature(arena, &declarations, &mut budget()).unwrap();
     let context = Context::empty()
         .with_signature(signature)
-        .extend(p_binding)
-        .extend(h_binding);
-    (context, vec![p_binding, h_binding])
+        .extend(pred_binding)
+        .extend(inhabited_binding);
+    (context, vec![pred_binding, inhabited_binding])
 }
 
 #[test]
@@ -335,66 +163,41 @@ fn squashed_existence_composes_through_a_hypothesis_without_choice() {
     let declarations = existence_signature(&mut arena);
     let signature = check_signature(&mut arena, &declarations, &mut budget()).unwrap();
 
-    // `transfer`'s statement and body name no constants at all — it is
-    // proved from `unsq`/`unbox` alone, so its assumption closure is
-    // exactly empty: squashed existence composes with no choice axiom.
-    let transfer_type = signature.declarations()[TRANSFER as usize].ty;
+    let transfer_ty = signature.declarations()[TRANSFER as usize].ty;
     let transfer_body = signature.declarations()[TRANSFER as usize].body.unwrap();
-    let closure = judgment_assumption_closure(&arena, &signature, &[transfer_type, transfer_body]);
     assert!(
-        closure.is_empty(),
+        judgment_assumption_closure(&arena, &signature, &[transfer_ty, transfer_body]).is_empty(),
         "the proved composition commits to no assumption — choice is unnecessary"
     );
 
-    // In Γ = A, P, Q, w : Σ(x:A). Box (P x), step, the elimination
-    // `transfer[0,0,0] A P Q (sq w) step` computes: `unsq` fires on the
-    // canonical `sq`, `unbox` opens the boxed premise, and the result
-    // is the neutral spine `step (fst w) (unbox …)`.
-    let context = {
-        let a_binding = type_sort(&mut arena, 0);
-        let p_binding = {
-            let a = variable(&mut arena, 0);
-            let strict = strict_sort(&mut arena, 0);
-            pi(&mut arena, a, strict)
-        };
-        let q_binding = {
-            let a = variable(&mut arena, 1);
-            let strict = strict_sort(&mut arena, 0);
-            pi(&mut arena, a, strict)
-        };
-        let w_binding = witness_bundle(&mut arena, 2, 1);
-        let step_binding = step_type(&mut arena, 3, 2, 1);
-        Context::empty()
-            .with_signature(signature.clone())
-            .extend(a_binding)
-            .extend(p_binding)
-            .extend(q_binding)
-            .extend(w_binding)
-            .extend(step_binding)
-    };
-    let application = {
-        let transfer = constant(
-            &mut arena,
-            TRANSFER,
-            vec![Level::Constant(0), Level::Constant(0), Level::Constant(0)],
-        );
-        let a = variable(&mut arena, 4);
-        let applied = apply(&mut arena, transfer, a);
-        let p = variable(&mut arena, 3);
-        let applied = apply(&mut arena, applied, p);
-        let q = variable(&mut arena, 2);
-        let applied = apply(&mut arena, applied, q);
-        let present = {
-            let bundle = witness_bundle(&mut arena, 4, 3);
-            let w = variable(&mut arena, 1);
-            squash_intro(&mut arena, bundle, w)
-        };
-        let applied = apply(&mut arena, applied, present);
-        let step = variable(&mut arena, 0);
-        apply(&mut arena, applied, step)
-    };
-    // The elimination lands at the strict `Squash (Σ(y:A). Box (Q
-    // y))` — under Γ, A is 4 and Q is 2.
+    let carrier_binding = type_sort(&mut arena, 0);
+    let v0 = variable(&mut arena, 0);
+    let strict0 = strict_sort(&mut arena, 0);
+    let pred_p_binding = pi(&mut arena, v0, strict0);
+    let v1 = variable(&mut arena, 1);
+    let pred_q_binding = pi(&mut arena, v1, strict0);
+    let bundle_binding = witness_bundle(&mut arena, 2, 1);
+    let step_binding = step_type(&mut arena, 3, 2, 1);
+    let context = Context::empty()
+        .with_signature(signature)
+        .extend(carrier_binding)
+        .extend(pred_p_binding)
+        .extend(pred_q_binding)
+        .extend(bundle_binding)
+        .extend(step_binding);
+
+    let transfer = constant(&mut arena, TRANSFER, vec![Level::Constant(0); 3]);
+    let bundle = witness_bundle(&mut arena, 4, 3);
+    let bundle_var = variable(&mut arena, 1);
+    let present = squash_intro(&mut arena, bundle, bundle_var);
+    let args = [
+        variable(&mut arena, 4),
+        variable(&mut arena, 3),
+        variable(&mut arena, 2),
+        present,
+        variable(&mut arena, 0),
+    ];
+    let application = apps(&mut arena, transfer, &args);
     let target = squashed_bundle(&mut arena, 4, 2);
     check_type(&mut arena, &context, application, target, &mut budget()).unwrap();
 
@@ -402,36 +205,43 @@ fn squashed_existence_composes_through_a_hypothesis_without_choice() {
     let before = spent.remaining();
     let normal =
         weak_head_normalize(&mut arena, context.signature(), application, &mut spent).unwrap();
-    // The result is the neutral spine `step (fst w) (unbox …)` — under
-    // Γ, step is 0 and w is 1.
-    let (function, argument) = match arena.get(normal) {
-        Term::Apply { function, argument } => (function, argument),
-        other => panic!("the elimination reduces to an application spine, got {other:?}"),
+    let Term::Apply { function, argument } = arena.get(normal) else {
+        panic!(
+            "the elimination reduces to an application spine, got {:?}",
+            arena.get(normal)
+        );
     };
-    let (head, first_argument) = match arena.get(function) {
-        Term::Apply { function, argument } => (function, argument),
-        other => panic!("the spine applies the step hypothesis, got {other:?}"),
+    let Term::Apply {
+        function: head,
+        argument: first_argument,
+    } = arena.get(function)
+    else {
+        panic!(
+            "the spine applies the step hypothesis, got {:?}",
+            arena.get(function)
+        );
     };
     assert!(
         matches!(arena.get(head), Term::Variable(0))
             && matches!(arena.get(first_argument), Term::Fst { pair } if matches!(arena.get(pair), Term::Variable(1))),
         "the member is projected and fed to the step hypothesis"
     );
-    let scrutinee = match arena.get(argument) {
-        Term::BoxElim {
-            motive,
-            body,
-            scrutinee,
-        } => {
-            assert!(
-                matches!(arena.get(motive), Term::Lambda { .. })
-                    && matches!(arena.get(body), Term::Lambda { .. }),
-                "the boxed premise opens at a constant strict motive"
-            );
-            scrutinee
-        }
-        other => panic!("the premise is opened by unbox, got {other:?}"),
+    let Term::BoxElim {
+        motive,
+        body,
+        scrutinee,
+    } = arena.get(argument)
+    else {
+        panic!(
+            "the premise is opened by unbox, got {:?}",
+            arena.get(argument)
+        );
     };
+    assert!(
+        matches!(arena.get(motive), Term::Lambda { .. })
+            && matches!(arena.get(body), Term::Lambda { .. }),
+        "the boxed premise opens at a constant strict motive"
+    );
     assert!(
         matches!(arena.get(scrutinee), Term::Snd { pair } if matches!(arena.get(pair), Term::Variable(1))),
         "the membership proof is the bundle's second projection"
@@ -441,8 +251,6 @@ fn squashed_existence_composes_through_a_hypothesis_without_choice() {
         "the computation is budgeted work — measured, not assumed"
     );
 
-    // The result is squashed evidence: its sort is `Strict`, so the
-    // member inside can never be projected into relevant data.
     let inferred = infer_type(&mut arena, &context, application, &mut budget()).unwrap();
     let head =
         weak_head_normalize(&mut arena, context.signature(), inferred, &mut budget()).unwrap();
@@ -457,115 +265,46 @@ fn extraction_without_the_axiom_is_refused() {
     let mut arena = TermArena::new();
     let (context, _bindings) = subset_context(&mut arena);
 
-    // `unsq` cannot land in the relevant `Subset P`: squashed existence
-    // proves propositions, never data — unauthorized strict
-    // elimination, refused by name.
-    let subset_p = {
-        let p = variable(&mut arena, 1);
-        subset_applied(&mut arena, Level::Constant(0), p)
-    };
-    let refused = {
-        let function = {
-            let body = variable(&mut arena, 0);
-            lambda(&mut arena, subset_p, body)
-        };
-        let h = variable(&mut arena, 0);
-        squash_elim(&mut arena, subset_p, function, h)
-    };
+    let pred1 = variable(&mut arena, 1);
+    let subset_p = subset_applied(&mut arena, Level::Constant(0), pred1);
+    let var0 = variable(&mut arena, 0);
+    let identity_fn = lambda(&mut arena, subset_p, var0);
+    let refused = squash_elim(&mut arena, subset_p, identity_fn, var0);
     assert!(matches!(
         infer_type(&mut arena, &context, refused, &mut budget()),
         Err(CoreError::SquashTargetNotStrict { .. })
     ));
 
-    // `fst` on the squash itself is not a pair — the bundle inside is
-    // inaccessible without the axiom.
-    let projected = {
-        let h = variable(&mut arena, 0);
-        fst(&mut arena, h)
-    };
+    let projected = fst(&mut arena, var0);
     assert!(matches!(
         infer_type(&mut arena, &context, projected, &mut budget()),
         Err(CoreError::NotAPair { .. })
     ));
 
-    // What *is* derivable stays squashed: `Squash (Subset P) → Squash
-    // U32` by `unsq` at the strict target, composing the member out
-    // with `sq` — existence of a member, never the member. Its closure
-    // is {U32}, not {U32, choice}.
-    let member_exists = {
-        let statement = {
-            let p_domain = {
-                let domain = u32(&mut arena);
-                let codomain = strict_sort(&mut arena, 0);
-                pi(&mut arena, domain, codomain)
-            };
-            let codomain = {
-                // Under P: `Squash (subset P) → Squash U32`.
-                let p = variable(&mut arena, 0);
-                let subset_p = subset_applied(&mut arena, Level::Constant(0), p);
-                let inhabited = squash(&mut arena, subset_p);
-                let target = {
-                    let carrier = u32(&mut arena);
-                    squash(&mut arena, carrier)
-                };
-                pi(&mut arena, inhabited, target)
-            };
-            pi(&mut arena, p_domain, codomain)
-        };
-        let body = {
-            let p_domain = {
-                let domain = u32(&mut arena);
-                let codomain = strict_sort(&mut arena, 0);
-                pi(&mut arena, domain, codomain)
-            };
-            let inner = {
-                // Under P: `λ(h : Squash (subset P)). unsq (Squash
-                // U32) (λ(w : subset P). sq (fst w)) h`.
-                let p = variable(&mut arena, 0);
-                let subset_p = subset_applied(&mut arena, Level::Constant(0), p);
-                let inhabited = squash(&mut arena, subset_p);
-                let elimination = {
-                    let target = {
-                        let carrier = u32(&mut arena);
-                        squash(&mut arena, carrier)
-                    };
-                    let function = {
-                        // The domain annotation is ambient to the `w`
-                        // binder — under P and h, P is 1.
-                        let p = variable(&mut arena, 1);
-                        let domain = subset_applied(&mut arena, Level::Constant(0), p);
-                        let member = {
-                            let carrier = u32(&mut arena);
-                            let w = variable(&mut arena, 0);
-                            let first = fst(&mut arena, w);
-                            squash_intro(&mut arena, carrier, first)
-                        };
-                        lambda(&mut arena, domain, member)
-                    };
-                    let scrutinee = variable(&mut arena, 0);
-                    squash_elim(&mut arena, target, function, scrutinee)
-                };
-                lambda(&mut arena, inhabited, elimination)
-            };
-            lambda(&mut arena, p_domain, inner)
-        };
-        (statement, body)
-    };
+    // `Squash (Subset P) -> Squash U32` stays squashed and needs only `{U32}`.
+    let pred_dom = predicate_domain(&mut arena, Level::Constant(0));
+    let subset_p0 = subset_applied(&mut arena, Level::Constant(0), var0);
+    let inhabited = squash(&mut arena, subset_p0);
+    let carrier = u32_ty(&mut arena);
+    let squashed_carrier = squash(&mut arena, carrier);
+    let statement = pi_chain(&mut arena, &[pred_dom, inhabited], squashed_carrier);
+
+    let first = fst(&mut arena, var0);
+    let member = squash_intro(&mut arena, carrier, first);
+    let elim_fn = lambda(&mut arena, subset_p, member);
+    let elimination = squash_elim(&mut arena, squashed_carrier, elim_fn, var0);
+    let body = lambda_chain(&mut arena, &[pred_dom, inhabited], elimination);
+
     check_type(
         &mut arena,
         &Context::empty().with_signature(context.signature().clone()),
-        member_exists.1,
-        member_exists.0,
+        body,
+        statement,
         &mut budget(),
     )
     .expect("the squashed weakening is derivable without choice");
-    let closure = judgment_assumption_closure(
-        &arena,
-        context.signature(),
-        &[member_exists.0, member_exists.1],
-    );
     assert_eq!(
-        closure,
+        judgment_assumption_closure(&arena, context.signature(), &[statement, body]),
         vec![U32],
         "squashed existence of a member needs only the carrier, never the axiom"
     );

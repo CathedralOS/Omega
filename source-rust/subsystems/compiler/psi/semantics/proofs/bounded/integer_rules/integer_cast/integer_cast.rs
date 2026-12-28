@@ -113,62 +113,24 @@ pub fn check_integer_cast_chain_witness(
                 index,
             ));
         };
-        let (source_type, target_type, operand, exact_cast) = match definition {
-            ScalarTerm::IntegerExactCast {
+        let (source_type, target_type, operand, exact_cast) =
+            if let ScalarTerm::IntegerExactCast {
                 source_type,
                 target_type,
                 operand,
-            } => (source_type, target_type, operand, true),
-            ScalarTerm::IntegerWiden {
+            } = definition
+            {
+                (source_type, target_type, operand, true)
+            } else if let ScalarTerm::IntegerWiden {
                 source_type,
                 target_type,
                 operand,
-            } => (source_type, target_type, operand, false),
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => {
+            } = definition
+            {
+                (source_type, target_type, operand, false)
+            } else {
                 return Err(IntegerCastChainWitnessError::DefinitionNotExactCast(index));
-            }
-        };
+            };
         if operand.as_ref() != current
             || *source_type != current_type
             || next.scalar_type() != ScalarType::Integer(*target_type)

@@ -42,101 +42,57 @@ fn deriv_at(arena: &mut TermArena, context: TermHandle, formula: TermHandle) -> 
 }
 
 fn grammar_declarations(arena: &mut TermArena) -> Vec<Declaration> {
-    let mut declarations = Vec::new();
-    declarations.push(Declaration::assumption(0, type_sort(arena, 0))); // 0: Ctx
-    declarations.push(Declaration::assumption(0, type_sort(arena, 0))); // 1: Frm
-    let cons_type = {
-        let f = frm(arena);
-        let c = ctx(arena);
-        let inner = pi(arena, c, c);
-        pi(arena, f, inner)
-    };
-    declarations.push(Declaration::assumption(0, cons_type)); // 2: consF
-    let imp_type = {
-        let f = frm(arena);
-        let inner = pi(arena, f, f);
-        pi(arena, f, inner)
-    };
-    declarations.push(Declaration::assumption(0, imp_type)); // 3: impF
-    declarations
+    let type0 = type_sort(arena, 0);
+    let formula_ty = frm(arena);
+    let ctx_ty = ctx(arena);
+    vec![
+        Declaration::assumption(0, type0),
+        Declaration::assumption(0, type0),
+        Declaration::assumption(0, pi_chain(arena, &[formula_ty, ctx_ty], ctx_ty)),
+        Declaration::assumption(0, pi_chain(arena, &[formula_ty, formula_ty], formula_ty)),
+    ]
+}
+
+fn mp_premise_types(arena: &mut TermArena) -> (TermHandle, TermHandle) {
+    let phi = variable(arena, 2);
+    let psi = variable(arena, 1);
+    let gamma = variable(arena, 0);
+    let imp = imp_f(arena, phi, psi);
+    let major_ty = deriv_at(arena, gamma, imp);
+    let phi_under_major = variable(arena, 3);
+    let gamma_under_major = variable(arena, 1);
+    let minor_ty = deriv_at(arena, gamma_under_major, phi_under_major);
+    (major_ty, minor_ty)
 }
 
 fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let mut declarations = grammar_declarations(arena);
+    let formula_ty = frm(arena);
+    let ctx_ty = ctx(arena);
+    let type0 = type_sort(arena, 0);
+    let deriv_type = pi_chain(arena, &[ctx_ty, formula_ty], type0);
 
-    // `Deriv : Π(Γ : Ctx). Π(φ : Frm). Type 0`
-    let deriv_type = {
-        let c = ctx(arena);
-        let f = frm(arena);
-        let t0 = type_sort(arena, 0);
-        let inner = pi(arena, f, t0);
-        pi(arena, c, inner)
-    };
+    let phi1 = variable(arena, 1);
+    let gamma0 = variable(arena, 0);
+    let ext_assm = cons_f(arena, phi1, gamma0);
+    let assm_ret = deriv_at(arena, ext_assm, phi1);
+    let assm_type = pi_chain(arena, &[formula_ty, ctx_ty], assm_ret);
 
-    // `assm : Π(φ : Frm). Π(Γ : Ctx). Deriv (consF φ Γ) φ`
-    let assm_type = {
-        let f = frm(arena);
-        let c = ctx(arena);
-        let phi = variable(arena, 1);
-        let gamma = variable(arena, 0);
-        let ext = cons_f(arena, phi, gamma);
-        let ret = deriv_at(arena, ext, phi);
-        let inner = pi(arena, c, ret);
-        pi(arena, f, inner)
-    };
+    let phi2 = variable(arena, 2);
+    let ext_impi = cons_f(arena, phi2, gamma0);
+    let impi_dom = deriv_at(arena, ext_impi, phi1);
+    let phi3 = variable(arena, 3);
+    let imp_ret_inner = imp_f(arena, phi3, phi2);
+    let impi_ret = deriv_at(arena, phi1, imp_ret_inner);
+    let impi_type = pi_chain(arena, &[formula_ty, formula_ty, ctx_ty, impi_dom], impi_ret);
 
-    // `impI : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx). Π(d : Deriv (consF φ Γ) ψ). Deriv Γ (impF φ ψ)`
-    let impi_type = {
-        let f = frm(arena);
-        let c = ctx(arena);
-        let d_ty = {
-            let phi = variable(arena, 2);
-            let psi = variable(arena, 1);
-            let gamma = variable(arena, 0);
-            let ext = cons_f(arena, phi, gamma);
-            deriv_at(arena, ext, psi)
-        };
-        let ret = {
-            let phi = variable(arena, 3);
-            let psi = variable(arena, 2);
-            let gamma = variable(arena, 1);
-            let imp = imp_f(arena, phi, psi);
-            deriv_at(arena, gamma, imp)
-        };
-        let over_d = pi(arena, d_ty, ret);
-        let over_g = pi(arena, c, over_d);
-        let over_psi = pi(arena, f, over_g);
-        pi(arena, f, over_psi)
-    };
-
-    // `impE : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx).
-    //         Π(d1 : Deriv Γ (impF φ ψ)). Π(d2 : Deriv Γ φ). Deriv Γ ψ`
-    let impe_type = {
-        let f = frm(arena);
-        let c = ctx(arena);
-        let d1_ty = {
-            let phi = variable(arena, 2);
-            let psi = variable(arena, 1);
-            let gamma = variable(arena, 0);
-            let imp = imp_f(arena, phi, psi);
-            deriv_at(arena, gamma, imp)
-        };
-        let d2_ty = {
-            let phi = variable(arena, 3);
-            let gamma = variable(arena, 1);
-            deriv_at(arena, gamma, phi)
-        };
-        let ret = {
-            let psi = variable(arena, 3);
-            let gamma = variable(arena, 2);
-            deriv_at(arena, gamma, psi)
-        };
-        let over_d2 = pi(arena, d2_ty, ret);
-        let over_d1 = pi(arena, d1_ty, over_d2);
-        let over_g = pi(arena, c, over_d1);
-        let over_psi = pi(arena, f, over_g);
-        pi(arena, f, over_psi)
-    };
+    let (major_ty, minor_ty) = mp_premise_types(arena);
+    let impe_ret = deriv_at(arena, phi2, phi3);
+    let impe_type = pi_chain(
+        arena,
+        &[formula_ty, formula_ty, ctx_ty, major_ty, minor_ty],
+        impe_ret,
+    );
 
     declarations.extend(declare_inductive_family(
         arena,
@@ -154,161 +110,90 @@ fn derivation_signature(arena: &mut TermArena) -> Signature {
     check_signature(arena, &declarations, &mut budget()).unwrap()
 }
 
+fn mp_context(
+    arena: &mut TermArena,
+    signature: Signature,
+) -> (Context, [TermHandle; 5], TermHandle) {
+    let formula_ty = frm(arena);
+    let ctx_ty = ctx(arena);
+    let (major_ty, minor_ty) = mp_premise_types(arena);
+    let context = Context::empty()
+        .with_signature(signature)
+        .extend(formula_ty)
+        .extend(formula_ty)
+        .extend(ctx_ty)
+        .extend(major_ty)
+        .extend(minor_ty);
+    let vars = [
+        variable(arena, 4),
+        variable(arena, 3),
+        variable(arena, 2),
+        variable(arena, 1),
+        variable(arena, 0),
+    ];
+    let impe = constant(arena, IMP_E, Vec::new());
+    let mp = apps(arena, impe, &vars);
+    (context, vars, mp)
+}
+
 #[test]
 fn induction_with_a_dependent_motive_proves_the_conclusion_identity() {
     let mut arena = TermArena::new();
     let mut budget = measure_budget();
     let total = budget.remaining();
     let signature = derivation_signature(&mut arena);
+    let formula_ty = frm(&mut arena);
+    let ctx_ty = ctx(&mut arena);
 
-    // Dependent motive: `Q = λ(Γ : Ctx). λ(φ : Frm). λ(_ : Deriv Γ φ). Id Frm φ φ`.
-    let motive = {
-        let c = ctx(&mut arena);
-        let f = frm(&mut arena);
-        let d_dom = {
-            let g = variable(&mut arena, 1);
-            let phi = variable(&mut arena, 0);
-            deriv_at(&mut arena, g, phi)
-        };
-        let body = {
-            let phi = variable(&mut arena, 1);
-            id(&mut arena, f, phi, phi)
-        };
-        let l3 = lambda(&mut arena, d_dom, body);
-        let l2 = lambda(&mut arena, f, l3);
-        lambda(&mut arena, c, l2)
-    };
+    let var0 = variable(&mut arena, 0);
+    let var1 = variable(&mut arena, 1);
+    let var2 = variable(&mut arena, 2);
+    let var3 = variable(&mut arena, 3);
+    let var4 = variable(&mut arena, 4);
+    let var5 = variable(&mut arena, 5);
 
-    // Minor premise for `assm`: `λ(φ : Frm). λ(Γ : Ctx). refl Frm φ`.
-    let m_assm = {
-        let f = frm(&mut arena);
-        let c = ctx(&mut arena);
-        let phi = variable(&mut arena, 1);
-        let body = refl(&mut arena, f, phi);
-        let l2 = lambda(&mut arena, c, body);
-        lambda(&mut arena, f, l2)
-    };
+    let motive_dom = deriv_at(&mut arena, var1, var0);
+    let motive_body = id(&mut arena, formula_ty, var1, var1);
+    let motive = lambda_chain(&mut arena, &[ctx_ty, formula_ty, motive_dom], motive_body);
 
-    // Minor premise for `impI`:
-    // `λ(φ:Frm). λ(ψ:Frm). λ(Γ:Ctx). λ(d:Deriv (consF φ Γ) ψ). λ(ih:Q (consF φ Γ) ψ d).
-    //    refl Frm (impF φ ψ)`
-    let m_impi = {
-        let f = frm(&mut arena);
-        let c = ctx(&mut arena);
-        let d_ty = {
-            let phi = variable(&mut arena, 2);
-            let psi = variable(&mut arena, 1);
-            let gamma = variable(&mut arena, 0);
-            let ext = cons_f(&mut arena, phi, gamma);
-            deriv_at(&mut arena, ext, psi)
-        };
-        let induction_hypothesis_type = {
-            let phi = variable(&mut arena, 3);
-            let psi = variable(&mut arena, 2);
-            let gamma = variable(&mut arena, 1);
-            let d = variable(&mut arena, 0);
-            let ext = cons_f(&mut arena, phi, gamma);
-            apps(&mut arena, motive, &[ext, psi, d])
-        };
-        let body = {
-            let phi = variable(&mut arena, 4);
-            let psi = variable(&mut arena, 3);
-            let imp = imp_f(&mut arena, phi, psi);
-            refl(&mut arena, f, imp)
-        };
-        let l5 = lambda(&mut arena, induction_hypothesis_type, body);
-        let l4 = lambda(&mut arena, d_ty, l5);
-        let l3 = lambda(&mut arena, c, l4);
-        let l2 = lambda(&mut arena, f, l3);
-        lambda(&mut arena, f, l2)
-    };
+    let assm_body = refl(&mut arena, formula_ty, var1);
+    let minor_assm = lambda_chain(&mut arena, &[formula_ty, ctx_ty], assm_body);
 
-    // Minor premise for `impE`:
-    // `λφ. λψ. λΓ. λd1. λd2. λih1. λih2. refl Frm ψ`
-    let m_impe = {
-        let f = frm(&mut arena);
-        let c = ctx(&mut arena);
-        let d1_ty = {
-            let phi = variable(&mut arena, 2);
-            let psi = variable(&mut arena, 1);
-            let gamma = variable(&mut arena, 0);
-            let imp = imp_f(&mut arena, phi, psi);
-            deriv_at(&mut arena, gamma, imp)
-        };
-        let d2_ty = {
-            let phi = variable(&mut arena, 3);
-            let gamma = variable(&mut arena, 1);
-            deriv_at(&mut arena, gamma, phi)
-        };
-        let ih1_ty = {
-            let phi = variable(&mut arena, 4);
-            let psi = variable(&mut arena, 3);
-            let gamma = variable(&mut arena, 2);
-            let d1 = variable(&mut arena, 1);
-            let imp = imp_f(&mut arena, phi, psi);
-            apps(&mut arena, motive, &[gamma, imp, d1])
-        };
-        let ih2_ty = {
-            let phi = variable(&mut arena, 5);
-            let gamma = variable(&mut arena, 3);
-            let d2 = variable(&mut arena, 1);
-            apps(&mut arena, motive, &[gamma, phi, d2])
-        };
-        let body = {
-            let psi = variable(&mut arena, 5);
-            refl(&mut arena, f, psi)
-        };
-        let l7 = lambda(&mut arena, ih2_ty, body);
-        let l6 = lambda(&mut arena, ih1_ty, l7);
-        let l5 = lambda(&mut arena, d2_ty, l6);
-        let l4 = lambda(&mut arena, d1_ty, l5);
-        let l3 = lambda(&mut arena, c, l4);
-        let l2 = lambda(&mut arena, f, l3);
-        lambda(&mut arena, f, l2)
-    };
+    let ext_d = cons_f(&mut arena, var2, var0);
+    let impi_d_ty = deriv_at(&mut arena, ext_d, var1);
+    let ext_ih = cons_f(&mut arena, var3, var1);
+    let impi_ih_ty = apps(&mut arena, motive, &[ext_ih, var2, var0]);
+    let imp_body_inner = imp_f(&mut arena, var4, var3);
+    let impi_body = refl(&mut arena, formula_ty, imp_body_inner);
+    let minor_impi = lambda_chain(
+        &mut arena,
+        &[formula_ty, formula_ty, ctx_ty, impi_d_ty, impi_ih_ty],
+        impi_body,
+    );
 
-    // Context: `φ : Frm, ψ : Frm, Γ : Ctx, d1 : Deriv Γ (impF φ ψ), d2 : Deriv Γ φ`.
-    // Indices: d2 = 0, d1 = 1, Γ = 2, ψ = 3, φ = 4.
-    let f = frm(&mut arena);
-    let c = ctx(&mut arena);
-    let d1_ty = {
-        let phi = variable(&mut arena, 2);
-        let psi = variable(&mut arena, 1);
-        let gamma = variable(&mut arena, 0);
-        let imp = imp_f(&mut arena, phi, psi);
-        deriv_at(&mut arena, gamma, imp)
-    };
-    let d2_ty = {
-        let phi = variable(&mut arena, 3);
-        let gamma = variable(&mut arena, 1);
-        deriv_at(&mut arena, gamma, phi)
-    };
-    let context = Context::empty()
-        .with_signature(signature)
-        .extend(f)
-        .extend(f)
-        .extend(c)
-        .extend(d1_ty)
-        .extend(d2_ty);
+    let (major_ty, minor_ty) = mp_premise_types(&mut arena);
+    let imp_ih1 = imp_f(&mut arena, var4, var3);
+    let ih1_ty = apps(&mut arena, motive, &[var2, imp_ih1, var1]);
+    let ih2_ty = apps(&mut arena, motive, &[var3, var5, var1]);
+    let impe_body = refl(&mut arena, formula_ty, var5);
+    let minor_impe = lambda_chain(
+        &mut arena,
+        &[
+            formula_ty, formula_ty, ctx_ty, major_ty, minor_ty, ih1_ty, ih2_ty,
+        ],
+        impe_body,
+    );
 
-    let phi = variable(&mut arena, 4);
-    let psi = variable(&mut arena, 3);
-    let gamma = variable(&mut arena, 2);
-    let d1 = variable(&mut arena, 1);
-    let d2 = variable(&mut arena, 0);
-    let impe = constant(&mut arena, IMP_E, Vec::new());
-    let mp = apps(&mut arena, impe, &[phi, psi, gamma, d1, d2]);
-
+    let (context, [_, psi, gamma, _, _], mp) = mp_context(&mut arena, signature);
     let rec = constant(&mut arena, DERIV_REC, vec![Level::Constant(0)]);
     let elimination = apps(
         &mut arena,
         rec,
-        &[motive, m_assm, m_impi, m_impe, gamma, psi, mp],
+        &[motive, minor_assm, minor_impi, minor_impe, gamma, psi, mp],
     );
-
-    let shared = id(&mut arena, f, psi, psi);
+    let shared = id(&mut arena, formula_ty, psi, psi);
     check_type(&mut arena, &context, elimination, shared, &mut budget).unwrap();
-    let reflected = refl(&mut arena, f, psi);
+    let reflected = refl(&mut arena, formula_ty, psi);
     assert!(
         convertible(
             &mut arena,
@@ -320,8 +205,6 @@ fn induction_with_a_dependent_motive_proves_the_conclusion_identity() {
         )
         .unwrap()
     );
-
-    // Native 1-step iota-reduction replaces the ~2,958-step W-encoding unfold.
     let spent = total - budget.remaining();
     assert!(spent > 0 && spent < 200, "unexpected step spend: {spent}");
 }
@@ -331,81 +214,47 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
     let mut arena = TermArena::new();
     let mut budget = budget();
     let signature = derivation_signature(&mut arena);
+    let (context, [phi, psi, gamma, major, minor], mp) = mp_context(&mut arena, signature);
 
-    // Context: `φ : Frm, ψ : Frm, Γ : Ctx, d1 : Deriv Γ (impF φ ψ), d2 : Deriv Γ φ`.
-    // Indices: d2 = 0, d1 = 1, Γ = 2, ψ = 3, φ = 4.
-    let f = frm(&mut arena);
-    let c = ctx(&mut arena);
-    let d1_ty = {
-        let phi = variable(&mut arena, 2);
-        let psi = variable(&mut arena, 1);
-        let gamma = variable(&mut arena, 0);
-        let imp = imp_f(&mut arena, phi, psi);
-        deriv_at(&mut arena, gamma, imp)
-    };
-    let d2_ty = {
-        let phi = variable(&mut arena, 3);
-        let gamma = variable(&mut arena, 1);
-        deriv_at(&mut arena, gamma, phi)
-    };
-    let context = Context::empty()
-        .with_signature(signature)
-        .extend(f)
-        .extend(f)
-        .extend(c)
-        .extend(d1_ty)
-        .extend(d2_ty);
-
-    let phi = variable(&mut arena, 4);
-    let psi = variable(&mut arena, 3);
-    let gamma = variable(&mut arena, 2);
-    let d1 = variable(&mut arena, 1);
-    let d2 = variable(&mut arena, 0);
-    let impe = constant(&mut arena, IMP_E, Vec::new());
-    let mp = apps(&mut arena, impe, &[phi, psi, gamma, d1, d2]);
-
-    // `impE` lands at `Deriv Γ ψ`, never at `Deriv Γ φ`.
     let wrong_conclusion = deriv_at(&mut arena, gamma, phi);
-    let error = check_type(&mut arena, &context, mp, wrong_conclusion, &mut budget).unwrap_err();
-    assert!(matches!(error, CoreError::TypeMismatch { .. }));
+    assert!(matches!(
+        check_type(&mut arena, &context, mp, wrong_conclusion, &mut budget),
+        Err(CoreError::TypeMismatch { .. })
+    ));
 
-    // …nor at the extended context `Deriv (consF φ Γ) ψ`.
     let ext = cons_f(&mut arena, phi, gamma);
     let wrong_context = deriv_at(&mut arena, ext, psi);
-    let error = check_type(&mut arena, &context, mp, wrong_context, &mut budget).unwrap_err();
-    assert!(matches!(error, CoreError::TypeMismatch { .. }));
+    assert!(matches!(
+        check_type(&mut arena, &context, mp, wrong_context, &mut budget),
+        Err(CoreError::TypeMismatch { .. })
+    ));
 
-    // Swapping major and minor premises is refused.
-    let swapped = apps(&mut arena, impe, &[phi, psi, gamma, d2, d1]);
+    let impe = constant(&mut arena, IMP_E, Vec::new());
+    let swapped = apps(&mut arena, impe, &[phi, psi, gamma, minor, major]);
     let expected = deriv_at(&mut arena, gamma, psi);
     assert_check_type_mismatch(&mut arena, &context, swapped, expected, &mut budget);
 
-    // `assm φ Γ` lands at `Deriv (consF φ Γ) φ`, never at `Deriv Γ φ`.
     let assm = constant(&mut arena, ASSM, Vec::new());
     let leaf = apps(&mut arena, assm, &[phi, gamma]);
-    let error = check_type(&mut arena, &context, leaf, wrong_conclusion, &mut budget).unwrap_err();
-    assert!(matches!(error, CoreError::TypeMismatch { .. }));
+    assert!(matches!(
+        check_type(&mut arena, &context, leaf, wrong_conclusion, &mut budget),
+        Err(CoreError::TypeMismatch { .. })
+    ));
 
-    // `impI φ φ Γ (assm φ Γ)` lands at `Deriv Γ (impF φ φ)`.
     let impi = constant(&mut arena, IMP_I, Vec::new());
     let id_deriv = apps(&mut arena, impi, &[phi, phi, gamma, leaf]);
     let imp_phi_phi = imp_f(&mut arena, phi, phi);
     let id_ty = deriv_at(&mut arena, gamma, imp_phi_phi);
     check_type(&mut arena, &context, id_deriv, id_ty, &mut budget).unwrap();
 
-    // A malformed inductive declaration whose constructor supplies a `Frm`
-    // where a `Ctx` index is required is rejected by `check_signature`.
     let mut bad_decls = grammar_declarations(&mut arena);
-    let deriv_type = {
-        let t0 = type_sort(&mut arena, 0);
-        let inner = pi(&mut arena, f, t0);
-        pi(&mut arena, c, inner)
-    };
-    let bad_ctor = {
-        let phi = variable(&mut arena, 0);
-        let ret = deriv_at(&mut arena, phi, phi);
-        pi(&mut arena, f, ret)
-    };
+    let formula_ty = frm(&mut arena);
+    let ctx_ty = ctx(&mut arena);
+    let type0 = type_sort(&mut arena, 0);
+    let deriv_type = pi_chain(&mut arena, &[ctx_ty, formula_ty], type0);
+    let var0 = variable(&mut arena, 0);
+    let bad_ret = deriv_at(&mut arena, var0, var0);
+    let bad_ctor = pi(&mut arena, formula_ty, bad_ret);
     bad_decls.extend(declare_inductive_family(
         &mut arena,
         DERIV,
@@ -414,9 +263,8 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
         deriv_type,
         &[bad_ctor],
     ));
-    let error = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();
     assert!(matches!(
-        error,
-        CoreError::ArgumentTypeMismatch { .. } | CoreError::TypeMismatch { .. }
+        check_signature(&mut arena, &bad_decls, &mut budget),
+        Err(CoreError::ArgumentTypeMismatch { .. } | CoreError::TypeMismatch { .. })
     ));
 }

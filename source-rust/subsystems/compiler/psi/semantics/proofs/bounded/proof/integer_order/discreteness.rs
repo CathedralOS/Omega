@@ -12,38 +12,16 @@ pub(crate) fn check(relation: &Proposition, conclusion: &Proposition) -> Result<
     if let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, one), right) = conclusion
     {
         let lifted;
-        let Some(Proposition::IntegerMathLessThan(strict_left, strict_right)) = (match relation {
-            Proposition::IntegerMathLessThan(..) => Some(relation),
-            Proposition::LessThan(..) => {
+        let Some(Proposition::IntegerMathLessThan(strict_left, strict_right)) =
+            (if matches!(relation, Proposition::IntegerMathLessThan(..)) {
+                Some(relation)
+            } else if matches!(relation, Proposition::LessThan(..)) {
                 lifted = super::integer_math_normalization::lift_fixed_integer_relation(relation);
                 lifted.as_ref()
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => None,
-        }) else {
+            } else {
+                None
+            })
+        else {
             return Err(ProofError::RulePremiseMismatch(
                 "integer order discreteness",
             ));

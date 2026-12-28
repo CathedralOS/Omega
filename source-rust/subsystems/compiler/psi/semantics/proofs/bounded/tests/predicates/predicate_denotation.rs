@@ -1,28 +1,35 @@
 // Integration tests for `check_predicate_denotations`, validating structural identity,
 // exact IEEE bit identity, boolean truth preservation, and resource limits.
 
-use proof_admission::{
-    PredicateDenotationError, PrimitiveJudgment, ProofNode, ProofRule, check_predicate_denotations,
-};
+use crate::common::*;
+use proof_admission::{PredicateDenotationError, ProofNode, check_predicate_denotations};
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
-    IeeeFloatStructuralField, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, PlaceId,
-    Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralFieldId,
-    StructuralPlaceKind, ValueId,
+    CanonicalStructuralPathSegment, ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue,
+    IeeeFloatComparisonKind as Kind, IeeeFloatFormat, IeeeFloatStructuralField, IeeeFloatValue,
+    IntegerValue, Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralCaseSubject,
+    StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
 };
 
-fn boolean(identity: u64) -> ScalarTerm {
-    ScalarTerm::value(ValueId::new(identity).unwrap(), ScalarType::Boolean)
+fn boolean_context() -> PropositionContext {
+    typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)])
+}
+
+fn observe(term: ScalarTerm, positive: bool) -> Proposition {
+    prop_eq(term, ScalarTerm::Boolean(positive))
+}
+
+fn citation(goal: &Proposition, semantic: bool) -> ProofNode {
+    if semantic {
+        axiom_proof(goal.clone(), 0)
+    } else {
+        assumption_proof(goal.clone(), 0)
+    }
 }
 
 #[test]
 fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
-    use semantic_vocabulary::{
-        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, StructuralCaseSubject,
-        StructuralTypeId,
-    };
-    let left_root = PlaceId::new(1).unwrap();
-    let right_root = PlaceId::new(2).unwrap();
+    let left_root = place_id(1);
+    let right_root = place_id(2);
     let context = PropositionContext::from_value_types_and_places(
         [],
         [
@@ -36,24 +43,19 @@ fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
         carrier,
         operand: ClauseOperand::Input(StructuralCaseSubject::new(root, Vec::new())),
     };
-    let identity = |values: Vec<ClauseValue>, right| {
+    let identity = |values, right| {
         Proposition::DeclarationIdentity(ClauseIdentity {
             values,
             left: 0,
             right,
         })
     };
+
     let reflexive = identity(vec![input(left_root)], 0);
     let checked = check_predicate_denotations(&context, &reflexive, &[], &[]).unwrap();
     assert_eq!(checked.goal(), &Proposition::Truth);
     checked
-        .check_proof_evidence(
-            &context,
-            &ProofNode {
-                conclusion: Proposition::Truth,
-                rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-            },
-        )
+        .check_proof_evidence(&context, &truth_proof())
         .unwrap();
 
     let distinct = identity(vec![input(left_root), input(right_root)], 1);
@@ -64,8 +66,9 @@ fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
             .check_proof_evidence(&context, &citation(&distinct, false))
             .is_err()
     );
-    let premises = [distinct.clone()];
-    let checked = check_predicate_denotations(&context, &distinct, &premises, &[]).unwrap();
+    let checked =
+        check_predicate_denotations(&context, &distinct, std::slice::from_ref(&distinct), &[])
+            .unwrap();
     checked
         .check_proof_evidence(&context, &citation(&distinct, false))
         .unwrap();
@@ -73,43 +76,36 @@ fn data_identity_is_reflexive_but_distinct_subjects_need_a_premise() {
 
 #[test]
 fn raw_float_identity_denotes_equality_of_exact_bits() {
-    use semantic_vocabulary::{
-        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, IeeeFloatValue,
-    };
     let identity = |left: u64, right: u64| {
-        let value = |bits| ClauseValue {
+        let entry = |bits| ClauseValue {
             carrier: ClauseCarrier::Scalar(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
             operand: ClauseOperand::Scalar(ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(
                 bits,
             ))),
         };
         Proposition::DeclarationIdentity(ClauseIdentity {
-            values: vec![value(left), value(right)],
+            values: vec![entry(left), entry(right)],
             left: 0,
             right: 1,
         })
     };
     let nan = 0x7ff8_0000_0000_0001;
-    // One NaN encoding is identical to itself; another payload and the other
-    // zero are different representations.
+    let empty = PropositionContext::default();
     for (left, right, denotation) in [
         (nan, nan, Proposition::Truth),
         (nan, 0x7ff8_0000_0000_0002, Proposition::Falsehood),
         (0, 0x8000_0000_0000_0000, Proposition::Falsehood),
     ] {
         let goal = identity(left, right);
-        let checked =
-            check_predicate_denotations(&PropositionContext::default(), &goal, &[], &[]).unwrap();
+        let checked = check_predicate_denotations(&empty, &goal, &[], &[]).unwrap();
         assert_eq!(checked.goal(), &denotation, "{left:#x} {right:#x}");
     }
 }
 
 #[test]
 fn closed_ieee_order_preserves_nan_signed_zero_and_format() {
-    use semantic_vocabulary::{IeeeFloatComparisonKind as Kind, IeeeFloatValue};
-    // Signed zero, NaN, infinities, and a subnormal stay inside the comparison.
-    // Deciding them would erase the relation this conversion must leave unchanged.
-    for (left_binary32, right_binary32, left_binary64, right_binary64) in [
+    let empty = PropositionContext::default();
+    for (left_f32, right_f32, left_f64, right_f64) in [
         (0x8000_0000, 0, 0x8000_0000_0000_0000, 0),
         (0x7fc0_0001, 0, 0x7ff8_0000_0000_0001, 0),
         (
@@ -123,12 +119,12 @@ fn closed_ieee_order_preserves_nan_signed_zero_and_format() {
     ] {
         for (left, right) in [
             (
-                IeeeFloatValue::Binary32(left_binary32),
-                IeeeFloatValue::Binary32(right_binary32),
+                IeeeFloatValue::Binary32(left_f32),
+                IeeeFloatValue::Binary32(right_f32),
             ),
             (
-                IeeeFloatValue::Binary64(left_binary64),
-                IeeeFloatValue::Binary64(right_binary64),
+                IeeeFloatValue::Binary64(left_f64),
+                IeeeFloatValue::Binary64(right_f64),
             ),
         ] {
             let format = left.format();
@@ -140,20 +136,18 @@ fn closed_ieee_order_preserves_nan_signed_zero_and_format() {
                 Kind::NotLessThan,
                 Kind::NotLessOrEqual,
             ] {
-                let mut left = ScalarTerm::IeeeFloatLiteral(left);
-                let mut right = ScalarTerm::IeeeFloatLiteral(right);
-                if kind.is_symmetric() && left > right {
-                    std::mem::swap(&mut left, &mut right);
+                let mut left_term = ScalarTerm::IeeeFloatLiteral(left);
+                let mut right_term = ScalarTerm::IeeeFloatLiteral(right);
+                if kind.is_symmetric() && left_term > right_term {
+                    std::mem::swap(&mut left_term, &mut right_term);
                 }
                 let goal = Proposition::ScalarIeeeFloatComparison {
                     kind,
                     format,
-                    left,
-                    right,
+                    left: left_term,
+                    right: right_term,
                 };
-                let converted =
-                    check_predicate_denotations(&PropositionContext::default(), &goal, &[], &[])
-                        .unwrap();
+                let converted = check_predicate_denotations(&empty, &goal, &[], &[]).unwrap();
                 assert_eq!(
                     converted.goal(),
                     &goal,
@@ -169,21 +163,14 @@ fn closed_ieee_order_preserves_nan_signed_zero_and_format() {
             }
         }
     }
-    let subject = ScalarTerm::value(
-        ValueId::new(1).unwrap(),
-        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
-    );
+    let subject = float_var(1, IeeeFloatFormat::Binary64);
     let goal = Proposition::ScalarIeeeFloatComparison {
         kind: Kind::Equal,
         format: IeeeFloatFormat::Binary64,
         left: subject.clone(),
         right: subject,
     };
-    let context = PropositionContext::from_value_types([(
-        ValueId::new(1).unwrap(),
-        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
-    )])
-    .unwrap();
+    let context = typed_context(&[(1, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))]);
     assert_eq!(
         check_predicate_denotations(&context, &goal, &[], &[])
             .unwrap()
@@ -193,40 +180,18 @@ fn closed_ieee_order_preserves_nan_signed_zero_and_format() {
     );
 }
 
-fn boolean_context() -> PropositionContext {
-    PropositionContext::from_value_types(
-        [1, 2].map(|identity| (ValueId::new(identity).unwrap(), ScalarType::Boolean)),
-    )
-    .unwrap()
-}
-
-fn observe(term: ScalarTerm, positive: bool) -> Proposition {
-    Proposition::Equal(term, ScalarTerm::Boolean(positive))
-}
-
-fn citation(goal: &Proposition, semantic: bool) -> ProofNode {
-    ProofNode {
-        conclusion: goal.clone(),
-        rule: if semantic {
-            ProofRule::SemanticAxiom { index: 0 }
-        } else {
-            ProofRule::Assumption { index: 0 }
-        },
-    }
-}
-
 #[test]
 fn nonliteral_boolean_equality_never_asserts_either_operand() {
     let context = boolean_context();
-    let term = ScalarTerm::boolean_equal(boolean(1), boolean(2)).unwrap();
+    let term = bool_eq(value(1), value(2));
     let goal = observe(term.clone(), true);
-    let requirements = [Proposition::Equal(boolean(1), boolean(2))];
+    let requirements = [prop_eq(value(1), value(2))];
     let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
     checked
         .check_proof_evidence(&context, &citation(checked.goal(), false))
         .unwrap();
 
-    let truth_goal = observe(boolean(1), true);
+    let truth_goal = observe(value(1), true);
     let equal_only = [goal];
     let checked = check_predicate_denotations(&context, &truth_goal, &equal_only, &[]).unwrap();
     assert!(
@@ -234,6 +199,7 @@ fn nonliteral_boolean_equality_never_asserts_either_operand() {
             .check_proof_evidence(&context, &citation(checked.goal(), false))
             .is_err()
     );
+
     let unequal = observe(term, false);
     let checked = check_predicate_denotations(&context, &unequal, &requirements, &[]).unwrap();
     assert!(matches!(checked.goal(), Proposition::Disjunction(_)));
@@ -246,33 +212,19 @@ fn nonliteral_boolean_equality_never_asserts_either_operand() {
 
 #[test]
 fn normalization_does_not_hide_malformed_operand_types_or_context_changes() {
-    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let wrong_type = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(integer_type));
-    let malformed = observe(
-        ScalarTerm::BooleanNot {
-            operand: Box::new(wrong_type),
-        },
-        true,
-    );
+    let context = boolean_context();
+    let integer_type = unsigned_type(8);
+    let malformed = observe(bool_not(int_var(1, integer_type)), true);
     assert!(matches!(
-        check_predicate_denotations(&boolean_context(), &malformed, &[], &[]),
+        check_predicate_denotations(&context, &malformed, &[], &[]),
         Err(PredicateDenotationError::Malformed(_))
     ));
 
-    let reflexive = Proposition::Equal(boolean(1), boolean(1));
-    let checked = check_predicate_denotations(&boolean_context(), &reflexive, &[], &[]).unwrap();
-    let proof = ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-    };
-    checked
-        .check_proof_evidence(&boolean_context(), &proof)
-        .unwrap();
-    let changed = PropositionContext::from_value_types([(
-        ValueId::new(1).unwrap(),
-        ScalarType::Integer(integer_type),
-    )])
-    .unwrap();
+    let reflexive = prop_eq(value(1), value(1));
+    let checked = check_predicate_denotations(&context, &reflexive, &[], &[]).unwrap();
+    let proof = truth_proof();
+    checked.check_proof_evidence(&context, &proof).unwrap();
+    let changed = int_context(&[1], integer_type);
     assert!(checked.check_proof_evidence(&changed, &proof).is_err());
     assert!(
         checked
@@ -284,18 +236,17 @@ fn normalization_does_not_hide_malformed_operand_types_or_context_changes() {
 #[test]
 fn conjunction_conversion_preserves_falsehood_and_exact_premise_order() {
     let context = boolean_context();
-    let goal =
-        Proposition::Conjunction(vec![observe(boolean(1), false), observe(boolean(2), true)]);
-    let requirements = [Proposition::Conjunction(vec![
-        observe(ScalarTerm::boolean_not(boolean(1)).unwrap(), true),
-        observe(boolean(2), true),
+    let goal = conjunction([observe(value(1), false), observe(value(2), true)]);
+    let requirements = [conjunction([
+        observe(bool_not(value(1)), true),
+        observe(value(2), true),
     ])];
     let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
     checked
         .check_proof_evidence(&context, &citation(checked.goal(), false))
         .unwrap();
 
-    let false_goal = Proposition::Conjunction(vec![goal.clone(), Proposition::Falsehood]);
+    let false_goal = conjunction([goal, Proposition::Falsehood]);
     let checked = check_predicate_denotations(&context, &false_goal, &requirements, &[]).unwrap();
     assert_eq!(checked.goal(), &Proposition::Falsehood);
     assert!(
@@ -308,25 +259,24 @@ fn conjunction_conversion_preserves_falsehood_and_exact_premise_order() {
 #[test]
 fn conversion_bounds_input_depth_total_premises_and_boolean_expansion() {
     let context = boolean_context();
-    let mut deep = boolean(1);
+    let mut deep = value(1);
     for _ in 0..64 {
-        deep = ScalarTerm::boolean_not(deep).unwrap();
+        deep = bool_not(deep);
     }
     assert!(matches!(
         check_predicate_denotations(&context, &observe(deep, true), &[], &[]),
         Err(PredicateDenotationError::ResourceLimitExceeded)
     ));
 
-    let requirements = vec![Proposition::Truth; 2500];
-    let axioms = vec![Proposition::Truth; 2500];
+    let premises = vec![Proposition::Truth; 2500];
     assert!(matches!(
-        check_predicate_denotations(&context, &Proposition::Truth, &requirements, &axioms),
+        check_predicate_denotations(&context, &Proposition::Truth, &premises, &premises),
         Err(PredicateDenotationError::ResourceLimitExceeded)
     ));
 
-    let mut expanding = boolean(1);
+    let mut expanding = value(1);
     for _ in 0..14 {
-        expanding = ScalarTerm::boolean_equal(expanding, boolean(2)).unwrap();
+        expanding = bool_eq(expanding, value(2));
     }
     assert!(matches!(
         check_predicate_denotations(&context, &observe(expanding, true), &[], &[]),
@@ -342,31 +292,27 @@ enum TestValue {
 }
 
 fn evaluate_term(term: &ScalarTerm, values: &[TestValue; 2]) -> TestValue {
-    let boolean_value = |value| match value {
-        TestValue::Boolean(value) => value,
+    let as_bool = |value| match value {
+        TestValue::Boolean(boolean) => boolean,
         _ => panic!("non-Boolean test operand"),
     };
     match term {
-        ScalarTerm::Value { id, .. } => {
-            if *id == ValueId::new(1).unwrap() {
-                values[0]
-            } else if *id == ValueId::new(2).unwrap() {
-                values[1]
-            } else {
-                panic!("unknown test value")
-            }
-        }
-        ScalarTerm::Boolean(value) => TestValue::Boolean(*value),
+        ScalarTerm::Value { id, .. } => match id.get() {
+            1 => values[0],
+            2 => values[1],
+            _ => panic!("unknown test value"),
+        },
+        ScalarTerm::Boolean(boolean) => TestValue::Boolean(*boolean),
         ScalarTerm::Integer {
-            value: IntegerValue::Signed(value),
+            value: IntegerValue::Signed(number),
             ..
-        } => TestValue::Signed(*value),
+        } => TestValue::Signed(*number),
         ScalarTerm::Integer {
-            value: IntegerValue::Unsigned(value),
+            value: IntegerValue::Unsigned(number),
             ..
-        } => TestValue::Unsigned(*value),
+        } => TestValue::Unsigned(*number),
         ScalarTerm::BooleanNot { operand } => {
-            TestValue::Boolean(!boolean_value(evaluate_term(operand, values)))
+            TestValue::Boolean(!as_bool(evaluate_term(operand, values)))
         }
         ScalarTerm::BooleanEqual { left, right } | ScalarTerm::IntegerEqual { left, right, .. } => {
             TestValue::Boolean(evaluate_term(left, values) == evaluate_term(right, values))
@@ -421,22 +367,19 @@ fn all_small_boolean_expressions_preserve_truth_under_every_assignment() {
     let atoms = vec![
         ScalarTerm::Boolean(false),
         ScalarTerm::Boolean(true),
-        boolean(1),
-        boolean(2),
+        value(1),
+        value(2),
     ];
     let extend = |expressions: &[ScalarTerm]| {
         let mut output = expressions.to_vec();
         for left in expressions {
-            output.push(ScalarTerm::boolean_not(left.clone()).unwrap());
+            output.push(bool_not(left.clone()));
             for right in expressions {
-                output.push(ScalarTerm::boolean_equal(left.clone(), right.clone()).unwrap());
+                output.push(bool_eq(left.clone(), right.clone()));
             }
         }
         output
     };
-    // All trees with at most two BoolNot/BooleanEqual levels: 624 syntactic
-    // expressions, both observed polarities, both equality orientations and
-    // all four assignments. The evaluator above does not call conversion.
     let expressions = extend(&extend(&atoms));
     assert_eq!(expressions.len(), 624);
     let context = boolean_context();
@@ -444,7 +387,7 @@ fn all_small_boolean_expressions_preserve_truth_under_every_assignment() {
         for positive in [false, true] {
             for reversed in [false, true] {
                 let goal = if reversed {
-                    Proposition::Equal(ScalarTerm::Boolean(positive), expression.clone())
+                    prop_eq(ScalarTerm::Boolean(positive), expression.clone())
                 } else {
                     observe(expression.clone(), positive)
                 };
@@ -466,10 +409,10 @@ fn all_small_boolean_expressions_preserve_truth_under_every_assignment() {
 
 #[test]
 fn ieee_and_mathematical_integer_atoms_are_preserved_without_new_laws() {
-    let root = PlaceId::new(1).unwrap();
-    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let root = place_id(1);
+    let integer_type = signed_type(64);
     let context = PropositionContext::from_value_types_and_places(
-        [(ValueId::new(1).unwrap(), ScalarType::Integer(integer_type))],
+        [(value_id(1), ScalarType::Integer(integer_type))],
         [(root, StructuralPlaceKind::Parameter { position: 0 })],
     )
     .unwrap();
@@ -480,27 +423,17 @@ fn ieee_and_mathematical_integer_atoms_are_preserved_without_new_laws() {
         )],
     )
     .unwrap();
-    let subject = IntegerMathTerm::MathValue {
-        source_type: integer_type,
-        value: ValueId::new(1).unwrap(),
-    };
-    let mut terms = [
-        subject.clone(),
-        IntegerMathTerm::literal(IntegerValue::Signed(0)),
-    ];
+    let subject = math_var(1, integer_type);
+    let mut terms = [subject.clone(), math_lit(IntegerValue::Signed(0))];
     terms.sort();
     let mut atoms = vec![
         Proposition::IntegerMathEqual(terms[0].clone(), terms[1].clone()),
         Proposition::IntegerMathLessThan(subject.clone(), terms[0].clone()),
-        Proposition::IntegerMathLessOrEqual(subject, terms[1].clone()),
+        math_le(subject, terms[1].clone()),
     ];
     for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
-        for kind in [
-            IeeeFloatComparisonKind::Equal,
-            IeeeFloatComparisonKind::NotEqual,
-        ] {
-            // Even comparing the exact same IEEE leaf must not become Truth:
-            // that would silently assume away NaNs.
+        for kind in [Kind::Equal, Kind::NotEqual] {
+            // Even comparing the exact same IEEE leaf must not become Truth.
             atoms.push(Proposition::IeeeFloatComparison {
                 kind,
                 format,
@@ -512,11 +445,19 @@ fn ieee_and_mathematical_integer_atoms_are_preserved_without_new_laws() {
     for goal in atoms {
         let checked = check_predicate_denotations(&context, &goal, &[], &[]).unwrap();
         assert_eq!(checked.goal(), &goal);
-        let proof = ProofNode {
-            conclusion: checked.goal().clone(),
-            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-        };
-        assert!(checked.check_proof_evidence(&context, &proof).is_err());
+        assert!(
+            checked
+                .check_proof_evidence(
+                    &context,
+                    &proof_of(
+                        checked.goal().clone(),
+                        proof_admission::ProofRule::Primitive(
+                            proof_admission::PrimitiveJudgment::Truth
+                        )
+                    )
+                )
+                .is_err()
+        );
         let requirements = [goal.clone()];
         let checked = check_predicate_denotations(&context, &goal, &requirements, &[]).unwrap();
         assert_eq!(checked.requirements(), &requirements);

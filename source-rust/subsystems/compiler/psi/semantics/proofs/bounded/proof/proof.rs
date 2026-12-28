@@ -44,6 +44,7 @@ use integer_order_rules::{
 use mathematical_kernel::Budget;
 use propositional_rules::{check_assumption, check_conjunction_introduction, check_semantic_axiom};
 
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AcceptedProofRule {
     Primitive,
@@ -137,8 +138,8 @@ pub struct MathematicalJudgmentReceipt {
 pub(crate) struct AcceptedRuleSet(u64);
 
 impl AcceptedRuleSet {
-    // @Volatile: `ALL` and `bit_index` must stay in exact 1:1 declaration order with
-    // `AcceptedProofRule` so `into_vec` yields the same order as `BTreeSet<AcceptedProofRule>`.
+    // @Volatile: `ALL` must stay in exact 1:1 declaration order with `AcceptedProofRule`
+    // so `into_vec` yields the same order as `BTreeSet<AcceptedProofRule>`.
     const ALL: [AcceptedProofRule; 40] = [
         AcceptedProofRule::Primitive,
         AcceptedProofRule::SemanticAxiom,
@@ -184,48 +185,7 @@ impl AcceptedRuleSet {
 
     #[inline]
     const fn bit_index(rule: AcceptedProofRule) -> u32 {
-        match rule {
-            AcceptedProofRule::Primitive => 0,
-            AcceptedProofRule::SemanticAxiom => 1,
-            AcceptedProofRule::Assumption => 2,
-            AcceptedProofRule::ConjunctionIntroduction => 3,
-            AcceptedProofRule::ConjunctionElimination => 4,
-            AcceptedProofRule::DisjunctionIntroduction => 5,
-            AcceptedProofRule::DisjunctionElimination => 6,
-            AcceptedProofRule::ImplicationIntroduction => 7,
-            AcceptedProofRule::ImplicationElimination => 8,
-            AcceptedProofRule::EqualityTransitivity => 9,
-            AcceptedProofRule::EqualitySymmetry => 10,
-            AcceptedProofRule::PredicateDenotation => 11,
-            AcceptedProofRule::ValueEqualityTransport => 12,
-            AcceptedProofRule::IntegerOrderWeakening => 13,
-            AcceptedProofRule::IntegerOrderDiscreteness => 14,
-            AcceptedProofRule::IntegerSubtractOrder => 15,
-            AcceptedProofRule::IntegerAddOrder => 16,
-            AcceptedProofRule::IntegerSubtractAntitone => 17,
-            AcceptedProofRule::IntegerLessOrEqualTransitivity => 18,
-            AcceptedProofRule::IntegerStrictOrderTransitivity => 19,
-            AcceptedProofRule::IntegerOrderSubstitution => 20,
-            AcceptedProofRule::IntegerMathOrderTranslation => 21,
-            AcceptedProofRule::IntegerMultiplyOrder => 22,
-            AcceptedProofRule::IntegerOrderAntisymmetry => 23,
-            AcceptedProofRule::IntegerAffineBound => 24,
-            AcceptedProofRule::IntegerRemainderWithinDividend => 25,
-            AcceptedProofRule::IntegerQuotientAtMostDividend => 26,
-            AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix => 27,
-            AcceptedProofRule::IntegerMultipleRemainder => 28,
-            AcceptedProofRule::IntegerExactAddDefinitionBound => 29,
-            AcceptedProofRule::IntegerExactSubtractDefinitionBound => 30,
-            AcceptedProofRule::IntegerCastBound => 31,
-            AcceptedProofRule::IntegerCorrelatedForbiddenRoots => 32,
-            AcceptedProofRule::IntegerPowerOfTwoOrder => 33,
-            AcceptedProofRule::IeeeFloatOrderChain => 34,
-            AcceptedProofRule::FloatMeaningNormalization => 35,
-            AcceptedProofRule::FloatIntegerConversion => 36,
-            AcceptedProofRule::IntegerFloatExact => 37,
-            AcceptedProofRule::StructuralCaseExhaustion => 38,
-            AcceptedProofRule::IntegerMathRemainderZero => 39,
-        }
+        rule as u32
     }
 
     #[inline]
@@ -581,49 +541,16 @@ pub(crate) fn cites_validated_premise_split(
     local_assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
 ) -> bool {
-    let retained = match &proof.rule {
-        ProofRule::Assumption { index } => {
-            if *index < ambient_assumptions.len() {
-                ambient_assumptions.get(*index)
-            } else {
-                local_assumptions.get(*index - ambient_assumptions.len())
-            }
+    let retained = if let ProofRule::Assumption { index } = &proof.rule {
+        if *index < ambient_assumptions.len() {
+            ambient_assumptions.get(*index)
+        } else {
+            local_assumptions.get(*index - ambient_assumptions.len())
         }
-        ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
-        ProofRule::IntegerFloatExact
-        | ProofRule::StructuralCaseExhaustion
-        | ProofRule::FloatIntegerConversion { .. }
-        | ProofRule::ValueEqualityTransport { .. }
-        | ProofRule::PredicateDenotation { .. }
-        | ProofRule::Primitive(_)
-        | ProofRule::ConjunctionIntroduction(_)
-        | ProofRule::ConjunctionElimination { .. }
-        | ProofRule::DisjunctionIntroduction { .. }
-        | ProofRule::DisjunctionElimination { .. }
-        | ProofRule::ImplicationIntroduction { .. }
-        | ProofRule::ImplicationElimination { .. }
-        | ProofRule::EqualityTransitivity { .. }
-        | ProofRule::EqualitySymmetry { .. }
-        | ProofRule::IntegerOrderWeakening { .. }
-        | ProofRule::IntegerOrderDiscreteness { .. }
-        | ProofRule::IntegerMathOrderTranslation { .. }
-        | ProofRule::IntegerMultiplyOrder { .. }
-        | ProofRule::IntegerOrderAntisymmetry { .. }
-        | ProofRule::IntegerSubtractOrder { .. }
-        | ProofRule::IntegerAddOrder { .. }
-        | ProofRule::IntegerSubtractAntitone { .. }
-        | ProofRule::IntegerLessOrEqualTransitivity { .. }
-        | ProofRule::IntegerStrictOrderTransitivity { .. }
-        | ProofRule::IntegerOrderSubstitution { .. }
-        | ProofRule::IntegerAffineBound { .. }
-        | ProofRule::IntegerExactAddDefinitionBound { .. }
-        | ProofRule::IntegerExactSubtractDefinitionBound { .. }
-        | ProofRule::IntegerCastBound { .. }
-        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
-        | ProofRule::IntegerPowerOfTwoOrder { .. }
-        | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_)
-        | ProofRule::IntegerMathRemainderZero(_) => None,
+    } else if let ProofRule::SemanticAxiom { index } = &proof.rule {
+        semantic_axioms.get(*index)
+    } else {
+        None
     };
     retained.is_some_and(|retained| *retained == proof.conclusion)
 }
@@ -644,43 +571,12 @@ impl<'a> AssumptionScope<'a> {
     }
 
     fn cites_validated_premise(self, proof: &ProofNode, semantic_axioms: &[Proposition]) -> bool {
-        let retained = match &proof.rule {
-            ProofRule::Assumption { index } => self.get(*index),
-            ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
-            ProofRule::IntegerFloatExact
-            | ProofRule::StructuralCaseExhaustion
-            | ProofRule::FloatIntegerConversion { .. }
-            | ProofRule::ValueEqualityTransport { .. }
-            | ProofRule::PredicateDenotation { .. }
-            | ProofRule::Primitive(_)
-            | ProofRule::ConjunctionIntroduction(_)
-            | ProofRule::ConjunctionElimination { .. }
-            | ProofRule::DisjunctionIntroduction { .. }
-            | ProofRule::DisjunctionElimination { .. }
-            | ProofRule::ImplicationIntroduction { .. }
-            | ProofRule::ImplicationElimination { .. }
-            | ProofRule::EqualityTransitivity { .. }
-            | ProofRule::EqualitySymmetry { .. }
-            | ProofRule::IntegerOrderWeakening { .. }
-            | ProofRule::IntegerOrderDiscreteness { .. }
-            | ProofRule::IntegerMathOrderTranslation { .. }
-            | ProofRule::IntegerMultiplyOrder { .. }
-            | ProofRule::IntegerOrderAntisymmetry { .. }
-            | ProofRule::IntegerSubtractOrder { .. }
-            | ProofRule::IntegerAddOrder { .. }
-            | ProofRule::IntegerSubtractAntitone { .. }
-            | ProofRule::IntegerLessOrEqualTransitivity { .. }
-            | ProofRule::IntegerStrictOrderTransitivity { .. }
-            | ProofRule::IntegerOrderSubstitution { .. }
-            | ProofRule::IntegerAffineBound { .. }
-            | ProofRule::IntegerExactAddDefinitionBound { .. }
-            | ProofRule::IntegerExactSubtractDefinitionBound { .. }
-            | ProofRule::IntegerCastBound { .. }
-            | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
-            | ProofRule::IntegerPowerOfTwoOrder { .. }
-            | ProofRule::IeeeFloatOrderChain(_)
-            | ProofRule::FloatMeaningNormalization(_)
-            | ProofRule::IntegerMathRemainderZero(_) => None,
+        let retained = if let ProofRule::Assumption { index } = &proof.rule {
+            self.get(*index)
+        } else if let ProofRule::SemanticAxiom { index } = &proof.rule {
+            semantic_axioms.get(*index)
+        } else {
+            None
         };
         retained.is_some_and(|retained| *retained == proof.conclusion)
     }
@@ -720,44 +616,21 @@ pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
     let [first, second] = cases.as_slice() else {
         return false;
     };
-    fn test(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
-        match case {
-            Proposition::Equal(subject, ScalarTerm::Boolean(value))
-            | Proposition::Equal(ScalarTerm::Boolean(value), subject)
-                if subject.scalar_type() == ScalarType::Boolean =>
-            {
-                Some((subject, *value))
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => None,
+    fn boolean_case(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
+        if let Proposition::Equal(subject, ScalarTerm::Boolean(value))
+        | Proposition::Equal(ScalarTerm::Boolean(value), subject) = case
+            && subject.scalar_type() == ScalarType::Boolean
+        {
+            Some((subject, *value))
+        } else {
+            None
         }
     }
-    matches!((test(first), test(second)), (Some((a, x)), Some((b, y))) if a == b && x != y)
+    matches!(
+        (boolean_case(first), boolean_case(second)),
+        (Some((left_subject, left_value)), Some((right_subject, right_value)))
+            if left_subject == right_subject && left_value != right_value
+    )
 }
 
 /// The subject and the case each disjunct of a case exhaustion tests: one
@@ -767,34 +640,10 @@ pub fn case_exhaustion_cases(
     conclusion: &Proposition,
 ) -> Result<(PlaceId, Vec<StructuralCaseId>), ProofError> {
     const MISMATCH: ProofError = ProofError::RuleConclusionMismatch("structural case exhaustion");
-    let disjuncts = match conclusion {
-        Proposition::Disjunction(disjuncts) => disjuncts.as_slice(),
-        membership @ Proposition::Truth
-        | membership @ Proposition::Falsehood
-        | membership @ Proposition::Atom(_)
-        | membership @ Proposition::CpuSupports(_)
-        | membership @ Proposition::Equal(..)
-        | membership @ Proposition::LessThan(..)
-        | membership @ Proposition::LessOrEqual(..)
-        | membership @ Proposition::IntegerMathEqual(..)
-        | membership @ Proposition::IntegerMathLessThan(..)
-        | membership @ Proposition::IntegerMathLessOrEqual(..)
-        | membership @ Proposition::IeeeFloatComparison { .. }
-        | membership @ Proposition::ScalarIeeeFloatComparison { .. }
-        | membership @ Proposition::StructuralCaseMembership { .. }
-        | membership @ Proposition::Conjunction(_)
-        | membership @ Proposition::Implication { .. }
-        | membership @ Proposition::ContentConservation(_)
-        | membership @ Proposition::FloatIntegerConversion(_)
-        | membership @ Proposition::IeeeFloatIntegerExact { .. }
-        | membership @ Proposition::IntegerIeeeFloatExact { .. }
-        | membership @ Proposition::DeclarationIdentity(_)
-        | membership @ Proposition::IsMere(_)
-        | membership @ Proposition::Squash(_)
-        | membership @ Proposition::Boxed(_)
-        | membership @ Proposition::Universal { .. }
-        | membership @ Proposition::PortWritten { .. }
-        | membership @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(membership),
+    let disjuncts = if let Proposition::Disjunction(disjuncts) = conclusion {
+        disjuncts.as_slice()
+    } else {
+        std::slice::from_ref(conclusion)
     };
     let mut root = None;
     let mut cases = Vec::with_capacity(disjuncts.len());
@@ -1007,58 +856,26 @@ pub enum ProofError {
 
 impl std::fmt::Display for ProofError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ProofEvidenceConclusionMismatch(detail) => write!(
+        if let Self::ProofEvidenceConclusionMismatch(detail) = self {
+            write!(
                 formatter,
                 "requested {}; proof evidence proves {}",
                 detail.required, detail.supplied
-            ),
-            Self::AssumptionConclusionMismatch(index, detail) => write!(
+            )
+        } else if let Self::AssumptionConclusionMismatch(index, detail) = self {
+            write!(
                 formatter,
                 "assumption {index}: proof requires {}; supplied {}",
                 detail.required, detail.supplied
-            ),
-            Self::SemanticAxiomConclusionMismatch(index, detail) => write!(
+            )
+        } else if let Self::SemanticAxiomConclusionMismatch(index, detail) = self {
+            write!(
                 formatter,
                 "semantic axiom {index}: proof requires {}; supplied {}",
                 detail.required, detail.supplied
-            ),
-            Self::MalformedProposition(_)
-            | Self::PrimitiveJudgment(_)
-            | Self::UnknownSemanticAxiom(_)
-            | Self::UnknownAssumption(_)
-            | Self::UnknownConjunct(_)
-            | Self::UnknownDisjunct(_)
-            | Self::ConjunctionArityMismatch
-            | Self::ConjunctConclusionMismatch
-            | Self::DisjunctConclusionMismatch
-            | Self::DisjunctionArityMismatch
-            | Self::DisjunctionBranchConclusionMismatch
-            | Self::ImplicationPremiseMismatch
-            | Self::ImplicationConclusionMismatch
-            | Self::EqualityMiddleMismatch
-            | Self::EqualityAlgebraMismatch
-            | Self::EqualityConclusionMismatch
-            | Self::PredicateDenotation(_)
-            | Self::IntegerOrderMiddleMismatch
-            | Self::IntegerOrderConclusionMismatch
-            | Self::IeeeFloatOrderMismatch(_)
-            | Self::FloatMeaningNormalization(_)
-            | Self::FloatIntegerConversion(_)
-            | Self::UnknownIntegerOrderEndpoint(_)
-            | Self::IntegerOrderUnchangedEndpointMismatch
-            | Self::IntegerOrderSubstitutionMismatch
-            | Self::IntegerAffineWitness(_)
-            | Self::IntegerAffineBoundConversion(_)
-            | Self::IntegerCastChainWitness(_)
-            | Self::IntegerCastBoundConversion(_)
-            | Self::IntegerCorrelatedForbiddenRootDefinitionBoundary
-            | Self::IntegerCorrelatedForbiddenRootRequirementBoundary
-            | Self::IntegerCorrelatedForbiddenRootWitness(_)
-            | Self::IntegerCorrelatedForbiddenRootConversion(_)
-            | Self::RuleConclusionMismatch(_)
-            | Self::RulePremiseMismatch(_)
-            | Self::MathematicalCore(_) => write!(formatter, "{self:?}"),
+            )
+        } else {
+            write!(formatter, "{self:?}")
         }
     }
 }
@@ -1082,68 +899,24 @@ pub(crate) fn semantic_axiom_proof(conclusion: Proposition, index: usize) -> Pro
 }
 
 pub(crate) fn scalar_order(proposition: &Proposition) -> Option<(bool, &ScalarTerm, &ScalarTerm)> {
-    match proposition {
-        Proposition::LessThan(left, right) => Some((true, left, right)),
-        Proposition::LessOrEqual(left, right) => Some((false, left, right)),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => None,
+    if let Proposition::LessThan(left, right) = proposition {
+        Some((true, left, right))
+    } else if let Proposition::LessOrEqual(left, right) = proposition {
+        Some((false, left, right))
+    } else {
+        None
     }
 }
 
 pub(crate) fn mathematical_order(
     proposition: &Proposition,
 ) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
-    match proposition {
-        Proposition::IntegerMathLessThan(left, right) => Some((true, left, right)),
-        Proposition::IntegerMathLessOrEqual(left, right) => Some((false, left, right)),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::Equal(..)
-        | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => None,
+    if let Proposition::IntegerMathLessThan(left, right) = proposition {
+        Some((true, left, right))
+    } else if let Proposition::IntegerMathLessOrEqual(left, right) = proposition {
+        Some((false, left, right))
+    } else {
+        None
     }
 }
 

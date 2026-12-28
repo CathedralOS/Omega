@@ -348,71 +348,36 @@ fn check_branch(
                 IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
             );
         };
-        let (next, sibling, nested_coefficient, nested_offset) = match expression {
-            ScalarTerm::ExactIntegerAdd {
+        let (next, sibling, nested_coefficient, nested_offset) =
+            if let ScalarTerm::ExactIntegerAdd {
                 scalar_type,
                 left,
                 right,
-            } if *scalar_type == integer_type => (left, right, 1_i128, false),
-            ScalarTerm::ExactIntegerSubtract {
+            } = expression
+                && *scalar_type == integer_type
+            {
+                (left, right, 1_i128, false)
+            } else if let ScalarTerm::ExactIntegerSubtract {
                 scalar_type,
                 left,
                 right,
-            } if *scalar_type == integer_type => (left, right, 1_i128, true),
-            ScalarTerm::ExactIntegerMultiply {
+            } = expression
+                && *scalar_type == integer_type
+            {
+                (left, right, 1_i128, true)
+            } else if let ScalarTerm::ExactIntegerMultiply {
                 scalar_type,
                 left,
                 right,
-            } if *scalar_type == integer_type => (left, right, 0_i128, false),
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => {
+            } = expression
+                && *scalar_type == integer_type
+            {
+                (left, right, 0_i128, false)
+            } else {
                 return Err(
                     IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
                 );
-            }
-        };
+            };
         if known_landed_literal(semantic_axioms, index, integer_type, next).is_some() {
             return Err(
                 IntegerCorrelatedForbiddenRootWitnessError::ConstantBranchPath { branch, index },
@@ -463,6 +428,27 @@ fn check_branch(
     })
 }
 
+fn latest_landed_literal_axiom(
+    semantic_axioms: &[Proposition],
+    prior_axiom_count: usize,
+    integer_type: IntegerType,
+    term: &ScalarTerm,
+) -> Option<(usize, i128)> {
+    semantic_axioms[..prior_axiom_count]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, proposition)| {
+            if let Proposition::Equal(left, right) = proposition
+                && left == term
+            {
+                signed_literal(right, integer_type).map(|value| (index, value))
+            } else {
+                None
+            }
+        })
+}
+
 fn known_landed_literal(
     semantic_axioms: &[Proposition],
     prior_axiom_count: usize,
@@ -470,40 +456,8 @@ fn known_landed_literal(
     term: &ScalarTerm,
 ) -> Option<i128> {
     signed_literal(term, integer_type).or_else(|| {
-        semantic_axioms[..prior_axiom_count].iter().rev().find_map(
-            |proposition| match proposition {
-                Proposition::Equal(left, right) if left == term => {
-                    signed_literal(right, integer_type)
-                }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::Equal(..)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => None,
-            },
-        )
+        latest_landed_literal_axiom(semantic_axioms, prior_axiom_count, integer_type, term)
+            .map(|(_, value)| value)
     })
 }
 
@@ -535,43 +489,9 @@ fn landed_literal(
             },
         );
     }
-    let latest = semantic_axioms[..definition_axiom]
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(index, proposition)| match proposition {
-            Proposition::Equal(left, right) if left == term => {
-                signed_literal(right, integer_type).map(|value| (index, value))
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => None,
-        });
-    let Some((index, value)) = latest else {
+    let Some((index, value)) =
+        latest_landed_literal_axiom(semantic_axioms, definition_axiom, integer_type, term)
+    else {
         return Err(
             IntegerCorrelatedForbiddenRootWitnessError::MissingLiteralAxiom(definition_axiom),
         );

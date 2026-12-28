@@ -2,14 +2,17 @@
 // `IntegerAffineBound`, `ValueEqualityTransport`, and `IntegerOrderSubstitution`
 // through `verify_obligation`.
 
+use std::sync::Arc;
+
+use crate::common::*;
 use proof_admission::{
-    AcceptedFactRoute, EvidenceError, EvidenceRoute, IntegerAffineWitness,
-    MathematicalCoreDecision, Obligation, ObligationClass, PrimitiveJudgment,
-    ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker, verify_obligation,
+    AcceptedFactRoute, EvidenceError, EvidenceRoute, MathematicalCoreDecision, Obligation,
+    ObligationClass, PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule,
+    ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
-    EvidenceIdentity, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ObligationId,
-    Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
+    EvidenceIdentity, IntegerMathTerm, IntegerType, IntegerValue, ObligationId, Proposition,
+    PropositionContext, ScalarTerm,
 };
 
 const LEFT: u64 = 1;
@@ -23,42 +26,14 @@ enum Side {
     Upper,
 }
 
-fn integer(sign: IntegerSign, bits: u16) -> IntegerType {
-    IntegerType::new(sign, bits).expect("integer type")
-}
-
-fn value(integer: IntegerType, id: u64) -> ScalarTerm {
-    ScalarTerm::value(
-        ValueId::new(id).expect("value"),
-        ScalarType::Integer(integer),
-    )
-}
-
-fn math_value(integer: IntegerType, id: u64) -> IntegerMathTerm {
-    IntegerMathTerm::MathValue {
-        source_type: integer,
-        value: ValueId::new(id).expect("value"),
-    }
-}
-
-fn literal(integer: IntegerType, value: IntegerValue) -> ScalarTerm {
-    ScalarTerm::integer(integer, value).expect("literal in the carrier")
-}
-
-fn context(integer: IntegerType) -> PropositionContext {
-    PropositionContext::from_value_types([LEFT, RIGHT, PRODUCT, OTHER].map(|id| {
-        (
-            ValueId::new(id).expect("value"),
-            ScalarType::Integer(integer),
-        )
-    }))
-    .expect("context")
+fn multiply_context(integer: IntegerType) -> PropositionContext {
+    int_context(&[LEFT, RIGHT, PRODUCT, OTHER], integer)
 }
 
 fn bound(integer: IntegerType, id: u64, side: Side, endpoint: IntegerValue) -> Proposition {
     match side {
-        Side::Lower => Proposition::LessOrEqual(literal(integer, endpoint), value(integer, id)),
-        Side::Upper => Proposition::LessOrEqual(value(integer, id), literal(integer, endpoint)),
+        Side::Lower => prop_le(int_lit(integer, endpoint), int_var(id, integer)),
+        Side::Upper => prop_le(int_var(id, integer), int_lit(integer, endpoint)),
     }
 }
 
@@ -77,27 +52,11 @@ fn intervals(
 }
 
 fn multiply(integer: IntegerType, left: u64, right: u64) -> ScalarTerm {
-    ScalarTerm::exact_integer_multiply(integer, value(integer, left), value(integer, right))
-        .expect("exact multiply")
+    exact_mul(integer, int_var(left, integer), int_var(right, integer))
 }
 
-/// The result equation `product = left * right`.
 fn result_equation(integer: IntegerType) -> Proposition {
-    Proposition::Equal(value(integer, PRODUCT), multiply(integer, LEFT, RIGHT))
-}
-
-fn assumed(assumptions: &[Proposition], index: usize) -> ProofNode {
-    ProofNode {
-        conclusion: assumptions[index].clone(),
-        rule: ProofRule::Assumption { index },
-    }
-}
-
-fn truth() -> ProofNode {
-    ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-    }
+    prop_eq(int_var(PRODUCT, integer), multiply(integer, LEFT, RIGHT))
 }
 
 /// The four operand bounds in the order the multiply image reads them: for
@@ -107,14 +66,16 @@ fn operand_bounds(assumptions: &[Proposition], side: Side) -> Vec<ProofNode> {
         Side::Lower => [0, 1, 2, 3],
         Side::Upper => [1, 0, 3, 2],
     };
-    order.map(|index| assumed(assumptions, index)).to_vec()
+    order
+        .map(|index| assumption_proof(assumptions[index].clone(), index))
+        .to_vec()
 }
 
 fn math_order(term: IntegerMathTerm, side: Side, endpoint: IntegerValue) -> Proposition {
-    let endpoint = IntegerMathTerm::literal(endpoint);
+    let endpoint = math_lit(endpoint);
     match side {
-        Side::Lower => Proposition::IntegerMathLessOrEqual(endpoint, term),
-        Side::Upper => Proposition::IntegerMathLessOrEqual(term, endpoint),
+        Side::Lower => math_le(endpoint, term),
+        Side::Upper => math_le(term, endpoint),
     }
 }
 
@@ -126,29 +87,12 @@ fn product_term_bound(
     side: Side,
     endpoint: IntegerValue,
 ) -> ProofNode {
-    let product = IntegerMathTerm::Multiply(
-        Box::new(math_value(integer, LEFT)),
-        Box::new(math_value(integer, RIGHT)),
-    );
-    ProofNode {
-        conclusion: math_order(product, side, endpoint),
-        rule: ProofRule::IntegerAffineBound {
-            root_bound: std::sync::Arc::new(ProofNode {
-                conclusion: Proposition::Conjunction(
-                    parts.iter().map(|part| part.conclusion.clone()).collect(),
-                ),
-                rule: ProofRule::ConjunctionIntroduction(
-                    parts.into_iter().map(std::sync::Arc::new).collect(),
-                ),
-            }),
-            witness: std::sync::Arc::new(IntegerAffineWitness {
-                root: value(integer, LEFT),
-                target: multiply(integer, LEFT, RIGHT),
-                definition_axioms: Vec::new(),
-                literal_axioms: Vec::new(),
-            }),
-        },
-    }
+    let product = math_mul(math_var(LEFT, integer), math_var(RIGHT, integer));
+    affine_bound_proof(
+        math_order(product, side, endpoint),
+        conj_intro_proof(parts),
+        direct_affine_witness(int_var(LEFT, integer), multiply(integer, LEFT, RIGHT)),
+    )
 }
 
 /// Steps 2 and 3: carry a bound on the product term onto value `subject`
@@ -161,31 +105,26 @@ fn onto_value(
     side: Side,
     endpoint: IntegerValue,
 ) -> ProofNode {
-    let subject_term = math_value(integer, subject);
-    let transported = ProofNode {
-        conclusion: math_order(subject_term.clone(), side, endpoint),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(term_bound),
-            equalities: vec![std::sync::Arc::new(ProofNode {
-                conclusion: equation.clone(),
-                rule: ProofRule::SemanticAxiom { index: 0 },
-            })],
-        },
-    };
-    ProofNode {
-        conclusion: bound(integer, subject, side, endpoint),
-        rule: ProofRule::IntegerOrderSubstitution {
-            relation: std::sync::Arc::new(transported),
-            equality: std::sync::Arc::new(ProofNode {
-                conclusion: Proposition::IntegerMathEqual(subject_term.clone(), subject_term),
-                rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
-            }),
+    let subject_term = math_var(subject, integer);
+    let transported = transport_proof(
+        math_order(subject_term.clone(), side, endpoint),
+        term_bound,
+        vec![axiom_arc(equation.clone(), 0)],
+    );
+    proof_of(
+        bound(integer, subject, side, endpoint),
+        ProofRule::IntegerOrderSubstitution {
+            relation: Arc::new(transported),
+            equality: Arc::new(proof_of(
+                Proposition::IntegerMathEqual(subject_term.clone(), subject_term),
+                ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+            )),
             endpoint: match side {
                 Side::Lower => 1,
                 Side::Upper => 0,
             },
         },
-    }
+    )
 }
 
 /// The whole proof evidence for `product >= endpoint` or `product <= endpoint`.
@@ -265,17 +204,15 @@ fn assert_refused(
 fn every_sign_combination_gets_the_tight_bound_and_nothing_tighter() {
     // The true extremes come from every point of the box, not from its
     // corners, so the oracle does not share the rule's argument.
-    let integer = integer(IntegerSign::Signed, 16);
-    let context = context(integer);
+    let integer = signed_type(16);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let shapes = [(-7_i128, -2_i128), (-3, 4), (2, 5)];
     for left in shapes {
         for right in shapes {
-            let products = (left.0..=left.1)
-                .flat_map(|left_factor| {
-                    (right.0..=right.1).map(move |right_factor| left_factor * right_factor)
-                })
-                .collect::<Vec<_>>();
+            let products: Vec<_> = (left.0..=left.1)
+                .flat_map(|left_val| (right.0..=right.1).map(move |right_val| left_val * right_val))
+                .collect();
             let least = *products.iter().min().expect("box");
             let greatest = *products.iter().max().expect("box");
             let assumptions = intervals(
@@ -304,8 +241,8 @@ fn every_sign_combination_gets_the_tight_bound_and_nothing_tighter() {
                 );
             }
             // The corner on the wrong side is not the bound either.
-            for (side, swapped) in [(Side::Lower, greatest), (Side::Upper, least)] {
-                if least != greatest {
+            if least != greatest {
+                for (side, swapped) in [(Side::Lower, greatest), (Side::Upper, least)] {
                     assert_refused(
                         &context,
                         &assumptions,
@@ -321,8 +258,8 @@ fn every_sign_combination_gets_the_tight_bound_and_nothing_tighter() {
 
 #[test]
 fn a_missing_operand_bound_is_refused_or_read_as_the_carrier_bound() {
-    let integer = integer(IntegerSign::Signed, 16);
-    let context = context(integer);
+    let integer = signed_type(16);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let signed = IntegerValue::Signed;
     let assumptions = intervals(integer, (signed(2), signed(5)), (signed(3), signed(10)));
@@ -343,14 +280,10 @@ fn a_missing_operand_bound_is_refused_or_read_as_the_carrier_bound() {
         assert_refused(&context, &assumptions, &axioms, &proof, "three parts");
     }
 
-    // `Truth` in a slot stands for that operand's carrier endpoint. Without
-    // an upper bound on either operand (slots 0 and 2) the product can reach
-    // 32767 * 10 or 5 * 32767, so 50 is refused. Without a lower bound
-    // (slots 1 and 3) the other operand is still positive, so the product
-    // still cannot exceed 5 * 10 and 50 is proved.
+    // `Truth` in a slot stands for that operand's carrier endpoint.
     for slot in 0..4 {
         let mut parts = operand_bounds(&assumptions, Side::Upper);
-        parts[slot] = truth();
+        parts[slot] = truth_proof();
         let proof = onto_value(
             integer,
             product_term_bound(integer, parts, Side::Upper, greatest),
@@ -366,110 +299,120 @@ fn a_missing_operand_bound_is_refused_or_read_as_the_carrier_bound() {
         }
     }
 
-    // With the left operand's upper bound unknown the image uses the
-    // carrier maximum: 32767 * 10 is still a fact about the product term.
+    // With the left operand's upper bound unknown the image uses the carrier maximum: 32767 * 10.
     let mut parts = operand_bounds(&assumptions, Side::Upper);
-    parts[0] = truth();
-    let term_bound = product_term_bound(integer, parts, Side::Upper, signed(327_670));
-    assert_proved(&context, &assumptions, &axioms, &term_bound);
+    parts[0] = truth_proof();
+    assert_proved(
+        &context,
+        &assumptions,
+        &axioms,
+        &product_term_bound(integer, parts, Side::Upper, signed(327_670)),
+    );
 
     // Without the result equation nothing reaches the result value.
-    let proof = result_bound(integer, &assumptions, Side::Upper, greatest);
-    assert_refused(&context, &assumptions, &[], &proof, "no result equation");
+    assert_refused(
+        &context,
+        &assumptions,
+        &[],
+        &result_bound(integer, &assumptions, Side::Upper, greatest),
+        "no result equation",
+    );
 }
 
 #[test]
 fn bounds_about_another_value_are_refused() {
-    let integer = integer(IntegerSign::Signed, 16);
-    let context = context(integer);
+    let integer = signed_type(16);
+    let context = multiply_context(integer);
     let signed = IntegerValue::Signed;
     let greatest = signed(50);
     let assumptions = intervals(integer, (signed(2), signed(5)), (signed(3), signed(10)));
     let axioms = [result_equation(integer)];
 
-    // The left operand's interval is stated about a value that is not an
-    // operand.
     let mut elsewhere = assumptions.clone();
     elsewhere[0] = bound(integer, OTHER, Side::Lower, signed(2));
     elsewhere[1] = bound(integer, OTHER, Side::Upper, signed(5));
-    let proof = result_bound(integer, &elsewhere, Side::Upper, greatest);
-    assert_refused(&context, &elsewhere, &axioms, &proof, "foreign operand");
+    assert_refused(
+        &context,
+        &elsewhere,
+        &axioms,
+        &result_bound(integer, &elsewhere, Side::Upper, greatest),
+        "foreign operand",
+    );
 
-    // The bound is claimed for a value the result equation does not define.
-    let proof = onto_value(
-        integer,
+    let term_bound = || {
         product_term_bound(
             integer,
             operand_bounds(&assumptions, Side::Upper),
             Side::Upper,
             greatest,
-        ),
+        )
+    };
+    let foreign_result = onto_value(
+        integer,
+        term_bound(),
         &axioms[0],
         OTHER,
-        Side::Upper,
-        greatest,
-    );
-    assert_refused(&context, &assumptions, &axioms, &proof, "foreign result");
-
-    // The cited equation defines the product of other operands.
-    let other_product = [Proposition::Equal(
-        value(integer, PRODUCT),
-        multiply(integer, LEFT, OTHER),
-    )];
-    let proof = onto_value(
-        integer,
-        product_term_bound(
-            integer,
-            operand_bounds(&assumptions, Side::Upper),
-            Side::Upper,
-            greatest,
-        ),
-        &other_product[0],
-        PRODUCT,
         Side::Upper,
         greatest,
     );
     assert_refused(
         &context,
         &assumptions,
-        &other_product,
-        &proof,
-        "foreign multiply",
+        &axioms,
+        &foreign_result,
+        "foreign result",
     );
 
-    // The equation is an add of the same operands, not a multiply.
-    let sum = [Proposition::Equal(
-        value(integer, PRODUCT),
-        ScalarTerm::exact_integer_add(integer, value(integer, LEFT), value(integer, RIGHT))
-            .expect("exact add"),
+    let other_product = [prop_eq(
+        int_var(PRODUCT, integer),
+        multiply(integer, LEFT, OTHER),
     )];
-    let proof = onto_value(
-        integer,
-        product_term_bound(
+    assert_refused(
+        &context,
+        &assumptions,
+        &other_product,
+        &onto_value(
             integer,
-            operand_bounds(&assumptions, Side::Upper),
+            term_bound(),
+            &other_product[0],
+            PRODUCT,
             Side::Upper,
             greatest,
         ),
-        &sum[0],
-        PRODUCT,
-        Side::Upper,
-        greatest,
+        "foreign multiply",
     );
-    assert_refused(&context, &assumptions, &sum, &proof, "an add equation");
+
+    let sum = [prop_eq(
+        int_var(PRODUCT, integer),
+        exact_add(integer, int_var(LEFT, integer), int_var(RIGHT, integer)),
+    )];
+    assert_refused(
+        &context,
+        &assumptions,
+        &sum,
+        &onto_value(
+            integer,
+            term_bound(),
+            &sum[0],
+            PRODUCT,
+            Side::Upper,
+            greatest,
+        ),
+        "an add equation",
+    );
 }
 
 #[test]
 fn an_operand_needs_one_bound_on_each_side() {
-    let integer = integer(IntegerSign::Signed, 16);
-    let context = context(integer);
+    let integer = signed_type(16);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let signed = IntegerValue::Signed;
     let assumptions = intervals(integer, (signed(2), signed(5)), (signed(3), signed(10)));
-    // Both slots of an operand filled from the same side, and the two sides
-    // in the order of the other goal direction.
     for order in [[0, 0, 3, 2], [1, 1, 3, 2], [1, 0, 2, 2], [0, 1, 3, 2]] {
-        let parts = order.map(|index| assumed(&assumptions, index)).to_vec();
+        let parts = order
+            .map(|index| assumption_proof(assumptions[index].clone(), index))
+            .to_vec();
         for endpoint in [6, 15, 20, 50] {
             let proof = onto_value(
                 integer,
@@ -486,13 +429,8 @@ fn an_operand_needs_one_bound_on_each_side() {
 
 #[test]
 fn an_inverted_interval_proves_only_what_its_contradictory_hypotheses_entail() {
-    // `5 <= left` and `left <= 2` hold for no integer. The kernel does not
-    // look for that: it reads four endpoints and takes the corner extreme,
-    // here 5 * 10. The verdict is an implication from hypotheses no run
-    // satisfies, so nothing false about a reachable state follows; a claim
-    // other than the corner extreme is still refused.
-    let integer = integer(IntegerSign::Signed, 16);
-    let context = context(integer);
+    let integer = signed_type(16);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let signed = IntegerValue::Signed;
     let assumptions = intervals(integer, (signed(5), signed(2)), (signed(3), signed(10)));
@@ -521,8 +459,8 @@ fn an_inverted_interval_proves_only_what_its_contradictory_hypotheses_entail() {
 
 #[test]
 fn products_crossing_128_bits_keep_their_mathematical_endpoints() {
-    let integer = integer(IntegerSign::Unsigned, 128);
-    let context = context(integer);
+    let integer = unsigned_type(128);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let unsigned = IntegerValue::Unsigned;
     let two_64 = 1_u128 << 64;
@@ -550,22 +488,25 @@ fn products_crossing_128_bits_keep_their_mathematical_endpoints() {
         (unsigned(0), unsigned(two_64)),
     );
     for endpoint in [0, u128::MAX, two_64] {
-        let side = Side::Upper;
         assert_refused(
             &context,
             &beyond,
             &axioms,
-            &result_bound(integer, &beyond, side, unsigned(endpoint)),
+            &result_bound(integer, &beyond, Side::Upper, unsigned(endpoint)),
             "product may reach 2^128",
         );
     }
-    let lower = product_term_bound(
-        integer,
-        operand_bounds(&beyond, Side::Lower),
-        Side::Lower,
-        unsigned(0),
+    assert_proved(
+        &context,
+        &beyond,
+        &axioms,
+        &product_term_bound(
+            integer,
+            operand_bounds(&beyond, Side::Lower),
+            Side::Lower,
+            unsigned(0),
+        ),
     );
-    assert_proved(&context, &beyond, &axioms, &lower);
     let mut upper = product_term_bound(
         integer,
         operand_bounds(&beyond, Side::Upper),
@@ -579,8 +520,8 @@ fn products_crossing_128_bits_keep_their_mathematical_endpoints() {
     assert_proved(&context, &beyond, &axioms, &upper);
 
     // The same for a negative corner of the widest signed carrier.
-    let integer = self::integer(IntegerSign::Signed, 128);
-    let context = self::context(integer);
+    let integer = signed_type(128);
+    let context = multiply_context(integer);
     let axioms = [result_equation(integer)];
     let signed = IntegerValue::Signed;
     let wide = intervals(
@@ -588,35 +529,37 @@ fn products_crossing_128_bits_keep_their_mathematical_endpoints() {
         (signed(i128::MIN), signed(0)),
         (signed(0), signed(i128::MAX)),
     );
-    let upper = product_term_bound(
-        integer,
-        operand_bounds(&wide, Side::Upper),
-        Side::Upper,
-        signed(0),
-    );
-    assert_proved(&context, &wide, &axioms, &upper);
-    let lower = product_term_bound(
-        integer,
-        operand_bounds(&wide, Side::Lower),
-        Side::Lower,
-        signed(i128::MIN),
+    assert_proved(
+        &context,
+        &wide,
+        &axioms,
+        &product_term_bound(
+            integer,
+            operand_bounds(&wide, Side::Upper),
+            Side::Upper,
+            signed(0),
+        ),
     );
     assert_refused(
         &context,
         &wide,
         &axioms,
-        &lower,
+        &product_term_bound(
+            integer,
+            operand_bounds(&wide, Side::Lower),
+            Side::Lower,
+            signed(i128::MIN),
+        ),
         "product can fall below i128::MIN",
     );
 }
 
 #[test]
 fn a_bound_beyond_the_carrier_leaves_the_overflow_obligation_unproved() {
-    // In `u8`, operands up to 20 give products up to 400. That is a fact
-    // about the unbounded product, and it is all the kernel grants: the
-    // exact multiply's own obligation `left * right <= 255` stays unproved.
-    let integer = integer(IntegerSign::Unsigned, 8);
-    let context = context(integer);
+    // In `u8`, operands up to 20 give products up to 400. That is a fact about
+    // the unbounded product, while `left * right <= 255` stays unproved.
+    let integer = unsigned_type(8);
+    let context = multiply_context(integer);
     let unsigned = IntegerValue::Unsigned;
     let assumptions = intervals(
         integer,
@@ -627,37 +570,42 @@ fn a_bound_beyond_the_carrier_leaves_the_overflow_obligation_unproved() {
 
     let unbounded_fact = product_term_bound(integer, parts(), Side::Upper, unsigned(400));
     assert_proved(&context, &assumptions, &[], &unbounded_fact);
-
-    let representable = product_term_bound(integer, parts(), Side::Upper, unsigned(255));
-    assert_refused(&context, &assumptions, &[], &representable, "overflow goal");
+    assert_refused(
+        &context,
+        &assumptions,
+        &[],
+        &product_term_bound(integer, parts(), Side::Upper, unsigned(255)),
+        "overflow goal",
+    );
 
     // Nor does it follow by weakening 400 to 255.
     let Proposition::IntegerMathLessOrEqual(product, four_hundred) = &unbounded_fact.conclusion
     else {
         unreachable!()
     };
-    let carrier_maximum = IntegerMathTerm::literal(unsigned(255));
-    let weakened = ProofNode {
-        conclusion: Proposition::IntegerMathLessOrEqual(product.clone(), carrier_maximum.clone()),
-        rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: std::sync::Arc::new(unbounded_fact.clone()),
-            middle_less_or_equal_right: std::sync::Arc::new(ProofNode {
-                conclusion: Proposition::IntegerMathLessOrEqual(
-                    four_hundred.clone(),
-                    carrier_maximum,
-                ),
-                rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
-            }),
+    let carrier_maximum = math_lit(unsigned(255));
+    let weakened = proof_of(
+        math_le(product.clone(), carrier_maximum.clone()),
+        ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: Arc::new(unbounded_fact.clone()),
+            middle_less_or_equal_right: Arc::new(closed_int_proof(math_le(
+                four_hundred.clone(),
+                carrier_maximum,
+            ))),
         },
-    };
+    );
     assert_refused(&context, &assumptions, &[], &weakened, "400 <= 255");
 
-    // 400 is not a `u8`, so no carrier-typed bound on the result can even
-    // state it; the result keeps only its carrier bound.
+    // 400 is not a `u8`, so no carrier-typed bound on the result can even state it.
     assert!(ScalarTerm::integer(integer, unsigned(400)).is_err());
     let axioms = [result_equation(integer)];
-    let proof = result_bound(integer, &assumptions, Side::Upper, unsigned(255));
-    assert_refused(&context, &assumptions, &axioms, &proof, "result at 255");
+    assert_refused(
+        &context,
+        &assumptions,
+        &axioms,
+        &result_bound(integer, &assumptions, Side::Upper, unsigned(255)),
+        "result at 255",
+    );
 
     // Operands that do fit prove both: 15 * 17 = 255.
     let fitting = intervals(

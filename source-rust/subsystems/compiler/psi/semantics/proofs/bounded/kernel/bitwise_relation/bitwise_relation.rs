@@ -41,34 +41,8 @@ const MAXIMUM_NODES: usize = 8192;
 const MAXIMUM_EVALUATIONS: usize = 262_144;
 
 pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvaluationError> {
-    let (left, right) = match goal {
-        Proposition::Equal(left, right)
-        | Proposition::LessThan(left, right)
-        | Proposition::LessOrEqual(left, right) => (left, right),
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return Ok(false),
+    let semantic_vocabulary::ordered_comparison_operands!(left, right) = goal else {
+        return Ok(false);
     };
     let Some(carrier) = left.scalar_type().as_integer() else {
         return Ok(false);
@@ -180,34 +154,12 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
     // The highest differing bit decides word order. At each position the
     // largest possible comparison is greater if any row permits it, less if
     // every row requires it, and equal otherwise. The two masks are disjoint.
-    Ok(match goal {
-        Proposition::LessThan(..) => ordered_outcome == std::cmp::Ordering::Less,
-        Proposition::LessOrEqual(..) => ordered_outcome != std::cmp::Ordering::Greater,
-        Proposition::Equal(..) => true,
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => false,
+    Ok(if equality {
+        true
+    } else if strict {
+        ordered_outcome == std::cmp::Ordering::Less
+    } else {
+        ordered_outcome != std::cmp::Ordering::Greater
     })
 }
 
@@ -241,84 +193,64 @@ fn limit<'a>(
 }
 
 fn word_in_carrier_range(term: &ScalarTerm, carrier: IntegerType) -> bool {
-    match term {
-        ScalarTerm::Value { scalar_type, .. } | ScalarTerm::StructuralRead { scalar_type, .. } => {
-            *scalar_type == ScalarType::Integer(carrier)
-        }
-        ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
-        | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
-        | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. }
-        | ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
-        | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. } => *scalar_type == carrier,
-        ScalarTerm::SaturatingIntegerSubtract { scalar_type, .. } => {
-            *scalar_type == carrier && carrier.sign() == IntegerSign::Signed
-        }
-        ScalarTerm::WrappingIntegerShiftLeft { value_type, .. } => *value_type == carrier,
-        ScalarTerm::IntegerWiden {
-            source_type,
-            target_type,
-            operand,
-        } => {
-            *target_type == carrier
-                && source_type.can_widen_to(*target_type)
-                && word_in_carrier_range(operand, *source_type)
-        }
-        ScalarTerm::IntegerBitwiseNot {
-            scalar_type,
-            operand,
-        } => *scalar_type == carrier && word_in_carrier_range(operand, carrier),
-        ScalarTerm::IntegerBitwiseAnd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::IntegerBitwiseOr {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::IntegerBitwiseXor {
-            scalar_type,
-            left,
-            right,
-        } => {
-            *scalar_type == carrier
-                && word_in_carrier_range(left, carrier)
-                && word_in_carrier_range(right, carrier)
-        }
-        ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
-            term.integer_big().is_some_and(|(literal_carrier, big)| {
-                literal_carrier == carrier && carrier.to_twos_complement_le_bytes(&big).is_some()
-            })
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => false,
+    if let ScalarTerm::Value { scalar_type, .. } | ScalarTerm::StructuralRead { scalar_type, .. } =
+        term
+    {
+        *scalar_type == ScalarType::Integer(carrier)
+    } else if let ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+    | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+    | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. }
+    | ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
+    | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. } = term
+    {
+        *scalar_type == carrier
+    } else if let ScalarTerm::SaturatingIntegerSubtract { scalar_type, .. } = term {
+        *scalar_type == carrier && carrier.sign() == IntegerSign::Signed
+    } else if let ScalarTerm::WrappingIntegerShiftLeft { value_type, .. } = term {
+        *value_type == carrier
+    } else if let ScalarTerm::IntegerWiden {
+        source_type,
+        target_type,
+        operand,
+    } = term
+    {
+        *target_type == carrier
+            && source_type.can_widen_to(*target_type)
+            && word_in_carrier_range(operand, *source_type)
+    } else if let ScalarTerm::IntegerBitwiseNot {
+        scalar_type,
+        operand,
+    } = term
+    {
+        *scalar_type == carrier && word_in_carrier_range(operand, carrier)
+    } else if let ScalarTerm::IntegerBitwiseAnd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::IntegerBitwiseOr {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::IntegerBitwiseXor {
+        scalar_type,
+        left,
+        right,
+    } = term
+    {
+        *scalar_type == carrier
+            && word_in_carrier_range(left, carrier)
+            && word_in_carrier_range(right, carrier)
+    } else if matches!(
+        term,
+        ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }
+    ) {
+        term.integer_big().is_some_and(|(literal_carrier, big)| {
+            literal_carrier == carrier && carrier.to_twos_complement_le_bytes(&big).is_some()
+        })
+    } else {
+        false
     }
 }
 
@@ -330,131 +262,79 @@ fn compile<'a>(
     constants: &mut Vec<u64>,
     tape: &mut Vec<Word>,
 ) -> Result<Option<usize>, ClosedIntegerEvaluationError> {
-    let word = match term {
-        ScalarTerm::IntegerBitwiseNot {
-            scalar_type,
-            operand,
-        } if *scalar_type == carrier => {
-            let Some(operand) = compile(operand, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
-            Word::Not(operand)
+    let word = if let ScalarTerm::IntegerBitwiseNot {
+        scalar_type,
+        operand,
+    } = term
+    {
+        if *scalar_type != carrier {
+            return Ok(None);
         }
-        ScalarTerm::IntegerBitwiseAnd {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == carrier => {
-            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
-            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
+        let Some(operand) = compile(operand, carrier, limbs, atoms, constants, tape)? else {
+            return Ok(None);
+        };
+        Word::Not(operand)
+    } else if let ScalarTerm::IntegerBitwiseAnd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::IntegerBitwiseOr {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::IntegerBitwiseXor {
+        scalar_type,
+        left,
+        right,
+    } = term
+    {
+        if *scalar_type != carrier {
+            return Ok(None);
+        }
+        let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
+            return Ok(None);
+        };
+        let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
+            return Ok(None);
+        };
+        if matches!(term, ScalarTerm::IntegerBitwiseAnd { .. }) {
             Word::And(left, right)
-        }
-        ScalarTerm::IntegerBitwiseOr {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == carrier => {
-            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
-            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
+        } else if matches!(term, ScalarTerm::IntegerBitwiseOr { .. }) {
             Word::Or(left, right)
-        }
-        ScalarTerm::IntegerBitwiseXor {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == carrier => {
-            let Some(left) = compile(left, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
-            let Some(right) = compile(right, carrier, limbs, atoms, constants, tape)? else {
-                return Ok(None);
-            };
+        } else {
             Word::Xor(left, right)
         }
-        ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. } => return Ok(None),
-        other @ ScalarTerm::DeclarationApplication { .. }
-        | other @ ScalarTerm::Application { .. }
-        | other @ ScalarTerm::StructuralRead { .. }
-        | other @ ScalarTerm::IeeeFloatLiteral(_)
-        | other @ ScalarTerm::Value { .. }
-        | other @ ScalarTerm::BooleanField { .. }
-        | other @ ScalarTerm::IntegerField { .. }
-        | other @ ScalarTerm::IeeeFloatField { .. }
-        | other @ ScalarTerm::ViewExtent { .. }
-        | other @ ScalarTerm::Boolean(_)
-        | other @ ScalarTerm::BooleanNot { .. }
-        | other @ ScalarTerm::BooleanEqual { .. }
-        | other @ ScalarTerm::IntegerEqual { .. }
-        | other @ ScalarTerm::IntegerLessThan { .. }
-        | other @ ScalarTerm::IntegerLessOrEqual { .. }
-        | other @ ScalarTerm::IntegerWiden { .. }
-        | other @ ScalarTerm::IntegerExactCast { .. }
-        | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
-        | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
-        | other @ ScalarTerm::ExactIntegerShiftRight { .. }
-        | other @ ScalarTerm::ExactIntegerAdd { .. }
-        | other @ ScalarTerm::ExactIntegerSubtract { .. }
-        | other @ ScalarTerm::ExactIntegerMultiply { .. }
-        | other @ ScalarTerm::ExactIntegerDivide { .. }
-        | other @ ScalarTerm::ExactIntegerRemainder { .. }
-        | other @ ScalarTerm::WrappingIntegerDivide { .. }
-        | other @ ScalarTerm::WrappingIntegerRemainder { .. }
-        | other @ ScalarTerm::SaturatingIntegerDivide { .. }
-        | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
-        | other @ ScalarTerm::Integer { .. }
-        | other @ ScalarTerm::WrappingIntegerAdd { .. }
-        | other @ ScalarTerm::SaturatingIntegerAdd { .. }
-        | other @ ScalarTerm::WrappingIntegerSubtract { .. }
-        | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
-        | other @ ScalarTerm::WrappingIntegerMultiply { .. }
-        | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
-        | other @ ScalarTerm::ByteSequencePredicate { .. }
-        | other @ ScalarTerm::WideInteger { .. }
-        | other @ ScalarTerm::IeeeFloatBits { .. } => match other.integer_big() {
-            Some((literal_carrier, big)) => {
-                if literal_carrier != carrier {
-                    return Ok(None);
-                }
-                let Some(bytes) = carrier.to_twos_complement_le_bytes(&big) else {
-                    return Ok(None);
-                };
-                let base = constants.len();
-                constants.resize(base + limbs, 0);
-                for (index, chunk) in bytes.chunks(8).enumerate() {
-                    let mut limb_bytes = [0u8; 8];
-                    limb_bytes[..chunk.len()].copy_from_slice(chunk);
-                    constants[base + index] = u64::from_le_bytes(limb_bytes);
-                }
-                Word::Constant(base)
+    } else if let Some((literal_carrier, big)) = term.integer_big() {
+        if literal_carrier != carrier {
+            return Ok(None);
+        }
+        let Some(bytes) = carrier.to_twos_complement_le_bytes(&big) else {
+            return Ok(None);
+        };
+        let base = constants.len();
+        constants.resize(base + limbs, 0);
+        for (index, chunk) in bytes.chunks(8).enumerate() {
+            let mut limb_bytes = [0u8; 8];
+            limb_bytes[..chunk.len()].copy_from_slice(chunk);
+            constants[base + index] = u64::from_le_bytes(limb_bytes);
+        }
+        Word::Constant(base)
+    } else {
+        if !word_in_carrier_range(term, carrier) {
+            return Ok(None);
+        }
+        let index = match atoms.iter().position(|&prior| prior == term) {
+            Some(index) => index,
+            None if atoms.len() < MAXIMUM_EVALUATIONS.ilog2() as usize => {
+                let index = atoms.len();
+                atoms.push(term);
+                index
             }
-            None => {
-                if !word_in_carrier_range(other, carrier) {
-                    return Ok(None);
-                }
-                let index = match atoms.iter().position(|&prior| prior == other) {
-                    Some(index) => index,
-                    None if atoms.len() < MAXIMUM_EVALUATIONS.ilog2() as usize => {
-                        let index = atoms.len();
-                        atoms.push(other);
-                        index
-                    }
-                    None => return Err(ResourceLimitExceeded),
-                };
-                Word::Atom(index)
-            }
-        },
+            None => return Err(ResourceLimitExceeded),
+        };
+        Word::Atom(index)
     };
     let index = tape.len();
     tape.push(word);

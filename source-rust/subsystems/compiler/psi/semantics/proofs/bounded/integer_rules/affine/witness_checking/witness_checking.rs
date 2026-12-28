@@ -175,124 +175,87 @@ impl CheckedIntegerAffineForm {
 }
 
 fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<IntegerType> {
-    let (integer_type, left, right) = match target {
-        ScalarTerm::ExactIntegerMultiply {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerMultiply {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerMultiply {
-            scalar_type,
-            left,
-            right,
-        } if left.as_ref() == root || right.as_ref() == root => (*scalar_type, left, right),
-        ScalarTerm::ExactIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::ExactIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        } if left.as_ref() == root => (*scalar_type, left, right),
+    let (integer_type, left, right) = if let ScalarTerm::ExactIntegerMultiply {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerMultiply {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerMultiply {
+        scalar_type,
+        left,
+        right,
+    } = target
+        && (left.as_ref() == root || right.as_ref() == root)
+    {
+        (*scalar_type, left, right)
+    } else if let ScalarTerm::ExactIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = target
+        && left.as_ref() == root
+    {
+        (*scalar_type, left, right)
+    } else if let ScalarTerm::WrappingIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerDivide {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerDivide {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::ExactIntegerRemainder {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::WrappingIntegerRemainder {
+        scalar_type,
+        left,
+        right,
+    } = target
+        && left.as_ref() == root
+        && matches!(left.as_ref(), ScalarTerm::Value { .. })
+        && matches!(right.as_ref(), ScalarTerm::Value { .. })
+    {
         // Two-variable policy add/subtract, exact division and remainder use the direct
         // multi-bound routes; a literal second operand stays on the single-step
         // endpoint chain.
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::ExactIntegerDivide {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerDivide {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::ExactIntegerRemainder {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::WrappingIntegerRemainder {
-            scalar_type,
-            left,
-            right,
-        } if left.as_ref() == root
-            && matches!(left.as_ref(), ScalarTerm::Value { .. })
-            && matches!(right.as_ref(), ScalarTerm::Value { .. }) =>
-        {
-            (*scalar_type, left, right)
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => return None,
+        (*scalar_type, left, right)
+    } else {
+        return None;
     };
     (integer_type.is_computational()
         && direct_math_leaf(left, integer_type).is_some()
@@ -553,88 +516,42 @@ fn apply_expression_target(
     if let Some(step) = literal_bitwise_step(target, current, integer_type, None) {
         return Some(step.map(|(_, step)| (coefficient, offset, step)));
     }
-    let (operand, literal) = match target {
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer_type && left.as_ref() == current => {
+    let (operand, literal) = if let ScalarTerm::WrappingIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerAdd {
+        scalar_type,
+        left,
+        right,
+    } = target
+        && *scalar_type == integer_type
+    {
+        if left.as_ref() == current {
             (left, signed_literal(right, integer_type, None)?.0)
-        }
-        ScalarTerm::WrappingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerAdd {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer_type && right.as_ref() == current => {
+        } else if right.as_ref() == current {
             (right, signed_literal(left, integer_type, None)?.0)
+        } else {
+            return None;
         }
-        ScalarTerm::WrappingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        }
-        | ScalarTerm::SaturatingIntegerSubtract {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer_type && left.as_ref() == current => {
-            let (literal, _) = signed_literal(right, integer_type, None)?;
-            (left, literal.checked_neg()?)
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => return None,
+    } else if let ScalarTerm::WrappingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    }
+    | ScalarTerm::SaturatingIntegerSubtract {
+        scalar_type,
+        left,
+        right,
+    } = target
+        && *scalar_type == integer_type
+        && left.as_ref() == current
+    {
+        let (literal, _) = signed_literal(right, integer_type, None)?;
+        (left, literal.checked_neg()?)
+    } else {
+        return None;
     };
     Some(
         offset
@@ -691,58 +608,17 @@ fn landed_integer<'a>(
         if !matches!(value, ScalarTerm::Value { .. }) {
             continue;
         }
-        let literal = match term {
-            semantic_vocabulary::scalar_integer_literal!() => std::borrow::Cow::Borrowed(term),
-            semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
-            | semantic_vocabulary::ScalarTerm::Application { .. }
-            | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
-            | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
-            | semantic_vocabulary::ScalarTerm::Value { .. }
-            | semantic_vocabulary::ScalarTerm::BooleanField { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerField { .. }
-            | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
-            | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
-            | semantic_vocabulary::ScalarTerm::Boolean(_)
-            | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
-            | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
-            | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
-            | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
-            | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
-            | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
-            | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
-            | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
-            | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
-            | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
-            | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
-            | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => {
+        let literal =
+            if matches!(term, semantic_vocabulary::scalar_integer_literal!()) {
+                std::borrow::Cow::Borrowed(term)
+            } else {
                 let Some((integer, value)) = term.integer_big() else {
                     continue;
                 };
                 std::borrow::Cow::Owned(ScalarTerm::integer_literal(integer, value).map_err(
                     |_| IntegerAffineWitnessError::LiteralAxiomShapeMismatch(literal_index),
                 )?)
-            }
-        };
+            };
         return Ok(LandedInteger {
             term: value,
             literal,

@@ -33,21 +33,21 @@ const ELLIPSIS: &str = "\u{2026}";
 // Stop formatting as soon as the excerpt fills. A saved premise can contain
 // thousands of nested terms, including when the verifier is reporting an error.
 struct Excerpt {
-    buf: [u8; EXCERPT_LIMIT + ELLIPSIS.len()],
-    len: usize,
+    buffer: [u8; EXCERPT_LIMIT + ELLIPSIS.len()],
+    length: usize,
 }
 
 impl Write for Excerpt {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        let remaining = EXCERPT_LIMIT - self.len;
-        if s.len() <= remaining {
-            self.buf[self.len..self.len + s.len()].copy_from_slice(s.as_bytes());
-            self.len += s.len();
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let remaining = EXCERPT_LIMIT - self.length;
+        if text.len() <= remaining {
+            self.buffer[self.length..self.length + text.len()].copy_from_slice(text.as_bytes());
+            self.length += text.len();
             return Ok(());
         }
-        let prefix = &s[..s.floor_char_boundary(remaining)];
-        self.buf[self.len..self.len + prefix.len()].copy_from_slice(prefix.as_bytes());
-        self.len += prefix.len();
+        let prefix = &text[..text.floor_char_boundary(remaining)];
+        self.buffer[self.length..self.length + prefix.len()].copy_from_slice(prefix.as_bytes());
+        self.length += prefix.len();
         Err(fmt::Error)
     }
 }
@@ -55,149 +55,83 @@ impl Write for Excerpt {
 impl Excerpt {
     fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> std::sync::Arc<str> {
         // Reserve room on the stack for up to EXCERPT_LIMIT bytes plus the 3-byte UTF-8 ellipsis.
-        let mut out = Self {
-            buf: [0; EXCERPT_LIMIT + ELLIPSIS.len()],
-            len: 0,
+        let mut output = Self {
+            buffer: [0; EXCERPT_LIMIT + ELLIPSIS.len()],
+            length: 0,
         };
-        if write(&mut out).is_err() {
+        if write(&mut output).is_err() {
             let ellipsis = ELLIPSIS.as_bytes();
-            out.buf[out.len..out.len + ellipsis.len()].copy_from_slice(ellipsis);
-            out.len += ellipsis.len();
+            output.buffer[output.length..output.length + ellipsis.len()].copy_from_slice(ellipsis);
+            output.length += ellipsis.len();
         }
-        let text = std::str::from_utf8(&out.buf[..out.len])
+        let text = std::str::from_utf8(&output.buffer[..output.length])
             .expect("Excerpt only writes valid UTF-8 slices");
         std::sync::Arc::from(text)
     }
 }
 
-fn write_statement(output_excerpt: &mut Excerpt, statement: &Proposition) -> fmt::Result {
-    match statement {
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            math_relation(output_excerpt, left, " <= ", right)
-        }
-        Proposition::IntegerMathLessThan(left, right) => {
-            math_relation(output_excerpt, left, " < ", right)
-        }
-        Proposition::IntegerMathEqual(left, right) => {
-            math_relation(output_excerpt, left, " == ", right)
-        }
-        Proposition::Equal(left, right) => scalar_relation(output_excerpt, left, " == ", right),
-        Proposition::LessThan(left, right) => scalar_relation(output_excerpt, left, " < ", right),
-        Proposition::LessOrEqual(left, right) => {
-            scalar_relation(output_excerpt, left, " <= ", right)
-        }
-        Proposition::DeclarationIdentity(identity)
-            if let Some((ty, left, right)) = identity.integer_subjects()
-                && let Some(bits) = ty.bits() =>
-        {
-            let sign = match ty.sign() {
-                IntegerSign::Unsigned => 'u',
-                IntegerSign::Signed => 'i',
-            };
-            write!(output_excerpt, "Identity<{sign}{bits}>(")?;
-            scalar_relation(output_excerpt, left, ", ", right)?;
-            output_excerpt.write_char(')')
-        }
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::Conjunction(_)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. }
-        | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
-        | Proposition::DeclarationIdentity(_)
-        | Proposition::IsMere(_)
-        | Proposition::Squash(_)
-        | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
-        | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => write!(output_excerpt, "{statement:?}"),
+fn write_statement(output: &mut Excerpt, statement: &Proposition) -> fmt::Result {
+    if let Proposition::IntegerMathLessOrEqual(left, right) = statement {
+        math_relation(output, left, " <= ", right)
+    } else if let Proposition::IntegerMathLessThan(left, right) = statement {
+        math_relation(output, left, " < ", right)
+    } else if let Proposition::IntegerMathEqual(left, right) = statement {
+        math_relation(output, left, " == ", right)
+    } else if let Proposition::Equal(left, right) = statement {
+        scalar_relation(output, left, " == ", right)
+    } else if let Proposition::LessThan(left, right) = statement {
+        scalar_relation(output, left, " < ", right)
+    } else if let Proposition::LessOrEqual(left, right) = statement {
+        scalar_relation(output, left, " <= ", right)
+    } else if let Proposition::DeclarationIdentity(identity) = statement
+        && let Some((integer_type, left, right)) = identity.integer_subjects()
+        && let Some(bits) = integer_type.bits()
+    {
+        let sign = match integer_type.sign() {
+            IntegerSign::Unsigned => 'u',
+            IntegerSign::Signed => 'i',
+        };
+        write!(output, "Identity<{sign}{bits}>(")?;
+        scalar_relation(output, left, ", ", right)?;
+        output.write_char(')')
+    } else {
+        write!(output, "{statement:?}")
     }
 }
 
 fn scalar_relation(
-    output_excerpt: &mut Excerpt,
+    output: &mut Excerpt,
     left: &ScalarTerm,
-    op: &str,
+    operator: &str,
     right: &ScalarTerm,
 ) -> fmt::Result {
-    scalar(output_excerpt, left)?;
-    output_excerpt.write_str(op)?;
-    scalar(output_excerpt, right)
+    scalar(output, left)?;
+    output.write_str(operator)?;
+    scalar(output, right)
 }
 
-fn scalar(output_excerpt: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
-    match term {
-        ScalarTerm::Value { id, .. } => write!(output_excerpt, "%{}", id.get()),
-        ScalarTerm::Integer {
-            value: IntegerValue::Unsigned(value),
-            ..
-        } => write!(output_excerpt, "{value}"),
-        ScalarTerm::Integer {
-            value: IntegerValue::Signed(value),
-            ..
-        } => write!(output_excerpt, "{value}"),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => write!(output_excerpt, "{term:?}"),
+fn scalar(output: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
+    if let ScalarTerm::Value { id, .. } = term {
+        write!(output, "%{}", id.get())
+    } else if let ScalarTerm::Integer { value, .. } = term {
+        match value {
+            IntegerValue::Unsigned(unsigned) => write!(output, "{unsigned}"),
+            IntegerValue::Signed(signed) => write!(output, "{signed}"),
+        }
+    } else {
+        write!(output, "{term:?}")
     }
 }
 
 fn math_relation(
-    output_excerpt: &mut Excerpt,
+    output: &mut Excerpt,
     left: &IntegerMathTerm,
-    op: &str,
+    operator: &str,
     right: &IntegerMathTerm,
 ) -> fmt::Result {
-    math_term(output_excerpt, left, 0)?;
-    output_excerpt.write_str(op)?;
-    math_term(output_excerpt, right, 0)
+    math_term(output, left, 0)?;
+    output.write_str(operator)?;
+    math_term(output, right, 0)
 }
 
 fn math_term(output_excerpt: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Result {

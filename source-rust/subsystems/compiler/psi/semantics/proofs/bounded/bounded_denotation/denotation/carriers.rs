@@ -9,61 +9,22 @@ use super::*;
 pub(in crate::bounded_denotation) fn lift_simple_computational_scalar(
     term: &ScalarTerm,
 ) -> Option<IntegerMathTerm> {
-    match term {
-        ScalarTerm::Value {
-            id,
-            scalar_type: ScalarType::Integer(source_type),
-        } if source_type.is_computational() => Some(IntegerMathTerm::MathValue {
+    if let ScalarTerm::Value {
+        id,
+        scalar_type: ScalarType::Integer(source_type),
+    } = term
+        && source_type.is_computational()
+    {
+        Some(IntegerMathTerm::MathValue {
             source_type: *source_type,
             value: *id,
-        }),
-        ScalarTerm::Integer { scalar_type, value } if scalar_type.is_computational() => {
-            Some(IntegerMathTerm::literal(*value))
-        }
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::Application { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => None,
+        })
+    } else if let ScalarTerm::Integer { scalar_type, value } = term
+        && scalar_type.is_computational()
+    {
+        Some(IntegerMathTerm::literal(*value))
+    } else {
+        None
     }
 }
 
@@ -362,35 +323,13 @@ impl Denotation {
                 "float integer conversion transport cannot transport across zero",
             ));
         }
-        let goal_valid = match goal {
-            Proposition::IeeeFloatIntegerExact { source, .. } => source == subject,
-            Proposition::ScalarIeeeFloatComparison { format: gfmt, .. } => gfmt == format,
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => false,
-        };
+        let goal_valid = matches!(
+            goal,
+            Proposition::IeeeFloatIntegerExact { source, .. } if source == subject
+        ) || matches!(
+            goal,
+            Proposition::ScalarIeeeFloatComparison { format: goal_format, .. } if goal_format == format
+        );
         if !goal_valid {
             return Err(BoundedDenotationError::Unsupported(
                 "float integer conversion transport goal mismatch",
@@ -413,95 +352,61 @@ impl Denotation {
         let subj_m = self.projected_float(subject)?;
         let lit_m = self.projected_float(&lit_term)?;
         let oriented_eq = if flipped {
-            let sym = self.constant(ieee.ieee_eq_sym);
-            self.arena.apply_arguments(sym, &[lit_m, subj_m, prem_ev])
+            self.app_const(ieee.ieee_eq_sym, &[lit_m, subj_m, prem_ev])
         } else {
             prem_ev
         };
 
         // Prove `nz : Id BinInt q_t BZero -> Empty` directly from constructor discrimination.
-        let nz_fn = self.constant(if float_val > 0 {
-            bl.bin_pos_ne_zero
+        let nz = self.app_const1(
+            if float_val > 0 {
+                bl.bin_pos_ne_zero
+            } else {
+                bl.bin_neg_ne_zero
+            },
+            q_pos,
+        );
+        let subj_eq_lit = self.app_const(
+            ieee.ieee_eq_nonzero_finite_to_id,
+            &[subj_m, q_t, nz, oriented_eq],
+        );
+        let meaning_ty = self.meaning_carrier(*format)?;
+        let lit_eq_subj = self.symmetry(meaning_ty, subj_m, lit_m, subj_eq_lit);
+
+        let body = if let Proposition::IeeeFloatIntegerExact { source, target } = goal
+            && source == subject
+        {
+            let pred_pos = self.float_integer_exact_predicate(*format, *target)?;
+            let witness_var = self.var(1);
+            self.app_const1(pred_pos, witness_var)
+        } else if let Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format: goal_format,
+            left: goal_left,
+            right: goal_right,
+        } = goal
+            && goal_format == format
+        {
+            let (canonical_kind, expected_bit) = self.ieee_comparison_canonical_and_bit(*kind);
+            let comp_pos = self.ieee_comparison_decl(*goal_format, canonical_kind)?;
+            let left_operand = if goal_left == subject {
+                self.var(1)
+            } else {
+                self.projected_float(goal_left)?
+            };
+            let right_operand = if goal_right == subject {
+                self.var(1)
+            } else {
+                self.projected_float(goal_right)?
+            };
+            let comparison = self.app_const2(comp_pos, left_operand, right_operand);
+            self.id(self.two, comparison, expected_bit)
         } else {
-            bl.bin_neg_ne_zero
-        });
-        let nz = self.app(nz_fn, q_pos);
-
-        let to_id = self.constant(ieee.ieee_eq_nonzero_finite_to_id);
-        let subj_eq_lit = self
-            .arena
-            .apply_arguments(to_id, &[subj_m, q_t, nz, oriented_eq]);
-        let meaning_type = self.meaning_carrier(*format)?;
-        let lit_eq_subj = self.symmetry(meaning_type, subj_m, lit_m, subj_eq_lit);
-
-        match goal {
-            Proposition::IeeeFloatIntegerExact { source, target } if source == subject => {
-                let pred_pos = self.float_integer_exact_predicate(*format, *target)?;
-                let pred = self.constant(pred_pos);
-                let witness_var = self.var(1);
-                let body = self.app(pred, witness_var);
-                Ok(self.id_elim(meaning_type, lit_m, subj_m, lit_eq_subj, comp_ev, body))
-            }
-            Proposition::ScalarIeeeFloatComparison {
-                kind,
-                format: gfmt,
-                left: gl,
-                right: gr,
-            } if gfmt == format => {
-                let (canonical_kind, expected_bit) = match kind {
-                    IeeeFloatComparisonKind::Equal
-                    | IeeeFloatComparisonKind::LessThan
-                    | IeeeFloatComparisonKind::LessOrEqual => (*kind, self.two_one),
-                    IeeeFloatComparisonKind::NotEqual
-                    | IeeeFloatComparisonKind::NotLessThan
-                    | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
-                };
-                let comp_pos = self.ieee_comparison_decl(*gfmt, canonical_kind)?;
-                let comp = self.constant(comp_pos);
-                let wl = if gl == subject {
-                    self.var(1)
-                } else {
-                    self.projected_float(gl)?
-                };
-                let wr = if gr == subject {
-                    self.var(1)
-                } else {
-                    self.projected_float(gr)?
-                };
-                let app = self.arena.apply_arguments(comp, &[wl, wr]);
-                let body = self.id(self.two, app, expected_bit);
-                Ok(self.id_elim(meaning_type, lit_m, subj_m, lit_eq_subj, comp_ev, body))
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => Err(BoundedDenotationError::Unsupported(
+            return Err(BoundedDenotationError::Unsupported(
                 "float integer conversion transport goal mismatch",
-            )),
-        }
+            ));
+        };
+        Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
     }
 
     pub(in crate::bounded_denotation) fn content_carrier(
@@ -664,73 +569,34 @@ impl Denotation {
                 continue;
             };
             let lower = index == 0;
-            let evidence = match subject {
-                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. } => {
-                    self.carrier_bound(subject, lower, &value_type)?.1
-                }
-                ScalarTerm::WideInteger { value, .. }
-                    if lower && !value.is_negative() && endpoint.is_zero() =>
-                {
-                    self.positive_wide_lower_bound(value)?
-                }
-                literal @ ScalarTerm::Integer { .. }
-                    if let Some((_, exact)) = literal.integer_value() =>
-                {
-                    let Some(endpoint) = value_type.compact_literal(&endpoint) else {
-                        return Ok(None);
-                    };
-                    let proof = if lower {
-                        self.integer_le_numeral(endpoint, exact)?
-                    } else {
-                        self.integer_le_numeral(exact, endpoint)?
-                    };
-                    let Some(proof) = proof else {
-                        return Ok(None);
-                    };
-                    proof
-                }
-                ScalarTerm::DeclarationApplication { .. }
-                | ScalarTerm::Application { .. }
-                | ScalarTerm::IeeeFloatLiteral(_)
-                | ScalarTerm::BooleanField { .. }
-                | ScalarTerm::IntegerField { .. }
-                | ScalarTerm::IeeeFloatField { .. }
-                | ScalarTerm::ViewExtent { .. }
-                | ScalarTerm::Boolean(_)
-                | ScalarTerm::BooleanNot { .. }
-                | ScalarTerm::BooleanEqual { .. }
-                | ScalarTerm::IntegerEqual { .. }
-                | ScalarTerm::IntegerLessThan { .. }
-                | ScalarTerm::IntegerLessOrEqual { .. }
-                | ScalarTerm::IntegerBitwiseAnd { .. }
-                | ScalarTerm::IntegerBitwiseNot { .. }
-                | ScalarTerm::IntegerWiden { .. }
-                | ScalarTerm::IntegerExactCast { .. }
-                | ScalarTerm::IntegerBitwiseOr { .. }
-                | ScalarTerm::IntegerBitwiseXor { .. }
-                | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                | ScalarTerm::WrappingIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerShiftLeft { .. }
-                | ScalarTerm::ExactIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerAdd { .. }
-                | ScalarTerm::ExactIntegerSubtract { .. }
-                | ScalarTerm::ExactIntegerMultiply { .. }
-                | ScalarTerm::ExactIntegerDivide { .. }
-                | ScalarTerm::ExactIntegerRemainder { .. }
-                | ScalarTerm::WrappingIntegerDivide { .. }
-                | ScalarTerm::WrappingIntegerRemainder { .. }
-                | ScalarTerm::SaturatingIntegerDivide { .. }
-                | ScalarTerm::SaturatingIntegerRemainder { .. }
-                | ScalarTerm::Integer { .. }
-                | ScalarTerm::WrappingIntegerAdd { .. }
-                | ScalarTerm::SaturatingIntegerAdd { .. }
-                | ScalarTerm::WrappingIntegerSubtract { .. }
-                | ScalarTerm::SaturatingIntegerSubtract { .. }
-                | ScalarTerm::WrappingIntegerMultiply { .. }
-                | ScalarTerm::SaturatingIntegerMultiply { .. }
-                | ScalarTerm::ByteSequencePredicate { .. }
-                | ScalarTerm::WideInteger { .. }
-                | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
+            let evidence = if matches!(
+                subject,
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+            ) {
+                self.carrier_bound(subject, lower, &value_type)?.1
+            } else if let ScalarTerm::WideInteger { value, .. } = subject
+                && lower
+                && !value.is_negative()
+                && endpoint.is_zero()
+            {
+                self.positive_wide_lower_bound(value)?
+            } else if matches!(subject, ScalarTerm::Integer { .. })
+                && let Some((_, exact)) = subject.integer_value()
+            {
+                let Some(endpoint) = value_type.compact_literal(&endpoint) else {
+                    return Ok(None);
+                };
+                let proof = if lower {
+                    self.integer_le_numeral(endpoint, exact)?
+                } else {
+                    self.integer_le_numeral(exact, endpoint)?
+                };
+                let Some(proof) = proof else {
+                    return Ok(None);
+                };
+                proof
+            } else {
+                return Ok(None);
             };
             arguments[argument_length] = evidence;
             argument_length += 1;
@@ -878,52 +744,16 @@ impl Denotation {
         &mut self,
         term: &ScalarTerm,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (kind, left_term, right_term) = match term {
-            ScalarTerm::IntegerEqual { left, right, .. } => (RelOp::Eq, left, right),
-            ScalarTerm::IntegerLessThan { left, right, .. } => (RelOp::Lt, left, right),
-            ScalarTerm::IntegerLessOrEqual { left, right, .. } => (RelOp::Le, left, right),
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
-        };
+        let (kind, left_term, right_term) =
+            if let ScalarTerm::IntegerEqual { left, right, .. } = term {
+                (RelOp::Eq, left, right)
+            } else if let ScalarTerm::IntegerLessThan { left, right, .. } = term {
+                (RelOp::Lt, left, right)
+            } else if let ScalarTerm::IntegerLessOrEqual { left, right, .. } = term {
+                (RelOp::Le, left, right)
+            } else {
+                return Ok(None);
+            };
         let (lt, rt) = (
             self.fixed_scalar_term(left_term)?,
             self.fixed_scalar_term(right_term)?,
@@ -934,8 +764,7 @@ impl Denotation {
             RelOp::Lt => cmp.int_lt_bool,
             RelOp::Le => cmp.int_le_bool,
         };
-        let head = self.constant(declaration);
-        Ok(Some(self.arena.apply_binary(head, lt, rt)))
+        Ok(Some(self.app_const2(declaration, lt, rt)))
     }
 
     /// Denote an indexed `StructuralRead` as an applied function over its denoted
@@ -1045,106 +874,81 @@ impl Denotation {
                 | IntegerMathTerm::Remainder(..) => false,
             }
         }
+        if let IntegerMathTerm::Embed(inner) = term {
+            return self.fixed_scalar_term(inner);
+        } else if matches!(term, IntegerMathTerm::MathValue { .. }) {
+            return self.intern_math_term(MathTermKey::Open(term.clone()));
+        } else if let IntegerMathTerm::IntegerLiteral(literal) = term
+            && !(literal.negative() && literal.magnitude() == 0)
+        {
+            return self
+                .intern_math_term(MathTermKey::Closed(crate::big_integer_literal(*literal)));
+        }
+        if is_compositional_closed(term)
+            && let Some(closed_value) = eval_closed_math(term)?
+        {
+            return self.intern_math_term(MathTermKey::Closed(closed_value));
+        }
         match term {
-            IntegerMathTerm::Embed(inner) => return self.fixed_scalar_term(inner),
-            IntegerMathTerm::MathValue { .. } => {
-                return self.intern_math_term(MathTermKey::Open(term.clone()));
-            }
-            IntegerMathTerm::IntegerLiteral(literal)
-                if !(literal.negative() && literal.magnitude() == 0) =>
+            IntegerMathTerm::Add(left_term, right_term)
+            | IntegerMathTerm::Subtract(left_term, right_term)
+            | IntegerMathTerm::Multiply(left_term, right_term)
+                if operand_evaluates_safely(left_term) && operand_evaluates_safely(right_term) =>
             {
-                return self
-                    .intern_math_term(MathTermKey::Closed(crate::big_integer_literal(*literal)));
+                let binary_op = if matches!(term, IntegerMathTerm::Add(..)) {
+                    BinaryOp::Add
+                } else if matches!(term, IntegerMathTerm::Subtract(..)) {
+                    BinaryOp::Sub
+                } else {
+                    BinaryOp::Mul
+                };
+                let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
+                self.binary_terms(binary_op, lt, rt)
+            }
+            IntegerMathTerm::Quotient(left_term, right_term)
+                if operand_evaluates_safely(left_term) && operand_evaluates_safely(right_term) =>
+            {
+                let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
+                self.int_quot_terms(lt, rt)
+            }
+            IntegerMathTerm::Remainder(left_term, right_term)
+                if operand_evaluates_safely(left_term) && operand_evaluates_safely(right_term) =>
+            {
+                let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
+                self.int_rem_terms(lt, rt)
+            }
+            IntegerMathTerm::ShiftLeft { value, count }
+                if !self
+                    .tables
+                    .integer
+                    .is_some_and(|_| self.tables.integer_theory.core().is_none())
+                    && operand_evaluates_safely(value)
+                    && operand_evaluates_safely(count) =>
+            {
+                let count_t = self.math_term(count)?;
+                let pow = self.pow2_term(count_t)?;
+                if is_compositional_closed(value)
+                    && eval_closed_math(value)?.is_some_and(|closed_value| {
+                        !closed_value.is_negative() && closed_value.bit_length() == 1
+                    })
+                {
+                    return Ok(pow);
+                }
+                let value_t = self.math_term(value)?;
+                self.binary_terms(BinaryOp::Mul, value_t, pow)
             }
             IntegerMathTerm::IntegerLiteral(_)
+            | IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::Embed(_)
             | IntegerMathTerm::Add(..)
             | IntegerMathTerm::Subtract(..)
             | IntegerMathTerm::Multiply(..)
             | IntegerMathTerm::ShiftLeft { .. }
             | IntegerMathTerm::Quotient(..)
-            | IntegerMathTerm::Remainder(..) => {}
-        }
-        let closed_val = if is_compositional_closed(term) {
-            eval_closed_math(term)?
-        } else {
-            None
-        };
-        let key = match closed_val {
-            Some(closed_value) => MathTermKey::Closed(closed_value),
-            None => {
-                let bin = match term {
-                    IntegerMathTerm::Add(left_term, right_term) => {
-                        Some((BinaryOp::Add, left_term, right_term))
-                    }
-                    IntegerMathTerm::Subtract(left_term, right_term) => {
-                        Some((BinaryOp::Sub, left_term, right_term))
-                    }
-                    IntegerMathTerm::Multiply(left_term, right_term) => {
-                        Some((BinaryOp::Mul, left_term, right_term))
-                    }
-                    IntegerMathTerm::IntegerLiteral(_)
-                    | IntegerMathTerm::MathValue { .. }
-                    | IntegerMathTerm::Embed(_)
-                    | IntegerMathTerm::ShiftLeft { .. }
-                    | IntegerMathTerm::Quotient(..)
-                    | IntegerMathTerm::Remainder(..) => None,
-                };
-                if let Some((binary_op, left_term, right_term)) = bin
-                    && operand_evaluates_safely(left_term)
-                    && operand_evaluates_safely(right_term)
-                {
-                    let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
-                    return self.binary_terms(binary_op, lt, rt);
-                }
-                match term {
-                    IntegerMathTerm::Quotient(left_term, right_term)
-                        if operand_evaluates_safely(left_term)
-                            && operand_evaluates_safely(right_term) =>
-                    {
-                        let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
-                        return self.int_quot_terms(lt, rt);
-                    }
-                    IntegerMathTerm::Remainder(left_term, right_term)
-                        if operand_evaluates_safely(left_term)
-                            && operand_evaluates_safely(right_term) =>
-                    {
-                        let (lt, rt) = (self.math_term(left_term)?, self.math_term(right_term)?);
-                        return self.int_rem_terms(lt, rt);
-                    }
-                    IntegerMathTerm::ShiftLeft { value, count }
-                        if !self
-                            .tables
-                            .integer
-                            .is_some_and(|_| self.tables.integer_theory.core().is_none())
-                            && operand_evaluates_safely(value)
-                            && operand_evaluates_safely(count) =>
-                    {
-                        let count_t = self.math_term(count)?;
-                        let pow = self.pow2_term(count_t)?;
-                        if is_compositional_closed(value)
-                            && eval_closed_math(value)?.is_some_and(|closed_value| {
-                                !closed_value.is_negative() && closed_value.bit_length() == 1
-                            })
-                        {
-                            return Ok(pow);
-                        }
-                        let value_t = self.math_term(value)?;
-                        return self.binary_terms(BinaryOp::Mul, value_t, pow);
-                    }
-                    IntegerMathTerm::IntegerLiteral(_)
-                    | IntegerMathTerm::MathValue { .. }
-                    | IntegerMathTerm::Embed(_)
-                    | IntegerMathTerm::Add(..)
-                    | IntegerMathTerm::Subtract(..)
-                    | IntegerMathTerm::Multiply(..)
-                    | IntegerMathTerm::ShiftLeft { .. }
-                    | IntegerMathTerm::Quotient(..)
-                    | IntegerMathTerm::Remainder(..) => {}
-                }
-                MathTermKey::Open(term.clone())
+            | IntegerMathTerm::Remainder(..) => {
+                self.intern_math_term(MathTermKey::Open(term.clone()))
             }
-        };
-        self.intern_math_term(key)
+        }
     }
 
     pub(in crate::bounded_denotation) fn math_literal(
@@ -1187,40 +991,249 @@ impl Denotation {
         Ok(self.constant(term_pos))
     }
 
+    pub(super) fn ieee_comparison_canonical_and_bit(
+        &self,
+        kind: IeeeFloatComparisonKind,
+    ) -> (IeeeFloatComparisonKind, TermHandle) {
+        match kind {
+            IeeeFloatComparisonKind::Equal
+            | IeeeFloatComparisonKind::LessThan
+            | IeeeFloatComparisonKind::LessOrEqual => (kind, self.two_one),
+            IeeeFloatComparisonKind::NotEqual
+            | IeeeFloatComparisonKind::NotLessThan
+            | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
+        }
+    }
+
+    fn clamp_to_type_range(
+        &mut self,
+        integer_type: IntegerType,
+        raw_value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let min_bound = integer_type.minimum_big().expect("fixed-width minimum");
+        let max_bound = integer_type.maximum_big().expect("fixed-width maximum");
+        let lower_term = self.math_literal(min_bound)?;
+        let upper_term = self.math_literal(max_bound)?;
+        self.clamp_range_term(lower_term, upper_term, raw_value)
+    }
+
+    fn wrap_to_type_range(
+        &mut self,
+        integer_type: IntegerType,
+        raw_value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let min_bound = integer_type.minimum_big().expect("fixed-width minimum");
+        let max_bound = integer_type.maximum_big().expect("fixed-width maximum");
+        let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
+        let lower_term = self.math_literal(min_bound)?;
+        let modulus_term = self.math_literal(modulus)?;
+        self.wrap_range_term(lower_term, modulus_term, raw_value)
+    }
+
+    fn wrapping_shift_pow2(
+        &mut self,
+        integer_type: IntegerType,
+        count_term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let bits = integer_type.bits().expect("fixed-width bits");
+        let zero_term = self.math_literal(BigInt::zero())?;
+        let width_term = self.math_literal(BigInt::from(u64::from(bits)))?;
+        let masked_count = self.wrap_range_term(zero_term, width_term, count_term)?;
+        self.pow2_term(masked_count)
+    }
+
     pub(in crate::bounded_denotation) fn fixed_scalar_term(
         &mut self,
         term: &ScalarTerm,
     ) -> Result<TermHandle, BoundedDenotationError> {
+        enum FixedBinaryOp {
+            Math(BinaryOp),
+            IntegerOp(IntegerOperation),
+            ClampSub,
+            ClampRange(BinaryOp, IntegerType),
+            WrapRange(BinaryOp, IntegerType),
+            Quot,
+            WrapQuot(IntegerType),
+            ClampQuot(IntegerType),
+            Rem,
+            BitAnd,
+            BitOr,
+            ExactShl,
+            ExactShr,
+            WrapShl(IntegerType),
+            WrapShr(IntegerType),
+        }
         enum Pending<'a> {
             Unary(IntegerOperation),
-            Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
-            LeftClampSub(&'a ScalarTerm),
-            LeftClampRange(BinaryOp, IntegerType, &'a ScalarTerm),
-            LeftWrapRange(BinaryOp, IntegerType, &'a ScalarTerm),
-            LeftQuot(&'a ScalarTerm),
-            LeftWrapQuot(IntegerType, &'a ScalarTerm),
-            LeftClampQuot(IntegerType, &'a ScalarTerm),
-            LeftRem(&'a ScalarTerm),
-            LeftBitAnd(&'a ScalarTerm),
-            LeftBitOr(&'a ScalarTerm),
-            LeftExactShl(&'a ScalarTerm),
-            LeftExactShr(&'a ScalarTerm),
-            LeftWrapShl(IntegerType, &'a ScalarTerm),
-            LeftWrapShr(IntegerType, &'a ScalarTerm),
-            Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
-            RightClampSub(TermHandle),
-            RightClampRange(BinaryOp, IntegerType, TermHandle),
-            RightWrapRange(BinaryOp, IntegerType, TermHandle),
-            RightQuot(TermHandle),
-            RightWrapQuot(IntegerType, TermHandle),
-            RightClampQuot(IntegerType, TermHandle),
-            RightRem(TermHandle),
-            RightBitAnd(TermHandle),
-            RightBitOr(TermHandle),
-            RightExactShl(TermHandle),
-            RightExactShr(TermHandle),
-            RightWrapShl(IntegerType, TermHandle),
-            RightWrapShr(IntegerType, TermHandle),
+            Left(FixedBinaryOp, &'a ScalarTerm),
+            Right(FixedBinaryOp, TermHandle),
+        }
+        fn classify_fixed_binary(
+            scalar: &ScalarTerm,
+        ) -> Option<(FixedBinaryOp, &ScalarTerm, &ScalarTerm)> {
+            if let ScalarTerm::ExactIntegerAdd { left, right, .. } = scalar {
+                Some((FixedBinaryOp::Math(BinaryOp::Add), left, right))
+            } else if let ScalarTerm::ExactIntegerSubtract { left, right, .. } = scalar {
+                Some((FixedBinaryOp::Math(BinaryOp::Sub), left, right))
+            } else if let ScalarTerm::ExactIntegerMultiply { left, right, .. } = scalar {
+                Some((FixedBinaryOp::Math(BinaryOp::Mul), left, right))
+            } else if let ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.sign() == IntegerSign::Unsigned
+            {
+                Some((FixedBinaryOp::ClampSub, left, right))
+            } else if let ScalarTerm::SaturatingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::ClampRange(BinaryOp::Add, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::ClampRange(BinaryOp::Sub, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::SaturatingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::ClampRange(BinaryOp::Mul, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::WrappingIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::WrapRange(BinaryOp::Add, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::WrappingIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::WrapRange(BinaryOp::Sub, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::WrappingIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+            {
+                Some((
+                    FixedBinaryOp::WrapRange(BinaryOp::Mul, *scalar_type),
+                    left,
+                    right,
+                ))
+            } else if let ScalarTerm::ExactIntegerDivide { left, right, .. } = scalar {
+                Some((FixedBinaryOp::Quot, left, right))
+            } else if let ScalarTerm::WrappingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::SaturatingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.sign() == IntegerSign::Unsigned
+            {
+                Some((FixedBinaryOp::Quot, left, right))
+            } else if let ScalarTerm::WrappingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+                && scalar_type.sign() == IntegerSign::Signed
+            {
+                Some((FixedBinaryOp::WrapQuot(*scalar_type), left, right))
+            } else if let ScalarTerm::SaturatingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            } = scalar
+                && scalar_type.is_computational()
+                && scalar_type.bits().is_some()
+                && scalar_type.sign() == IntegerSign::Signed
+            {
+                Some((FixedBinaryOp::ClampQuot(*scalar_type), left, right))
+            } else if let ScalarTerm::ExactIntegerRemainder { left, right, .. }
+            | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+            | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } = scalar
+            {
+                Some((FixedBinaryOp::Rem, left, right))
+            } else if let ScalarTerm::IntegerBitwiseAnd { left, right, .. } = scalar {
+                Some((FixedBinaryOp::BitAnd, left, right))
+            } else if let ScalarTerm::IntegerBitwiseOr { left, right, .. } = scalar {
+                Some((FixedBinaryOp::BitOr, left, right))
+            } else if let ScalarTerm::ExactIntegerShiftLeft { value, count, .. } = scalar {
+                Some((FixedBinaryOp::ExactShl, value, count))
+            } else if let ScalarTerm::ExactIntegerShiftRight { value, count, .. } = scalar {
+                Some((FixedBinaryOp::ExactShr, value, count))
+            } else if let ScalarTerm::WrappingIntegerShiftLeft {
+                value_type,
+                value,
+                count,
+                ..
+            } = scalar
+                && value_type.is_computational()
+                && value_type.bits().is_some_and(|bits| bits > 0)
+            {
+                Some((FixedBinaryOp::WrapShl(*value_type), value, count))
+            } else if let ScalarTerm::WrappingIntegerShiftRight {
+                value_type,
+                value,
+                count,
+                ..
+            } = scalar
+                && value_type.is_computational()
+                && value_type.bits().is_some_and(|bits| bits > 0)
+            {
+                Some((FixedBinaryOp::WrapShr(*value_type), value, count))
+            } else {
+                None
+            }
         }
         let (mut pending, mut current) = (Vec::new(), term);
         'enter: loop {
@@ -1233,428 +1246,138 @@ impl Denotation {
                 && let Some((_, value)) = current.integer_big()
             {
                 self.math_literal(value)?
-            } else {
-                match current {
-                    // The float carrier is (raw bits, meaning). Only the
-                    // first projection retains zero signs and NaN payloads.
-                    ScalarTerm::IeeeFloatBits { format, operand } => {
-                        if operand.scalar_type() != ScalarType::IeeeFloat(*format) {
-                            return Err(BoundedDenotationError::Unsupported(
-                                "float bits source type",
-                            ));
-                        }
-                        let pair = self.scalar_term(operand)?;
-                        self.fst(pair)
-                    }
-                    ScalarTerm::Value {
-                        id,
-                        scalar_type: ScalarType::Integer(source_type),
-                    } => self.intern_math_term(MathTermKey::Open(IntegerMathTerm::MathValue {
-                        source_type: *source_type,
-                        value: *id,
-                    }))?,
-                    ScalarTerm::ExactIntegerAdd { left, right, .. } => {
-                        pending.push(Pending::Left(Some(BinaryOp::Add), None, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-                        pending.push(Pending::Left(Some(BinaryOp::Sub), None, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::SaturatingIntegerSubtract {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.sign() == IntegerSign::Unsigned => {
-                        pending.push(Pending::LeftClampSub(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::SaturatingIntegerAdd {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftClampRange(BinaryOp::Add, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::SaturatingIntegerSubtract {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftClampRange(BinaryOp::Sub, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::SaturatingIntegerMultiply {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftClampRange(BinaryOp::Mul, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerAdd {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftWrapRange(BinaryOp::Add, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerSubtract {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftWrapRange(BinaryOp::Sub, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerMultiply {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
-                        pending.push(Pending::LeftWrapRange(BinaryOp::Mul, *scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
-                        pending.push(Pending::Left(Some(BinaryOp::Mul), None, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerDivide { left, right, .. } => {
-                        pending.push(Pending::LeftQuot(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerDivide {
-                        scalar_type,
-                        left,
-                        right,
-                    }
-                    | ScalarTerm::SaturatingIntegerDivide {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.sign() == IntegerSign::Unsigned => {
-                        pending.push(Pending::LeftQuot(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerDivide {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational()
-                        && scalar_type.bits().is_some()
-                        && scalar_type.sign() == IntegerSign::Signed =>
-                    {
-                        pending.push(Pending::LeftWrapQuot(*scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::SaturatingIntegerDivide {
-                        scalar_type,
-                        left,
-                        right,
-                    } if scalar_type.is_computational()
-                        && scalar_type.bits().is_some()
-                        && scalar_type.sign() == IntegerSign::Signed =>
-                    {
-                        pending.push(Pending::LeftClampQuot(*scalar_type, right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerRemainder { left, right, .. }
-                    | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
-                    | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
-                        pending.push(Pending::LeftRem(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
-                        pending.push(Pending::LeftBitAnd(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
-                        pending.push(Pending::LeftBitOr(right));
-                        current = left;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerShiftLeft { value, count, .. } => {
-                        pending.push(Pending::LeftExactShl(count));
-                        current = value;
-                        continue 'enter;
-                    }
-                    ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
-                        pending.push(Pending::LeftExactShr(count));
-                        current = value;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerShiftLeft {
-                        value_type,
-                        value,
-                        count,
-                        ..
-                    } if value_type.is_computational()
-                        && value_type.bits().is_some_and(|bitwise_op| bitwise_op > 0) =>
-                    {
-                        pending.push(Pending::LeftWrapShl(*value_type, count));
-                        current = value;
-                        continue 'enter;
-                    }
-                    ScalarTerm::WrappingIntegerShiftRight {
-                        value_type,
-                        value,
-                        count,
-                        ..
-                    } if value_type.is_computational()
-                        && value_type.bits().is_some_and(|bitwise_op| bitwise_op > 0) =>
-                    {
-                        pending.push(Pending::LeftWrapShr(*value_type, count));
-                        current = value;
-                        continue 'enter;
-                    }
-                    ScalarTerm::DeclarationApplication { .. }
-                    | ScalarTerm::Application { .. }
-                    | ScalarTerm::StructuralRead { .. }
-                    | ScalarTerm::IeeeFloatLiteral(_)
-                    | ScalarTerm::Value { .. }
-                    | ScalarTerm::BooleanField { .. }
-                    | ScalarTerm::IntegerField { .. }
-                    | ScalarTerm::IeeeFloatField { .. }
-                    | ScalarTerm::ViewExtent { .. }
-                    | ScalarTerm::Boolean(_)
-                    | ScalarTerm::BooleanNot { .. }
-                    | ScalarTerm::BooleanEqual { .. }
-                    | ScalarTerm::IntegerEqual { .. }
-                    | ScalarTerm::IntegerLessThan { .. }
-                    | ScalarTerm::IntegerLessOrEqual { .. }
-                    | ScalarTerm::IntegerBitwiseNot { .. }
-                    | ScalarTerm::IntegerWiden { .. }
-                    | ScalarTerm::IntegerExactCast { .. }
-                    | ScalarTerm::IntegerBitwiseXor { .. }
-                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                    | ScalarTerm::WrappingIntegerShiftRight { .. }
-                    | ScalarTerm::WrappingIntegerDivide { .. }
-                    | ScalarTerm::SaturatingIntegerDivide { .. }
-                    | ScalarTerm::Integer { .. }
-                    | ScalarTerm::WrappingIntegerAdd { .. }
-                    | ScalarTerm::SaturatingIntegerAdd { .. }
-                    | ScalarTerm::WrappingIntegerSubtract { .. }
-                    | ScalarTerm::SaturatingIntegerSubtract { .. }
-                    | ScalarTerm::WrappingIntegerMultiply { .. }
-                    | ScalarTerm::SaturatingIntegerMultiply { .. }
-                    | ScalarTerm::ByteSequencePredicate { .. }
-                    | ScalarTerm::WideInteger { .. } => {
-                        if let Some((binary_op, left_term, right_term)) =
-                            IntegerOperation::from_scalar_term(current)
-                        {
-                            match right_term {
-                                Some(right_term) => {
-                                    pending.push(Pending::Left(None, Some(binary_op), right_term))
-                                }
-                                None => pending.push(Pending::Unary(binary_op)),
-                            }
-                            current = left_term;
-                            continue 'enter;
-                        }
-                        if let Some(read) = self.data_payload_read(current)? {
-                            read
-                        } else if let Some(indexed) = {
-                            let int = self.integer_constant()?;
-                            self.indexed_structural_read(current, int)?
-                        } {
-                            indexed
-                        } else {
-                            let op_pos = self.interned_keyed(
-                                |denotation| &mut denotation.tables.scalar_integer_terms,
-                                current.clone(),
-                                Self::integer_constant,
-                            )?;
-                            self.constant(op_pos)
-                        }
-                    }
+            } else if let ScalarTerm::IeeeFloatBits { format, operand } = current {
+                // The float carrier is (raw bits, meaning). Only the
+                // first projection retains zero signs and NaN payloads.
+                if operand.scalar_type() != ScalarType::IeeeFloat(*format) {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "float bits source type",
+                    ));
                 }
+                let pair = self.scalar_term(operand)?;
+                self.fst(pair)
+            } else if let ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(source_type),
+            } = current
+            {
+                self.intern_math_term(MathTermKey::Open(IntegerMathTerm::MathValue {
+                    source_type: *source_type,
+                    value: *id,
+                }))?
+            } else if let Some((binary_kind, left_operand, right_operand)) =
+                classify_fixed_binary(current)
+            {
+                pending.push(Pending::Left(binary_kind, right_operand));
+                current = left_operand;
+                continue 'enter;
+            } else if let Some((integer_op, left_operand, right_operand)) =
+                IntegerOperation::from_scalar_term(current)
+            {
+                match right_operand {
+                    Some(right_operand) => pending.push(Pending::Left(
+                        FixedBinaryOp::IntegerOp(integer_op),
+                        right_operand,
+                    )),
+                    None => pending.push(Pending::Unary(integer_op)),
+                }
+                current = left_operand;
+                continue 'enter;
+            } else if let Some(read) = self.data_payload_read(current)? {
+                read
+            } else if let Some(indexed) = {
+                let int = self.integer_constant()?;
+                self.indexed_structural_read(current, int)?
+            } {
+                indexed
+            } else {
+                let op_pos = self.interned_keyed(
+                    |denotation| &mut denotation.tables.scalar_integer_terms,
+                    current.clone(),
+                    Self::integer_constant,
+                )?;
+                self.constant(op_pos)
             };
             loop {
                 let Some(pending_frame) = pending.pop() else {
                     return Ok(constructed_term);
                 };
                 match pending_frame {
-                    Pending::Unary(binary_op) => {
+                    Pending::Unary(integer_op) => {
                         constructed_term =
-                            self.apply_integer_operation(binary_op, constructed_term, None)?
+                            self.apply_integer_operation(integer_op, constructed_term, None)?
                     }
-                    Pending::Left(bitwise_op, op_pos, right_term) => {
-                        pending.push(Pending::Right(bitwise_op, op_pos, constructed_term));
-                        current = right_term;
+                    Pending::Left(binary_kind, right_operand) => {
+                        pending.push(Pending::Right(binary_kind, constructed_term));
+                        current = right_operand;
                         continue 'enter;
                     }
-                    Pending::LeftClampSub(right_term) => {
-                        pending.push(Pending::RightClampSub(constructed_term));
-                        current = right_term;
-                        continue 'enter;
+                    Pending::Right(binary_kind, left_term) => {
+                        constructed_term = match binary_kind {
+                            FixedBinaryOp::Math(binary_op) => {
+                                self.binary_terms(binary_op, left_term, constructed_term)?
+                            }
+                            FixedBinaryOp::IntegerOp(integer_op) => self.apply_integer_operation(
+                                integer_op,
+                                left_term,
+                                Some(constructed_term),
+                            )?,
+                            FixedBinaryOp::ClampSub => {
+                                let difference =
+                                    self.binary_terms(BinaryOp::Sub, left_term, constructed_term)?;
+                                self.clamp_nonneg_term(difference)?
+                            }
+                            FixedBinaryOp::ClampRange(binary_op, integer_type) => {
+                                let raw =
+                                    self.binary_terms(binary_op, left_term, constructed_term)?;
+                                self.clamp_to_type_range(integer_type, raw)?
+                            }
+                            FixedBinaryOp::WrapRange(binary_op, integer_type) => {
+                                let raw =
+                                    self.binary_terms(binary_op, left_term, constructed_term)?;
+                                self.wrap_to_type_range(integer_type, raw)?
+                            }
+                            FixedBinaryOp::Quot => {
+                                self.int_quot_terms(left_term, constructed_term)?
+                            }
+                            FixedBinaryOp::WrapQuot(integer_type) => {
+                                let raw = self.int_quot_terms(left_term, constructed_term)?;
+                                self.wrap_to_type_range(integer_type, raw)?
+                            }
+                            FixedBinaryOp::ClampQuot(integer_type) => {
+                                let raw = self.int_quot_terms(left_term, constructed_term)?;
+                                self.clamp_to_type_range(integer_type, raw)?
+                            }
+                            FixedBinaryOp::Rem => {
+                                self.int_rem_terms(left_term, constructed_term)?
+                            }
+                            FixedBinaryOp::BitAnd => {
+                                self.int_and_terms(left_term, constructed_term)?
+                            }
+                            FixedBinaryOp::BitOr => {
+                                self.int_or_terms(left_term, constructed_term)?
+                            }
+                            FixedBinaryOp::ExactShl => {
+                                let pow = self.pow2_term(constructed_term)?;
+                                self.binary_terms(BinaryOp::Mul, left_term, pow)?
+                            }
+                            FixedBinaryOp::ExactShr => {
+                                let pow = self.pow2_term(constructed_term)?;
+                                self.floor_div_term(left_term, pow)?
+                            }
+                            FixedBinaryOp::WrapShl(integer_type) => {
+                                let pow =
+                                    self.wrapping_shift_pow2(integer_type, constructed_term)?;
+                                let raw = self.binary_terms(BinaryOp::Mul, left_term, pow)?;
+                                self.wrap_to_type_range(integer_type, raw)?
+                            }
+                            FixedBinaryOp::WrapShr(integer_type) => {
+                                let pow =
+                                    self.wrapping_shift_pow2(integer_type, constructed_term)?;
+                                self.floor_div_term(left_term, pow)?
+                            }
+                        };
                     }
-                    Pending::LeftClampRange(binary_op, ty, right_term) => {
-                        pending.push(Pending::RightClampRange(binary_op, ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftWrapRange(binary_op, ty, right_term) => {
-                        pending.push(Pending::RightWrapRange(binary_op, ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftQuot(right_term) => {
-                        pending.push(Pending::RightQuot(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftWrapQuot(ty, right_term) => {
-                        pending.push(Pending::RightWrapQuot(ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftClampQuot(ty, right_term) => {
-                        pending.push(Pending::RightClampQuot(ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftRem(right_term) => {
-                        pending.push(Pending::RightRem(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftBitAnd(right_term) => {
-                        pending.push(Pending::RightBitAnd(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftBitOr(right_term) => {
-                        pending.push(Pending::RightBitOr(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftExactShl(right_term) => {
-                        pending.push(Pending::RightExactShl(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftExactShr(right_term) => {
-                        pending.push(Pending::RightExactShr(constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftWrapShl(ty, right_term) => {
-                        pending.push(Pending::RightWrapShl(ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::LeftWrapShr(ty, right_term) => {
-                        pending.push(Pending::RightWrapShr(ty, constructed_term));
-                        current = right_term;
-                        continue 'enter;
-                    }
-                    Pending::Right(Some(bitwise_op), None, left_term) => {
-                        constructed_term =
-                            self.binary_terms(bitwise_op, left_term, constructed_term)?
-                    }
-                    Pending::Right(None, Some(op_pos), left_term) => {
-                        constructed_term =
-                            self.apply_integer_operation(op_pos, left_term, Some(constructed_term))?
-                    }
-                    Pending::RightClampSub(left_term) => {
-                        let diff = self.binary_terms(BinaryOp::Sub, left_term, constructed_term)?;
-                        constructed_term = self.clamp_nonneg_term(diff)?;
-                    }
-                    Pending::RightClampRange(binary_op, ty, left_term) => {
-                        let raw = self.binary_terms(binary_op, left_term, constructed_term)?;
-                        let min_bound = ty.minimum_big().expect("fixed-width minimum");
-                        let max_bound = ty.maximum_big().expect("fixed-width maximum");
-                        let lo_t = self.math_literal(min_bound)?;
-                        let hi_t = self.math_literal(max_bound)?;
-                        constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
-                    }
-                    Pending::RightWrapRange(binary_op, ty, left_term) => {
-                        let raw = self.binary_terms(binary_op, left_term, constructed_term)?;
-                        let min_bound = ty.minimum_big().expect("fixed-width minimum");
-                        let max_bound = ty.maximum_big().expect("fixed-width maximum");
-                        let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
-                        let lo_t = self.math_literal(min_bound)?;
-                        let mod_t = self.math_literal(modulus)?;
-                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
-                    }
-                    Pending::RightWrapQuot(ty, left_term) => {
-                        let raw = self.int_quot_terms(left_term, constructed_term)?;
-                        let min_bound = ty.minimum_big().expect("fixed-width minimum");
-                        let max_bound = ty.maximum_big().expect("fixed-width maximum");
-                        let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
-                        let lo_t = self.math_literal(min_bound)?;
-                        let mod_t = self.math_literal(modulus)?;
-                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
-                    }
-                    Pending::RightClampQuot(ty, left_term) => {
-                        let raw = self.int_quot_terms(left_term, constructed_term)?;
-                        let min_bound = ty.minimum_big().expect("fixed-width minimum");
-                        let max_bound = ty.maximum_big().expect("fixed-width maximum");
-                        let lo_t = self.math_literal(min_bound)?;
-                        let hi_t = self.math_literal(max_bound)?;
-                        constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
-                    }
-                    Pending::RightQuot(left_term) => {
-                        constructed_term = self.int_quot_terms(left_term, constructed_term)?
-                    }
-                    Pending::RightRem(left_term) => {
-                        constructed_term = self.int_rem_terms(left_term, constructed_term)?
-                    }
-                    Pending::RightBitAnd(left_term) => {
-                        constructed_term = self.int_and_terms(left_term, constructed_term)?
-                    }
-                    Pending::RightBitOr(left_term) => {
-                        constructed_term = self.int_or_terms(left_term, constructed_term)?
-                    }
-                    Pending::RightExactShl(left_term) => {
-                        let pow = self.pow2_term(constructed_term)?;
-                        constructed_term = self.binary_terms(BinaryOp::Mul, left_term, pow)?;
-                    }
-                    Pending::RightExactShr(left_term) => {
-                        let pow = self.pow2_term(constructed_term)?;
-                        constructed_term = self.floor_div_term(left_term, pow)?;
-                    }
-                    Pending::RightWrapShl(ty, left_term) => {
-                        let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::zero())?;
-                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
-                        let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
-                        let pow = self.pow2_term(masked)?;
-                        let raw = self.binary_terms(BinaryOp::Mul, left_term, pow)?;
-                        let min_bound = ty.minimum_big().expect("fixed-width minimum");
-                        let max_bound = ty.maximum_big().expect("fixed-width maximum");
-                        let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
-                        let lo_t = self.math_literal(min_bound)?;
-                        let mod_t = self.math_literal(modulus)?;
-                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
-                    }
-                    Pending::RightWrapShr(ty, left_term) => {
-                        let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::zero())?;
-                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
-                        let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
-                        let pow = self.pow2_term(masked)?;
-                        constructed_term = self.floor_div_term(left_term, pow)?;
-                    }
-                    Pending::Right(..) => unreachable!(),
                 }
             }
         }
@@ -1664,34 +1387,8 @@ impl Denotation {
         &mut self,
         prop: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (left_term, right_term) = match prop {
-            semantic_vocabulary::ordered_comparison_operands!(left_term, right_term) => {
-                (left_term, right_term)
-            }
-            semantic_vocabulary::Proposition::Truth
-            | semantic_vocabulary::Proposition::Falsehood
-            | semantic_vocabulary::Proposition::Atom(_)
-            | semantic_vocabulary::Proposition::CpuSupports(_)
-            | semantic_vocabulary::Proposition::IntegerMathEqual(..)
-            | semantic_vocabulary::Proposition::IntegerMathLessThan(..)
-            | semantic_vocabulary::Proposition::IntegerMathLessOrEqual(..)
-            | semantic_vocabulary::Proposition::IeeeFloatComparison { .. }
-            | semantic_vocabulary::Proposition::ScalarIeeeFloatComparison { .. }
-            | semantic_vocabulary::Proposition::StructuralCaseMembership { .. }
-            | semantic_vocabulary::Proposition::Conjunction(_)
-            | semantic_vocabulary::Proposition::Disjunction(_)
-            | semantic_vocabulary::Proposition::Implication { .. }
-            | semantic_vocabulary::Proposition::ContentConservation(_)
-            | semantic_vocabulary::Proposition::FloatIntegerConversion(_)
-            | semantic_vocabulary::Proposition::IeeeFloatIntegerExact { .. }
-            | semantic_vocabulary::Proposition::IntegerIeeeFloatExact { .. }
-            | semantic_vocabulary::Proposition::DeclarationIdentity(_)
-            | semantic_vocabulary::Proposition::IsMere(_)
-            | semantic_vocabulary::Proposition::Squash(_)
-            | semantic_vocabulary::Proposition::Boxed(_)
-            | semantic_vocabulary::Proposition::Universal { .. }
-            | semantic_vocabulary::Proposition::PortWritten { .. }
-            | semantic_vocabulary::Proposition::ModelSpecificWritten { .. } => return Ok(None),
+        let semantic_vocabulary::ordered_comparison_operands!(left_term, right_term) = prop else {
+            return Ok(None);
         };
         // Comparing an address compares its embedded numeric value, including when
         // the proof evidence restates one endpoint in mathematical integers.
@@ -1733,52 +1430,21 @@ impl Denotation {
                     lift_simple_computational_scalar(left_term),
                     lift_simple_computational_scalar(right_term),
                 ) {
-                    match prop {
-                        Proposition::Equal(..) => {
-                            // Canonicalize operand order so `a == b` and `b == a` on simple
-                            // computational scalars denote the same kernel `Id` type.
-                            if ml > mr {
-                                std::mem::swap(&mut ml, &mut mr);
-                            }
-                            let (lt, rt, int) = (
-                                self.math_term(&ml)?,
-                                self.math_term(&mr)?,
-                                self.integer_constant()?,
-                            );
-                            self.id(int, lt, rt)
+                    if matches!(prop, Proposition::Equal(..)) {
+                        // Canonicalize operand order so `a == b` and `b == a` on simple
+                        // computational scalars denote the same kernel `Id` type.
+                        if ml > mr {
+                            std::mem::swap(&mut ml, &mut mr);
                         }
-                        Proposition::LessThan(..) => {
-                            let (lt, rt) = (self.math_term(&ml)?, self.math_term(&mr)?);
-                            self.order_term(true, lt, rt)?
-                        }
-                        Proposition::Truth
-                        | Proposition::Falsehood
-                        | Proposition::Atom(_)
-                        | Proposition::CpuSupports(_)
-                        | Proposition::LessOrEqual(..)
-                        | Proposition::IntegerMathEqual(..)
-                        | Proposition::IntegerMathLessThan(..)
-                        | Proposition::IntegerMathLessOrEqual(..)
-                        | Proposition::IeeeFloatComparison { .. }
-                        | Proposition::ScalarIeeeFloatComparison { .. }
-                        | Proposition::StructuralCaseMembership { .. }
-                        | Proposition::Conjunction(_)
-                        | Proposition::Disjunction(_)
-                        | Proposition::Implication { .. }
-                        | Proposition::ContentConservation(_)
-                        | Proposition::FloatIntegerConversion(_)
-                        | Proposition::IeeeFloatIntegerExact { .. }
-                        | Proposition::IntegerIeeeFloatExact { .. }
-                        | Proposition::DeclarationIdentity(_)
-                        | Proposition::IsMere(_)
-                        | Proposition::Squash(_)
-                        | Proposition::Boxed(_)
-                        | Proposition::Universal { .. }
-                        | Proposition::PortWritten { .. }
-                        | Proposition::ModelSpecificWritten { .. } => {
-                            let (lt, rt) = (self.math_term(&ml)?, self.math_term(&mr)?);
-                            self.order_term(false, lt, rt)?
-                        }
+                        let (lt, rt, int) = (
+                            self.math_term(&ml)?,
+                            self.math_term(&mr)?,
+                            self.integer_constant()?,
+                        );
+                        self.id(int, lt, rt)
+                    } else {
+                        let (lt, rt) = (self.math_term(&ml)?, self.math_term(&mr)?);
+                        self.order_term(matches!(prop, Proposition::LessThan(..)), lt, rt)?
                     }
                 } else if let Some(lifted) = lift_fixed_integer_relation(prop) {
                     self.denote(&lifted)?
@@ -1833,26 +1499,17 @@ impl Denotation {
                 left,
                 right,
             } => {
-                let (canonical_kind, expected_bit) = match kind {
-                    IeeeFloatComparisonKind::Equal
-                    | IeeeFloatComparisonKind::LessThan
-                    | IeeeFloatComparisonKind::LessOrEqual => (*kind, self.two_one),
-                    IeeeFloatComparisonKind::NotEqual
-                    | IeeeFloatComparisonKind::NotLessThan
-                    | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
-                };
+                let (canonical_kind, expected_bit) = self.ieee_comparison_canonical_and_bit(*kind);
                 let decl_pos = self.ieee_comparison_decl(*format, canonical_kind)?;
-                let compare = self.constant(decl_pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;
-                let result = self.arena.apply_arguments(compare, &[left, right]);
+                let result = self.app_const2(decl_pos, left, right);
                 self.id(self.two, result, expected_bit)
             }
             Proposition::IntegerIeeeFloatExact { source, target } => {
                 let decl_pos = self.integer_float_exact_predicate(*target)?;
-                let exact = self.constant(decl_pos);
                 let source = self.fixed_scalar_term(source)?;
-                self.app(exact, source)
+                self.app_const1(decl_pos, source)
             }
             Proposition::FloatIntegerConversion(conversion) => {
                 self.float_integer_conversion_predicate(prop, conversion)?
@@ -1874,9 +1531,8 @@ impl Denotation {
                     return self.atom(prop);
                 };
                 let decl_pos = self.float_integer_exact_predicate(format, *target)?;
-                let exact = self.constant(decl_pos);
                 let projected = self.projected_float(source)?;
-                self.app(exact, projected)
+                self.app_const1(decl_pos, projected)
             }
             Proposition::ContentConservation(conservation) => {
                 let (ty, left_term, right_term) = (

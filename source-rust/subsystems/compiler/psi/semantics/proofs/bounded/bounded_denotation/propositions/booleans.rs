@@ -33,104 +33,56 @@ impl Denotation {
         }
         let (mut pending, mut current_scalar) = (Vec::new(), term);
         'enter: loop {
-            let mut constructed_term = match current_scalar {
-                ScalarTerm::Boolean(false) => self.two_zero,
-                ScalarTerm::Boolean(true) => self.two_one,
-                ScalarTerm::BooleanNot { operand } => {
-                    pending.push(Pending::Not);
-                    current_scalar = operand;
-                    continue 'enter;
+            let mut constructed_term = if let ScalarTerm::Boolean(flag) = current_scalar {
+                if *flag { self.two_one } else { self.two_zero }
+            } else if let ScalarTerm::BooleanNot { operand } = current_scalar {
+                pending.push(Pending::Not);
+                current_scalar = operand;
+                continue 'enter;
+            } else if let ScalarTerm::BooleanEqual { left, right } = current_scalar {
+                pending.push(Pending::EqualityLeft(right));
+                current_scalar = left;
+                continue 'enter;
+            } else if let ScalarTerm::IeeeFloatLiteral(value) = current_scalar {
+                self.ieee_float_literal_term(*value)?
+            } else if let Some(relation) = self.integer_relation_term(current_scalar)? {
+                relation
+            } else if matches!(
+                current_scalar.scalar_type(),
+                ScalarType::Boolean | ScalarType::IeeeFloat(_)
+            ) && let Some(read) = self.data_payload_read(current_scalar)?
+            {
+                read
+            } else if matches!(current_scalar, ScalarTerm::StructuralRead { .. })
+                && let Some(indexed) = {
+                    let carrier = self.carrier(current_scalar.scalar_type())?;
+                    self.indexed_structural_read(current_scalar, carrier)?
                 }
-                ScalarTerm::BooleanEqual { left, right } => {
-                    pending.push(Pending::EqualityLeft(right));
-                    current_scalar = left;
-                    continue 'enter;
-                }
-                ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
-                ScalarTerm::DeclarationApplication { .. }
-                | ScalarTerm::Application { .. }
-                | ScalarTerm::StructuralRead { .. }
-                | ScalarTerm::Value { .. }
-                | ScalarTerm::BooleanField { .. }
-                | ScalarTerm::IntegerField { .. }
-                | ScalarTerm::IeeeFloatField { .. }
-                | ScalarTerm::ViewExtent { .. }
-                | ScalarTerm::IntegerEqual { .. }
-                | ScalarTerm::IntegerLessThan { .. }
-                | ScalarTerm::IntegerLessOrEqual { .. }
-                | ScalarTerm::IntegerBitwiseAnd { .. }
-                | ScalarTerm::IntegerBitwiseNot { .. }
-                | ScalarTerm::IntegerWiden { .. }
-                | ScalarTerm::IntegerExactCast { .. }
-                | ScalarTerm::IntegerBitwiseOr { .. }
-                | ScalarTerm::IntegerBitwiseXor { .. }
-                | ScalarTerm::WrappingIntegerShiftLeft { .. }
-                | ScalarTerm::WrappingIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerShiftLeft { .. }
-                | ScalarTerm::ExactIntegerShiftRight { .. }
-                | ScalarTerm::ExactIntegerAdd { .. }
-                | ScalarTerm::ExactIntegerSubtract { .. }
-                | ScalarTerm::ExactIntegerMultiply { .. }
-                | ScalarTerm::ExactIntegerDivide { .. }
-                | ScalarTerm::ExactIntegerRemainder { .. }
-                | ScalarTerm::WrappingIntegerDivide { .. }
-                | ScalarTerm::WrappingIntegerRemainder { .. }
-                | ScalarTerm::SaturatingIntegerDivide { .. }
-                | ScalarTerm::SaturatingIntegerRemainder { .. }
-                | ScalarTerm::Integer { .. }
-                | ScalarTerm::WrappingIntegerAdd { .. }
-                | ScalarTerm::SaturatingIntegerAdd { .. }
-                | ScalarTerm::WrappingIntegerSubtract { .. }
-                | ScalarTerm::SaturatingIntegerSubtract { .. }
-                | ScalarTerm::WrappingIntegerMultiply { .. }
-                | ScalarTerm::SaturatingIntegerMultiply { .. }
-                | ScalarTerm::ByteSequencePredicate { .. }
-                | ScalarTerm::WideInteger { .. }
-                | ScalarTerm::IeeeFloatBits { .. } => {
-                    if let Some(relation) = self.integer_relation_term(current_scalar)? {
-                        relation
-                    } else if matches!(
-                        current_scalar.scalar_type(),
-                        ScalarType::Boolean | ScalarType::IeeeFloat(_)
-                    ) && let Some(read) = self.data_payload_read(current_scalar)?
-                    {
-                        read
-                    } else if matches!(current_scalar, ScalarTerm::StructuralRead { .. })
-                        && let Some(indexed) = {
-                            let carrier = self.carrier(current_scalar.scalar_type())?;
-                            self.indexed_structural_read(current_scalar, carrier)?
-                        }
-                    {
-                        indexed
+            {
+                indexed
+            } else {
+                let term_position =
+                    if let Some((integer_type, integer_value)) = current_scalar.integer_value() {
+                        let key = ScalarTerm::integer(integer_type, integer_value)
+                            .unwrap_or_else(|_| current_scalar.clone());
+                        let scalar_type = key.scalar_type();
+                        self.interned_keyed(
+                            |denotation| &mut denotation.tables.terms,
+                            key,
+                            |denotation| denotation.carrier(scalar_type),
+                        )?
+                    } else if let Some(&existing) = self.tables.terms.get(current_scalar) {
+                        existing
                     } else {
-                        let term_position = match current_scalar.integer_value() {
-                            Some((integer_type, integer_value)) => {
-                                let key = ScalarTerm::integer(integer_type, integer_value)
-                                    .unwrap_or_else(|_| current_scalar.clone());
-                                let scalar_type = key.scalar_type();
-                                self.interned_keyed(
-                                    |denotation| &mut denotation.tables.terms,
-                                    key,
-                                    |denotation| denotation.carrier(scalar_type),
-                                )?
-                            }
-                            None => {
-                                if let Some(&existing) = self.tables.terms.get(current_scalar) {
-                                    existing
-                                } else {
-                                    let key = current_scalar.clone();
-                                    let scalar_type = key.scalar_type();
-                                    self.interned_keyed(
-                                        |denotation| &mut denotation.tables.terms,
-                                        key,
-                                        |denotation| denotation.carrier(scalar_type),
-                                    )?
-                                }
-                            }
-                        };
-                        self.constant(term_position)
-                    }
-                }
+                        let key = current_scalar.clone();
+                        let scalar_type = key.scalar_type();
+                        self.interned_keyed(
+                            |denotation| &mut denotation.tables.terms,
+                            key,
+                            |denotation| denotation.carrier(scalar_type),
+                        )?
+                    };
+                self.constant(term_position)
             };
             loop {
                 let Some(pending_frame) = pending.pop() else {
@@ -263,41 +215,27 @@ impl Denotation {
         let m_cod = self.id(self.two, v1, not_b);
         let m_body = self.pi(m_dom, m_cod);
         let motive = self.lam(self.two, m_body);
-        let (zero_branch, one_branch) = if negated_true {
-            let z_hyp = self.id(self.two, self.two_zero, self.two_one);
-            let z_dom = self.pi(z_hyp, falsehood);
-            let z_body = self.refl(self.two, self.two_zero);
-            let o_hyp = self.id(self.two, self.two_one, self.two_one);
-            let o_dom = self.pi(o_hyp, falsehood);
-            let o_refl = self.refl(self.two, self.two_one);
-            let o_absurd = self.app(v0, o_refl);
-            let o_goal = self.id(self.two, self.two_one, self.two_zero);
-            let o_body = self.two_identity_discriminant(
-                self.two_zero,
-                self.two_one,
-                o_goal,
-                false,
-                o_absurd,
-            );
-            (self.lam(z_dom, z_body), self.lam(o_dom, o_body))
-        } else {
-            let z_hyp = self.id(self.two, self.two_zero, self.two_zero);
-            let z_dom = self.pi(z_hyp, falsehood);
-            let z_refl = self.refl(self.two, self.two_zero);
-            let z_absurd = self.app(v0, z_refl);
-            let z_goal = self.id(self.two, self.two_zero, self.two_one);
-            let z_body = self.two_identity_discriminant(
-                self.two_zero,
-                self.two_one,
-                z_goal,
-                false,
-                z_absurd,
-            );
-            let o_hyp = self.id(self.two, self.two_one, self.two_zero);
-            let o_dom = self.pi(o_hyp, falsehood);
-            let o_body = self.refl(self.two, self.two_one);
-            (self.lam(z_dom, z_body), self.lam(o_dom, o_body))
+        let build_branch = |denotation: &mut Self, branch_value: TermHandle, is_absurd: bool| {
+            let hyp = denotation.id(denotation.two, branch_value, bool_term);
+            let dom = denotation.pi(hyp, falsehood);
+            let body = if is_absurd {
+                let refl_branch = denotation.refl(denotation.two, branch_value);
+                let absurd = denotation.app(v0, refl_branch);
+                let branch_goal = denotation.id(denotation.two, branch_value, not_b);
+                denotation.two_identity_discriminant(
+                    denotation.two_zero,
+                    denotation.two_one,
+                    branch_goal,
+                    false,
+                    absurd,
+                )
+            } else {
+                denotation.refl(denotation.two, branch_value)
+            };
+            denotation.lam(dom, body)
         };
+        let zero_branch = build_branch(self, self.two_zero, !negated_true);
+        let one_branch = build_branch(self, self.two_one, negated_true);
         let elim = self.case_two(motive, zero_branch, one_branch, dl);
         Some(self.app(elim, ev))
     }
@@ -337,46 +275,43 @@ impl Denotation {
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let (core, _, ops, cmp) = self.integer_compare_laws()?;
         let int = self.constant(core.int);
-        let lt_fn = self.constant(core.int_lt);
-        let le_fn = self.constant(core.int_le);
-        let (rel_type, lemma) = if declaration == ops.int_eq_bool {
+        let (rel_ty, lemma) = if declaration == ops.int_eq_bool {
             if is_one {
                 (self.id(int, left, right), ops.int_eq_bool_true_to_eq)
             } else {
-                let lt_lr = self.arena.apply_binary(lt_fn, left, right);
-                let lt_rl = self.arena.apply_binary(lt_fn, right, left);
+                let lt_lr = self.app_const2(core.int_lt, left, right);
+                let lt_rl = self.app_const2(core.int_lt, right, left);
                 (self.tagged_sum(lt_lr, lt_rl), cmp.int_eq_bool_false_to_ne)
             }
         } else if declaration == ops.int_lt_bool {
             if is_one {
                 (
-                    self.arena.apply_binary(lt_fn, left, right),
+                    self.app_const2(core.int_lt, left, right),
                     cmp.int_lt_bool_true_to_lt,
                 )
             } else {
                 (
-                    self.arena.apply_binary(le_fn, right, left),
+                    self.app_const2(core.int_le, right, left),
                     cmp.int_lt_bool_false_to_le,
                 )
             }
         } else if declaration == ops.int_le_bool {
             if is_one {
                 (
-                    self.arena.apply_binary(le_fn, left, right),
+                    self.app_const2(core.int_le, left, right),
                     cmp.int_le_bool_true_to_le,
                 )
             } else {
                 (
-                    self.arena.apply_binary(lt_fn, right, left),
+                    self.app_const2(core.int_lt, right, left),
                     cmp.int_le_bool_false_to_lt,
                 )
             }
         } else {
             return Ok(None);
         };
-        let head = self.constant(lemma);
-        let rel_ev = self.arena.apply_arguments(head, &[left, right, eq_ev]);
-        Ok(Some((rel_type, rel_ev)))
+        let rel_ev = self.app_const(lemma, &[left, right, eq_ev]);
+        Ok(Some((rel_ty, rel_ev)))
     }
 
     fn match_leaf_hyp(
@@ -551,50 +486,36 @@ impl Denotation {
                     branch_hyps.push((hty, shift(&mut self.arena, hev, 0, 1)));
                 }
                 let base_len = branch_hyps.len();
-                let h0_ty = self.id(self.two, atom, self.two_zero);
-                let h0_var = self.var(0);
-                if let Some(rel0) =
-                    self.compare_branch_hypothesis(decl, left, right, false, h0_var)?
+                let mut branches = [TermHandle::invalid(); 2];
+                for (branch_index, (is_one, bit_term)) in
+                    [(false, self.two_zero), (true, self.two_one)]
+                        .into_iter()
+                        .enumerate()
                 {
-                    branch_hyps.push(rel0);
+                    branch_hyps.truncate(base_len);
+                    let hyp_ty = self.id(self.two, atom, bit_term);
+                    let hyp_var = self.var(0);
+                    if let Some(rel) =
+                        self.compare_branch_hypothesis(decl, left, right, is_one, hyp_var)?
+                    {
+                        branch_hyps.push(rel);
+                    }
+                    let Some(inner_branch) = self.instantiated_goal_case_with_hyps(
+                        pl,
+                        pr,
+                        goal,
+                        atom,
+                        bit_term,
+                        allow_convoy,
+                        &branch_hyps,
+                        rem,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    branches[branch_index] = self.lam(hyp_ty, inner_branch);
                 }
-                let Some(inner_zb) = self.instantiated_goal_case_with_hyps(
-                    pl,
-                    pr,
-                    goal,
-                    atom,
-                    self.two_zero,
-                    allow_convoy,
-                    &branch_hyps,
-                    rem,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let zb = self.lam(h0_ty, inner_zb);
-                branch_hyps.truncate(base_len);
-                let h1_ty = self.id(self.two, atom, self.two_one);
-                let h1_var = self.var(0);
-                if let Some(rel1) =
-                    self.compare_branch_hypothesis(decl, left, right, true, h1_var)?
-                {
-                    branch_hyps.push(rel1);
-                }
-                let Some(inner_ob) = self.instantiated_goal_case_with_hyps(
-                    pl,
-                    pr,
-                    goal,
-                    atom,
-                    self.two_one,
-                    allow_convoy,
-                    &branch_hyps,
-                    rem,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let ob = self.lam(h1_ty, inner_ob);
-                let elim = self.case_two(motive, zb, ob, atom);
+                let elim = self.case_two(motive, branches[0], branches[1], atom);
                 let refl_atom = self.refl(self.two, atom);
                 return Ok(Some(self.app(elim, refl_atom)));
             }
@@ -712,107 +633,49 @@ impl Denotation {
         {
             return Some(blocked_atom);
         }
-        let cs: [TermHandle; 4];
-        let len: usize;
-        match *self.arena.get_ref(term) {
-            Term::Apply { function, argument } => {
-                cs = [
-                    function,
-                    argument,
-                    TermHandle::invalid(),
-                    TermHandle::invalid(),
-                ];
-                len = 2;
-            }
-            Term::Id { ty, left, right } => {
-                cs = [left, right, ty, TermHandle::invalid()];
-                len = 3;
-            }
-            Term::Pi { domain, codomain }
+        let invalid = TermHandle::invalid();
+        let (children, child_count) =
+            if let Term::Apply { function, argument } = *self.arena.get_ref(term) {
+                ([function, argument, invalid, invalid], 2)
+            } else if let Term::Id { ty, left, right } = *self.arena.get_ref(term) {
+                ([left, right, ty, invalid], 3)
+            } else if let Term::Pi { domain, codomain }
             | Term::Sigma { domain, codomain }
             | Term::Lambda {
                 domain,
                 body: codomain,
-            } => {
-                cs = [
-                    domain,
-                    codomain,
-                    TermHandle::invalid(),
-                    TermHandle::invalid(),
-                ];
-                len = 2;
-            }
-            Term::CaseTwo {
+            } = *self.arena.get_ref(term)
+            {
+                ([domain, codomain, invalid, invalid], 2)
+            } else if let Term::CaseTwo {
                 motive,
                 zero_branch,
                 one_branch,
                 scrutinee,
-            } => {
-                cs = [scrutinee, zero_branch, one_branch, motive];
-                len = 4;
-            }
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Sort(_)
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
-            | Term::Constant { .. } => return None,
-        }
-        cs[..len]
+            } = *self.arena.get_ref(term)
+            {
+                ([scrutinee, zero_branch, one_branch, motive], 4)
+            } else {
+                return None;
+            };
+        children[..child_count]
             .iter()
             .find_map(|&child_term| self.first_boolean_atom(child_term, rem))
     }
 
     pub(super) fn neutral_atom_is_two(&self, mut atom: TermHandle) -> bool {
-        let mut apps = 0u32;
+        let mut application_count = 0u32;
         let head = loop {
-            match *self.arena.get_ref(atom) {
-                Term::Apply { function, .. } => {
-                    apps = match apps.checked_add(1) {
-                        Some(next_count) => next_count,
-                        None => return false,
-                    };
-                    atom = function;
-                }
-                Term::Constant { declaration, .. } => break declaration,
-                Term::Dummy
-                | Term::Variable(_)
-                | Term::Sort(_)
-                | Term::Pi { .. }
-                | Term::Lambda { .. }
-                | Term::Sigma { .. }
-                | Term::Pair { .. }
-                | Term::Fst { .. }
-                | Term::Snd { .. }
-                | Term::Two
-                | Term::TwoZero
-                | Term::TwoOne
-                | Term::CaseTwo { .. }
-                | Term::Id { .. }
-                | Term::Refl { .. }
-                | Term::IdElim { .. }
-                | Term::Empty
-                | Term::EmptyElim { .. }
-                | Term::Squash { .. }
-                | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
-                | Term::Box { .. }
-                | Term::BoxIntro { .. }
-                | Term::BoxElim { .. } => return false,
+            if let Term::Apply { function, .. } = *self.arena.get_ref(atom) {
+                let Some(next_count) = application_count.checked_add(1) else {
+                    return false;
+                };
+                application_count = next_count;
+                atom = function;
+            } else if let Term::Constant { declaration, .. } = *self.arena.get_ref(atom) {
+                break declaration;
+            } else {
+                return false;
             }
         };
         let Some(declaration) = self.declarations.get(head as usize).filter(|declaration| {
@@ -823,7 +686,7 @@ impl Denotation {
             return false;
         };
         let mut value_type = declaration.ty;
-        for _ in 0..apps {
+        for _ in 0..application_count {
             let Term::Pi { codomain, .. } = *self.arena.get_ref(value_type) else {
                 return false;
             };
@@ -869,64 +732,48 @@ impl Denotation {
                 return BooleanEval::Unsupported;
             };
             *rem = next_remaining;
-            match *self.arena.get_ref(term) {
-                Term::TwoZero => return BooleanEval::Literal(false),
-                Term::TwoOne => return BooleanEval::Literal(true),
-                Term::Constant { declaration, .. } => {
-                    return if self.declarations.get(declaration as usize).is_some_and(
-                        |declaration| {
-                            declaration.is_assumption()
-                                && self.arena.structurally_equal(declaration.ty, self.two)
-                        },
-                    ) {
-                        BooleanEval::Blocked(term)
-                    } else {
-                        BooleanEval::Unsupported
-                    };
-                }
-                Term::CaseTwo {
-                    zero_branch,
-                    one_branch,
-                    scrutinee,
-                    ..
-                } => match self.boolean_eval(scrutinee, rem) {
+            let node = self.arena.get(term);
+            if matches!(node, Term::TwoZero) {
+                return BooleanEval::Literal(false);
+            } else if matches!(node, Term::TwoOne) {
+                return BooleanEval::Literal(true);
+            } else if let Term::Constant { declaration, .. } = node {
+                return if self
+                    .declarations
+                    .get(declaration as usize)
+                    .is_some_and(|declaration| {
+                        declaration.is_assumption()
+                            && self.arena.structurally_equal(declaration.ty, self.two)
+                    }) {
+                    BooleanEval::Blocked(term)
+                } else {
+                    BooleanEval::Unsupported
+                };
+            } else if let Term::CaseTwo {
+                zero_branch,
+                one_branch,
+                scrutinee,
+                ..
+            } = node
+            {
+                match self.boolean_eval(scrutinee, rem) {
                     BooleanEval::Literal(false) => term = zero_branch,
                     BooleanEval::Literal(true) => term = one_branch,
                     other @ BooleanEval::Blocked(_) | other @ BooleanEval::Unsupported => {
                         return other;
                     }
-                },
-                Term::Apply { function, argument } => match self
-                    .boolean_function_head(function, rem)
-                {
+                }
+            } else if let Term::Apply { function, argument } = node {
+                match self.boolean_function_head(function, rem) {
                     BooleanHead::Lambda(body) => term = substitute(&mut self.arena, body, argument),
                     BooleanHead::Neutral => return BooleanEval::Blocked(term),
                     BooleanHead::Blocked(blocked_atom) => {
                         return BooleanEval::Blocked(blocked_atom);
                     }
                     BooleanHead::Unsupported => return BooleanEval::Unsupported,
-                },
-                Term::Dummy
-                | Term::Variable(_)
-                | Term::Sort(_)
-                | Term::Pi { .. }
-                | Term::Lambda { .. }
-                | Term::Sigma { .. }
-                | Term::Pair { .. }
-                | Term::Fst { .. }
-                | Term::Snd { .. }
-                | Term::Two
-                | Term::Id { .. }
-                | Term::Refl { .. }
-                | Term::IdElim { .. }
-                | Term::Empty
-                | Term::EmptyElim { .. }
-                | Term::Squash { .. }
-                | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
-                | Term::Box { .. }
-                | Term::BoxIntro { .. }
-                | Term::BoxElim { .. } => return BooleanEval::Unsupported,
+                }
+            } else {
+                return BooleanEval::Unsupported;
             }
         }
     }
@@ -941,74 +788,56 @@ impl Denotation {
                 return BooleanHead::Unsupported;
             };
             *rem = next_remaining;
-            match *self.arena.get_ref(term) {
-                Term::Lambda { body, .. } => return BooleanHead::Lambda(body),
-                Term::Constant { declaration, .. } => {
-                    if self.boolean_equality.is_valid()
-                        && self.arena.structurally_equal(term, self.boolean_equality)
-                        && let Some(body) = self
-                            .declarations
-                            .get(declaration as usize)
-                            .and_then(|declaration| declaration.body)
-                        && let Term::Lambda { body, .. } = *self.arena.get_ref(body)
-                    {
-                        return BooleanHead::Lambda(body);
-                    }
-                    return if self.declarations.get(declaration as usize).is_some_and(
-                        |decl_entry| {
-                            decl_entry.is_assumption()
-                                || self.is_integer_compare_bool(declaration)
-                                || self.is_ieee_compare_bool(declaration)
-                        },
-                    ) {
-                        BooleanHead::Neutral
-                    } else {
-                        BooleanHead::Unsupported
-                    };
-                }
-                Term::Apply { function, argument } => match self
-                    .boolean_function_head(function, rem)
+            let node = self.arena.get(term);
+            if let Term::Lambda { body, .. } = node {
+                return BooleanHead::Lambda(body);
+            } else if let Term::Constant { declaration, .. } = node {
+                if self.boolean_equality.is_valid()
+                    && self.arena.structurally_equal(term, self.boolean_equality)
+                    && let Some(body) = self
+                        .declarations
+                        .get(declaration as usize)
+                        .and_then(|declaration| declaration.body)
+                    && let Term::Lambda { body, .. } = *self.arena.get_ref(body)
                 {
+                    return BooleanHead::Lambda(body);
+                }
+                return if self
+                    .declarations
+                    .get(declaration as usize)
+                    .is_some_and(|decl_entry| {
+                        decl_entry.is_assumption()
+                            || self.is_integer_compare_bool(declaration)
+                            || self.is_ieee_compare_bool(declaration)
+                    }) {
+                    BooleanHead::Neutral
+                } else {
+                    BooleanHead::Unsupported
+                };
+            } else if let Term::Apply { function, argument } = node {
+                match self.boolean_function_head(function, rem) {
                     BooleanHead::Lambda(body) => term = substitute(&mut self.arena, body, argument),
                     other @ BooleanHead::Neutral
                     | other @ BooleanHead::Blocked(_)
                     | other @ BooleanHead::Unsupported => return other,
-                },
-                Term::CaseTwo {
-                    zero_branch,
-                    one_branch,
-                    scrutinee,
-                    ..
-                } => match self.boolean_eval(scrutinee, rem) {
+                }
+            } else if let Term::CaseTwo {
+                zero_branch,
+                one_branch,
+                scrutinee,
+                ..
+            } = node
+            {
+                match self.boolean_eval(scrutinee, rem) {
                     BooleanEval::Literal(false) => term = zero_branch,
                     BooleanEval::Literal(true) => term = one_branch,
                     BooleanEval::Blocked(blocked_atom) => {
                         return BooleanHead::Blocked(blocked_atom);
                     }
                     BooleanEval::Unsupported => return BooleanHead::Unsupported,
-                },
-                Term::Dummy
-                | Term::Variable(_)
-                | Term::Sort(_)
-                | Term::Pi { .. }
-                | Term::Sigma { .. }
-                | Term::Pair { .. }
-                | Term::Fst { .. }
-                | Term::Snd { .. }
-                | Term::Two
-                | Term::TwoZero
-                | Term::TwoOne
-                | Term::Id { .. }
-                | Term::Refl { .. }
-                | Term::IdElim { .. }
-                | Term::Empty
-                | Term::EmptyElim { .. }
-                | Term::Squash { .. }
-                | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
-                | Term::Box { .. }
-                | Term::BoxIntro { .. }
-                | Term::BoxElim { .. } => return BooleanHead::Unsupported,
+                }
+            } else {
+                return BooleanHead::Unsupported;
             }
         }
     }
@@ -1021,91 +850,60 @@ impl Denotation {
     pub(super) fn term_children_with_kind(
         orig: &Term,
     ) -> Option<(TermRebuildKind, [TermHandle; 4], usize, bool)> {
-        let invalid_handle = TermHandle::invalid();
-        Some(match *orig {
-            Term::Fst { pair } => (
+        let invalid = TermHandle::invalid();
+        if let Term::Fst { pair } = *orig {
+            Some((
                 TermRebuildKind::Fst,
-                [pair, invalid_handle, invalid_handle, invalid_handle],
+                [pair, invalid, invalid, invalid],
                 1,
                 false,
-            ),
-            Term::Apply {
-                function: first_child,
-                argument: second_child,
-            } => (
+            ))
+        } else if let Term::Apply { function, argument } = *orig {
+            Some((
                 TermRebuildKind::Apply,
-                [first_child, second_child, invalid_handle, invalid_handle],
+                [function, argument, invalid, invalid],
                 2,
                 false,
-            ),
-            Term::Id {
-                ty: first_child,
-                left: second_child,
-                right: third_child,
-            } => (
-                TermRebuildKind::Id,
-                [first_child, second_child, third_child, invalid_handle],
-                3,
-                false,
-            ),
-            Term::Pi {
-                domain: first_child,
-                codomain: second_child,
-            } => (
+            ))
+        } else if let Term::Id { ty, left, right } = *orig {
+            Some((TermRebuildKind::Id, [ty, left, right, invalid], 3, false))
+        } else if let Term::Pi { domain, codomain } = *orig {
+            Some((
                 TermRebuildKind::Pi,
-                [first_child, second_child, invalid_handle, invalid_handle],
+                [domain, codomain, invalid, invalid],
                 2,
                 true,
-            ),
-            Term::Sigma {
-                domain: first_child,
-                codomain: second_child,
-            } => (
+            ))
+        } else if let Term::Sigma { domain, codomain } = *orig {
+            Some((
                 TermRebuildKind::Sigma,
-                [first_child, second_child, invalid_handle, invalid_handle],
+                [domain, codomain, invalid, invalid],
                 2,
                 true,
-            ),
-            Term::Lambda {
-                domain: first_child,
-                body: second_child,
-            } => (
+            ))
+        } else if let Term::Lambda { domain, body } = *orig {
+            Some((
                 TermRebuildKind::Lambda,
-                [first_child, second_child, invalid_handle, invalid_handle],
+                [domain, body, invalid, invalid],
                 2,
                 true,
-            ),
-            Term::CaseTwo {
-                motive: first_child,
-                zero_branch: second_child,
-                one_branch: third_child,
-                scrutinee: fourth_child,
-            } => (
+            ))
+        } else if let Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        } = *orig
+        {
+            Some((
                 TermRebuildKind::CaseTwo,
-                [first_child, second_child, third_child, fourth_child],
+                [motive, zero_branch, one_branch, scrutinee],
                 4,
                 false,
-            ),
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Sort(_)
-            | Term::Pair { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
-            | Term::Constant { .. } => return None,
-        })
+            ))
+        } else {
+            None
+        }
     }
 
     #[inline]
@@ -1184,43 +982,25 @@ impl Denotation {
                 AtomRewrite::Literal(literal_term) => literal_term,
             });
         }
-        let (kind, orig_cs, len, binds) = match *self.arena.get_ref(term) {
-            Term::Variable(var_index) => {
-                return Some(match mode {
-                    AtomRewrite::Binder if var_index >= depth => {
-                        self.var(var_index.checked_add(1)?)
-                    }
-                    AtomRewrite::Binder | AtomRewrite::Literal(_) => term,
-                });
-            }
+        let node = self.arena.get_ref(term);
+        if let &Term::Variable(var_index) = node {
+            return Some(match mode {
+                AtomRewrite::Binder if var_index >= depth => self.var(var_index.checked_add(1)?),
+                AtomRewrite::Binder | AtomRewrite::Literal(_) => term,
+            });
+        }
+        if matches!(
+            node,
             Term::Constant { .. }
-            | Term::Sort(_)
-            | Term::Empty
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne => {
-                return Some(term);
-            }
-            Term::Dummy
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Apply { .. }
-            | Term::Sigma { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::CaseTwo { .. }
-            | Term::Id { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => Self::term_children_with_kind(self.arena.get_ref(term))?,
-        };
+                | Term::Sort(_)
+                | Term::Empty
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+        ) {
+            return Some(term);
+        }
+        let (kind, orig_cs, len, binds) = Self::term_children_with_kind(node)?;
         let key = (term.arena_index(), depth);
         if let Some(prior) = memo.get(key) {
             return Some(prior);

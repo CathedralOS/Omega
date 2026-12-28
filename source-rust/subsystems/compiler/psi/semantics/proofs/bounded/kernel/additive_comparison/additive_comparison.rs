@@ -82,87 +82,48 @@ impl Decision {
         if depth > MAX_DEPTH || term.scalar_type().as_integer() != Some(self.carrier) {
             return None;
         }
-        let expression = match term {
-            ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
-                let (_, big) = term.integer_big()?;
-                let bytes = self.carrier.to_twos_complement_le_bytes(&big)?;
-                let stride = self.literal_stride;
-                let existing = (0..self.literal_count).find(|&slot| {
-                    let row = &self.literals[slot * stride..(slot + 1) * stride];
-                    let copy_len = bytes.len().min(stride);
-                    row[..copy_len] == bytes[..copy_len]
-                        && row[copy_len..].iter().all(|&byte| byte == 0)
-                });
-                let slot = if let Some(index) = existing {
-                    index
-                } else {
-                    let index = self.literal_count;
-                    let base = self.literals.len();
-                    self.literals.resize(base + stride, 0);
-                    let copy_len = bytes.len().min(stride);
-                    self.literals[base..base + copy_len].copy_from_slice(&bytes[..copy_len]);
-                    self.literal_count += 1;
-                    index
-                };
-                Word::Literal(slot)
-            }
-            ScalarTerm::Value { id, .. } => {
-                let slot = if let Some(index) = self.atoms.iter().position(|value| value == id) {
-                    index
-                } else {
-                    if self.atoms.len() >= MAX_GUARDED_WORD_INPUTS {
-                        return None;
-                    }
-                    self.atoms.push(*id);
-                    self.atoms.len() - 1
-                };
-                Word::Atom(1 << slot)
-            }
-            ScalarTerm::WrappingIntegerAdd { left, right, .. } => {
-                Word::Add(self.term(left, depth + 1)?, self.term(right, depth + 1)?)
-            }
-            ScalarTerm::WrappingIntegerSubtract { left, right, .. } => {
-                Word::Subtract(self.term(left, depth + 1)?, self.term(right, depth + 1)?)
-            }
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => return None,
+        let expression = if matches!(
+            term,
+            ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }
+        ) {
+            let (_, big) = term.integer_big()?;
+            let bytes = self.carrier.to_twos_complement_le_bytes(&big)?;
+            let stride = self.literal_stride;
+            let existing = (0..self.literal_count).find(|&slot| {
+                let row = &self.literals[slot * stride..(slot + 1) * stride];
+                let copy_len = bytes.len().min(stride);
+                row[..copy_len] == bytes[..copy_len]
+                    && row[copy_len..].iter().all(|&byte| byte == 0)
+            });
+            let slot = if let Some(index) = existing {
+                index
+            } else {
+                let index = self.literal_count;
+                let base = self.literals.len();
+                self.literals.resize(base + stride, 0);
+                let copy_len = bytes.len().min(stride);
+                self.literals[base..base + copy_len].copy_from_slice(&bytes[..copy_len]);
+                self.literal_count += 1;
+                index
+            };
+            Word::Literal(slot)
+        } else if let ScalarTerm::Value { id, .. } = term {
+            let slot = if let Some(index) = self.atoms.iter().position(|value| value == id) {
+                index
+            } else {
+                if self.atoms.len() >= MAX_GUARDED_WORD_INPUTS {
+                    return None;
+                }
+                self.atoms.push(*id);
+                self.atoms.len() - 1
+            };
+            Word::Atom(1 << slot)
+        } else if let ScalarTerm::WrappingIntegerAdd { left, right, .. } = term {
+            Word::Add(self.term(left, depth + 1)?, self.term(right, depth + 1)?)
+        } else if let ScalarTerm::WrappingIntegerSubtract { left, right, .. } = term {
+            Word::Subtract(self.term(left, depth + 1)?, self.term(right, depth + 1)?)
+        } else {
+            return None;
         };
         if let Some(index) = self
             .terms
@@ -181,40 +142,14 @@ impl Decision {
     }
 
     fn compare(&mut self, proposition: &Proposition) -> Option<usize> {
-        let (test, left, right) = match proposition {
-            Proposition::Equal(left_term, right_term) => {
-                (OrderingTest::Equal, left_term, right_term)
-            }
-            Proposition::LessThan(left_term, right_term) => {
-                (OrderingTest::Strict, left_term, right_term)
-            }
-            Proposition::LessOrEqual(left_term, right_term) => {
-                (OrderingTest::NonStrict, left_term, right_term)
-            }
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => return None,
+        let (test, left, right) = if let Proposition::Equal(left_term, right_term) = proposition {
+            (OrderingTest::Equal, left_term, right_term)
+        } else if let Proposition::LessThan(left_term, right_term) = proposition {
+            (OrderingTest::Strict, left_term, right_term)
+        } else if let Proposition::LessOrEqual(left_term, right_term) = proposition {
+            (OrderingTest::NonStrict, left_term, right_term)
+        } else {
+            return None;
         };
         let (left, right) = (self.term(left, 0)?, self.term(right, 0)?);
         let bit = self.state_bit()?;
@@ -334,43 +269,15 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
         return None;
     }
     let mut required = 0u16;
-    match premise.as_ref() {
-        Proposition::Conjunction(ps) => {
-            if ps.is_empty() || ps.len() > MAX_GUARDED_WORD_GUARDS {
-                return None;
-            }
-            for prop in ps {
-                required |= decision.compare(prop)? as u16;
-            }
+    if let Proposition::Conjunction(parts) = premise.as_ref() {
+        if parts.is_empty() || parts.len() > MAX_GUARDED_WORD_GUARDS {
+            return None;
         }
-        prop @ Proposition::Truth
-        | prop @ Proposition::Falsehood
-        | prop @ Proposition::Atom(_)
-        | prop @ Proposition::CpuSupports(_)
-        | prop @ Proposition::Equal(..)
-        | prop @ Proposition::LessThan(..)
-        | prop @ Proposition::LessOrEqual(..)
-        | prop @ Proposition::IntegerMathEqual(..)
-        | prop @ Proposition::IntegerMathLessThan(..)
-        | prop @ Proposition::IntegerMathLessOrEqual(..)
-        | prop @ Proposition::IeeeFloatComparison { .. }
-        | prop @ Proposition::ScalarIeeeFloatComparison { .. }
-        | prop @ Proposition::StructuralCaseMembership { .. }
-        | prop @ Proposition::Disjunction(_)
-        | prop @ Proposition::Implication { .. }
-        | prop @ Proposition::ContentConservation(_)
-        | prop @ Proposition::FloatIntegerConversion(_)
-        | prop @ Proposition::IeeeFloatIntegerExact { .. }
-        | prop @ Proposition::IntegerIeeeFloatExact { .. }
-        | prop @ Proposition::DeclarationIdentity(_)
-        | prop @ Proposition::IsMere(_)
-        | prop @ Proposition::Squash(_)
-        | prop @ Proposition::Boxed(_)
-        | prop @ Proposition::Universal { .. }
-        | prop @ Proposition::PortWritten { .. }
-        | prop @ Proposition::ModelSpecificWritten { .. } => {
-            required = decision.compare(prop)? as u16
+        for part in parts {
+            required |= decision.compare(part)? as u16;
         }
+    } else {
+        required = decision.compare(premise)? as u16;
     }
     // Before bit 0, two empty bit-prefixes are equal (`==` and `<=` hold, `<`
     // does not) and all carry/borrow inputs are 0.
