@@ -263,7 +263,7 @@ pub(in crate::allocation::home_assignment::compute::placement) fn improve_reusin
     preference: &PreservationPreference,
     scratch: &mut ExchangeScratch,
 ) {
-    if domains.len() > MAX_DOMAINS || !super::super::exchanges_enabled() {
+    if domains.len() > MAX_DOMAINS {
         return;
     }
     scratch.colors.clear();

@@ -292,8 +292,6 @@ mod tests {
                 },
                 (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-profile")]
-                None,
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
@@ -424,8 +422,6 @@ mod tests {
                 },
                 (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-profile")]
-                None,
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
@@ -489,8 +485,6 @@ mod tests {
                     },
                     (&mut next_instruction, &mut next_register),
                     &mut Vec::new(),
-                    #[cfg(feature = "dag-profile")]
-                    None,
                     #[cfg(feature = "dag-bytes")]
                     None,
                 )

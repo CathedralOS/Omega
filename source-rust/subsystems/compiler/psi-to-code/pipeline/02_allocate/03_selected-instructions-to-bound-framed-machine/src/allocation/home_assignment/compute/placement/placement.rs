@@ -11,8 +11,6 @@ mod tests;
 
 use bitmask::*;
 use preference::*;
-#[cfg(all(test, feature = "allocation-research"))]
-pub(super) use recolor::exchange::{improve, refine};
 
 use crate::register_mask::RegisterMask;
 
@@ -222,19 +220,6 @@ pub(crate) fn place_function(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    #[cfg(feature = "home-probes")]
-    return crate::home_probe::place(
-        inputs.function,
-        inputs.legality,
-        inputs.ranges,
-        inputs.selected,
-        inputs.physical,
-        inputs.avoid_mask,
-        inputs.avoid_views,
-        pressure,
-        |requested_pressure| assign_with_scratch(inputs, requested_pressure, scratch),
-    );
-    #[cfg(not(feature = "home-probes"))]
     assign_with_scratch(inputs, pressure, scratch)
 }
 
@@ -500,17 +485,6 @@ pub(super) fn domain_indices(
     let mut domain_of = Vec::new();
     fill_domain_indices(legality, domains, &mut domain_of);
     domain_of
-}
-
-#[inline]
-pub(crate) fn exchanges_enabled() -> bool {
-    #[cfg(feature = "allocation-research")]
-    {
-        std::env::var_os("OMEGA_RESEARCH_NO_EXCHANGES").is_none()
-            && std::env::var_os("OMEGA_RESEARCH_BASELINE").is_none()
-    }
-    #[cfg(not(feature = "allocation-research"))]
-    true
 }
 
 /// A single-function recovery used conservative call clobbers. Revisit only

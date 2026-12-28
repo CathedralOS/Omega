@@ -6,8 +6,7 @@
 // bottom-up interprocedural register allocation (`ipra::CallGraphOrder`) —
 // recording each acyclic callee's exact clobbered units and refining its
 // callers' legality spans — or colors independent functions into indexed slots. Per-function
-// coloring delegates to `placement` (or `research` under
-// `feature = "allocation-research"`), reusing worker-owned
+// coloring delegates to `placement`, reusing worker-owned
 // `PlacementScratch` across functions.
 //
 // During spill/split recovery, `FunctionHomeReuse` caches both successful
@@ -45,13 +44,7 @@ use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
-#[cfg(not(feature = "allocation-research"))]
-pub(crate) use placement::place_function;
-pub(crate) use placement::{PlacementInputs, PlacementScratch, compute_function};
-#[cfg(feature = "allocation-research")]
-pub(crate) mod research;
-#[cfg(feature = "allocation-research")]
-pub(crate) use research::place_function;
+pub(crate) use placement::{PlacementInputs, PlacementScratch, compute_function, place_function};
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {
@@ -909,9 +902,6 @@ mod tests {
             early_clobbers: Vec::new(),
         });
 
-        #[cfg(feature = "home-probes")]
-        check_pressure_probe(&legality, &ranges, env.physical());
-
         let mut reuse = FunctionHomeReuse::default();
         let reuse_inputs = || super::FunctionReuseInputs {
             register_environment: env.identity(),
@@ -1135,76 +1125,5 @@ mod tests {
             .expect("re-allocation under stricter refined legality must succeed with valid views");
         assert_eq!(homes_b.assignments[0].view, view_b);
         assert_eq!(homes_b.assignments[1].view, view_a);
-    }
-    #[cfg(feature = "home-probes")]
-    fn check_pressure_probe(
-        legality: &FunctionAllocationLegality,
-        ranges: &FunctionLiveRanges,
-        physical: &register_model::ValidatedPhysicalRegisterModel,
-    ) {
-        worker_budget::ExecutionBudget::with_workers(2)
-            .unwrap()
-            .run(|| {
-                let capture = Arc::new(crate::HomeCapture::default());
-                let scope = worker_budget::begin_experiment(capture.clone()).unwrap();
-                let mut original = Vec::new();
-                let mut scratch = super::PlacementScratch::default();
-                let outcome = super::placement::place_function(
-                    super::PlacementInputs {
-                        function: 1,
-                        legality,
-                        ranges,
-                        selected: None,
-                        physical,
-                        avoid_mask: RegisterMask::EMPTY,
-                        avoid_views: &[],
-                    },
-                    Some(&mut original),
-                    &mut scratch,
-                );
-                assert!(outcome.is_err());
-                assert!(!original.is_empty());
-                drop(scope);
-                let probe = Arc::into_inner(capture).unwrap().finish().unwrap();
-                let _scope = worker_budget::begin_experiment(Arc::new(probe)).unwrap();
-                let mut report = Vec::new();
-                let actual = crate::home_probe::place(
-                    1,
-                    legality,
-                    ranges,
-                    None,
-                    physical,
-                    RegisterMask::EMPTY,
-                    &[],
-                    Some(&mut report),
-                    |_| panic!("unchanged pressure should reuse the complete failure"),
-                );
-                assert_eq!(actual, outcome);
-                assert_eq!(report, original);
-                let missed = RegisterHomeError::FunctionMismatch { function: 1 };
-                let mut changed = ranges.clone();
-                changed.interference = Vec::<VirtualInterference>::new().into();
-                for (input, mask, pressure) in [
-                    (&changed, RegisterMask::EMPTY, Some(&mut Vec::new())),
-                    (ranges, RegisterMask::from_low(1), Some(&mut Vec::new())),
-                    (ranges, RegisterMask::EMPTY, None),
-                    (ranges, RegisterMask::EMPTY, Some(&mut report)),
-                ] {
-                    assert_eq!(
-                        crate::home_probe::place(
-                            1,
-                            legality,
-                            input,
-                            None,
-                            physical,
-                            mask,
-                            &[],
-                            pressure,
-                            |_| Err(missed.clone())
-                        ),
-                        Err(missed.clone())
-                    );
-                }
-            });
     }
 }

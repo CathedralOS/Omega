@@ -99,7 +99,7 @@ Repeat the first test command with `--features dag-profile -- --nocapture` to se
 
 ## Reproduce the application traces
 
-Build the Rust driver with the opt-in [region trace](../dag_profile.rs). Run one native build per manifest and target with a fresh output directory. Redirect stderr to a separate file per build. The default build compiles out the profiler, including the oracle and the replay.
+The historical run built the Rust driver with the opt-in `dag_profile.rs` region trace. Run one native build per manifest and target with a fresh output directory. Redirect stderr to a separate file per build. The default build compiles out the profiler, including the oracle and the replay.
 
 ```text
 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-profile

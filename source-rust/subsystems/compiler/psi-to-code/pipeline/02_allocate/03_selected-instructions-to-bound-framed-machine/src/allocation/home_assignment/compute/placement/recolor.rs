@@ -30,10 +30,6 @@ impl<'errors> Unplaced<'errors> {
         };
         // Callers collecting pressure need every failure in its original order.
         // Others can stop as soon as a second missing home rules out repair.
-        #[cfg(feature = "allocation-research")]
-        if self.errors.is_none() && std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
-            return Err(failure(domain));
-        }
         if let Some(errors) = &mut self.errors {
             errors.push(failure(domain));
         } else if let Some(first) = self.first {
@@ -167,10 +163,6 @@ fn repair(
     conflicts: &PreparedConflicts,
     homes: &mut [Option<RegisterViewId>],
 ) -> bool {
-    #[cfg(feature = "allocation-research")]
-    if std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
-        return false;
-    }
     let mut exchange = Exchange {
         domains,
         conflicts,
@@ -196,10 +188,6 @@ pub(super) fn coalesce(
     exchange_scratch: &mut exchange::ExchangeScratch,
 ) {
     if affinities.is_empty() {
-        return;
-    }
-    #[cfg(feature = "allocation-research")]
-    if std::env::var_os("OMEGA_RESEARCH_BASELINE").is_some() {
         return;
     }
     let max_view = homes

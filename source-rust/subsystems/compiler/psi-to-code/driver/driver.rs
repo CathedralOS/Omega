@@ -40,8 +40,6 @@
 // requires `retained.authorization().authorized()` before entering Wasm or native
 // emission.
 
-#[cfg(feature = "graph-probes")]
-mod frontier;
 #[path = "image/image.rs"]
 pub(crate) mod image;
 #[path = "inputs/inputs.rs"]
@@ -158,75 +156,13 @@ pub(crate) fn compile(
         );
         (image, receipts)
     };
-    #[cfg(feature = "graph-probes")]
-    if let Some(keys) = std::env::var_os("OMEGA_GRAPH_FRONTIER") {
-        if enabled
-            || std::env::var_os("OMEGA_GRAPH_PROBES").is_some()
-            || std::env::var_os("OMEGA_DAG_TRIAL").is_some()
-        {
-            return Err(vec![Diagnostic::error(
-                "graph frontier requires an isolated comparison",
-            )]);
-        }
-        let (scope, winner) = frontier::compare(&keys.to_string_lossy(), || {
-            frontier::measured(&Default::default(), |trial| probe(trial).0)
-        })?;
-        if let Some(scope) = &scope {
-            scope.publish();
-        }
-        let (result, occupied) = frontier::measured(clock, |trial| {
-            compile_once(
-                retained.authorization().clone(),
-                retained.native_realization_proposal(),
-                retained.take_shared_analyses(),
-                Some(&retained),
-                request,
-                trial,
-            )
-        })?;
-        winner.verify(scope.as_ref(), &result.0, occupied)?;
-        return Ok(result);
-    }
-    #[cfg(feature = "graph-probes")]
-    if let Some(modes) = std::env::var_os("OMEGA_GRAPH_PROBES") {
-        use native_artifact::RequestedNativeArtifact;
-        if enabled {
-            return Err(vec![Diagnostic::error(
-                "graph probes cannot share the spill comparison",
-            )]);
-        }
-        for mode in modes.to_string_lossy().split_whitespace() {
-            let _scope = selected_rewrites::begin_graph_trial(mode).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "invalid graph trial or unavailable worker pool",
-                )]
-            })?;
-            eprintln!("probe begin {mode}");
-            let (image, _) = probe(&Default::default()).0?;
-            let bytes = match image.parts().0 {
-                RequestedNativeArtifact::Direct(artifact) => &artifact.image().output().bytes[..],
-                RequestedNativeArtifact::DynamicElf(artifact) => {
-                    &artifact.image().output().bytes[..]
-                }
-                RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes(),
-                RequestedNativeArtifact::Alpha(artifact) => artifact.bytes(),
-                RequestedNativeArtifact::Riscv64(artifact) => artifact.bytes(),
-            };
-            eprintln!(
-                "probe end {mode} {} {}",
-                bytes.len(),
-                wire::crypto::blake3::hash(bytes)
-            );
-        }
-    }
     if enabled {
         let state = std::sync::Arc::new(optimization_core::emission::Comparison::default());
         if let Some(guard) = worker_budget::begin_experiment(state.clone()) {
             // A trial omits audit inputs and starts with private receipts. Only
             // an equivalent request may publish the completed image directly.
-            let reusable = !request.retain_native_stage_inputs
-                && request.scalar_receipts.is_empty()
-                && !allocation::requires_publication_capture();
+            let reusable =
+                !request.retain_native_stage_inputs && request.scalar_receipts.is_empty();
             let stages = if reusable {
                 clock.child()
             } else {

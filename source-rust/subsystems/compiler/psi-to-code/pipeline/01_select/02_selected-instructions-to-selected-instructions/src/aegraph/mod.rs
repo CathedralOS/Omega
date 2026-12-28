@@ -23,8 +23,8 @@
 
 // Provenance: unit tests and benchmarks live under `tests/`, the empirical host
 // cost calibrator and byte-level correspondence/replay harnesses live under
-// `bytes/`, and optional profiling/trial instrumentation is gated behind the
-// `dag-bytes`, `dag-profile`, and `dag-trial` crate features.
+// `bytes/`, and optional byte capture instrumentation is gated behind the
+// `dag-bytes` crate feature.
 
 pub(crate) mod admission;
 mod body;
@@ -59,11 +59,9 @@ mod copy_validation;
 #[cfg(test)]
 #[path = "bytes/cost_calibrator.rs"]
 pub(crate) mod cost_calibrator;
-#[cfg(any(test, feature = "dag-profile"))]
+#[cfg(test)]
 #[path = "tests/dag_oracle.rs"]
 mod dag_oracle;
-#[cfg(feature = "dag-profile")]
-mod dag_profile;
 #[cfg(test)]
 #[path = "tests/dag_tests.rs"]
 mod dag_tests;
@@ -92,14 +90,9 @@ mod region;
 #[path = "tests/region_benchmarks.rs"]
 mod region_benchmarks;
 pub(crate) mod rewrites;
-#[cfg(any(test, feature = "dag-profile"))]
-mod schedule_oracle;
 #[cfg(test)]
 #[path = "tests/mod_tests.rs"]
 mod tests;
-#[cfg(feature = "dag-trial")]
-#[path = "trial/trial.rs"]
-pub(crate) mod trial;
 #[cfg(test)]
 #[path = "tests/truncation_tests.rs"]
 mod truncation_tests;
@@ -115,8 +108,6 @@ pub(crate) use entry_ranges::EntryRanges;
 #[cfg(test)]
 use self::admission::is_pure_aegraph_inst;
 use self::body::graph_event;
-#[cfg(feature = "dag-trial")]
-use self::body::optimize_graph_body;
 use self::dp_extract::DpExtraction;
 #[cfg(any(test, feature = "dag-bytes"))]
 use self::dp_extract::TargetCostModel;
@@ -129,8 +120,6 @@ use self::liveness::LiveImplicitUnits;
 use self::region::RegionContext;
 #[cfg(any(test, feature = "dag-bytes"))]
 use self::region::RegionScratch;
-#[cfg(feature = "dag-profile")]
-use self::region::schedule_peak_live_regs;
 #[cfg(any(test, feature = "dag-bytes"))]
 use operation_evidence::value_ranges::MachineValueRanges;
 #[cfg(test)]
@@ -223,17 +212,6 @@ impl AeGraphBodyScratch {
         function: &mut SelectedFunction,
         target: AeGraphTarget<'_>,
     ) -> bool {
-        #[cfg(feature = "dag-trial")]
-        return trial::reuse::optimize(
-            function,
-            target.environment,
-            target.keys,
-            target.gpr64_class,
-            target.proved_value_ranges,
-            target.model,
-            |function| optimize_graph_body(function, target),
-        );
-        #[cfg(not(feature = "dag-trial"))]
         self.optimize_graph_body(function, target)
     }
 }

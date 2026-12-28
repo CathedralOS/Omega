@@ -17,9 +17,9 @@
 // The separate call rewrite only handles closed, single-block, direct-call
 // scalar reductions (no memory accesses, outgoing stack arguments, boundary
 // settlements, or foreign calls) and never converts checked, saturating, or
-// floating-point operations into wrapping machine-word ops. Research-only
-// latency scheduling (`latency.rs`) and offline interaction/predicate models
-// (`interactions.rs`, `predicates.rs`) stay behind feature/test gates.
+// floating-point operations into wrapping machine-word ops. Offline
+// interaction/predicate models (`interactions.rs`, `predicates.rs`) stay behind
+// test gates.
 
 use optimization_core::OptimizationWorkBudget;
 use register_model::RegisterOperandAccess;
@@ -40,9 +40,6 @@ mod feedback;
 #[cfg(test)]
 #[path = "pressure_order/interactions.rs"]
 mod interactions;
-#[cfg(feature = "schedule-research")]
-#[path = "pressure_order/latency.rs"]
-pub(crate) mod latency;
 #[cfg(test)]
 #[path = "pressure_order/predicates.rs"]
 mod predicates;

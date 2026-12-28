@@ -1,16 +1,12 @@
 // Orchestrate whole-function `aegraph` optimization: compute per-vreg def/use/barrier tables, partition blocks into maximal pure regions, run optional single-producer lookback folds, and resync virtual-register origin anchors after rewrites.
 
 use super::admission::is_pure_aegraph_inst;
-#[cfg(feature = "dag-profile")]
-use super::dag_profile;
 use super::dp_extract::TargetCostModel;
 use super::egraph::{self, VectorLaneWidth};
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use super::entry_ranges::EntryRanges;
 use super::liveness::{FunctionImplicitLiveness, LiveImplicitUnits};
 use super::region::{RegionContext, RegionScratch};
-#[cfg(feature = "dag-trial")]
-use super::trial;
 use super::visibility;
 use super::vreg_ranges::{known_flag_outcome_from_compare, propagate_function_vreg_ranges};
 #[cfg(feature = "dag-bytes")]
@@ -129,7 +125,7 @@ pub(crate) struct AeGraphTarget<'a> {
     pub(crate) emit_rows: Option<&'a EmitRows<'a>>,
 }
 
-#[cfg(any(test, feature = "dag-trial"))]
+#[cfg(test)]
 pub(super) fn optimize_graph_body(
     function: &mut SelectedFunction,
     target: AeGraphTarget<'_>,
@@ -188,11 +184,7 @@ impl AeGraphBodyScratch {
             byte_sites::bypass(arch, function, 'n');
             return false;
         }
-        #[cfg(all(
-            not(feature = "dag-bytes"),
-            not(feature = "dag-profile"),
-            not(feature = "dag-trial")
-        ))]
+        #[cfg(not(feature = "dag-bytes"))]
         if !known_has_candidate {
             use super::dp_extract::bitwise;
             let has_candidate = function.blocks.iter().any(|block| {
@@ -212,7 +204,7 @@ impl AeGraphBodyScratch {
                 return false;
             }
         }
-        #[cfg(any(feature = "dag-bytes", feature = "dag-profile", feature = "dag-trial"))]
+        #[cfg(feature = "dag-bytes")]
         let _ = known_has_candidate;
 
         // Dense per-vreg tables (zero HashMap/BTreeMap), reused via L2-trimmed scratch.
@@ -479,19 +471,12 @@ impl AeGraphBodyScratch {
 
         for block_idx in 0..function.blocks.len() {
             let model = &model.at_block(machine, function.blocks[block_idx].id);
-            #[cfg(feature = "dag-profile")]
-            let mut profile = dag_profile::Block::default();
             if has_settlements
                 && function
                     .boundary_settlements
                     .iter()
                     .any(|bs| bs.block == function.blocks[block_idx].id)
             {
-                #[cfg(feature = "dag-profile")]
-                eprintln!(
-                    "DAG settlement {}",
-                    function.blocks[block_idx].instructions.len()
-                );
                 continue;
             }
             if arch == Architecture::X86_64 {
@@ -556,13 +541,6 @@ impl AeGraphBodyScratch {
                         )
                     })
             else {
-                #[cfg(feature = "dag-profile")]
-                profile.report(
-                    &function.blocks[block_idx].instructions,
-                    mem_inst_ids,
-                    is_edge_transfer_arg,
-                    def_count,
-                );
                 continue;
             };
 
@@ -688,15 +666,9 @@ impl AeGraphBodyScratch {
                 }
                 let end = i;
 
-                #[cfg(feature = "dag-profile")]
-                profile.start(start..end);
                 let region_slice = &function.blocks[block_idx].instructions[start..end];
                 let mut live_units_collected = false;
-                #[cfg(all(
-                    not(feature = "dag-bytes"),
-                    not(feature = "dag-profile"),
-                    not(feature = "dag-trial")
-                ))]
+                #[cfg(not(feature = "dag-bytes"))]
                 if region_slice.len() == 1
                     && (!model.search.lookback || !region_has_select)
                     && super::region::is_irreducible_single_inst(
@@ -799,50 +771,32 @@ impl AeGraphBodyScratch {
                     &scratch.region_live_units,
                     gpr64_class,
                 );
-                #[cfg(feature = "dag-trial")]
-                {
-                    scratch.decision = trial::Decision::begin(
-                        function.machine.get(),
-                        block_idx,
-                        start,
-                        region_slice,
-                    );
-                }
-                #[cfg(feature = "dag-trial")]
-                let trial_model = scratch
-                    .decision
-                    .as_ref()
-                    .map(|control| control.model(*model));
-                #[cfg(feature = "dag-trial")]
-                let model = trial_model.as_ref().unwrap_or(model);
-                let mut solve = |input: &[SelectedInstruction],
-                                 instruction_id: &mut u32,
-                                 register_id: &mut u32,
-                                 registers: &mut Vec<VirtualRegister>,
-                                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
-                                 trace: bool| {
-                    scratch.optimize_pure_region(
-                        input,
-                        RegionContext {
-                            known_flags,
-                            virtual_register_capacity: vreg_cap,
-                            total_uses,
-                            known_consts,
-                            entry_ranges,
-                            entry_range_lanes: Some(entry_range_lanes),
-                            is_vec128,
-                            emit_rows,
-                            model,
-                            gpr64_class,
-                        },
-                        (instruction_id, register_id),
-                        registers,
-                        #[cfg(feature = "dag-profile")]
-                        trace.then_some(&mut profile),
-                        #[cfg(feature = "dag-bytes")]
-                        trace.then_some(&mut capture),
-                    )
-                };
+                let mut solve =
+                    |input: &[SelectedInstruction],
+                     instruction_id: &mut u32,
+                     register_id: &mut u32,
+                     registers: &mut Vec<VirtualRegister>,
+                     #[cfg(feature = "dag-bytes")] trace: bool| {
+                        scratch.optimize_pure_region(
+                            input,
+                            RegionContext {
+                                known_flags,
+                                virtual_register_capacity: vreg_cap,
+                                total_uses,
+                                known_consts,
+                                entry_ranges,
+                                entry_range_lanes: Some(entry_range_lanes),
+                                is_vec128,
+                                emit_rows,
+                                model,
+                                gpr64_class,
+                            },
+                            (instruction_id, register_id),
+                            registers,
+                            #[cfg(feature = "dag-bytes")]
+                            trace.then_some(&mut capture),
+                        )
+                    };
                 // Charge the fallback after local optimization. A fold must save
                 // a real instruction even if the local plan already simplified.
                 let mut trial_instruction = next_inst_id;
@@ -853,7 +807,7 @@ impl AeGraphBodyScratch {
                     &mut next_inst_id,
                     &mut next_vreg_id,
                     new_scratch_vregs,
-                    #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
+                    #[cfg(feature = "dag-bytes")]
                     true,
                 );
                 if model.search.lookback && !region_has_select {
@@ -890,7 +844,7 @@ impl AeGraphBodyScratch {
                         &mut trial_instruction,
                         &mut trial_register,
                         &mut trial_registers,
-                        #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
+                        #[cfg(feature = "dag-bytes")]
                         false,
                     ) && folded.len() <= local_count
                         && saving >= local_saving
@@ -905,12 +859,6 @@ impl AeGraphBodyScratch {
                         new_scratch_vregs.extend(trial_registers);
                         next_inst_id = trial_instruction;
                         next_vreg_id = trial_register;
-                        #[cfg(feature = "dag-profile")]
-                        eprintln!(
-                            "DAG fold {:?} {}",
-                            instructions[position].kind,
-                            local_count + 1 - folded.len()
-                        );
                         #[cfg(feature = "dag-bytes")]
                         {
                             capture.joined = true;
@@ -918,12 +866,6 @@ impl AeGraphBodyScratch {
                         graph_event(format_args!("lookback improved"));
                         selected = Some((folded, saving));
                     }
-                }
-                #[cfg(feature = "dag-trial")]
-                if let Some(control) = scratch.decision.as_ref() {
-                    let chosen = selected.as_ref().map(|(rows, _)| rows.as_slice());
-                    control.screen(model.arch, region_slice, chosen);
-                    control.outcome(chosen);
                 }
                 previous_end = end;
                 #[cfg(feature = "dag-bytes")]
@@ -934,10 +876,6 @@ impl AeGraphBodyScratch {
                     selected.as_ref().map(|(rows, _)| rows.as_slice()),
                 );
                 if let Some((rewritten, _)) = selected {
-                    #[cfg(feature = "dag-profile")]
-                    {
-                        profile.emitted += 1;
-                    }
                     let out = new_block_insts.get_or_insert_with(|| {
                         let mut v = Vec::with_capacity(block_len);
                         v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
@@ -947,37 +885,6 @@ impl AeGraphBodyScratch {
                 } else if let Some(out) = &mut new_block_insts {
                     out.extend(region_slice.iter().cloned());
                 }
-            }
-
-            #[cfg(feature = "dag-profile")]
-            if let Some(joined) = profile.report(
-                &function.blocks[block_idx].instructions,
-                &mem_inst_ids,
-                &is_edge_transfer_arg,
-                &def_count,
-            ) {
-                // Private scratch and an early return before emission. The replay
-                // is solely a comparison of graph costs, never a legal schedule.
-                let _ = RegionScratch::new(vreg_cap).optimize_pure_region(
-                    &joined,
-                    RegionContext {
-                        known_flags: None,
-                        virtual_register_capacity: vreg_cap,
-                        total_uses: &total_uses,
-                        known_consts: &known_consts,
-                        entry_ranges: &entry_ranges,
-                        entry_range_lanes: Some(&entry_range_lanes),
-                        is_vec128: &is_vec128,
-                        emit_rows: &emit_rows,
-                        model,
-                        gpr64_class,
-                    },
-                    (&mut 0, &mut 0),
-                    &mut Vec::new(),
-                    Some(&mut profile),
-                    #[cfg(feature = "dag-bytes")]
-                    None,
-                );
             }
             for (index, previous, previous_lane) in saved_ranges.drain(..).rev() {
                 entry_ranges[index] = previous;

@@ -126,7 +126,7 @@ impl RetainedAllocation {
             current.budget_per_pass(),
         )
         .map_err(AllocationAdmissionError::Preservation)?;
-        let retain_replay = body.retains_stage_inputs() || cfg!(feature = "allocation-research");
+        let retain_replay = body.retains_stage_inputs();
         let captured = Arc::new(
             super::current::CurrentAllocation::capture(&current, publication, retain_replay)
                 .map_err(AllocationAdmissionError::MachineEffects)?,

@@ -17,34 +17,15 @@ const MAX_EDGES: usize = 32768;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Compare(RecoverySearch),
-    #[cfg(feature = "allocation-research")]
-    Obstruction,
-    #[cfg(feature = "allocation-research")]
-    Rematerialize,
-    #[cfg(any(test, feature = "allocation-research"))]
+    #[cfg(test)]
     Predict,
 }
 
 impl Mode {
     pub(super) fn selected(search: RecoverySearch) -> Option<Self> {
-        if search.has_frontier_search() {
-            return Some(Self::Compare(search));
-        }
-        #[cfg(feature = "allocation-research")]
-        return match std::env::var("OMEGA_RECOVERY_FRONTIER").ok()?.as_str() {
-            "obstruction" => Some(Self::Obstruction),
-            "rematerialize" => Some(Self::Rematerialize),
-            "retain" => Some(Self::Compare(RecoverySearch {
-                obstruction: true,
-                rematerialize: true,
-                simultaneous: false,
-                ..Default::default()
-            })),
-            "predict" => Some(Self::Predict),
-            _ => None,
-        };
-        #[cfg(not(feature = "allocation-research"))]
-        None
+        search
+            .has_frontier_search()
+            .then_some(Self::Compare(search))
     }
 }
 
@@ -55,10 +36,6 @@ type Trial = (
 );
 
 struct Certificate {
-    #[cfg(feature = "allocation-research")]
-    members: Vec<Register>, // Clique members witnessing a shortage strictly larger than `capacity`.
-    #[cfg(feature = "allocation-research")]
-    capacity: usize, // Palette size (number of distinct candidate views shared by `members`).
     obstruction: Vec<Register>, // `deficit` eligible clique members ordered by seed/degree priority.
     rematerialize: Vec<Register>, // Same deficit budget, prioritizing cheap-to-rematerialize frame values first.
     simultaneous: Vec<Register>, // Joint hitting set covering multiple overlapping short cliques, if enabled.
@@ -493,22 +470,9 @@ fn certify(
     }
     Some(Certificate {
         simultaneous,
-        #[cfg(feature = "allocation-research")]
-        members,
-        #[cfg(feature = "allocation-research")]
-        capacity: palette.len(),
         obstruction,
         rematerialize,
     })
-}
-
-#[cfg(feature = "allocation-research")]
-fn ids(registers: &[Register]) -> String {
-    registers
-        .iter()
-        .map(|register| register.0.to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
@@ -530,8 +494,6 @@ pub(super) fn compare(
     callees: Callees<'_>,
     mut recover: impl FnMut(&[Register]) -> Trial,
 ) -> Trial {
-    #[cfg(feature = "allocation-research")]
-    let start = std::time::Instant::now();
     let report = |event: std::fmt::Arguments<'_>| {
         if let Some(function) = program.plan.functions.iter().next() {
             let scope = match scope {
@@ -573,46 +535,26 @@ pub(super) fn compare(
             environment.target().architecture,
         )
     })();
-    #[cfg(feature = "allocation-research")]
-    let certify_ns = start.elapsed().as_nanos();
     let Some(proof) = proof else {
         report(format_args!("recovery no_certificate"));
         return recover(&[]);
     };
-    #[cfg(feature = "allocation-research")]
-    let machine = program.plan.functions[0].machine.get();
-    #[cfg(feature = "allocation-research")]
-    if crate::measurements::enabled() {
-        crate::record(
-            "obstructions.csv",
-            "machine,capacity,clique,obstruction,rematerialize,certify_ns",
-            &format!(
-                "{machine},{},{},{},{},{certify_ns}",
-                proof.capacity,
-                ids(&proof.members),
-                ids(&proof.obstruction),
-                ids(&proof.rematerialize)
-            ),
-        );
-    }
     let comparison = worker_budget::experiment::<optimization_core::emission::Comparison>();
     let id = program.plan.functions[0].machine.get();
     let mut ordinary_ok = false;
     let mut best = None;
     let mut selected = "ordinary";
-    let run = |_name: &str, plan: &[Register]| {
-        #[cfg(feature = "allocation-research")]
-        let start = std::time::Instant::now();
+    let run = |route_name: &str, plan: &[Register]| {
         let trial = recover(plan);
         let cost = trial.0.as_ref().ok().and_then(score);
-        if _name == "ordinary" {
+        if route_name == "ordinary" {
             ordinary_ok = cost.is_some();
         }
         if let Some(current) = cost
             && best.is_none_or(|score| current < score)
         {
             best = Some(current);
-            selected = match _name {
+            selected = match route_name {
                 "obstruction" => "obstruction",
                 "rematerialize" => "rematerialize",
                 "simultaneous" => "simultaneous",
@@ -620,7 +562,7 @@ pub(super) fn compare(
             };
         }
         report(format_args!(
-            "recovery {_name} completed={} score={}",
+            "recovery {route_name} completed={} score={}",
             trial.0.is_ok(),
             std::fmt::from_fn(|output| match cost {
                 Some((bytes, instructions)) =>
@@ -628,22 +570,6 @@ pub(super) fn compare(
                 None => output.write_str("unavailable"),
             })
         ));
-        #[cfg(feature = "allocation-research")]
-        if crate::measurements::enabled() {
-            let fields = cost.map_or_else(
-                || String::from(","),
-                |(bytes, instructions)| format!("{bytes},{instructions}"),
-            );
-            crate::record(
-                "alternatives.csv",
-                "machine,route,completed,bytes,instructions,elapsed_ns",
-                &format!(
-                    "{machine},{_name},{},{fields},{}",
-                    trial.0.is_ok(),
-                    start.elapsed().as_nanos()
-                ),
-            );
-        }
         (trial, cost)
     };
     report(format_args!(
@@ -684,15 +610,12 @@ fn choose<Outcome>(
     proof: &Certificate,
     mut run: impl FnMut(&str, &[Register]) -> (Outcome, Option<(usize, usize)>),
 ) -> Outcome {
-    #[cfg(any(test, feature = "allocation-research"))]
-    if !matches!(mode, Mode::Compare(_)) {
-        let (name, plan) = match mode {
-            #[cfg(feature = "allocation-research")]
-            Mode::Obstruction => ("obstruction", &proof.obstruction),
-            Mode::Predict if proof.rematerialize == proof.obstruction => {
-                ("obstruction", &proof.obstruction)
-            }
-            _ => ("rematerialize", &proof.rematerialize),
+    #[cfg(test)]
+    if let Mode::Predict = mode {
+        let (name, plan) = if proof.rematerialize == proof.obstruction {
+            ("obstruction", &proof.obstruction)
+        } else {
+            ("rematerialize", &proof.rematerialize)
         };
         let (trial, cost) = run(name, plan);
         if cost.is_some() {
@@ -700,11 +623,11 @@ fn choose<Outcome>(
         }
         return run("ordinary", &[]).0;
     }
-    #[cfg(any(test, feature = "allocation-research"))]
+    #[cfg(test)]
     let Mode::Compare(search) = mode else {
         unreachable!()
     };
-    #[cfg(not(any(test, feature = "allocation-research")))]
+    #[cfg(not(test))]
     let Mode::Compare(search) = mode;
     let (mut winner, baseline) = run("ordinary", &[]);
     let Some(mut best) = baseline else {
@@ -954,10 +877,6 @@ mod tests {
     fn example() -> Certificate {
         Certificate {
             simultaneous: Vec::new(),
-            #[cfg(feature = "allocation-research")]
-            members: vec![VirtualRegisterId(0), VirtualRegisterId(1)],
-            #[cfg(feature = "allocation-research")]
-            capacity: 1,
             obstruction: vec![VirtualRegisterId(0)],
             rematerialize: vec![VirtualRegisterId(1)],
         }

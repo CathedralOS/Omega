@@ -277,7 +277,6 @@ fn a_use_beyond_the_consumer_region_keeps_the_shared_definition() {
     }
 }
 
-#[cfg(not(feature = "dag-profile"))]
 #[test]
 fn time_region_boundaries() {
     use std::hint::black_box;

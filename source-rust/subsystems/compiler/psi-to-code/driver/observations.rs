@@ -17,8 +17,6 @@ use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 #[derive(Clone, Default)]
 pub(crate) struct NativeTimings {
     rows: Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>, // `None` disables timing with zero lock or clock overhead.
-    #[cfg(feature = "graph-probes")]
-    pub(super) occupied: Option<std::sync::Arc<AtomicU64>>, // Shared across worker threads for one frontier probe pass.
 }
 
 impl NativeTimings {
@@ -28,8 +26,6 @@ impl NativeTimings {
                 .rows
                 .as_ref()
                 .map(|_| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
-            #[cfg(feature = "graph-probes")]
-            occupied: None,
         }
     }
 
@@ -44,8 +40,6 @@ impl NativeTimings {
             rows: timings
                 .is_enabled()
                 .then(|| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
-            #[cfg(feature = "graph-probes")]
-            occupied: None,
         }
     }
 

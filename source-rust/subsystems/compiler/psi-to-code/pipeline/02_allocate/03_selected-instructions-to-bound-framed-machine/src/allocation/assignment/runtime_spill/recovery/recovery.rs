@@ -24,12 +24,8 @@ mod batch_loop;
 mod candidates;
 pub(crate) use candidates::{LoopTopologyScratch, compute_loop_depths_into};
 mod next_use;
-#[cfg(feature = "allocation-research")]
-mod retention;
 mod selection;
 mod single_function;
-#[cfg(feature = "allocation-research")]
-mod trace;
 
 use batch_loop::{recover_before_legality as recover_before_legality_loop, recover_over};
 use candidates::is_recovery_candidate;

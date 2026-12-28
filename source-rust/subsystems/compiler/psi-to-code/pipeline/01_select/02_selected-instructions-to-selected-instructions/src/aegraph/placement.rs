@@ -1045,8 +1045,6 @@ mod tests {
                     },
                     (&mut 6, &mut 8),
                     &mut temporary,
-                    #[cfg(feature = "dag-profile")]
-                    None,
                     #[cfg(feature = "dag-bytes")]
                     None,
                 )
@@ -1154,8 +1152,6 @@ mod tests {
                         },
                         (&mut 3, &mut 5),
                         &mut Vec::new(),
-                        #[cfg(feature = "dag-profile")]
-                        None,
                         Some(&mut capture),
                     )
                     .unwrap();
@@ -1244,8 +1240,6 @@ mod tests {
                         },
                         (&mut 3, &mut 5),
                         &mut Vec::new(),
-                        #[cfg(feature = "dag-profile")]
-                        None,
                         #[cfg(feature = "dag-bytes")]
                         None,
                     )
@@ -1334,8 +1328,6 @@ mod tests {
                         },
                         (&mut 5, &mut 7),
                         &mut scratch_registers,
-                        #[cfg(feature = "dag-profile")]
-                        None,
                         #[cfg(feature = "dag-bytes")]
                         None,
                     )
@@ -1699,8 +1691,6 @@ mod tests {
                 },
                 (&mut 3, &mut 5),
                 &mut temporary,
-                #[cfg(feature = "dag-profile")]
-                None,
                 #[cfg(feature = "dag-bytes")]
                 None,
             );
