@@ -233,6 +233,11 @@ machine run_reach_test_body(
     expect(|ir|::set_blocks_at(program, 0, entry_block));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
     expect(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: 1,.. }));
+    entry_block.first_edge = 18446744073709551615u64;
+    expect(|ir|::set_blocks_at(program, 0, entry_block));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    entry_block.first_edge = 0u64;
+    expect(|ir|::set_blocks_at(program, 0, entry_block));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),
