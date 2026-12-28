@@ -75,34 +75,20 @@ public machine parse_deployment_input_limit_from_bytes(
             };
             let line_raw: @[u8] = |composition|::strip_trailing_cr(@config[cursor..line_end]);
             let prefix: @[u8] = "(def di_input_limit () Int ";
-            let selected_branch: bool8 = |bytes|::bytes_starts_with(line_raw, prefix) && |bytes|::bytes_ends_with(line_raw, ")") && line_raw.length > prefix.length + 1u64;
-            transition selected_branch {
-                false -> scan_lines(config, next_cursor, match_count, found_value),
-                true -> scan_lines_step_2(config, cursor, match_count, found_value, selected_branch, prefix, line_raw, next_cursor)
-            }
-
-            machine scan_lines_step_2(
-                config: @[u8],
-                cursor: u64,
-                match_count: u64,
-                found_value: u64,
-                selected_branch: bool8,
-                prefix: @[u8],
-                line_raw: @[u8],
-                next_cursor: u64
-            ) -> |bytes|::ParseU64Outcome
-                terminates?
-                reaches none
-                requires cursor < config.length
-                requires selected_branch
-            {
-                let digits: @[u8] = @line_raw[prefix.length..line_raw.length - 1u64];
-                let selected_branch_next: |bytes|::ParseU64Outcome = |bytes|::parse_u64_decimal(digits);
-                transition selected_branch_next {
-                    |bytes|::ParseU64Outcome::Invalid -> scan_lines(config, next_cursor, match_count, found_value),
-                    |bytes|::ParseU64Outcome::Ok { value } -> scan_lines(config, next_cursor, match_count +| 1u64, value)
-                }
-            }
+            let matched_line: bool8 = |bytes|::bytes_starts_with(line_raw, prefix) && |bytes|::bytes_ends_with(line_raw, ")") && line_raw.length > prefix.length +| 1u64;
+            let parsed_outcome: |bytes|::ParseU64Outcome = match matched_line {
+                false -> |bytes|::ParseU64Outcome::Invalid,
+                true -> |bytes|::parse_u64_decimal(@line_raw[prefix.length..line_raw.length - 1u64])
+            };
+            let next_match_count: u64 = match parsed_outcome {
+                |bytes|::ParseU64Outcome::Invalid -> match_count,
+                |bytes|::ParseU64Outcome::Ok { value as _ } -> match_count +| 1u64
+            };
+            let next_found_value: u64 = match parsed_outcome {
+                |bytes|::ParseU64Outcome::Invalid -> found_value,
+                |bytes|::ParseU64Outcome::Ok { value } -> value
+            };
+            scan_lines(config, next_cursor, next_match_count, next_found_value)
         }
     }
 }

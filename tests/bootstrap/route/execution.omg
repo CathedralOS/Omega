@@ -1148,63 +1148,40 @@ public machine build_program_case(
                 let valid: bool8 = meta.ok && list.data_buffer.length <= data_slice.length && meta.label_start <= list.data_buffer.length && meta.label_length <= list.data_buffer.length - meta.label_start
                     && meta.source_start <= list.data_buffer.length && meta.source_length <= list.data_buffer.length - meta.source_start && meta.stdin_start <= list.data_buffer.length
                     && meta.stdin_length <= list.data_buffer.length - meta.stdin_start && meta.expected_start <= list.data_buffer.length && meta.expected_length <= list.data_buffer.length - meta.expected_start;
-                transition valid {
+                let matched: bool8 = valid && |byte_buffer|::bytes_equal(@data_slice[meta.label_start..meta.label_start + meta.label_length], target_name);
+                transition matched {
                     false -> find_matching_case(list, target_name, index + 1u64, count),
-                    true -> find_matching_case_step_2(list, target_name, index, count, valid, data_slice, meta)
+                    true -> build_matched_case(list, meta)
                 }
 
-                machine find_matching_case_step_2(
+                machine build_matched_case(
                     list: @|vector_cases|::ProgramCaseList,
-                    target_name: @[u8],
-                    index: u64,
-                    count: u64,
-                    valid: bool8,
-                    data_slice: @[u8],
                     meta: |vector_cases|::ProgramCaseMeta
                 ) -> ProgramCaseOutcome
-                    requires index <= count
-                    terminates by count - index
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort
-                    requires index != count
-                    requires valid
                 {
-                    let selected_branch: bool8 = |byte_buffer|::bytes_equal(@data_slice[meta.label_start..meta.label_start + meta.label_length], target_name);
-                    transition selected_branch {
-                        false -> find_matching_case(list, target_name, index + 1u64, count),
-                        true -> find_matching_case_step_3(index, count, valid, data_slice, meta, selected_branch)
-                    }
-
-                    machine find_matching_case_step_3(
-                        index: u64,
-                        count: u64,
-                        valid: bool8,
-                        data_slice: @[u8],
-                        meta: |vector_cases|::ProgramCaseMeta,
-                        selected_branch: bool8
-                    ) -> ProgramCaseOutcome
-                        requires index <= count
-                        terminates by count - index
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        requires index != count
-                        requires valid
-                        requires selected_branch
-                    {
-                        ProgramCaseOutcome {
-                            ok: true,
-                            expect_rejection: false,
-                            has_expected: true,
-                            has_omega_exit: false,
-                            omega_exit: 0u32,
-                            guest_source: copy_slice_to_buffer(@data_slice[meta.source_start..meta.source_start + meta.source_length]),
-                            stdin_bytes: copy_slice_to_buffer(@data_slice[meta.stdin_start..meta.stdin_start + meta.stdin_length]),
-                            expected_bytes: copy_slice_to_buffer(@data_slice[meta.expected_start..meta.expected_start + meta.expected_length]),
-                            error_message: open_buffer_or_abort(64u64)
-                        }
-                    }
+                    let data_slice: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
+                    let bounds_ok: bool8 = list.data_buffer.length <= data_slice.length && meta.source_start <= list.data_buffer.length && meta.source_length <= list.data_buffer.length - meta.source_start
+                        && meta.stdin_start <= list.data_buffer.length && meta.stdin_length <= list.data_buffer.length - meta.stdin_start && meta.expected_start <= list.data_buffer.length
+                        && meta.expected_length <= list.data_buffer.length - meta.expected_start;
+                    let outcome: ProgramCaseOutcome = match bounds_ok {
+                        false -> failed_case("program case slice out of bounds"),
+                        true ->
+                            ProgramCaseOutcome {
+                                ok: true,
+                                expect_rejection: false,
+                                has_expected: true,
+                                has_omega_exit: false,
+                                omega_exit: 0u32,
+                                guest_source: copy_slice_to_buffer(@data_slice[meta.source_start..meta.source_start + meta.source_length]),
+                                stdin_bytes: copy_slice_to_buffer(@data_slice[meta.stdin_start..meta.stdin_start + meta.stdin_length]),
+                                expected_bytes: copy_slice_to_buffer(@data_slice[meta.expected_start..meta.expected_start + meta.expected_length]),
+                                error_message: open_buffer_or_abort(64u64)
+                            }
+                    };
+                    outcome
                 }
             }
         }
@@ -1730,68 +1707,33 @@ public machine validate_prior_report_json(
             cursor: u64,
             depth: u64
         ) -> u64
-            requires cursor <= bytes.length
+            requires depth > 0u64 && cursor < bytes.length
             terminates by bytes.length - cursor
             ensures result <= bytes.length
             reaches none
         {
-            transition bytes[cursor] == 34u8 {
-                true -> find_matching_brace_step_2(bytes, cursor, depth),
-                false -> find_matching_brace_step_3(bytes, cursor, depth)
-            }
-
-            machine find_matching_brace_step_2(
-                bytes: @[u8],
-                cursor: u64,
-                depth: u64
-            ) -> u64
-                requires cursor <= bytes.length
-                terminates by bytes.length - cursor
-                ensures result <= bytes.length
-                reaches none
-                requires bytes[cursor] == 34u8
-            {
-                let str_end: u64 = scan_string_end(bytes, cursor + 1u64);
-                let next_cur: u64 = match str_end < bytes.length {
-                    true -> str_end + 1u64,
-                    false -> bytes.length
-                };
-                find_matching_brace(bytes, next_cur, depth)
-            }
-
-            machine find_matching_brace_step_3(
-                bytes: @[u8],
-                cursor: u64,
-                depth: u64
-            ) -> u64
-                requires cursor <= bytes.length
-                terminates by bytes.length - cursor
-                ensures result <= bytes.length
-                reaches none
-                requires bytes[cursor] != 34u8
-            {
-                transition bytes[cursor] == 123u8 {
-                    true -> find_matching_brace(bytes, cursor + 1u64, depth +| 1u64),
-                    false -> find_matching_brace_step_4(bytes, cursor, depth)
-                }
-
-                machine find_matching_brace_step_4(
-                    bytes: @[u8],
-                    cursor: u64,
-                    depth: u64
-                ) -> u64
-                    requires cursor <= bytes.length
-                    terminates by bytes.length - cursor
-                    ensures result <= bytes.length
-                    reaches none
-                    requires bytes[cursor] != 34u8
-                    requires bytes[cursor] != 123u8
-                {
-                    transition bytes[cursor] == 125u8 {
-                        true -> find_matching_brace(bytes, cursor + 1u64, depth - 1u64),
-                        false -> find_matching_brace(bytes, cursor + 1u64, depth)
+            let byte: u8 = bytes[cursor];
+            let next_cursor: u64 = match byte == 34u8 {
+                true -> {
+                    let str_end: u64 = scan_string_end(bytes, cursor + 1u64);
+                    match str_end < bytes.length {
+                        true -> str_end + 1u64,
+                        false -> bytes.length
                     }
-                }
+                },
+                false -> cursor + 1u64
+            };
+            let next_depth: u64 = match byte == 123u8 {
+                true -> depth +| 1u64,
+                false ->
+                    match byte == 125u8 {
+                        true -> depth - 1u64,
+                        false -> depth
+                    }
+            };
+            transition next_cursor > cursor && next_cursor <= bytes.length {
+                false -> bytes.length,
+                true -> find_matching_brace(bytes, next_cursor, next_depth)
             }
         }
     }
@@ -1892,7 +1834,7 @@ public machine validate_prior_report_json(
             prior_records: |byte_buffer|::ByteBuffer,
             pos: u64
         ) -> PriorInvocationsOutcome
-            requires cursor <= json_bytes.length
+            requires cursor <= json_bytes.length && pos >= cursor && pos < json_bytes.length
             terminates by json_bytes.length - cursor
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
@@ -1900,10 +1842,10 @@ public machine validate_prior_report_json(
         {
             transition json_bytes[pos] == 44u8 {
                 true -> scan_artifact_entries(directory, json_bytes, pos + 1u64, move prior_strings, move prior_records),
-                false -> scan_artifact_entries_step_2(directory, json_bytes, cursor, move prior_strings, move prior_records, pos)
+                false -> scan_single_artifact_entry(directory, json_bytes, cursor, move prior_strings, move prior_records, pos)
             }
 
-            machine scan_artifact_entries_step_2(
+            machine scan_single_artifact_entry(
                 directory: @[u8],
                 json_bytes: @[u8],
                 cursor: u64,
@@ -1911,657 +1853,228 @@ public machine validate_prior_report_json(
                 prior_records: |byte_buffer|::ByteBuffer,
                 pos: u64
             ) -> PriorInvocationsOutcome
-                requires cursor <= json_bytes.length
+                requires cursor <= json_bytes.length && pos >= cursor && pos < json_bytes.length
                 terminates by json_bytes.length - cursor
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
-                requires json_bytes[pos] != 44u8
             {
-                transition json_bytes[pos] == 34u8 {
-                    false -> scan_artifact_entries_step_3(json_bytes, cursor, move prior_strings, move prior_records, pos),
-                    true -> scan_artifact_entries_step_4(directory, json_bytes, cursor, move prior_strings, move prior_records, pos)
+                mutable next_cursor: u64 = cursor;
+                let step_outcome: PriorInvocationsOutcome = parse_one_artifact_entry(
+                    directory,
+                    json_bytes,
+                    cursor,
+                    pos,
+                    move prior_strings,
+                    move prior_records,
+                    @mutable next_cursor
+                );
+                let PriorInvocationsOutcome {
+                    ok as entry_ok,
+                    strings as next_strings,
+                    records as next_records,
+                    error_message as entry_err
+                } = move step_outcome;
+                transition entry_ok && next_cursor > cursor && next_cursor <= json_bytes.length {
+                    false -> PriorInvocationsOutcome {
+                            ok: false,
+                            strings: move next_strings,
+                            records: move next_records,
+                            error_message: move entry_err
+                        },
+                    true -> close_err_and_continue_artifacts(directory, json_bytes, cursor, next_cursor, move next_strings, move next_records, move entry_err)
                 }
 
-                machine scan_artifact_entries_step_3(
-                    json_bytes: @[u8],
-                    cursor: u64,
-                    prior_strings: |byte_buffer|::ByteBuffer,
-                    prior_records: |byte_buffer|::ByteBuffer,
-                    pos: u64
-                ) -> PriorInvocationsOutcome
-                    requires cursor <= json_bytes.length
-                    terminates by json_bytes.length - cursor
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort
-                    requires json_bytes[pos] != 44u8
-                    requires json_bytes[pos] != 34u8
-                {
-                    PriorInvocationsOutcome {
-                        ok: false,
-                        strings: move prior_strings,
-                        records: move prior_records,
-                        error_message: copy_slice_to_buffer("malformed artifacts JSON")
-                    }
-                }
-
-                machine scan_artifact_entries_step_4(
+                machine close_err_and_continue_artifacts(
                     directory: @[u8],
                     json_bytes: @[u8],
                     cursor: u64,
+                    next_cursor: u64,
                     prior_strings: |byte_buffer|::ByteBuffer,
                     prior_records: |byte_buffer|::ByteBuffer,
-                    pos: u64
+                    entry_err: |byte_buffer|::ByteBuffer
                 ) -> PriorInvocationsOutcome
-                    requires cursor <= json_bytes.length
+                    requires cursor < next_cursor && next_cursor <= json_bytes.length
                     terminates by json_bytes.length - cursor
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort
-                    requires json_bytes[pos] != 44u8
-                    requires json_bytes[pos] == 34u8
                 {
-                    let name_end: u64 = scan_string_end(json_bytes, pos + 1u64);
-                    transition pos + 1u64 <= name_end && name_end < json_bytes.length {
-                        false -> scan_artifact_entries_step_5(json_bytes, cursor, move prior_strings, move prior_records, pos, name_end),
-                        true -> scan_artifact_entries_step_6(directory, json_bytes, cursor, move prior_strings, move prior_records, pos, name_end)
-                    }
+                    |byte_buffer|::buffer_close(move entry_err);
+                    scan_artifact_entries(directory, json_bytes, next_cursor, move prior_strings, move prior_records)
+                }
 
-                    machine scan_artifact_entries_step_5(
-                        json_bytes: @[u8],
-                        cursor: u64,
-                        prior_strings: |byte_buffer|::ByteBuffer,
-                        prior_records: |byte_buffer|::ByteBuffer,
-                        pos: u64,
-                        name_end: u64
-                    ) -> PriorInvocationsOutcome
-                        requires cursor <= json_bytes.length
-                        terminates by json_bytes.length - cursor
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        requires json_bytes[pos] != 44u8
-                        requires json_bytes[pos] == 34u8
-                        requires !(pos + 1u64 <= name_end && name_end < json_bytes.length)
-                    {
-                        PriorInvocationsOutcome {
-                            ok: false,
-                            strings: move prior_strings,
-                            records: move prior_records,
-                            error_message: copy_slice_to_buffer("unterminated artifact name")
-                        }
-                    }
-
-                    machine scan_artifact_entries_step_6(
-                        directory: @[u8],
-                        json_bytes: @[u8],
-                        cursor: u64,
-                        prior_strings: |byte_buffer|::ByteBuffer,
-                        prior_records: |byte_buffer|::ByteBuffer,
-                        pos: u64,
-                        name_end: u64
-                    ) -> PriorInvocationsOutcome
-                        requires cursor <= json_bytes.length
-                        terminates by json_bytes.length - cursor
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        requires json_bytes[pos] != 44u8
-                        requires json_bytes[pos] == 34u8
-                        requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                    {
-                        let artifact_name: @[u8] = @json_bytes[pos + 1u64..name_end];
-                        let colon: u64 = skip_json_ws(json_bytes, name_end + 1u64);
-                        let obj_start: u64 = match colon < json_bytes.length && json_bytes[colon] == 58u8 {
-                            true -> skip_json_ws(json_bytes, colon + 1u64),
-                            false -> json_bytes.length
-                        };
-                        transition obj_start < json_bytes.length && json_bytes[obj_start] == 123u8 {
-                            false -> scan_artifact_entries_step_7(json_bytes, cursor, move prior_strings, move prior_records, pos, name_end, obj_start),
-                            true ->
-                                scan_artifact_entries_step_8(
-                                    directory,
-                                    json_bytes,
-                                    cursor,
-                                    move prior_strings,
-                                    move prior_records,
-                                    pos,
-                                    name_end,
-                                    obj_start,
-                                    artifact_name
-                                )
-                        }
-
-                        machine scan_artifact_entries_step_7(
-                            json_bytes: @[u8],
-                            cursor: u64,
-                            prior_strings: |byte_buffer|::ByteBuffer,
-                            prior_records: |byte_buffer|::ByteBuffer,
-                            pos: u64,
-                            name_end: u64,
-                            obj_start: u64
-                        ) -> PriorInvocationsOutcome
-                            requires cursor <= json_bytes.length
-                            terminates by json_bytes.length - cursor
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            requires json_bytes[pos] != 44u8
-                            requires json_bytes[pos] == 34u8
-                            requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                            requires !(obj_start < json_bytes.length && json_bytes[obj_start] == 123u8)
-                        {
+                machine parse_one_artifact_entry(
+                    directory: @[u8],
+                    json_bytes: @[u8],
+                    cursor: u64,
+                    pos: u64,
+                    prior_strings: |byte_buffer|::ByteBuffer,
+                    prior_records: |byte_buffer|::ByteBuffer,
+                    next_cursor_out: @mutable u64
+                ) -> PriorInvocationsOutcome
+                    requires cursor <= json_bytes.length && pos < json_bytes.length
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                {
+                    let outcome: PriorInvocationsOutcome = match json_bytes[pos] == 34u8 {
+                        false ->
                             PriorInvocationsOutcome {
                                 ok: false,
                                 strings: move prior_strings,
                                 records: move prior_records,
-                                error_message: copy_slice_to_buffer("expected artifact object")
+                                error_message: copy_slice_to_buffer("malformed artifacts JSON")
+                            },
+                        true -> {
+                            let name_end: u64 = scan_string_end(json_bytes, pos + 1u64);
+                            match pos + 1u64 <= name_end && name_end < json_bytes.length {
+                                false ->
+                                    PriorInvocationsOutcome {
+                                        ok: false,
+                                        strings: move prior_strings,
+                                        records: move prior_records,
+                                        error_message: copy_slice_to_buffer("unterminated artifact name")
+                                    },
+                                true -> {
+                                    let colon: u64 = skip_json_ws(json_bytes, name_end + 1u64);
+                                    let obj_start: u64 = match colon < json_bytes.length && json_bytes[colon] == 58u8 {
+                                        true -> skip_json_ws(json_bytes, colon + 1u64),
+                                        false -> json_bytes.length
+                                    };
+                                    match obj_start < json_bytes.length && json_bytes[obj_start] == 123u8 {
+                                        false ->
+                                            PriorInvocationsOutcome {
+                                                ok: false,
+                                                strings: move prior_strings,
+                                                records: move prior_records,
+                                                error_message: copy_slice_to_buffer("expected artifact object")
+                                            },
+                                        true -> {
+                                            let obj_end: u64 = find_matching_brace(json_bytes, obj_start + 1u64, 1u64);
+                                            match obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor {
+                                                false ->
+                                                    PriorInvocationsOutcome {
+                                                        ok: false,
+                                                        strings: move prior_strings,
+                                                        records: move prior_records,
+                                                        error_message: copy_slice_to_buffer("malformed artifact object span")
+                                                    },
+                                                true -> {
+                                                    $next_cursor_out = obj_end;
+                                                    apply_artifact_object(
+                                                        directory,
+                                                        @json_bytes[pos + 1u64..name_end],
+                                                        @json_bytes[obj_start..obj_end],
+                                                        move prior_strings,
+                                                        move prior_records
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                    };
+                    outcome
+                }
 
-                        machine scan_artifact_entries_step_8(
-                            directory: @[u8],
-                            json_bytes: @[u8],
-                            cursor: u64,
-                            prior_strings: |byte_buffer|::ByteBuffer,
-                            prior_records: |byte_buffer|::ByteBuffer,
-                            pos: u64,
-                            name_end: u64,
-                            obj_start: u64,
-                            artifact_name: @[u8]
-                        ) -> PriorInvocationsOutcome
-                            requires cursor <= json_bytes.length
-                            terminates by json_bytes.length - cursor
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            requires json_bytes[pos] != 44u8
-                            requires json_bytes[pos] == 34u8
-                            requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                            requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                        {
-                            let obj_end: u64 = find_matching_brace(json_bytes, obj_start + 1u64, 1u64);
-                            transition obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor {
+                machine apply_artifact_object(
+                    directory: @[u8],
+                    artifact_name: @[u8],
+                    obj_slice: @[u8],
+                    prior_strings: |byte_buffer|::ByteBuffer,
+                    prior_records: |byte_buffer|::ByteBuffer
+                ) -> PriorInvocationsOutcome
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                {
+                    let prod_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"producer_sha256\"");
+                    let has_prod: bool8 = prod_span.found && prod_span.start <= prod_span.end && prod_span.end <= obj_slice.length;
+                    let is_ignored: bool8 = |byte_buffer|::bytes_equal(artifact_name, "guest.eeout") || |byte_buffer|::bytes_equal(
+                        artifact_name,
+                        "compiler.response"
+                    ) || !has_prod;
+                    let outcome: PriorInvocationsOutcome = match is_ignored {
+                        true ->
+                            PriorInvocationsOutcome {
+                                ok: true,
+                                strings: move prior_strings,
+                                records: move prior_records,
+                                error_message: open_buffer_or_abort(64u64)
+                            },
+                        false ->
+                            match is_safe_artifact_filename(artifact_name) {
                                 false ->
-                                    scan_artifact_entries_step_9(json_bytes, cursor, move prior_strings, move prior_records, pos, name_end, obj_start, obj_end),
-                                true ->
-                                    scan_artifact_entries_step_10(
-                                        directory,
-                                        json_bytes,
-                                        cursor,
-                                        move prior_strings,
-                                        move prior_records,
-                                        pos,
-                                        name_end,
-                                        obj_start,
-                                        artifact_name,
-                                        obj_end
-                                    )
-                            }
-
-                            machine scan_artifact_entries_step_9(
-                                json_bytes: @[u8],
-                                cursor: u64,
-                                prior_strings: |byte_buffer|::ByteBuffer,
-                                prior_records: |byte_buffer|::ByteBuffer,
-                                pos: u64,
-                                name_end: u64,
-                                obj_start: u64,
-                                obj_end: u64
-                            ) -> PriorInvocationsOutcome
-                                requires cursor <= json_bytes.length
-                                terminates by json_bytes.length - cursor
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                requires json_bytes[pos] != 44u8
-                                requires json_bytes[pos] == 34u8
-                                requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                requires !(obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor)
-                            {
-                                PriorInvocationsOutcome {
-                                    ok: false,
-                                    strings: move prior_strings,
-                                    records: move prior_records,
-                                    error_message: copy_slice_to_buffer("malformed artifact object span")
-                                }
-                            }
-
-                            machine scan_artifact_entries_step_10(
-                                directory: @[u8],
-                                json_bytes: @[u8],
-                                cursor: u64,
-                                prior_strings: |byte_buffer|::ByteBuffer,
-                                prior_records: |byte_buffer|::ByteBuffer,
-                                pos: u64,
-                                name_end: u64,
-                                obj_start: u64,
-                                artifact_name: @[u8],
-                                obj_end: u64
-                            ) -> PriorInvocationsOutcome
-                                requires cursor <= json_bytes.length
-                                terminates by json_bytes.length - cursor
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                requires json_bytes[pos] != 44u8
-                                requires json_bytes[pos] == 34u8
-                                requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                            {
-                                let obj_slice: @[u8] = @json_bytes[obj_start..obj_end];
-                                let prod_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"producer_sha256\"");
-                                let has_prod: bool8 = prod_span.found && prod_span.start <= prod_span.end && prod_span.end <= obj_slice.length;
-                                let is_ignored: bool8 = |byte_buffer|::bytes_equal(artifact_name, "guest.eeout") || |byte_buffer|::bytes_equal(
-                                    artifact_name,
-                                    "compiler.response"
-                                ) || !has_prod;
-                                transition is_ignored {
-                                    true -> scan_artifact_entries(directory, json_bytes, obj_end, move prior_strings, move prior_records),
-                                    false ->
-                                        scan_artifact_entries_step_11(
-                                            directory,
-                                            json_bytes,
-                                            cursor,
-                                            move prior_strings,
-                                            move prior_records,
-                                            pos,
-                                            name_end,
-                                            obj_start,
-                                            artifact_name,
-                                            obj_end,
-                                            is_ignored,
-                                            prod_span,
-                                            obj_slice
-                                        )
-                                }
-
-                                machine scan_artifact_entries_step_11(
-                                    directory: @[u8],
-                                    json_bytes: @[u8],
-                                    cursor: u64,
-                                    prior_strings: |byte_buffer|::ByteBuffer,
-                                    prior_records: |byte_buffer|::ByteBuffer,
-                                    pos: u64,
-                                    name_end: u64,
-                                    obj_start: u64,
-                                    artifact_name: @[u8],
-                                    obj_end: u64,
-                                    is_ignored: bool8,
-                                    prod_span: JsonStringSpanOutcome,
-                                    obj_slice: @[u8]
-                                ) -> PriorInvocationsOutcome
-                                    requires cursor <= json_bytes.length
-                                    terminates by json_bytes.length - cursor
-                                    reaches |virtual_memory|::OsPageMemory
-                                    crashes? Trap
-                                    crashes? Abort
-                                    requires json_bytes[pos] != 44u8
-                                    requires json_bytes[pos] == 34u8
-                                    requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                    requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                    requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                    requires !(is_ignored)
-                                {
-                                    let selected_branch: bool8 = is_safe_artifact_filename(artifact_name);
-                                    transition selected_branch {
+                                    PriorInvocationsOutcome {
+                                        ok: false,
+                                        strings: move prior_strings,
+                                        records: move prior_records,
+                                        error_message: copy_slice_to_buffer("invalid artifact name in report")
+                                    },
+                                true -> {
+                                    let req_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"request_sha256\"");
+                                    let sha_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"sha256\"");
+                                    let has_req: bool8 = req_span.found && req_span.start <= req_span.end && req_span.end <= obj_slice.length;
+                                    let has_sha: bool8 = sha_span.found && sha_span.start <= sha_span.end && sha_span.end <= obj_slice.length;
+                                    match has_req && has_sha {
                                         false ->
-                                            scan_artifact_entries_step_12(
-                                                json_bytes,
-                                                cursor,
-                                                move prior_strings,
-                                                move prior_records,
-                                                pos,
-                                                name_end,
-                                                obj_start,
-                                                obj_end,
-                                                is_ignored,
-                                                selected_branch
-                                            ),
-                                        true ->
-                                            scan_artifact_entries_step_13(
-                                                directory,
-                                                json_bytes,
-                                                cursor,
-                                                move prior_strings,
-                                                move prior_records,
-                                                pos,
-                                                name_end,
-                                                obj_start,
-                                                artifact_name,
-                                                obj_end,
-                                                is_ignored,
-                                                prod_span,
-                                                obj_slice,
-                                                selected_branch
-                                            )
-                                    }
-
-                                    machine scan_artifact_entries_step_12(
-                                        json_bytes: @[u8],
-                                        cursor: u64,
-                                        prior_strings: |byte_buffer|::ByteBuffer,
-                                        prior_records: |byte_buffer|::ByteBuffer,
-                                        pos: u64,
-                                        name_end: u64,
-                                        obj_start: u64,
-                                        obj_end: u64,
-                                        is_ignored: bool8,
-                                        selected_branch: bool8
-                                    ) -> PriorInvocationsOutcome
-                                        requires cursor <= json_bytes.length
-                                        terminates by json_bytes.length - cursor
-                                        reaches |virtual_memory|::OsPageMemory
-                                        crashes? Trap
-                                        crashes? Abort
-                                        requires json_bytes[pos] != 44u8
-                                        requires json_bytes[pos] == 34u8
-                                        requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                        requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                        requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                        requires !(is_ignored)
-                                        requires !(selected_branch)
-                                    {
-                                        PriorInvocationsOutcome {
-                                            ok: false,
-                                            strings: move prior_strings,
-                                            records: move prior_records,
-                                            error_message: copy_slice_to_buffer("invalid artifact name in report")
-                                        }
-                                    }
-
-                                    machine scan_artifact_entries_step_13(
-                                        directory: @[u8],
-                                        json_bytes: @[u8],
-                                        cursor: u64,
-                                        prior_strings: |byte_buffer|::ByteBuffer,
-                                        prior_records: |byte_buffer|::ByteBuffer,
-                                        pos: u64,
-                                        name_end: u64,
-                                        obj_start: u64,
-                                        artifact_name: @[u8],
-                                        obj_end: u64,
-                                        is_ignored: bool8,
-                                        prod_span: JsonStringSpanOutcome,
-                                        obj_slice: @[u8],
-                                        selected_branch: bool8
-                                    ) -> PriorInvocationsOutcome
-                                        requires cursor <= json_bytes.length
-                                        terminates by json_bytes.length - cursor
-                                        reaches |virtual_memory|::OsPageMemory
-                                        crashes? Trap
-                                        crashes? Abort
-                                        requires json_bytes[pos] != 44u8
-                                        requires json_bytes[pos] == 34u8
-                                        requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                        requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                        requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                        requires !(is_ignored)
-                                        requires selected_branch
-                                    {
-                                        let prod_sha: @[u8] = @obj_slice[prod_span.start..prod_span.end];
-                                        let req_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"request_sha256\"");
-                                        let sha_span: JsonStringSpanOutcome = extract_json_string_field(obj_slice, "\"sha256\"");
-                                        let has_req: bool8 = req_span.found && req_span.start <= req_span.end && req_span.end <= obj_slice.length;
-                                        let has_sha: bool8 = sha_span.found && sha_span.start <= sha_span.end && sha_span.end <= obj_slice.length;
-                                        transition has_req && has_sha {
-                                            false -> scan_artifact_entries(directory, json_bytes, obj_end, move prior_strings, move prior_records),
-                                            true ->
-                                                scan_artifact_entries_step_14(
-                                                    directory,
-                                                    json_bytes,
-                                                    cursor,
-                                                    move prior_strings,
-                                                    move prior_records,
-                                                    pos,
-                                                    name_end,
-                                                    obj_start,
-                                                    artifact_name,
-                                                    obj_end,
-                                                    is_ignored,
-                                                    obj_slice,
-                                                    selected_branch,
-                                                    has_sha,
-                                                    has_req,
-                                                    sha_span,
-                                                    req_span,
-                                                    prod_sha
-                                                )
-                                        }
-
-                                        machine scan_artifact_entries_step_14(
-                                            directory: @[u8],
-                                            json_bytes: @[u8],
-                                            cursor: u64,
-                                            prior_strings: |byte_buffer|::ByteBuffer,
-                                            prior_records: |byte_buffer|::ByteBuffer,
-                                            pos: u64,
-                                            name_end: u64,
-                                            obj_start: u64,
-                                            artifact_name: @[u8],
-                                            obj_end: u64,
-                                            is_ignored: bool8,
-                                            obj_slice: @[u8],
-                                            selected_branch: bool8,
-                                            has_sha: bool8,
-                                            has_req: bool8,
-                                            sha_span: JsonStringSpanOutcome,
-                                            req_span: JsonStringSpanOutcome,
-                                            prod_sha: @[u8]
-                                        ) -> PriorInvocationsOutcome
-                                            requires cursor <= json_bytes.length
-                                            terminates by json_bytes.length - cursor
-                                            reaches |virtual_memory|::OsPageMemory
-                                            crashes? Trap
-                                            crashes? Abort
-                                            requires json_bytes[pos] != 44u8
-                                            requires json_bytes[pos] == 34u8
-                                            requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                            requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                            requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                            requires !(is_ignored)
-                                            requires selected_branch
-                                            requires has_req && has_sha
-                                        {
+                                            PriorInvocationsOutcome {
+                                                ok: true,
+                                                strings: move prior_strings,
+                                                records: move prior_records,
+                                                error_message: open_buffer_or_abort(64u64)
+                                            },
+                                        true -> {
+                                            let prod_sha: @[u8] = @obj_slice[prod_span.start..prod_span.end];
                                             let req_sha: @[u8] = @obj_slice[req_span.start..req_span.end];
                                             let art_sha: @[u8] = @obj_slice[sha_span.start..sha_span.end];
                                             let match_state: u8 = check_prior_artifact_match(@prior_strings, @prior_records, prod_sha, req_sha, art_sha);
-                                            transition match_state == 2u8 {
+                                            match match_state == 2u8 {
                                                 true ->
-                                                    scan_artifact_entries_step_15(
-                                                        json_bytes,
-                                                        cursor,
-                                                        move prior_strings,
-                                                        move prior_records,
-                                                        pos,
-                                                        name_end,
-                                                        obj_start,
-                                                        obj_end,
-                                                        is_ignored,
-                                                        selected_branch,
-                                                        has_sha,
-                                                        has_req,
-                                                        match_state
-                                                    ),
+                                                    PriorInvocationsOutcome {
+                                                        ok: false,
+                                                        strings: move prior_strings,
+                                                        records: move prior_records,
+                                                        error_message: copy_slice_to_buffer("identical invocation has different outputs")
+                                                    },
                                                 false ->
-                                                    scan_artifact_entries_step_16(
-                                                        directory,
-                                                        json_bytes,
-                                                        cursor,
-                                                        move prior_strings,
-                                                        move prior_records,
-                                                        pos,
-                                                        name_end,
-                                                        obj_start,
-                                                        artifact_name,
-                                                        obj_end,
-                                                        is_ignored,
-                                                        selected_branch,
-                                                        has_sha,
-                                                        has_req,
-                                                        prod_sha,
-                                                        match_state,
-                                                        art_sha,
-                                                        req_sha
-                                                    )
-                                            }
-
-                                            machine scan_artifact_entries_step_15(
-                                                json_bytes: @[u8],
-                                                cursor: u64,
-                                                prior_strings: |byte_buffer|::ByteBuffer,
-                                                prior_records: |byte_buffer|::ByteBuffer,
-                                                pos: u64,
-                                                name_end: u64,
-                                                obj_start: u64,
-                                                obj_end: u64,
-                                                is_ignored: bool8,
-                                                selected_branch: bool8,
-                                                has_sha: bool8,
-                                                has_req: bool8,
-                                                match_state: u8
-                                            ) -> PriorInvocationsOutcome
-                                                requires cursor <= json_bytes.length
-                                                terminates by json_bytes.length - cursor
-                                                reaches |virtual_memory|::OsPageMemory
-                                                crashes? Trap
-                                                crashes? Abort
-                                                requires json_bytes[pos] != 44u8
-                                                requires json_bytes[pos] == 34u8
-                                                requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                                requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                                requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                                requires !(is_ignored)
-                                                requires selected_branch
-                                                requires has_req && has_sha
-                                                requires match_state == 2u8
-                                            {
-                                                PriorInvocationsOutcome {
-                                                    ok: false,
-                                                    strings: move prior_strings,
-                                                    records: move prior_records,
-                                                    error_message: copy_slice_to_buffer("identical invocation has different outputs")
-                                                }
-                                            }
-
-                                            machine scan_artifact_entries_step_16(
-                                                directory: @[u8],
-                                                json_bytes: @[u8],
-                                                cursor: u64,
-                                                prior_strings: |byte_buffer|::ByteBuffer,
-                                                prior_records: |byte_buffer|::ByteBuffer,
-                                                pos: u64,
-                                                name_end: u64,
-                                                obj_start: u64,
-                                                artifact_name: @[u8],
-                                                obj_end: u64,
-                                                is_ignored: bool8,
-                                                selected_branch: bool8,
-                                                has_sha: bool8,
-                                                has_req: bool8,
-                                                prod_sha: @[u8],
-                                                match_state: u8,
-                                                art_sha: @[u8],
-                                                req_sha: @[u8]
-                                            ) -> PriorInvocationsOutcome
-                                                requires cursor <= json_bytes.length
-                                                terminates by json_bytes.length - cursor
-                                                reaches |virtual_memory|::OsPageMemory
-                                                crashes? Trap
-                                                crashes? Abort
-                                                requires json_bytes[pos] != 44u8
-                                                requires json_bytes[pos] == 34u8
-                                                requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                                requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                                requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                                requires !(is_ignored)
-                                                requires selected_branch
-                                                requires has_req && has_sha
-                                                requires match_state != 2u8
-                                            {
-                                                transition match_state == 1u8 {
-                                                    true -> scan_artifact_entries(directory, json_bytes, obj_end, move prior_strings, move prior_records),
-                                                    false ->
-                                                        scan_artifact_entries_step_17(
-                                                            directory,
-                                                            json_bytes,
-                                                            cursor,
-                                                            move prior_strings,
-                                                            move prior_records,
-                                                            pos,
-                                                            name_end,
-                                                            obj_start,
-                                                            artifact_name,
-                                                            obj_end,
-                                                            is_ignored,
-                                                            selected_branch,
-                                                            has_sha,
-                                                            has_req,
-                                                            prod_sha,
-                                                            match_state,
-                                                            art_sha,
-                                                            req_sha
-                                                        )
-                                                }
-
-                                                machine scan_artifact_entries_step_17(
-                                                    directory: @[u8],
-                                                    json_bytes: @[u8],
-                                                    cursor: u64,
-                                                    prior_strings: |byte_buffer|::ByteBuffer,
-                                                    prior_records: |byte_buffer|::ByteBuffer,
-                                                    pos: u64,
-                                                    name_end: u64,
-                                                    obj_start: u64,
-                                                    artifact_name: @[u8],
-                                                    obj_end: u64,
-                                                    is_ignored: bool8,
-                                                    selected_branch: bool8,
-                                                    has_sha: bool8,
-                                                    has_req: bool8,
-                                                    prod_sha: @[u8],
-                                                    match_state: u8,
-                                                    art_sha: @[u8],
-                                                    req_sha: @[u8]
-                                                ) -> PriorInvocationsOutcome
-                                                    requires cursor <= json_bytes.length
-                                                    terminates by json_bytes.length - cursor
-                                                    reaches |virtual_memory|::OsPageMemory
-                                                    crashes? Trap
-                                                    crashes? Abort
-                                                    requires json_bytes[pos] != 44u8
-                                                    requires json_bytes[pos] == 34u8
-                                                    requires pos + 1u64 <= name_end && name_end < json_bytes.length
-                                                    requires obj_start < json_bytes.length && json_bytes[obj_start] == 123u8
-                                                    requires obj_start <= obj_end && obj_end <= json_bytes.length && obj_end > cursor
-                                                    requires !(is_ignored)
-                                                    requires selected_branch
-                                                    requires has_req && has_sha
-                                                    requires match_state != 2u8
-                                                    requires match_state != 1u8
-                                                {
-                                                    let appended: PriorTablesOutcome = append_prior_artifact_path(
-                                                        directory,
-                                                        artifact_name,
-                                                        move prior_strings,
-                                                        move prior_records,
-                                                        prod_sha,
-                                                        req_sha,
-                                                        art_sha
-                                                    );
-                                                    let PriorTablesOutcome { strings as next_strings, records as next_records } = move appended;
-                                                    scan_artifact_entries(directory, json_bytes, obj_end, move next_strings, move next_records)
-                                                }
+                                                    match match_state == 1u8 {
+                                                        true ->
+                                                            PriorInvocationsOutcome {
+                                                                ok: true,
+                                                                strings: move prior_strings,
+                                                                records: move prior_records,
+                                                                error_message: open_buffer_or_abort(64u64)
+                                                            },
+                                                        false -> {
+                                                            let appended: PriorTablesOutcome = append_prior_artifact_path(
+                                                                directory,
+                                                                artifact_name,
+                                                                move prior_strings,
+                                                                move prior_records,
+                                                                prod_sha,
+                                                                req_sha,
+                                                                art_sha
+                                                            );
+                                                            let PriorTablesOutcome { strings as next_strings, records as next_records } = move appended;
+                                                            PriorInvocationsOutcome {
+                                                                ok: true,
+                                                                strings: move next_strings,
+                                                                records: move next_records,
+                                                                error_message: open_buffer_or_abort(64u64)
+                                                            }
+                                                        }
+                                                    }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -4438,35 +3951,39 @@ machine scan_reuse_subdirectories_loop(
             entry_name,
             ".."
         );
-        transition should_check {
-            false -> blocks? scan_reuse_subdirectories_loop(directory, move dir_cursor, loaded_count, move prior_strings, move prior_records),
-            true ->
-                blocks? scan_reuse_subdirectories_loop_step_2(
-                    directory,
-                    move dir_cursor,
-                    loaded_count,
-                    move prior_strings,
-                    move prior_records,
-                    should_check,
-                    entry_name
-                )
+        mutable next_loaded_count: u64 = loaded_count;
+        let step_outcome: PriorCacheLoadOutcome = match should_check {
+            false -> PriorCacheLoadOutcome {
+                    ok: true,
+                    strings: move prior_strings,
+                    records: move prior_records,
+                    error_message: open_buffer_or_abort(64u64)
+                },
+            true -> blocks? load_reuse_subdir_entry(directory, entry_name, move prior_strings, move prior_records, @mutable next_loaded_count)
+        };
+        let PriorCacheLoadOutcome {
+            ok as child_ok,
+            strings as next_strings,
+            records as next_records,
+            error_message as child_err
+        } = move step_outcome;
+        transition child_ok {
+            false -> blocks? close_dir_and_fail(move dir_cursor, move next_strings, move next_records, move child_err),
+            true -> blocks? close_err_and_continue_subdirs(directory, move dir_cursor, next_loaded_count, move next_strings, move next_records, move child_err)
         }
 
-        machine scan_reuse_subdirectories_loop_step_2(
+        machine load_reuse_subdir_entry(
             directory: @[u8],
-            dir_cursor: |filesystem|::ReadDir,
-            loaded_count: u64,
+            entry_name: @[u8],
             prior_strings: |byte_buffer|::ByteBuffer,
             prior_records: |byte_buffer|::ByteBuffer,
-            should_check: bool8,
-            entry_name: @[u8]
+            loaded_count: @mutable u64
         ) -> PriorCacheLoadOutcome
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort
-            requires should_check
         {
             let sub_dir_buffer: |byte_buffer|::ByteBuffer = match |source_files|::join_path(
                     directory,
@@ -4477,253 +3994,97 @@ machine scan_reuse_subdirectories_loop(
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
             };
             let sub_slice: @[u8] = |pages|::as_slice::<u8>(@sub_dir_buffer.run);
-            transition sub_dir_buffer.length <= sub_slice.length {
-                false ->
-                    blocks? scan_reuse_subdirectories_loop_step_3(
-                        directory,
-                        move dir_cursor,
-                        loaded_count,
-                        move prior_strings,
-                        move prior_records,
-                        should_check,
-                        sub_slice,
-                        move sub_dir_buffer
-                    ),
-                true ->
-                    blocks? scan_reuse_subdirectories_loop_step_4(
-                        directory,
-                        move dir_cursor,
-                        loaded_count,
-                        move prior_strings,
-                        move prior_records,
-                        should_check,
-                        sub_slice,
-                        move sub_dir_buffer
-                    )
-            }
-
-            machine scan_reuse_subdirectories_loop_step_3(
-                directory: @[u8],
-                dir_cursor: |filesystem|::ReadDir,
-                loaded_count: u64,
-                prior_strings: |byte_buffer|::ByteBuffer,
-                prior_records: |byte_buffer|::ByteBuffer,
-                should_check: bool8,
-                sub_slice: @[u8],
-                sub_dir_buffer: |byte_buffer|::ByteBuffer
-            ) -> PriorCacheLoadOutcome
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                crashes? Trap
-                crashes? Abort
-                requires should_check
-                requires sub_dir_buffer.length > sub_slice.length
-            {
-                |byte_buffer|::buffer_close(move sub_dir_buffer);
-                blocks? scan_reuse_subdirectories_loop(directory, move dir_cursor, loaded_count, move prior_strings, move prior_records)
-            }
-
-            machine scan_reuse_subdirectories_loop_step_4(
-                directory: @[u8],
-                dir_cursor: |filesystem|::ReadDir,
-                loaded_count: u64,
-                prior_strings: |byte_buffer|::ByteBuffer,
-                prior_records: |byte_buffer|::ByteBuffer,
-                should_check: bool8,
-                sub_slice: @[u8],
-                sub_dir_buffer: |byte_buffer|::ByteBuffer
-            ) -> PriorCacheLoadOutcome
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                crashes? Trap
-                crashes? Abort
-                requires should_check
-                requires sub_dir_buffer.length <= sub_slice.length
-            {
-                let sub_dir: @[u8] = @sub_slice[0..sub_dir_buffer.length];
-                let child_report: |byte_buffer|::ByteBuffer = match |source_files|::join_path(
-                        sub_dir,
-                        "result.json",
-                        open_buffer_or_abort(sub_dir.length +| 24u64)
-                    ) {
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-                };
-                let child_exists: bool8 = blocks? check_report_is_file_in_buffer(@child_report);
-                transition child_exists {
-                    false ->
-                        blocks? scan_reuse_subdirectories_loop_step_5(
-                            directory,
-                            move dir_cursor,
-                            loaded_count,
-                            move prior_strings,
-                            move prior_records,
-                            should_check,
-                            sub_slice,
-                            move sub_dir_buffer,
-                            child_exists,
-                            move child_report
-                        ),
-                    true ->
-                        blocks? scan_reuse_subdirectories_loop_step_6(
-                            directory,
-                            move dir_cursor,
-                            loaded_count,
-                            move prior_strings,
-                            move prior_records,
-                            should_check,
-                            sub_slice,
-                            move sub_dir_buffer,
-                            child_exists,
-                            move child_report,
-                            sub_dir
-                        )
-                }
-
-                machine scan_reuse_subdirectories_loop_step_5(
-                    directory: @[u8],
-                    dir_cursor: |filesystem|::ReadDir,
-                    loaded_count: u64,
-                    prior_strings: |byte_buffer|::ByteBuffer,
-                    prior_records: |byte_buffer|::ByteBuffer,
-                    should_check: bool8,
-                    sub_slice: @[u8],
-                    sub_dir_buffer: |byte_buffer|::ByteBuffer,
-                    child_exists: bool8,
-                    child_report: |byte_buffer|::ByteBuffer
-                ) -> PriorCacheLoadOutcome
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                    crashes? Trap
-                    crashes? Abort
-                    requires should_check
-                    requires sub_dir_buffer.length <= sub_slice.length
-                    requires !(child_exists)
-                {
-                    |byte_buffer|::buffer_close(move child_report);
+            let outcome: PriorCacheLoadOutcome = match sub_dir_buffer.length <= sub_slice.length {
+                false -> {
                     |byte_buffer|::buffer_close(move sub_dir_buffer);
-                    blocks? scan_reuse_subdirectories_loop(directory, move dir_cursor, loaded_count, move prior_strings, move prior_records)
-                }
-
-                machine scan_reuse_subdirectories_loop_step_6(
-                    directory: @[u8],
-                    dir_cursor: |filesystem|::ReadDir,
-                    loaded_count: u64,
-                    prior_strings: |byte_buffer|::ByteBuffer,
-                    prior_records: |byte_buffer|::ByteBuffer,
-                    should_check: bool8,
-                    sub_slice: @[u8],
-                    sub_dir_buffer: |byte_buffer|::ByteBuffer,
-                    child_exists: bool8,
-                    child_report: |byte_buffer|::ByteBuffer,
-                    sub_dir: @[u8]
-                ) -> PriorCacheLoadOutcome
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                    crashes? Trap
-                    crashes? Abort
-                    requires should_check
-                    requires sub_dir_buffer.length <= sub_slice.length
-                    requires child_exists
-                {
-                    let report_outcome: PriorCacheLoadOutcome = blocks? load_single_report_file(
-                        sub_dir,
-                        move child_report,
-                        move prior_strings,
-                        move prior_records
-                    );
-                    |byte_buffer|::buffer_close(move sub_dir_buffer);
-                    let PriorCacheLoadOutcome {
-                        ok as child_ok,
-                        strings as next_strings,
-                        records as next_records,
-                        error_message as child_err
-                    } = move report_outcome;
-                    transition child_ok {
-                        false ->
-                            blocks? scan_reuse_subdirectories_loop_step_7(
-                                move dir_cursor,
-                                should_check,
-                                sub_slice,
-                                child_exists,
-                                move child_err,
-                                move next_records,
-                                move next_strings,
-                                child_ok
-                            ),
-                        true ->
-                            blocks? scan_reuse_subdirectories_loop_step_8(
-                                directory,
-                                move dir_cursor,
-                                loaded_count,
-                                should_check,
-                                sub_slice,
-                                child_exists,
-                                move child_err,
-                                move next_records,
-                                move next_strings,
-                                child_ok
-                            )
+                    PriorCacheLoadOutcome {
+                        ok: true,
+                        strings: move prior_strings,
+                        records: move prior_records,
+                        error_message: open_buffer_or_abort(64u64)
                     }
-
-                    machine scan_reuse_subdirectories_loop_step_7(
-                        dir_cursor: |filesystem|::ReadDir,
-                        should_check: bool8,
-                        sub_slice: @[u8],
-                        child_exists: bool8,
-                        child_err: |byte_buffer|::ByteBuffer,
-                        next_records: |byte_buffer|::ByteBuffer,
-                        next_strings: |byte_buffer|::ByteBuffer,
-                        child_ok: bool8
-                    ) -> PriorCacheLoadOutcome
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                        crashes? Trap
-                        crashes? Abort
-                        requires should_check
-                        requires child_exists
-                        requires !(child_ok)
-                    {
-                        _ = blocks? |filesystem|::Filesystem::close_dir(move dir_cursor);
-                        PriorCacheLoadOutcome {
-                            ok: false,
-                            strings: move next_strings,
-                            records: move next_records,
-                            error_message: move child_err
+                },
+                true -> {
+                    let sub_dir: @[u8] = @sub_slice[0..sub_dir_buffer.length];
+                    let child_report: |byte_buffer|::ByteBuffer = match |source_files|::join_path(
+                            sub_dir,
+                            "result.json",
+                            open_buffer_or_abort(sub_dir.length +| 24u64)
+                        ) {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    };
+                    let child_exists: bool8 = blocks? check_report_is_file_in_buffer(@child_report);
+                    match child_exists {
+                        false -> {
+                            |byte_buffer|::buffer_close(move child_report);
+                            |byte_buffer|::buffer_close(move sub_dir_buffer);
+                            PriorCacheLoadOutcome {
+                                ok: true,
+                                strings: move prior_strings,
+                                records: move prior_records,
+                                error_message: open_buffer_or_abort(64u64)
+                            }
+                        },
+                        true -> {
+                            let report_outcome: PriorCacheLoadOutcome = blocks? load_single_report_file(
+                                sub_dir,
+                                move child_report,
+                                move prior_strings,
+                                move prior_records
+                            );
+                            |byte_buffer|::buffer_close(move sub_dir_buffer);
+                            match report_outcome.ok {
+                                true -> {
+                                    $loaded_count = $loaded_count +| 1u64;
+                                },
+                                false -> {}
+                            };
+                            move report_outcome
                         }
                     }
-
-                    machine scan_reuse_subdirectories_loop_step_8(
-                        directory: @[u8],
-                        dir_cursor: |filesystem|::ReadDir,
-                        loaded_count: u64,
-                        should_check: bool8,
-                        sub_slice: @[u8],
-                        child_exists: bool8,
-                        child_err: |byte_buffer|::ByteBuffer,
-                        next_records: |byte_buffer|::ByteBuffer,
-                        next_strings: |byte_buffer|::ByteBuffer,
-                        child_ok: bool8
-                    ) -> PriorCacheLoadOutcome
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
-                        crashes? Trap
-                        crashes? Abort
-                        requires should_check
-                        requires child_exists
-                        requires child_ok
-                    {
-                        |byte_buffer|::buffer_close(move child_err);
-                        blocks? scan_reuse_subdirectories_loop(directory, move dir_cursor, loaded_count +| 1u64, move next_strings, move next_records)
-                    }
                 }
+            };
+            outcome
+        }
+
+        machine close_dir_and_fail(
+            dir_cursor: |filesystem|::ReadDir,
+            next_strings: |byte_buffer|::ByteBuffer,
+            next_records: |byte_buffer|::ByteBuffer,
+            child_err: |byte_buffer|::ByteBuffer
+        ) -> PriorCacheLoadOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+            crashes? Trap
+            crashes? Abort
+        {
+            _ = blocks? |filesystem|::Filesystem::close_dir(move dir_cursor);
+            PriorCacheLoadOutcome {
+                ok: false,
+                strings: move next_strings,
+                records: move next_records,
+                error_message: move child_err
             }
+        }
+
+        machine close_err_and_continue_subdirs(
+            directory: @[u8],
+            dir_cursor: |filesystem|::ReadDir,
+            loaded_count: u64,
+            next_strings: |byte_buffer|::ByteBuffer,
+            next_records: |byte_buffer|::ByteBuffer,
+            child_err: |byte_buffer|::ByteBuffer
+        ) -> PriorCacheLoadOutcome
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+            crashes? Trap
+            crashes? Abort
+        {
+            |byte_buffer|::buffer_close(move child_err);
+            blocks? scan_reuse_subdirectories_loop(directory, move dir_cursor, loaded_count, move next_strings, move next_records)
         }
     }
 }
@@ -6549,7 +5910,6 @@ machine run_plan_steps_loop(
                     move prior_strings,
                     move prior_records,
                     valid_meta,
-                    strings_slice,
                     meta
                 )
         }
@@ -6615,7 +5975,6 @@ machine run_plan_steps_loop(
             prior_strings: |byte_buffer|::ByteBuffer,
             prior_records: |byte_buffer|::ByteBuffer,
             valid_meta: bool8,
-            strings_slice: @[u8],
             meta: |route_plan|::PlannedStepMeta
         ) -> PlanStepsOutcome
             requires step_index <= total_steps
@@ -6627,10 +5986,26 @@ machine run_plan_steps_loop(
             requires step_index != total_steps
             requires valid_meta
         {
-            let desc: @[u8] = @strings_slice[meta.description_start..meta.description_end];
-            let artifact_name: @[u8] = @strings_slice[meta.artifact_start..meta.artifact_end];
-            let compiler_ref: @[u8] = @strings_slice[meta.compiler_start..meta.compiler_end];
-            let input_ref: @[u8] = @strings_slice[meta.input_start..meta.input_end];
+            let strings_slice: @[u8] = |pages|::as_slice::<u8>(@plan.strings.run);
+            let spans_ok: bool8 = plan.strings.length <= strings_slice.length && meta.description_start <= meta.description_end && meta.description_end <= plan.strings.length
+                && meta.artifact_start <= meta.artifact_end && meta.artifact_end <= plan.strings.length && meta.compiler_start <= meta.compiler_end
+                && meta.compiler_end <= plan.strings.length && meta.input_start <= meta.input_end && meta.input_end <= plan.strings.length;
+            let desc: @[u8] = match spans_ok {
+                true -> @strings_slice[meta.description_start..meta.description_end],
+                false -> @strings_slice[0..0]
+            };
+            let artifact_name: @[u8] = match spans_ok {
+                true -> @strings_slice[meta.artifact_start..meta.artifact_end],
+                false -> @strings_slice[0..0]
+            };
+            let compiler_ref: @[u8] = match spans_ok {
+                true -> @strings_slice[meta.compiler_start..meta.compiler_end],
+                false -> @strings_slice[0..0]
+            };
+            let input_ref: @[u8] = match spans_ok {
+                true -> @strings_slice[meta.input_start..meta.input_end],
+                false -> @strings_slice[0..0]
+            };
             match verbose {
                 true -> write_stdout_line(desc),
                 false -> {}
@@ -9135,187 +8510,69 @@ machine prepend_bound_sources_loop(
             true -> pipe_pos + 1u64,
             false -> chain_tail.length
         };
-        let src_out: BoolBufferOutcome = blocks? read_work_file_bytes(work_dir, @chain_tail[offset..pipe_pos]);
-        let BoolBufferOutcome { ok as has_src, buffer as src_buffer } = move src_out;
-        let src_slice: @[u8] = |pages|::as_slice::<u8>(@src_buffer.run);
-        transition has_src && src_buffer.length <= src_slice.length {
-            false -> blocks? prepend_bound_sources_loop_step_2(chain_tail, offset, move prefix_buffer, src_slice, move src_buffer, has_src),
-            true ->
-                blocks? prepend_bound_sources_loop_step_3(work_dir, chain_tail, offset, move prefix_buffer, src_slice, move src_buffer, has_src, next_offset)
+        let step_result: BoolBufferOutcome = blocks? prepend_single_bound_source(work_dir, @chain_tail[offset..pipe_pos], move prefix_buffer);
+        let BoolBufferOutcome { ok as step_ok, buffer as next_prefix } = move step_result;
+        transition step_ok {
+            false -> BoolBufferOutcome { ok: false, buffer: move next_prefix },
+            true -> blocks? prepend_bound_sources_loop(work_dir, chain_tail, next_offset, move next_prefix)
         }
 
-        machine prepend_bound_sources_loop_step_2(
-            chain_tail: @[u8],
-            offset: u64,
-            prefix_buffer: |byte_buffer|::ByteBuffer,
-            src_slice: @[u8],
-            src_buffer: |byte_buffer|::ByteBuffer,
-            has_src: bool8
-        ) -> BoolBufferOutcome
-            requires offset <= chain_tail.length
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-            crashes? Trap
-            crashes? Abort
-            requires offset < chain_tail.length
-            requires !(has_src && src_buffer.length <= src_slice.length)
-        {
-            |byte_buffer|::buffer_close(move src_buffer);
-            BoolBufferOutcome { ok: false, buffer: move prefix_buffer }
-        }
-
-        machine prepend_bound_sources_loop_step_3(
+        machine prepend_single_bound_source(
             work_dir: @[u8],
-            chain_tail: @[u8],
-            offset: u64,
-            prefix_buffer: |byte_buffer|::ByteBuffer,
-            src_slice: @[u8],
-            src_buffer: |byte_buffer|::ByteBuffer,
-            has_src: bool8,
-            next_offset: u64
+            source_name: @[u8],
+            prefix_buffer: |byte_buffer|::ByteBuffer
         ) -> BoolBufferOutcome
-            requires offset <= chain_tail.length
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort
-            requires offset < chain_tail.length
-            requires has_src && src_buffer.length <= src_slice.length
         {
-            let framed_outcome: |byte_buffer|::BufferGrowOutcome = |compiled_requests|::frame_gamma_request(
-                @src_slice[0..src_buffer.length],
-                "",
-                open_buffer_or_abort(src_buffer.length +| 32u64)
-            );
-            |byte_buffer|::buffer_close(move src_buffer);
-            transition move framed_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                    blocks? prepend_bound_sources_loop_step_4(chain_tail, offset, move prefix_buffer, src_slice, has_src, move kept),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as framed_buffer } ->
-                    blocks? prepend_bound_sources_loop_step_5(
-                        work_dir,
-                        chain_tail,
-                        offset,
-                        move prefix_buffer,
-                        src_slice,
-                        has_src,
-                        next_offset,
-                        move framed_buffer
-                    )
-            }
-
-            machine prepend_bound_sources_loop_step_4(
-                chain_tail: @[u8],
-                offset: u64,
-                prefix_buffer: |byte_buffer|::ByteBuffer,
-                src_slice: @[u8],
-                has_src: bool8,
-                kept: |byte_buffer|::ByteBuffer
-            ) -> BoolBufferOutcome
-                requires offset <= chain_tail.length
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-                crashes? Trap
-                crashes? Abort
-                requires offset < chain_tail.length
-            {
-                |byte_buffer|::buffer_close(move kept);
-                BoolBufferOutcome { ok: false, buffer: move prefix_buffer }
-            }
-
-            machine prepend_bound_sources_loop_step_5(
-                work_dir: @[u8],
-                chain_tail: @[u8],
-                offset: u64,
-                prefix_buffer: |byte_buffer|::ByteBuffer,
-                src_slice: @[u8],
-                has_src: bool8,
-                next_offset: u64,
-                framed_buffer: |byte_buffer|::ByteBuffer
-            ) -> BoolBufferOutcome
-                requires offset <= chain_tail.length
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-                crashes? Trap
-                crashes? Abort
-                requires offset < chain_tail.length
-            {
-                let framed_slice: @[u8] = |pages|::as_slice::<u8>(@framed_buffer.run);
-                transition framed_buffer.length <= framed_slice.length {
-                    false ->
-                        blocks? prepend_bound_sources_loop_step_6(chain_tail, offset, move prefix_buffer, src_slice, has_src, move framed_buffer, framed_slice),
-                    true ->
-                        blocks? prepend_bound_sources_loop_step_7(
-                            work_dir,
-                            chain_tail,
-                            offset,
-                            move prefix_buffer,
-                            src_slice,
-                            has_src,
-                            next_offset,
-                            move framed_buffer,
-                            framed_slice
-                        )
-                }
-
-                machine prepend_bound_sources_loop_step_6(
-                    chain_tail: @[u8],
-                    offset: u64,
-                    prefix_buffer: |byte_buffer|::ByteBuffer,
-                    src_slice: @[u8],
-                    has_src: bool8,
-                    framed_buffer: |byte_buffer|::ByteBuffer,
-                    framed_slice: @[u8]
-                ) -> BoolBufferOutcome
-                    requires offset <= chain_tail.length
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-                    crashes? Trap
-                    crashes? Abort
-                    requires offset < chain_tail.length
-                    requires framed_buffer.length > framed_slice.length
-                {
-                    |byte_buffer|::buffer_close(move framed_buffer);
+            let src_out: BoolBufferOutcome = blocks? read_work_file_bytes(work_dir, source_name);
+            let BoolBufferOutcome { ok as has_src, buffer as src_buffer } = move src_out;
+            let src_slice: @[u8] = |pages|::as_slice::<u8>(@src_buffer.run);
+            let outcome: BoolBufferOutcome = match has_src && src_buffer.length <= src_slice.length {
+                false -> {
+                    |byte_buffer|::buffer_close(move src_buffer);
                     BoolBufferOutcome { ok: false, buffer: move prefix_buffer }
-                }
-
-                machine prepend_bound_sources_loop_step_7(
-                    work_dir: @[u8],
-                    chain_tail: @[u8],
-                    offset: u64,
-                    prefix_buffer: |byte_buffer|::ByteBuffer,
-                    src_slice: @[u8],
-                    has_src: bool8,
-                    next_offset: u64,
-                    framed_buffer: |byte_buffer|::ByteBuffer,
-                    framed_slice: @[u8]
-                ) -> BoolBufferOutcome
-                    requires offset <= chain_tail.length
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-                    crashes? Trap
-                    crashes? Abort
-                    requires offset < chain_tail.length
-                    requires framed_buffer.length <= framed_slice.length
-                {
-                    let appended: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(
-                        move prefix_buffer,
-                        @framed_slice[0..framed_buffer.length]
+                },
+                true -> {
+                    let framed_outcome: |byte_buffer|::BufferGrowOutcome = |compiled_requests|::frame_gamma_request(
+                        @src_slice[0..src_buffer.length],
+                        "",
+                        open_buffer_or_abort(src_buffer.length +| 32u64)
                     );
-                    |byte_buffer|::buffer_close(move framed_buffer);
-                    transition move appended {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> BoolBufferOutcome { ok: false, buffer: move kept },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as grown_prefix } ->
-                            blocks? prepend_bound_sources_loop(work_dir, chain_tail, next_offset, move grown_prefix)
+                    |byte_buffer|::buffer_close(move src_buffer);
+                    match move framed_outcome {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            BoolBufferOutcome { ok: false, buffer: move prefix_buffer }
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as framed_buffer } -> {
+                            let framed_slice: @[u8] = |pages|::as_slice::<u8>(@framed_buffer.run);
+                            match framed_buffer.length <= framed_slice.length {
+                                false -> {
+                                    |byte_buffer|::buffer_close(move framed_buffer);
+                                    BoolBufferOutcome { ok: false, buffer: move prefix_buffer }
+                                },
+                                true -> {
+                                    let appended: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(
+                                        move prefix_buffer,
+                                        @framed_slice[0..framed_buffer.length]
+                                    );
+                                    |byte_buffer|::buffer_close(move framed_buffer);
+                                    match move appended {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> BoolBufferOutcome { ok: false, buffer: move kept },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as grown_prefix } ->
+                                            BoolBufferOutcome { ok: true, buffer: move grown_prefix }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -9771,148 +9028,35 @@ machine gather_argument(
     {
         let start_offset: u64 = packed.length;
         let arg_slice: @[u8] = |pages|::as_slice::<u8>(@next_arg.run);
-        transition next_arg.length <= arg_slice.length {
-            false -> blocks? gather_argument_step_2(move packed, move spans, move next_arg, arg_slice),
-            true -> blocks? gather_argument_step_3(index, move packed, move spans, move next_arg, arg_slice, start_offset)
-        }
-
-        machine gather_argument_step_2(
-            packed: |byte_buffer|::ByteBuffer,
-            spans: |byte_buffer|::ByteBuffer,
-            next_arg: |byte_buffer|::ByteBuffer,
-            arg_slice: @[u8]
-        ) -> CliArgPairOutcome
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-            crashes? Trap
-            crashes? Abort
-            requires next_arg.length > arg_slice.length
-        {
-            |byte_buffer|::buffer_close(move next_arg);
-            CliArgPairOutcome { ok: false, packed: move packed, spans: move spans }
-        }
-
-        machine gather_argument_step_3(
-            index: u64,
-            packed: |byte_buffer|::ByteBuffer,
-            spans: |byte_buffer|::ByteBuffer,
-            next_arg: |byte_buffer|::ByteBuffer,
-            arg_slice: @[u8],
-            start_offset: u64
-        ) -> CliArgPairOutcome
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-            crashes? Trap
-            crashes? Abort
-            requires next_arg.length <= arg_slice.length
-        {
-            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move packed, @arg_slice[0..next_arg.length]);
-            transition selected_branch {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_packed } ->
-                    blocks? gather_argument_step_4(move spans, move next_arg, arg_slice, move kept_packed),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_packed } ->
-                    blocks? gather_argument_step_5(index, move spans, move next_arg, arg_slice, start_offset, move next_packed)
-            }
-
-            machine gather_argument_step_4(
-                spans: |byte_buffer|::ByteBuffer,
-                next_arg: |byte_buffer|::ByteBuffer,
-                arg_slice: @[u8],
-                kept_packed: |byte_buffer|::ByteBuffer
-            ) -> CliArgPairOutcome
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-                crashes? Trap
-                crashes? Abort
-                requires next_arg.length <= arg_slice.length
-            {
-                |byte_buffer|::buffer_close(move next_arg);
-                CliArgPairOutcome { ok: false, packed: move kept_packed, spans: move spans }
-            }
-
-            machine gather_argument_step_5(
-                index: u64,
-                spans: |byte_buffer|::ByteBuffer,
-                next_arg: |byte_buffer|::ByteBuffer,
-                arg_slice: @[u8],
-                start_offset: u64,
-                next_packed: |byte_buffer|::ByteBuffer
-            ) -> CliArgPairOutcome
-                blocks?
-                terminates?
-                reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-                crashes? Trap
-                crashes? Abort
-                requires next_arg.length <= arg_slice.length
-            {
-                let end_offset: u64 = next_packed.length;
-                let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_16(move spans, start_offset, end_offset);
-                transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_spans } ->
-                        blocks? gather_argument_step_6(move next_arg, arg_slice, move next_packed, move kept_spans),
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_spans } ->
-                        blocks? gather_argument_step_7(index, move next_arg, arg_slice, move next_packed, move next_spans)
-                }
-
-                machine gather_argument_step_6(
-                    next_arg: |byte_buffer|::ByteBuffer,
-                    arg_slice: @[u8],
-                    next_packed: |byte_buffer|::ByteBuffer,
-                    kept_spans: |byte_buffer|::ByteBuffer
-                ) -> CliArgPairOutcome
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires next_arg.length <= arg_slice.length
-                {
-                    |byte_buffer|::buffer_close(move next_arg);
-                    CliArgPairOutcome { ok: false, packed: move next_packed, spans: move kept_spans }
-                }
-
-                machine gather_argument_step_7(
-                    index: u64,
-                    next_arg: |byte_buffer|::ByteBuffer,
-                    arg_slice: @[u8],
-                    next_packed: |byte_buffer|::ByteBuffer,
-                    next_spans: |byte_buffer|::ByteBuffer
-                ) -> CliArgPairOutcome
-                    blocks?
-                    terminates?
-                    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-                    crashes? Trap
-                    crashes? Abort
-                    requires next_arg.length <= arg_slice.length
-                {
-                    transition index < 0xFFFFFFFFFFFFFFFFu64 {
-                        false -> blocks? gather_argument_step_8(index, move next_arg, arg_slice, move next_packed, move next_spans),
-                        true -> blocks? gather_argument(index + 1u64, move next_packed, move next_spans, move next_arg)
-                    }
-
-                    machine gather_argument_step_8(
-                        index: u64,
-                        next_arg: |byte_buffer|::ByteBuffer,
-                        arg_slice: @[u8],
-                        next_packed: |byte_buffer|::ByteBuffer,
-                        next_spans: |byte_buffer|::ByteBuffer
-                    ) -> CliArgPairOutcome
-                        blocks?
-                        terminates?
-                        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-                        crashes? Trap
-                        crashes? Abort
-                        requires next_arg.length <= arg_slice.length
-                        requires index >= 0xFFFFFFFFFFFFFFFFu64
-                    {
-                        |byte_buffer|::buffer_close(move next_arg);
-                        CliArgPairOutcome { ok: false, packed: move next_packed, spans: move next_spans }
+        let step_result: CliArgPairOutcome = match next_arg.length <= arg_slice.length {
+            false -> CliArgPairOutcome { ok: false, packed: move packed, spans: move spans },
+            true ->
+                match |byte_buffer|::buffer_push_slice(move packed, @arg_slice[0..next_arg.length]) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_packed } ->
+                        CliArgPairOutcome { ok: false, packed: move kept_packed, spans: move spans },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_packed } -> {
+                        let end_offset: u64 = next_packed.length;
+                        match push_span_16(move spans, start_offset, end_offset) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_spans } ->
+                                CliArgPairOutcome { ok: false, packed: move next_packed, spans: move kept_spans },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_spans } ->
+                                CliArgPairOutcome {
+                                    ok: index < 0xFFFFFFFFFFFFFFFFu64,
+                                    packed: move next_packed,
+                                    spans: move next_spans
+                                }
+                        }
                     }
                 }
-            }
+        };
+        let CliArgPairOutcome {
+            ok as keep_going,
+            packed as updated_packed,
+            spans as updated_spans
+        } = move step_result;
+        transition keep_going && index < 0xFFFFFFFFFFFFFFFFu64 {
+            false -> blocks? gather_argument_finish_2(move updated_packed, move updated_spans, move next_arg),
+            true -> blocks? gather_argument(index + 1u64, move updated_packed, move updated_spans, move next_arg)
         }
     }
 }

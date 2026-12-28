@@ -545,61 +545,47 @@ public machine build_punctuation_payload_and_expected(
             exp: |byte_buffer|::ByteBuffer,
             skipped: u64
         ) -> |lexer_scan_test|::BatchOutcome
-            requires cursor <= spellings.length
+            requires cursor <= spellings.length && skipped < spellings.length
             terminates by spellings.length - cursor
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort
-            requires skipped < spellings.length
         {
             let word_end: u64 = scan_word(spellings, skipped);
-            let token: @[u8] = @spellings[skipped..word_end];
-            transition word_end > cursor && token.length <= 253u64 {
-                false -> append_spellings_step_2(spellings, cursor, move req, move exp, skipped, token, word_end),
-                true -> append_spellings_step_3(spellings, cursor, move req, move exp, skipped, token, word_end)
+            transition word_end > cursor && skipped <= word_end && word_end <= spellings.length && word_end - skipped <= 253u64 {
+                false -> fail_append_spellings(move req, move exp),
+                true -> append_one_spelling_and_continue(spellings, cursor, skipped, word_end, move req, move exp)
             }
 
-            machine append_spellings_step_2(
-                spellings: @[u8],
-                cursor: u64,
+            machine fail_append_spellings(
                 req: |byte_buffer|::ByteBuffer,
-                exp: |byte_buffer|::ByteBuffer,
-                skipped: u64,
-                token: @[u8],
-                word_end: u64
+                exp: |byte_buffer|::ByteBuffer
             ) -> |lexer_scan_test|::BatchOutcome
-                requires cursor <= spellings.length
-                terminates by spellings.length - cursor
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
-                requires skipped < spellings.length
-                requires !(word_end > cursor && token.length <= 253u64)
             {
                 |byte_buffer|::buffer_close(move req);
                 |byte_buffer|::buffer_close(move exp);
                 |lexer_scan_test|::BatchOutcome::Failed
             }
 
-            machine append_spellings_step_3(
+            machine append_one_spelling_and_continue(
                 spellings: @[u8],
                 cursor: u64,
-                req: |byte_buffer|::ByteBuffer,
-                exp: |byte_buffer|::ByteBuffer,
                 skipped: u64,
-                token: @[u8],
-                word_end: u64
+                word_end: u64,
+                req: |byte_buffer|::ByteBuffer,
+                exp: |byte_buffer|::ByteBuffer
             ) -> |lexer_scan_test|::BatchOutcome
-                requires cursor <= spellings.length
+                requires cursor < word_end && skipped <= word_end && word_end <= spellings.length && word_end - skipped <= 253u64
                 terminates by spellings.length - cursor
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
-                requires skipped < spellings.length
-                requires word_end > cursor && token.length <= 253u64
             {
-                let selected_branch: |lexer_scan_test|::BatchOutcome = append_spelling_pair(token, move req, move exp);
-                transition selected_branch {
+                let step_outcome: |lexer_scan_test|::BatchOutcome = append_spelling_pair(@spellings[skipped..word_end], move req, move exp);
+                transition move step_outcome {
                     |lexer_scan_test|::BatchOutcome::Failed -> |lexer_scan_test|::BatchOutcome::Failed,
                     |lexer_scan_test|::BatchOutcome::Ok { request as next_req, expected as next_exp } ->
                         append_spellings(spellings, word_end, move next_req, move next_exp)

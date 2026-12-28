@@ -954,7 +954,7 @@ public machine parse_route_arguments(
             index: u64,
             options: RouteOptions
         ) -> RouteOptions
-            requires index <= count
+            requires index < count
             terminates by count - index
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
@@ -962,827 +962,86 @@ public machine parse_route_arguments(
         {
             let arg_outcome: ArgSliceOutcome = read_arg_slice(packed, spans, index);
             let arg: @[u8] = arg_outcome.value;
-            let selected_branch: bool8 = arg_outcome.ok;
-            transition selected_branch {
-                false -> fail_route_options(move options, 2u32, "invalid argument span"),
-                true -> parse_loop_step_2(packed, spans, count, index, move options, selected_branch, arg)
-            }
-
-            machine parse_loop_step_2(
-                packed: @[u8],
-                spans: @[u8],
-                count: u64,
-                index: u64,
-                options: RouteOptions,
-                selected_branch: bool8,
-                arg: @[u8]
-            ) -> RouteOptions
-                requires index <= count
-                terminates by count - index
-                reaches |virtual_memory|::OsPageMemory
-                crashes? Trap
-                crashes? Abort
-                requires selected_branch
-            {
-                let selected_branch_next: bool8 = |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help");
-                transition selected_branch_next {
-                    true -> mark_help(move options),
-                    false -> parse_loop_step_3(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next)
-                }
-
-                machine parse_loop_step_3(
-                    packed: @[u8],
-                    spans: @[u8],
-                    count: u64,
-                    index: u64,
-                    options: RouteOptions,
-                    selected_branch: bool8,
-                    arg: @[u8],
-                    selected_branch_next: bool8
-                ) -> RouteOptions
-                    requires index <= count
-                    terminates by count - index
-                    reaches |virtual_memory|::OsPageMemory
-                    crashes? Trap
-                    crashes? Abort
-                    requires selected_branch
-                    requires !(selected_branch_next)
-                {
-                    let selected_branch_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--live-pairs");
-                    transition selected_branch_next_next {
-                        true -> parse_loop_step_4(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next),
+            mutable keep_going: bool8 = true;
+            mutable next_index: u64 = index + 1u64;
+            let next_options: RouteOptions = match arg_outcome.ok {
+                false -> {
+                    keep_going = false;
+                    fail_route_options(move options, 2u32, "invalid argument span")
+                },
+                true ->
+                    match |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help") {
+                        true -> {
+                            keep_going = false;
+                            mark_help(move options)
+                        },
                         false ->
-                            parse_loop_step_5(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next)
-                    }
-
-                    machine parse_loop_step_4(
-                        packed: @[u8],
-                        spans: @[u8],
-                        count: u64,
-                        index: u64,
-                        options: RouteOptions,
-                        selected_branch: bool8,
-                        selected_branch_next: bool8,
-                        selected_branch_next_next: bool8
-                    ) -> RouteOptions
-                        requires index <= count
-                        terminates by count - index
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        requires selected_branch
-                        requires !(selected_branch_next)
-                        requires selected_branch_next_next
-                    {
-                        parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, true))
-                    }
-
-                    machine parse_loop_step_5(
-                        packed: @[u8],
-                        spans: @[u8],
-                        count: u64,
-                        index: u64,
-                        options: RouteOptions,
-                        selected_branch: bool8,
-                        arg: @[u8],
-                        selected_branch_next: bool8,
-                        selected_branch_next_next: bool8
-                    ) -> RouteOptions
-                        requires index <= count
-                        terminates by count - index
-                        reaches |virtual_memory|::OsPageMemory
-                        crashes? Trap
-                        crashes? Abort
-                        requires selected_branch
-                        requires !(selected_branch_next)
-                        requires !(selected_branch_next_next)
-                    {
-                        let selected_branch_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--cumulative-pairs");
-                        transition selected_branch_next_next_next {
-                            true ->
-                                parse_loop_step_6(
-                                    packed,
-                                    spans,
-                                    count,
-                                    index,
-                                    move options,
-                                    selected_branch,
-                                    selected_branch_next,
-                                    selected_branch_next_next,
-                                    selected_branch_next_next_next
-                                ),
-                            false ->
-                                parse_loop_step_7(
-                                    packed,
-                                    spans,
-                                    count,
-                                    index,
-                                    move options,
-                                    selected_branch,
-                                    arg,
-                                    selected_branch_next,
-                                    selected_branch_next_next,
-                                    selected_branch_next_next_next
-                                )
-                        }
-
-                        machine parse_loop_step_6(
-                            packed: @[u8],
-                            spans: @[u8],
-                            count: u64,
-                            index: u64,
-                            options: RouteOptions,
-                            selected_branch: bool8,
-                            selected_branch_next: bool8,
-                            selected_branch_next_next: bool8,
-                            selected_branch_next_next_next: bool8
-                        ) -> RouteOptions
-                            requires index <= count
-                            terminates by count - index
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            requires selected_branch
-                            requires !(selected_branch_next)
-                            requires !(selected_branch_next_next)
-                            requires selected_branch_next_next_next
-                        {
-                            parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, false))
-                        }
-
-                        machine parse_loop_step_7(
-                            packed: @[u8],
-                            spans: @[u8],
-                            count: u64,
-                            index: u64,
-                            options: RouteOptions,
-                            selected_branch: bool8,
-                            arg: @[u8],
-                            selected_branch_next: bool8,
-                            selected_branch_next_next: bool8,
-                            selected_branch_next_next_next: bool8
-                        ) -> RouteOptions
-                            requires index <= count
-                            terminates by count - index
-                            reaches |virtual_memory|::OsPageMemory
-                            crashes? Trap
-                            crashes? Abort
-                            requires selected_branch
-                            requires !(selected_branch_next)
-                            requires !(selected_branch_next_next)
-                            requires !(selected_branch_next_next_next)
-                        {
-                            let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--reuse-stages");
-                            transition selected_branch_next_next_next_next {
-                                true ->
-                                    parse_loop_step_8(
-                                        packed,
-                                        spans,
-                                        count,
-                                        index,
-                                        move options,
-                                        selected_branch,
-                                        selected_branch_next,
-                                        selected_branch_next_next,
-                                        selected_branch_next_next_next,
-                                        selected_branch_next_next_next_next
-                                    ),
+                            match |byte_buffer|::bytes_equal(arg, "--live-pairs") {
+                                true -> set_live_pairs(move options, true),
                                 false ->
-                                    parse_loop_step_9(
-                                        packed,
-                                        spans,
-                                        count,
-                                        index,
-                                        move options,
-                                        selected_branch,
-                                        arg,
-                                        selected_branch_next,
-                                        selected_branch_next_next,
-                                        selected_branch_next_next_next,
-                                        selected_branch_next_next_next_next
-                                    )
-                            }
-
-                            machine parse_loop_step_8(
-                                packed: @[u8],
-                                spans: @[u8],
-                                count: u64,
-                                index: u64,
-                                options: RouteOptions,
-                                selected_branch: bool8,
-                                selected_branch_next: bool8,
-                                selected_branch_next_next: bool8,
-                                selected_branch_next_next_next: bool8,
-                                selected_branch_next_next_next_next: bool8
-                            ) -> RouteOptions
-                                requires index <= count
-                                terminates by count - index
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                requires selected_branch
-                                requires !(selected_branch_next)
-                                requires !(selected_branch_next_next)
-                                requires !(selected_branch_next_next_next)
-                                requires selected_branch_next_next_next_next
-                            {
-                                parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 1u8))
-                            }
-
-                            machine parse_loop_step_9(
-                                packed: @[u8],
-                                spans: @[u8],
-                                count: u64,
-                                index: u64,
-                                options: RouteOptions,
-                                selected_branch: bool8,
-                                arg: @[u8],
-                                selected_branch_next: bool8,
-                                selected_branch_next_next: bool8,
-                                selected_branch_next_next_next: bool8,
-                                selected_branch_next_next_next_next: bool8
-                            ) -> RouteOptions
-                                requires index <= count
-                                terminates by count - index
-                                reaches |virtual_memory|::OsPageMemory
-                                crashes? Trap
-                                crashes? Abort
-                                requires selected_branch
-                                requires !(selected_branch_next)
-                                requires !(selected_branch_next_next)
-                                requires !(selected_branch_next_next_next)
-                                requires !(selected_branch_next_next_next_next)
-                            {
-                                let selected_branch_next_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--full-input");
-                                transition selected_branch_next_next_next_next_next {
-                                    true ->
-                                        parse_loop_step_10(
-                                            packed,
-                                            spans,
-                                            count,
-                                            index,
-                                            move options,
-                                            selected_branch,
-                                            selected_branch_next,
-                                            selected_branch_next_next,
-                                            selected_branch_next_next_next,
-                                            selected_branch_next_next_next_next,
-                                            selected_branch_next_next_next_next_next
-                                        ),
-                                    false ->
-                                        parse_loop_step_11(
-                                            packed,
-                                            spans,
-                                            count,
-                                            index,
-                                            move options,
-                                            selected_branch,
-                                            arg,
-                                            selected_branch_next,
-                                            selected_branch_next_next,
-                                            selected_branch_next_next_next,
-                                            selected_branch_next_next_next_next,
-                                            selected_branch_next_next_next_next_next
-                                        )
-                                }
-
-                                machine parse_loop_step_10(
-                                    packed: @[u8],
-                                    spans: @[u8],
-                                    count: u64,
-                                    index: u64,
-                                    options: RouteOptions,
-                                    selected_branch: bool8,
-                                    selected_branch_next: bool8,
-                                    selected_branch_next_next: bool8,
-                                    selected_branch_next_next_next: bool8,
-                                    selected_branch_next_next_next_next: bool8,
-                                    selected_branch_next_next_next_next_next: bool8
-                                ) -> RouteOptions
-                                    requires index <= count
-                                    terminates by count - index
-                                    reaches |virtual_memory|::OsPageMemory
-                                    crashes? Trap
-                                    crashes? Abort
-                                    requires selected_branch
-                                    requires !(selected_branch_next)
-                                    requires !(selected_branch_next_next)
-                                    requires !(selected_branch_next_next_next)
-                                    requires !(selected_branch_next_next_next_next)
-                                    requires selected_branch_next_next_next_next_next
-                                {
-                                    parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 2u8))
-                                }
-
-                                machine parse_loop_step_11(
-                                    packed: @[u8],
-                                    spans: @[u8],
-                                    count: u64,
-                                    index: u64,
-                                    options: RouteOptions,
-                                    selected_branch: bool8,
-                                    arg: @[u8],
-                                    selected_branch_next: bool8,
-                                    selected_branch_next_next: bool8,
-                                    selected_branch_next_next_next: bool8,
-                                    selected_branch_next_next_next_next: bool8,
-                                    selected_branch_next_next_next_next_next: bool8
-                                ) -> RouteOptions
-                                    requires index <= count
-                                    terminates by count - index
-                                    reaches |virtual_memory|::OsPageMemory
-                                    crashes? Trap
-                                    crashes? Abort
-                                    requires selected_branch
-                                    requires !(selected_branch_next)
-                                    requires !(selected_branch_next_next)
-                                    requires !(selected_branch_next_next_next)
-                                    requires !(selected_branch_next_next_next_next)
-                                    requires !(selected_branch_next_next_next_next_next)
-                                {
-                                    let selected_branch_next_next_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--plan");
-                                    transition selected_branch_next_next_next_next_next_next {
-                                        true ->
-                                            parse_loop_step_12(
-                                                packed,
-                                                spans,
-                                                count,
-                                                index,
-                                                move options,
-                                                selected_branch,
-                                                selected_branch_next,
-                                                selected_branch_next_next,
-                                                selected_branch_next_next_next,
-                                                selected_branch_next_next_next_next,
-                                                selected_branch_next_next_next_next_next,
-                                                selected_branch_next_next_next_next_next_next
-                                            ),
+                                    match |byte_buffer|::bytes_equal(arg, "--cumulative-pairs") {
+                                        true -> set_live_pairs(move options, false),
                                         false ->
-                                            parse_loop_step_13(
-                                                packed,
-                                                spans,
-                                                count,
-                                                index,
-                                                move options,
-                                                selected_branch,
-                                                arg,
-                                                selected_branch_next,
-                                                selected_branch_next_next,
-                                                selected_branch_next_next_next,
-                                                selected_branch_next_next_next_next,
-                                                selected_branch_next_next_next_next_next,
-                                                selected_branch_next_next_next_next_next_next
-                                            )
-                                    }
-
-                                    machine parse_loop_step_12(
-                                        packed: @[u8],
-                                        spans: @[u8],
-                                        count: u64,
-                                        index: u64,
-                                        options: RouteOptions,
-                                        selected_branch: bool8,
-                                        selected_branch_next: bool8,
-                                        selected_branch_next_next: bool8,
-                                        selected_branch_next_next_next: bool8,
-                                        selected_branch_next_next_next_next: bool8,
-                                        selected_branch_next_next_next_next_next: bool8,
-                                        selected_branch_next_next_next_next_next_next: bool8
-                                    ) -> RouteOptions
-                                        requires index <= count
-                                        terminates by count - index
-                                        reaches |virtual_memory|::OsPageMemory
-                                        crashes? Trap
-                                        crashes? Abort
-                                        requires selected_branch
-                                        requires !(selected_branch_next)
-                                        requires !(selected_branch_next_next)
-                                        requires !(selected_branch_next_next_next)
-                                        requires !(selected_branch_next_next_next_next)
-                                        requires !(selected_branch_next_next_next_next_next)
-                                        requires selected_branch_next_next_next_next_next_next
-                                    {
-                                        parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 3u8))
-                                    }
-
-                                    machine parse_loop_step_13(
-                                        packed: @[u8],
-                                        spans: @[u8],
-                                        count: u64,
-                                        index: u64,
-                                        options: RouteOptions,
-                                        selected_branch: bool8,
-                                        arg: @[u8],
-                                        selected_branch_next: bool8,
-                                        selected_branch_next_next: bool8,
-                                        selected_branch_next_next_next: bool8,
-                                        selected_branch_next_next_next_next: bool8,
-                                        selected_branch_next_next_next_next_next: bool8,
-                                        selected_branch_next_next_next_next_next_next: bool8
-                                    ) -> RouteOptions
-                                        requires index <= count
-                                        terminates by count - index
-                                        reaches |virtual_memory|::OsPageMemory
-                                        crashes? Trap
-                                        crashes? Abort
-                                        requires selected_branch
-                                        requires !(selected_branch_next)
-                                        requires !(selected_branch_next_next)
-                                        requires !(selected_branch_next_next_next)
-                                        requires !(selected_branch_next_next_next_next)
-                                        requires !(selected_branch_next_next_next_next_next)
-                                        requires !(selected_branch_next_next_next_next_next_next)
-                                    {
-                                        let selected_branch_next_next_next_next_next_next_next: bool8 = is_value_option(arg);
-                                        transition selected_branch_next_next_next_next_next_next_next {
-                                            true ->
-                                                parse_loop_step_14(
-                                                    packed,
-                                                    spans,
-                                                    count,
-                                                    index,
-                                                    move options,
-                                                    selected_branch,
-                                                    arg,
-                                                    selected_branch_next,
-                                                    selected_branch_next_next,
-                                                    selected_branch_next_next_next,
-                                                    selected_branch_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next_next_next
-                                                ),
-                                            false ->
-                                                parse_loop_step_15(
-                                                    packed,
-                                                    spans,
-                                                    count,
-                                                    index,
-                                                    move options,
-                                                    selected_branch,
-                                                    arg,
-                                                    selected_branch_next,
-                                                    selected_branch_next_next,
-                                                    selected_branch_next_next_next,
-                                                    selected_branch_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next_next,
-                                                    selected_branch_next_next_next_next_next_next_next
-                                                )
-                                        }
-
-                                        machine parse_loop_step_14(
-                                            packed: @[u8],
-                                            spans: @[u8],
-                                            count: u64,
-                                            index: u64,
-                                            options: RouteOptions,
-                                            selected_branch: bool8,
-                                            arg: @[u8],
-                                            selected_branch_next: bool8,
-                                            selected_branch_next_next: bool8,
-                                            selected_branch_next_next_next: bool8,
-                                            selected_branch_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next_next_next: bool8
-                                        ) -> RouteOptions
-                                            requires index <= count
-                                            terminates by count - index
-                                            reaches |virtual_memory|::OsPageMemory
-                                            crashes? Trap
-                                            crashes? Abort
-                                            requires selected_branch
-                                            requires !(selected_branch_next)
-                                            requires !(selected_branch_next_next)
-                                            requires !(selected_branch_next_next_next)
-                                            requires !(selected_branch_next_next_next_next)
-                                            requires !(selected_branch_next_next_next_next_next)
-                                            requires !(selected_branch_next_next_next_next_next_next)
-                                            requires selected_branch_next_next_next_next_next_next_next
-                                        {
-                                            transition index + 1u64 >= count {
-                                                true -> fail_route_options(move options, 2u32, "expected option value"),
+                                            match |byte_buffer|::bytes_equal(arg, "--reuse-stages") {
+                                                true -> set_flag(move options, 1u8),
                                                 false ->
-                                                    parse_loop_step_16(
-                                                        packed,
-                                                        spans,
-                                                        count,
-                                                        index,
-                                                        move options,
-                                                        selected_branch,
-                                                        arg,
-                                                        selected_branch_next,
-                                                        selected_branch_next_next,
-                                                        selected_branch_next_next_next,
-                                                        selected_branch_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next_next
-                                                    )
+                                                    match |byte_buffer|::bytes_equal(arg, "--full-input") {
+                                                        true -> set_flag(move options, 2u8),
+                                                        false ->
+                                                            match |byte_buffer|::bytes_equal(arg, "--plan") {
+                                                                true -> set_flag(move options, 3u8),
+                                                                false ->
+                                                                    match is_value_option(arg) {
+                                                                        true ->
+                                                                            match index + 1u64 >= count {
+                                                                                true -> {
+                                                                                    keep_going = false;
+                                                                                    fail_route_options(move options, 2u32, "expected option value")
+                                                                                },
+                                                                                false -> {
+                                                                                    let value_outcome: ArgSliceOutcome = read_arg_slice(
+                                                                                        packed,
+                                                                                        spans,
+                                                                                        index + 1u64
+                                                                                    );
+                                                                                    match value_outcome.ok {
+                                                                                        false -> {
+                                                                                            keep_going = false;
+                                                                                            fail_route_options(move options, 2u32, "invalid option value span")
+                                                                                        },
+                                                                                        true -> {
+                                                                                            next_index = index + 2u64;
+                                                                                            apply_value_option(move options, arg, value_outcome.value)
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                        false -> {
+                                                                            let eq_split: EqualsOptionSplitOutcome = split_equals_option(arg);
+                                                                            match eq_split.has_equals && is_value_option(eq_split.flag) {
+                                                                                true -> apply_value_option(move options, eq_split.flag, eq_split.value),
+                                                                                false ->
+                                                                                    match |byte_buffer|::bytes_starts_with(arg, "-") {
+                                                                                        true -> {
+                                                                                            keep_going = false;
+                                                                                            fail_route_options(move options, 2u32, "unrecognized CLI option")
+                                                                                        },
+                                                                                        false -> set_output_positional(move options, arg)
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
                                             }
-
-                                            machine parse_loop_step_16(
-                                                packed: @[u8],
-                                                spans: @[u8],
-                                                count: u64,
-                                                index: u64,
-                                                options: RouteOptions,
-                                                selected_branch: bool8,
-                                                arg: @[u8],
-                                                selected_branch_next: bool8,
-                                                selected_branch_next_next: bool8,
-                                                selected_branch_next_next_next: bool8,
-                                                selected_branch_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next_next: bool8
-                                            ) -> RouteOptions
-                                                requires index <= count
-                                                terminates by count - index
-                                                reaches |virtual_memory|::OsPageMemory
-                                                crashes? Trap
-                                                crashes? Abort
-                                                requires selected_branch
-                                                requires !(selected_branch_next)
-                                                requires !(selected_branch_next_next)
-                                                requires !(selected_branch_next_next_next)
-                                                requires !(selected_branch_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next)
-                                                requires selected_branch_next_next_next_next_next_next_next
-                                                requires index + 1u64 < count
-                                            {
-                                                let value_outcome: ArgSliceOutcome = read_arg_slice(packed, spans, index + 1u64);
-                                                transition value_outcome.ok {
-                                                    false -> fail_route_options(move options, 2u32, "invalid option value span"),
-                                                    true ->
-                                                        parse_loop_step_19(
-                                                            packed,
-                                                            spans,
-                                                            count,
-                                                            index,
-                                                            move options,
-                                                            selected_branch,
-                                                            arg,
-                                                            selected_branch_next,
-                                                            selected_branch_next_next,
-                                                            selected_branch_next_next_next,
-                                                            selected_branch_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next_next,
-                                                            value_outcome
-                                                        )
-                                                }
-
-                                                machine parse_loop_step_19(
-                                                    packed: @[u8],
-                                                    spans: @[u8],
-                                                    count: u64,
-                                                    index: u64,
-                                                    options: RouteOptions,
-                                                    selected_branch: bool8,
-                                                    arg: @[u8],
-                                                    selected_branch_next: bool8,
-                                                    selected_branch_next_next: bool8,
-                                                    selected_branch_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next_next: bool8,
-                                                    value_outcome: ArgSliceOutcome
-                                                ) -> RouteOptions
-                                                    requires index <= count
-                                                    terminates by count - index
-                                                    reaches |virtual_memory|::OsPageMemory
-                                                    crashes? Trap
-                                                    crashes? Abort
-                                                    requires selected_branch
-                                                    requires !(selected_branch_next)
-                                                    requires !(selected_branch_next_next)
-                                                    requires !(selected_branch_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next_next)
-                                                    requires selected_branch_next_next_next_next_next_next_next
-                                                    requires index + 1u64 < count
-                                                    requires value_outcome.ok
-                                                {
-                                                    parse_loop(packed, spans, count, index + 2u64, apply_value_option(move options, arg, value_outcome.value))
-                                                }
-                                            }
-                                        }
-
-                                        machine parse_loop_step_15(
-                                            packed: @[u8],
-                                            spans: @[u8],
-                                            count: u64,
-                                            index: u64,
-                                            options: RouteOptions,
-                                            selected_branch: bool8,
-                                            arg: @[u8],
-                                            selected_branch_next: bool8,
-                                            selected_branch_next_next: bool8,
-                                            selected_branch_next_next_next: bool8,
-                                            selected_branch_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next_next: bool8,
-                                            selected_branch_next_next_next_next_next_next_next: bool8
-                                        ) -> RouteOptions
-                                            requires index <= count
-                                            terminates by count - index
-                                            reaches |virtual_memory|::OsPageMemory
-                                            crashes? Trap
-                                            crashes? Abort
-                                            requires selected_branch
-                                            requires !(selected_branch_next)
-                                            requires !(selected_branch_next_next)
-                                            requires !(selected_branch_next_next_next)
-                                            requires !(selected_branch_next_next_next_next)
-                                            requires !(selected_branch_next_next_next_next_next)
-                                            requires !(selected_branch_next_next_next_next_next_next)
-                                            requires !(selected_branch_next_next_next_next_next_next_next)
-                                        {
-                                            let eq_split: EqualsOptionSplitOutcome = split_equals_option(arg);
-                                            let selected_branch_next_next_next_next_next_next_next_next: bool8 = eq_split.has_equals && is_value_option(eq_split.flag);
-                                            transition selected_branch_next_next_next_next_next_next_next_next {
-                                                true ->
-                                                    parse_loop_step_17(
-                                                        packed,
-                                                        spans,
-                                                        count,
-                                                        index,
-                                                        move options,
-                                                        selected_branch,
-                                                        selected_branch_next,
-                                                        selected_branch_next_next,
-                                                        selected_branch_next_next_next,
-                                                        selected_branch_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next_next_next,
-                                                        eq_split
-                                                    ),
-                                                false ->
-                                                    parse_loop_step_18(
-                                                        packed,
-                                                        spans,
-                                                        count,
-                                                        index,
-                                                        move options,
-                                                        selected_branch,
-                                                        arg,
-                                                        selected_branch_next,
-                                                        selected_branch_next_next,
-                                                        selected_branch_next_next_next,
-                                                        selected_branch_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next_next,
-                                                        selected_branch_next_next_next_next_next_next_next_next
-                                                    )
-                                            }
-
-                                            machine parse_loop_step_17(
-                                                packed: @[u8],
-                                                spans: @[u8],
-                                                count: u64,
-                                                index: u64,
-                                                options: RouteOptions,
-                                                selected_branch: bool8,
-                                                selected_branch_next: bool8,
-                                                selected_branch_next_next: bool8,
-                                                selected_branch_next_next_next: bool8,
-                                                selected_branch_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next_next_next: bool8,
-                                                eq_split: EqualsOptionSplitOutcome
-                                            ) -> RouteOptions
-                                                requires index <= count
-                                                terminates by count - index
-                                                reaches |virtual_memory|::OsPageMemory
-                                                crashes? Trap
-                                                crashes? Abort
-                                                requires selected_branch
-                                                requires !(selected_branch_next)
-                                                requires !(selected_branch_next_next)
-                                                requires !(selected_branch_next_next_next)
-                                                requires !(selected_branch_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next_next)
-                                                requires selected_branch_next_next_next_next_next_next_next_next
-                                            {
-                                                parse_loop(packed, spans, count, index + 1u64, apply_value_option(move options, eq_split.flag, eq_split.value))
-                                            }
-
-                                            machine parse_loop_step_18(
-                                                packed: @[u8],
-                                                spans: @[u8],
-                                                count: u64,
-                                                index: u64,
-                                                options: RouteOptions,
-                                                selected_branch: bool8,
-                                                arg: @[u8],
-                                                selected_branch_next: bool8,
-                                                selected_branch_next_next: bool8,
-                                                selected_branch_next_next_next: bool8,
-                                                selected_branch_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next_next: bool8,
-                                                selected_branch_next_next_next_next_next_next_next_next: bool8
-                                            ) -> RouteOptions
-                                                requires index <= count
-                                                terminates by count - index
-                                                reaches |virtual_memory|::OsPageMemory
-                                                crashes? Trap
-                                                crashes? Abort
-                                                requires selected_branch
-                                                requires !(selected_branch_next)
-                                                requires !(selected_branch_next_next)
-                                                requires !(selected_branch_next_next_next)
-                                                requires !(selected_branch_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next_next)
-                                                requires !(selected_branch_next_next_next_next_next_next_next_next)
-                                            {
-                                                let selected_branch_next_next_next_next_next_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(
-                                                    arg,
-                                                    "-"
-                                                );
-                                                transition selected_branch_next_next_next_next_next_next_next_next_next {
-                                                    true -> fail_route_options(move options, 2u32, "unrecognized CLI option"),
-                                                    false ->
-                                                        parse_loop_step_20(
-                                                            packed,
-                                                            spans,
-                                                            count,
-                                                            index,
-                                                            move options,
-                                                            selected_branch,
-                                                            arg,
-                                                            selected_branch_next,
-                                                            selected_branch_next_next,
-                                                            selected_branch_next_next_next,
-                                                            selected_branch_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next_next_next,
-                                                            selected_branch_next_next_next_next_next_next_next_next_next
-                                                        )
-                                                }
-
-                                                machine parse_loop_step_20(
-                                                    packed: @[u8],
-                                                    spans: @[u8],
-                                                    count: u64,
-                                                    index: u64,
-                                                    options: RouteOptions,
-                                                    selected_branch: bool8,
-                                                    arg: @[u8],
-                                                    selected_branch_next: bool8,
-                                                    selected_branch_next_next: bool8,
-                                                    selected_branch_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next_next_next: bool8,
-                                                    selected_branch_next_next_next_next_next_next_next_next_next: bool8
-                                                ) -> RouteOptions
-                                                    requires index <= count
-                                                    terminates by count - index
-                                                    reaches |virtual_memory|::OsPageMemory
-                                                    crashes? Trap
-                                                    crashes? Abort
-                                                    requires selected_branch
-                                                    requires !(selected_branch_next)
-                                                    requires !(selected_branch_next_next)
-                                                    requires !(selected_branch_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next_next_next_next)
-                                                    requires !(selected_branch_next_next_next_next_next_next_next_next_next)
-                                                {
-                                                    parse_loop(packed, spans, count, index + 1u64, set_output_positional(move options, arg))
-                                                }
-                                            }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
+            };
+            let final_next_index: u64 = next_index;
+            transition keep_going && final_next_index > index && final_next_index <= count {
+                false -> move next_options,
+                true -> parse_loop(packed, spans, count, final_next_index, move next_options)
             }
         }
     }
@@ -3821,10 +3080,9 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: PlannerState = match
-        state.has_gamma_interp {
-            true -> move
-            state, false -> {
+        let outcome: PlannerState = match state.has_gamma_interp {
+            true -> move state,
+            false -> {
                 let {
                     plan,
                     has_gamma_interp as _,
@@ -3858,8 +3116,7 @@ public machine build_route_plan(
                     direct_delta_ref: move direct_delta_ref
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -4436,12 +3693,12 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: PlannerStepOutcome = match
-        state.has_direct_delta {
+        let outcome: PlannerStepOutcome = match state.has_direct_delta {
             true -> {
                 let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.direct_delta_ref, "delta-interpreter");
                 PlannerStepOutcome { state: move state, reference: move reference_copy }
-            }, false -> {
+            },
+            false -> {
                 let after_asm: PlannerState = append_state_step(
                     move state,
                     STEP_ASSEMBLE_DIRECT_DELTA,
@@ -4457,8 +3714,7 @@ public machine build_route_plan(
                 let cached_state: PlannerState = set_direct_delta_cache(move built_state, @built_ref);
                 PlannerStepOutcome { state: move cached_state, reference: move built_ref }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -4470,12 +3726,12 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: PlannerStepOutcome = match
-        state.has_delta_compiler {
+        let outcome: PlannerStepOutcome = match state.has_delta_compiler {
             true -> {
                 let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.delta_compiler_ref, "delta-compiler");
                 PlannerStepOutcome { state: move state, reference: move reference_copy }
-            }, false -> {
+            },
+            false -> {
                 let after_dc: PlannerState = append_state_step(
                     move state,
                     STEP_ASSEMBLE_DELTA_COMPILER,
@@ -4491,8 +3747,7 @@ public machine build_route_plan(
                 let cached_state: PlannerState = set_delta_compiler_cache(move built_state, @built_ref);
                 PlannerStepOutcome { state: move cached_state, reference: move built_ref }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -4503,20 +3758,10 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: PlannerState = match
-        state.has_support {
-            true -> move state, false -> set_support_cached(append_state_step(
-                move state,
-                STEP_ASSEMBLE_DELTA_SUPPORT,
-                0u8,
-                false,
-                "assemble Delta support",
-                "support.bin",
-                "",
-                ""
-            ))
-        }
-        ;
+        let outcome: PlannerState = match state.has_support {
+            true -> move state,
+            false -> set_support_cached(append_state_step(move state, STEP_ASSEMBLE_DELTA_SUPPORT, 0u8, false, "assemble Delta support", "support.bin", "", ""))
+        };
         outcome
     }
 
