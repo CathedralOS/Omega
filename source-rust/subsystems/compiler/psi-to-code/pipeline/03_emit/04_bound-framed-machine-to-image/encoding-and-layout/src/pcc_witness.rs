@@ -26,7 +26,7 @@ use native_pcc_witness::{
 use post_allocation_machine::{PhysicalOperandFootprint, PostAllocationMachineFunction};
 use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{SelectedFunction, SelectedProgramContracts, VirtualRegisterOrigin};
-use semantic_vocabulary::{MachineId, ObligationId, OperationId};
+use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 use target::{Architecture, NativeTarget, ObjectFormat};
 use terminal_psi::TerminalPsiIdentity;
@@ -34,11 +34,11 @@ use terminal_psi::TerminalPsiIdentity;
 pub(crate) struct StreamedFunctionWitness {
     pub(crate) machine: MachineId,
     pub(crate) code_byte_count: u32,
-    pub(crate) prologue_len: u16,
+    pub(crate) prologue_len: u32,
     pub(crate) epilogue_count: u16,
     pub(crate) committed_frame_bytes: u32,
     pub(crate) red_zone_bytes: u16,
-    pub(crate) stack_probe_touches: u16,
+    pub(crate) stack_probe_touches: u32,
     pub(crate) callee_saved_gpr_mask: u32,
     pub(crate) callee_saved_vec_mask: u32,
     pub(crate) function_flags: u16,
@@ -163,13 +163,14 @@ pub(crate) fn capture_function_witness(
     architecture: Architecture,
     peephole_rewritten: &[bool],
 ) -> StreamedFunctionWitness {
-    let code_byte_count = fragment.byte_count as u32;
-    let prologue_len = applied_frame.prologue_byte_count as u16;
+    let source_machine = contracts.original_machine(selected.machine);
+    let code_byte_count = u32::try_from(fragment.byte_count).unwrap_or(u32::MAX);
+    let prologue_len = u32::try_from(applied_frame.prologue_byte_count).unwrap_or(u32::MAX);
     let mut epilogue_count = 0u16;
 
     let mut committed_frame_bytes = 0u32;
     let mut red_zone_bytes = 0u16;
-    let mut stack_probe_touches = 0u16;
+    let mut stack_probe_touches = 0u32;
     let mut callee_saved_gpr_mask = 0u32;
     let mut callee_saved_vec_mask = 0u32;
     let mut function_flags = 0u16;
@@ -180,7 +181,7 @@ pub(crate) fn capture_function_witness(
     if let Some(layout) = frame_layout {
         committed_frame_bytes = layout.unwind.released_bytes as u32;
         red_zone_bytes = layout.red_zone_resident_bytes as u16;
-        stack_probe_touches = layout.stack_probe.touches as u16;
+        stack_probe_touches = layout.stack_probe.touches;
         if layout.contains_call {
             function_flags |= FUNCTION_FLAG_CONTAINS_CALL;
         }
@@ -214,7 +215,7 @@ pub(crate) fn capture_function_witness(
         raw_spans.push(OpSpan {
             psi_op_id: 0,
             code_offset: applied_frame.prologue_function_offset as u32,
-            code_len: u32::from(prologue_len),
+            code_len: prologue_len,
             flags: OP_SPAN_FLAG_PROLOGUE,
         });
     }
@@ -313,19 +314,20 @@ pub(crate) fn capture_function_witness(
                 }
             }
 
-            let first_raw_op = span.provenance.operations.first().copied();
-            let op_is_abstract_inlined = first_raw_op.is_some_and(|op_id| {
-                contracts
-                    .resolve_inlined_operation(selected.machine, op_id)
-                    .0
-                    != selected.machine
-            });
+            let resolved_first_op = span
+                .provenance
+                .operations
+                .first()
+                .copied()
+                .map(|op_id| contracts.resolve_inlined_operation(selected.machine, op_id));
+            let op_is_abstract_inlined = resolved_first_op
+                .is_some_and(|(owner, _)| owner != selected.machine && owner != source_machine);
             let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
             let psi_op_id = if is_inlined {
                 0
             } else {
-                first_raw_op
-                    .and_then(|id| u32::try_from(id.get()).ok())
+                resolved_first_op
+                    .and_then(|(_, origin_op)| u32::try_from(origin_op.get()).ok())
                     .unwrap_or(0)
             };
 
@@ -410,50 +412,26 @@ pub(crate) fn capture_function_witness(
                 &mut obligations,
             );
 
-            // Record static `.psi` obligation entries for non-inlined and inlined provenance.
+            // Record static `.psi` obligation entries for caller and inlined provenance.
+            // Stage 01 (`attribute_inlined_obligations`) already separates ownership:
+            // `span.provenance.obligations` carries only the enclosing machine's `.psi`
+            // obligation IDs, while `span.provenance.inlined_obligations()` carries
+            // already-resolved `(origin_machine, origin_obligation)` pairs.
             for obligation in &span.provenance.obligations {
-                let (owner_machine, resolved_obligation) = resolve_span_obligation(
-                    selected.machine,
-                    contracts,
-                    &span.provenance.operations,
-                    span.provenance.inlined_machine(),
-                    *obligation,
-                );
-                if owner_machine == selected.machine {
-                    if let Ok(obl_u32) = u32::try_from(resolved_obligation.get()) {
-                        obligations.push(ObligationEntry {
-                            obligation_id: obl_u32,
-                            kind: ObligationKind::CheckedPsiStaticDischarge,
-                            flags: 0,
-                            owner_machine_id: 0,
-                            cert_or_trap_offset: u32::MAX,
-                            psi_op_id,
-                        });
-                    }
-                } else if let (Ok(owner_u32), Ok(obl_u32)) = (
-                    u32::try_from(owner_machine.get()),
-                    u32::try_from(resolved_obligation.get()),
-                ) {
+                if let Ok(obl_u32) = u32::try_from(obligation.get()) {
                     obligations.push(ObligationEntry {
                         obligation_id: obl_u32,
                         kind: ObligationKind::CheckedPsiStaticDischarge,
-                        flags: OBLIGATION_FLAG_INLINED,
-                        owner_machine_id: owner_u32,
+                        flags: 0,
+                        owner_machine_id: 0,
                         cert_or_trap_offset: u32::MAX,
-                        psi_op_id: 0,
+                        psi_op_id,
                     });
                 }
             }
             for &(inlined_machine, obligation) in span.provenance.inlined_obligations() {
-                let (owner_machine, resolved_obligation) = resolve_span_obligation(
-                    selected.machine,
-                    contracts,
-                    &span.provenance.operations,
-                    Some(inlined_machine),
-                    obligation,
-                );
-                if owner_machine == selected.machine {
-                    if let Ok(obl_u32) = u32::try_from(resolved_obligation.get()) {
+                if inlined_machine == source_machine {
+                    if let Ok(obl_u32) = u32::try_from(obligation.get()) {
                         obligations.push(ObligationEntry {
                             obligation_id: obl_u32,
                             kind: ObligationKind::CheckedPsiStaticDischarge,
@@ -464,8 +442,8 @@ pub(crate) fn capture_function_witness(
                         });
                     }
                 } else if let (Ok(owner_u32), Ok(obl_u32)) = (
-                    u32::try_from(owner_machine.get()),
-                    u32::try_from(resolved_obligation.get()),
+                    u32::try_from(inlined_machine.get()),
+                    u32::try_from(obligation.get()),
                 ) {
                     obligations.push(ObligationEntry {
                         obligation_id: obl_u32,
@@ -682,7 +660,7 @@ pub(crate) fn capture_function_witness(
                 origin.home_flags
             };
             if origin.is_entry_param && is_first_run_of_register {
-                live_start = live_start.min(u32::from(prologue_len));
+                live_start = live_start.min(prologue_len);
             }
             if live_start <= live_end && live_end <= code_byte_count {
                 homes.push(HomeEntry {
@@ -734,66 +712,6 @@ pub(crate) fn capture_function_witness(
         homes: Arc::from(homes),
         obligations: Arc::from(obligations),
     }
-}
-
-/// Resolves an obligation attached to an emitted instruction span back to its
-/// true owning `(MachineId, ObligationId)` in the checked `.psi` module.
-fn resolve_span_obligation(
-    machine: MachineId,
-    contracts: &SelectedProgramContracts,
-    span_operations: &[OperationId],
-    inlined_hint: Option<MachineId>,
-    obligation: ObligationId,
-) -> (MachineId, ObligationId) {
-    if let Some(origins) = contracts.inlined_origins_for(machine) {
-        let obligation_rows = origins.obligations();
-        if !obligation_rows.is_empty() {
-            for &op_id in span_operations {
-                if let Ok(index) = obligation_rows
-                    .binary_search_by_key(&(op_id, obligation), |row| {
-                        (row.operation, row.obligation)
-                    })
-                {
-                    let row = obligation_rows[index];
-                    return (row.origin_machine, row.origin_obligation);
-                }
-            }
-            // Fresh obligation IDs synthesized when remapping caller arguments into
-            // an inlined callee are unique per machine; fall back to matching by
-            // obligation ID when fusion or elision dropped the original op handle.
-            let mut matched: Option<(MachineId, ObligationId)> = None;
-            let mut ambiguous = false;
-            for row in obligation_rows {
-                if row.obligation == obligation {
-                    let candidate = (row.origin_machine, row.origin_obligation);
-                    match matched {
-                        None => matched = Some(candidate),
-                        Some(existing) if existing == candidate => {}
-                        Some(_) => {
-                            ambiguous = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !ambiguous && let Some(resolved) = matched {
-                return resolved;
-            }
-        }
-    }
-    if let Some(hint) = inlined_hint {
-        return (hint, obligation);
-    }
-    if let Some((&first_op, rest)) = span_operations.split_first() {
-        let first_owner = contracts.resolve_inlined_operation(machine, first_op).0;
-        if rest
-            .iter()
-            .all(|&op_id| contracts.resolve_inlined_operation(machine, op_id).0 == first_owner)
-        {
-            return (first_owner, obligation);
-        }
-    }
-    (machine, obligation)
 }
 
 /// Whether the bytes immediately preceding an x86-64 `ud2` at `trap_position`

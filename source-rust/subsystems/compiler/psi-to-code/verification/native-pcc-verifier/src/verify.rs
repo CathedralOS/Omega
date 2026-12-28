@@ -130,8 +130,8 @@ pub enum NativePccError {
     },
     StackProbeMissing {
         machine_id: u64,
-        required_touches: u16,
-        observed_touches: u16,
+        required_touches: u32,
+        observed_touches: u32,
     },
     InvalidBranchTarget {
         machine_id: u64,
@@ -740,7 +740,7 @@ fn verify_x86_64_function(
                 detail: "non-zero prologue_len with no OpSpans",
             })?;
         if (first_span.flags & OP_SPAN_FLAG_PROLOGUE) == 0
-            || first_span.code_len != u32::from(function.prologue_len)
+            || first_span.code_len != function.prologue_len
         {
             return Err(NativePccError::PrologueInvariantViolation {
                 machine_id,
@@ -758,11 +758,11 @@ fn verify_x86_64_function(
     let mut prologue_sp_delta = 0i64;
     let mut prologue_saved_gpr = 0u16;
     let mut prologue_saved_vec = 0u32;
-    let mut prologue_probe_touches = 0u16;
+    let mut prologue_probe_touches = 0u32;
     let mut prologue_has_probe_loop_backedge = false;
 
     for record in &decoded_insns {
-        if record.offset >= u32::from(function.prologue_len) {
+        if record.offset >= function.prologue_len {
             break;
         }
         let insn = record.insn;
@@ -828,7 +828,7 @@ fn verify_x86_64_function(
         if prologue_sp_delta != expected_prologue_delta {
             return Err(NativePccError::StackPointerUnbalanced {
                 machine_id,
-                offset: u32::from(function.prologue_len),
+                offset: function.prologue_len,
                 expected_delta: expected_prologue_delta,
                 actual_delta: prologue_sp_delta,
             });
@@ -1399,6 +1399,155 @@ fn finalize_x86_epilogue(
     Ok(())
 }
 
+const AARCH64_CPU_PROBE_SPAN_BYTES: u32 = 352;
+const AARCH64_CPU_PROBE_FRAME_BYTES: i64 = 688;
+const AARCH64_CPU_PROBE_CALL_OFFSET: u32 = 144;
+const AARCH64_CPU_PROBE_NAME_OFFSET: usize = 320;
+const AARCH64_CPU_PROBE_SUB_SP_WORD: u32 = 0xd10a_c3ff; // sub sp, sp, #688
+const AARCH64_CPU_PROBE_LR_SAVE_WORD: u32 = 0xa909_27fe; // stp x30, x9, [sp, #144]
+const AARCH64_CPU_PROBE_LR_RESTORE_WORD: u32 = 0xa949_27fe; // ldp x30, x9, [sp, #144]
+const AARCH64_CPU_PROBE_DARWIN_KEYS: [&[u8]; 5] = [
+    b"hw.optional.neon",
+    b"hw.optional.arm.FEAT_DotProd",
+    b"hw.optional.arm.FEAT_PMULL",
+    b"hw.optional.arm.FEAT_SHA3",
+    b"hw.optional.arm.FEAT_SVE",
+];
+
+/// Validates the trailing inline literal pool of a hosted AArch64 CPU feature probe
+/// stub (`[branch_end..352)`): zero padding through byte 320, followed by either all
+/// zeros (ELF/COFF) or one exact NUL-terminated Darwin sysctl ASCII key + zeros.
+fn is_valid_aarch64_cpu_probe_tail(span_bytes: &[u8], branch_end: usize) -> bool {
+    if span_bytes.len() != AARCH64_CPU_PROBE_SPAN_BYTES as usize
+        || branch_end > AARCH64_CPU_PROBE_NAME_OFFSET
+    {
+        return false;
+    }
+    if span_bytes[branch_end..AARCH64_CPU_PROBE_NAME_OFFSET]
+        .iter()
+        .any(|&byte| byte != 0)
+    {
+        return false;
+    }
+    let name_slot = &span_bytes[AARCH64_CPU_PROBE_NAME_OFFSET..];
+    if name_slot.iter().all(|&byte| byte == 0) {
+        return true;
+    }
+    AARCH64_CPU_PROBE_DARWIN_KEYS.iter().any(|key| {
+        name_slot.len() > key.len()
+            && name_slot.starts_with(key)
+            && name_slot[key.len()..].iter().all(|&byte| byte == 0)
+    })
+}
+
+/// Strictly decodes and verifies a self-contained hosted AArch64 `CpuFeatureProbe`
+/// stub (`sub sp, sp, #688; ...; bl <probe>@+144; ...; add sp, sp, #688; b +end; <pool>`).
+/// Returns `Some(unreachable_data_start)` only when every instruction, stack transition,
+/// LR save/restore, forward jump, and inline literal byte matches the exact stub contract;
+/// returns `None` to fall back to ordinary word-by-word decoding (which fails closed).
+fn try_decode_aarch64_cpu_probe_span(
+    span: native_pcc_witness::OpSpan,
+    span_bytes: &[u8],
+    span_index: usize,
+    decoded_insns: &mut Vec<DecodedAarch64Record>,
+) -> Option<u32> {
+    if (span.flags & (OP_SPAN_FLAG_PROLOGUE | OP_SPAN_FLAG_EPILOGUE)) != 0
+        || span.code_len != AARCH64_CPU_PROBE_SPAN_BYTES
+        || span_bytes.len() != AARCH64_CPU_PROBE_SPAN_BYTES as usize
+    {
+        return None;
+    }
+    let first_word =
+        u32::from_le_bytes([span_bytes[0], span_bytes[1], span_bytes[2], span_bytes[3]]);
+    if first_word != AARCH64_CPU_PROBE_SUB_SP_WORD {
+        return None;
+    }
+
+    let mut scratch: Vec<DecodedAarch64Record> =
+        Vec::with_capacity(AARCH64_CPU_PROBE_NAME_OFFSET / 4);
+    let mut sp_delta = 0i64;
+    let mut saw_lr_save = false;
+    let mut saw_lr_restore = false;
+    let mut saw_call_at_144 = false;
+    let mut local_offset = 0u32;
+
+    while (local_offset as usize) < AARCH64_CPU_PROBE_NAME_OFFSET {
+        let word_slice = &span_bytes[local_offset as usize..local_offset as usize + 4];
+        let word = u32::from_le_bytes([word_slice[0], word_slice[1], word_slice[2], word_slice[3]]);
+        let decoded = decode_aarch64_word(word_slice).ok()?;
+        if word == AARCH64_CPU_PROBE_LR_SAVE_WORD && local_offset < AARCH64_CPU_PROBE_CALL_OFFSET {
+            saw_lr_save = true;
+        }
+        if word == AARCH64_CPU_PROBE_LR_RESTORE_WORD && local_offset > AARCH64_CPU_PROBE_CALL_OFFSET
+        {
+            saw_lr_restore = true;
+        }
+        if decoded.stack_delta != 0 {
+            sp_delta += i64::from(decoded.stack_delta);
+            if !(-AARCH64_CPU_PROBE_FRAME_BYTES..=0).contains(&sp_delta) {
+                return None;
+            }
+        }
+        match decoded.kind {
+            Aarch64InsnKind::CallRel => {
+                if local_offset != AARCH64_CPU_PROBE_CALL_OFFSET
+                    || saw_call_at_144
+                    || !saw_lr_save
+                    || sp_delta != -AARCH64_CPU_PROBE_FRAME_BYTES
+                {
+                    return None;
+                }
+                saw_call_at_144 = true;
+            }
+            Aarch64InsnKind::BranchRel => {
+                let target = i64::from(local_offset) + i64::from(decoded.rel_branch_target?);
+                if target != i64::from(AARCH64_CPU_PROBE_SPAN_BYTES)
+                    || sp_delta != 0
+                    || !saw_call_at_144
+                    || !saw_lr_save
+                    || !saw_lr_restore
+                {
+                    return None;
+                }
+                let branch_end = (local_offset + 4) as usize;
+                if !is_valid_aarch64_cpu_probe_tail(span_bytes, branch_end) {
+                    return None;
+                }
+                scratch.push(DecodedAarch64Record {
+                    offset: span.code_offset + local_offset,
+                    insn: decoded,
+                    span_index,
+                });
+                decoded_insns.extend(scratch);
+                return Some(span.code_offset + local_offset + 4);
+            }
+            Aarch64InsnKind::Return
+            | Aarch64InsnKind::Trap
+            | Aarch64InsnKind::BranchIndirect
+            | Aarch64InsnKind::CallIndirect
+            | Aarch64InsnKind::CondBranchRel => return None,
+            Aarch64InsnKind::Nop
+            | Aarch64InsnKind::StackAdjust { .. }
+            | Aarch64InsnKind::StackProbeTouch
+            | Aarch64InsnKind::SaveCalleeRegs { .. }
+            | Aarch64InsnKind::RestoreCalleeRegs { .. }
+            | Aarch64InsnKind::Move
+            | Aarch64InsnKind::Alu
+            | Aarch64InsnKind::Load
+            | Aarch64InsnKind::Store
+            | Aarch64InsnKind::VectorOrFloat
+            | Aarch64InsnKind::SystemOrBarrier => {}
+        }
+        scratch.push(DecodedAarch64Record {
+            offset: span.code_offset + local_offset,
+            insn: decoded,
+            span_index,
+        });
+        local_offset += 4;
+    }
+    None
+}
+
 struct DecodedAarch64Record {
     offset: u32,
     insn: DecodedAarch64Insn,
@@ -1453,6 +1602,8 @@ fn verify_aarch64_function(
 
     let mut op_spans = Vec::with_capacity(function.op_span_count as usize);
     let mut decoded_insns = Vec::with_capacity((code_len / 4) as usize);
+    let mut verified_cpu_probe_spans: Vec<usize> = Vec::new();
+    let mut unreachable_data_ranges: Vec<(u32, u32)> = Vec::new();
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
 
@@ -1497,22 +1648,32 @@ fn verify_aarch64_function(
         if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
             observed_epilogues = observed_epilogues.saturating_add(1);
         }
-        let mut word_offset = span.code_offset;
-        while word_offset < span_end {
-            let decoded =
-                decode_aarch64_word(&code_bytes[word_offset as usize..]).map_err(|error| {
-                    NativePccError::Aarch64DecodeFailed {
-                        machine_id,
-                        offset: word_offset,
-                        error,
-                    }
-                })?;
-            decoded_insns.push(DecodedAarch64Record {
-                offset: word_offset,
-                insn: decoded,
-                span_index,
-            });
-            word_offset += 4;
+        if let Some(data_start) = try_decode_aarch64_cpu_probe_span(
+            span,
+            &code_bytes[span.code_offset as usize..span_end as usize],
+            span_index,
+            &mut decoded_insns,
+        ) {
+            verified_cpu_probe_spans.push(span_index);
+            unreachable_data_ranges.push((data_start, span_end));
+        } else {
+            let mut word_offset = span.code_offset;
+            while word_offset < span_end {
+                let decoded =
+                    decode_aarch64_word(&code_bytes[word_offset as usize..]).map_err(|error| {
+                        NativePccError::Aarch64DecodeFailed {
+                            machine_id,
+                            offset: word_offset,
+                            error,
+                        }
+                    })?;
+                decoded_insns.push(DecodedAarch64Record {
+                    offset: word_offset,
+                    insn: decoded,
+                    span_index,
+                });
+                word_offset += 4;
+            }
         }
         if (span.flags & OP_SPAN_FLAG_RETURN) != 0
             && !decoded_insns
@@ -1586,11 +1747,28 @@ fn verify_aarch64_function(
         });
     }
 
+    if function.prologue_len > 0 {
+        let first_span = op_spans
+            .first()
+            .ok_or(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "non-zero prologue_len with no OpSpans",
+            })?;
+        if (first_span.flags & OP_SPAN_FLAG_PROLOGUE) == 0
+            || first_span.code_len != function.prologue_len
+        {
+            return Err(NativePccError::PrologueInvariantViolation {
+                machine_id,
+                detail: "first OpSpan does not match declared prologue_len",
+            });
+        }
+    }
+
     // AArch64 prologue / epilogue frame & callee-saved invariants.
     let mut prologue_sp_delta = 0i64;
     let mut prologue_saved_gpr = 0u32;
     let mut prologue_saved_vec = 0u32;
-    let mut prologue_probe_touches = 0u16;
+    let mut prologue_probe_touches = 0u32;
     let mut emitted_psi_ops: Vec<u32> = Vec::with_capacity(psi_summary.operations.len());
     let mut current_epi_span: Option<usize> = None;
     let mut epi_sp_delta = 0i64;
@@ -1709,7 +1887,13 @@ fn verify_aarch64_function(
                     | Aarch64InsnKind::Return
                     | Aarch64InsnKind::Trap
             );
-            if is_control_flow && body_span_sp_delta != 0 {
+            let is_verified_cpu_probe_call = insn.kind == Aarch64InsnKind::CallRel
+                && record.offset == span.code_offset + AARCH64_CPU_PROBE_CALL_OFFSET
+                && body_span_sp_delta == -AARCH64_CPU_PROBE_FRAME_BYTES
+                && verified_cpu_probe_spans
+                    .binary_search(&record.span_index)
+                    .is_ok();
+            if is_control_flow && body_span_sp_delta != 0 && !is_verified_cpu_probe_call {
                 return Err(NativePccError::StackPointerUnbalanced {
                     machine_id,
                     offset: record.offset,
@@ -1748,7 +1932,14 @@ fn verify_aarch64_function(
                 && insn.kind == Aarch64InsnKind::BranchRel;
             if !is_tail {
                 let target = i64::from(record.offset) + i64::from(rel);
-                if target < 0 || target >= i64::from(code_len) || target % 4 != 0 {
+                let hits_unreachable_data = unreachable_data_ranges
+                    .iter()
+                    .any(|&(start, end)| target >= i64::from(start) && target < i64::from(end));
+                if target < 0
+                    || target >= i64::from(code_len)
+                    || target % 4 != 0
+                    || hits_unreachable_data
+                {
                     return Err(NativePccError::InvalidBranchTarget {
                         machine_id,
                         offset: record.offset,
@@ -1780,7 +1971,7 @@ fn verify_aarch64_function(
         if prologue_sp_delta != -i64::from(function.committed_frame_bytes) {
             return Err(NativePccError::StackPointerUnbalanced {
                 machine_id,
-                offset: u32::from(function.prologue_len),
+                offset: function.prologue_len,
                 expected_delta: -i64::from(function.committed_frame_bytes),
                 actual_delta: prologue_sp_delta,
             });
