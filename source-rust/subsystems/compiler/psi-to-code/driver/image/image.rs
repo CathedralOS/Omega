@@ -44,6 +44,7 @@ use published_object_verification::RetainedStageInputs;
 use self::object_emission::emit_realization_object;
 
 pub(super) struct PlannedProgramImage<'proposal> {
+    retain_object_readback: bool,
     pcc_psi_index: native_pcc_verifier::PsiVerificationIndex,
     bodies: self::plan_callables::PlannedProgramBodies<'proposal>,
     runtime_provisions: Option<
@@ -98,6 +99,7 @@ pub(super) fn plan_program_image<'proposal>(
     let pcc_psi_index = program_verification_index(artifact, planning.execution);
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     Ok(PlannedProgramImage {
+        retain_object_readback: planning.retain_object_readback,
         pcc_psi_index,
         bodies,
         runtime_provisions,
@@ -111,6 +113,7 @@ pub(super) fn emit_program_image(
     observation: &NativePipelineObservation,
 ) -> Result<(native_artifact::ProgramImageInput, RetainedStageInputs), Vec<Diagnostic>> {
     let PlannedProgramImage {
+        retain_object_readback,
         pcc_psi_index,
         bodies,
         runtime_provisions,
@@ -122,6 +125,7 @@ pub(super) fn emit_program_image(
     );
     let emitted = emit_realization_object(
         &pcc_psi_index,
+        retain_object_readback,
         bodies,
         runtime_provisions,
         is_shared_library,
@@ -180,6 +184,7 @@ pub(super) fn plan_cohort_program_image<'proposal>(
     let pcc_psi_index = program_verification_index(artifact, planning.execution);
     let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
     Ok(PlannedProgramImage {
+        retain_object_readback: planning.retain_object_readback,
         pcc_psi_index,
         bodies,
         runtime_provisions,
@@ -200,6 +205,7 @@ pub(super) fn emit_cohort_program_image(
     Vec<Diagnostic>,
 > {
     let PlannedProgramImage {
+        retain_object_readback,
         pcc_psi_index,
         bodies,
         runtime_provisions,
@@ -207,6 +213,7 @@ pub(super) fn emit_cohort_program_image(
     } = planned;
     let emitted = self::object_emission::emit_cohort_realization_object(
         &pcc_psi_index,
+        retain_object_readback,
         bodies,
         runtime_provisions,
         cohort_entries,

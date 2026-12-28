@@ -83,6 +83,7 @@ pub struct NativeEmission {
 /// A native invocation whose target provider demand was matched to its authorized
 /// program. Its reviewed assumptions travel to the same entry and installation checks.
 pub struct NativeProgram {
+    retain_object_readback: bool,
     policy_source: driver::inputs::published_application::ProductPolicySource, // Governs how product policies are resolved.
     terminal: RetainedTerminalArtifact, // Authorized Psi artifact and its target proposal.
     suppliers: driver::inputs::components::VerifiedSuppliers, // Verified component suppliers matched to provider demand.
@@ -95,6 +96,13 @@ pub struct NativeProgram {
 }
 
 impl NativeProgram {
+    /// Keep the final function fragments and decoded effects needed to inspect
+    /// this image later. Intermediate compiler stages still stream normally.
+    pub fn with_object_readback(mut self) -> Self {
+        self.retain_object_readback = true;
+        self
+    }
+
     /// Supply an explicit receiving mechanism-classification policy for this
     /// realization (for example, classifying a device-backed port or table).
     pub fn with_terminal_authority_policy(
@@ -196,6 +204,7 @@ impl NativeProgram {
         ) -> Result<T, Vec<Diagnostic>>,
     ) -> Result<T, Vec<Diagnostic>> {
         let Self {
+            retain_object_readback,
             terminal,
             policy_source,
             suppliers,
@@ -210,6 +219,7 @@ impl NativeProgram {
             policy_source,
             suppliers: &suppliers,
             retain_native_stage_inputs,
+            retain_object_readback,
             installation_assumptions: &installation_assumptions,
             private_entry_ram,
             isolated_execution_grant: isolated_execution_grant.as_ref(),

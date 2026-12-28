@@ -59,6 +59,7 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
 
 pub(crate) fn emit_realization_object(
     pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    retain_object_readback: bool,
     roster: super::plan_callables::PlannedProgramBodies<'_>,
     runtime_provisions: Option<
         crate::driver::runtime::NativeRuntimePlan<
@@ -103,9 +104,14 @@ pub(crate) fn emit_realization_object(
         }
         BodyEmissionError::Object(diagnostics) => diagnostics,
     };
-    let physical =
-        compile_body::stream_physical_body(target, None, requirements, false, observation)
-            .map_err(root_error)?;
+    let physical = compile_body::stream_physical_body(
+        target,
+        None,
+        requirements,
+        retain_object_readback,
+        observation,
+    )
+    .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
     let program_entry = physical.stage.facts().semantic.admission.program_entry();
     if is_shared_library {
@@ -340,6 +346,7 @@ pub(crate) fn emit_realization_object(
 
 pub(crate) fn emit_cohort_realization_object(
     pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    retain_object_readback: bool,
     roster: super::plan_callables::PlannedProgramBodies<'_>,
     runtime_provisions: Option<
         crate::driver::runtime::NativeRuntimePlan<
@@ -362,9 +369,14 @@ pub(crate) fn emit_cohort_realization_object(
         }
         BodyEmissionError::Object(diagnostics) => diagnostics,
     };
-    let physical =
-        compile_body::stream_physical_body(target, None, requirements, false, observation)
-            .map_err(root_error)?;
+    let physical = compile_body::stream_physical_body(
+        target,
+        None,
+        requirements,
+        retain_object_readback,
+        observation,
+    )
+    .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
     let native_target = physical.stage.program().frame.instructions.target;
     let mut max_known_stack_bytes = 0u64;

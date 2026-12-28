@@ -203,6 +203,38 @@ fn selectors_require_test_mode() {
 }
 
 #[test]
+fn native_inspection_survives_single_test_and_cohort_selection() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let build = BUILD.replace("linux_x86_64", host.target_name());
+    let arithmetic = ["--group", "Suite::arithmetic"];
+    let storage = ["--group", "Suite::storage"];
+    for (groups, count) in [
+        (arithmetic.to_vec(), 1),
+        ([arithmetic, storage].concat(), 2),
+    ] {
+        let options = [
+            &["build", "--compare-tests", "--target", host.target_name()][..],
+            &groups,
+            &["build.omg"],
+        ]
+        .concat();
+        let (success, report) = project::check(
+            "inspect-selected-tests",
+            &[("build.omg", &build), ("main.omg", PRODUCT)],
+            &options,
+        );
+        assert!(success, "{report}");
+        assert_eq!(
+            report.matches("native/Psi comparison agrees").count(),
+            count,
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn explicit_psi_work_limit_applies_to_single_tests_and_each_cohort_member() {
     let arithmetic = ["--group", "Suite::arithmetic"];
     let storage = ["--group", "Suite::storage"];

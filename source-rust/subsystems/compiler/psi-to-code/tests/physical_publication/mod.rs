@@ -144,10 +144,11 @@ fn emit_body_with_target<'execution>(
     if !retain_native_stage_inputs {
         target.release_replay();
     }
-    let physical = crate::driver::register::compile_body::stream_physical_body_for_unit_fixture(
+    let physical = crate::driver::register::compile_body::stream_physical_body(
         target,
         None,
         Vec::new(),
+        true,
         &observation,
     )
     .unwrap_or_else(|error| match error {

@@ -471,42 +471,7 @@ pub(crate) fn stream_physical_body(
     target: TargetLoweringOutput,
     entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
     requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
-    is_private_or_component: bool,
-    observation: &NativePipelineObservation,
-) -> Result<StreamedPhysicalBody, BodyEmissionError> {
-    stream_physical_body_inner(
-        target,
-        entry_execution,
-        requirements,
-        is_private_or_component,
-        false,
-        observation,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn stream_physical_body_for_unit_fixture(
-    target: TargetLoweringOutput,
-    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
-    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
-    observation: &NativePipelineObservation,
-) -> Result<StreamedPhysicalBody, BodyEmissionError> {
-    stream_physical_body_inner(
-        target,
-        entry_execution,
-        requirements,
-        false,
-        true,
-        observation,
-    )
-}
-
-fn stream_physical_body_inner(
-    target: TargetLoweringOutput,
-    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
-    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
-    is_private_or_component: bool,
-    force_retain_readback: bool,
+    retain_object_readback: bool,
     observation: &NativePipelineObservation,
 ) -> Result<StreamedPhysicalBody, BodyEmissionError> {
     let (plan, target_operations) = checked_target(target).map_err(body_error)?;
@@ -538,10 +503,9 @@ fn stream_physical_body_inner(
         .entries()
         .is_empty();
     let retain_readback = retain_stage_inputs
-        || is_private_or_component
+        || retain_object_readback
         || check_installed_branches
-        || has_installed_interrupts
-        || force_retain_readback;
+        || has_installed_interrupts;
 
     let mut opt_session = selected_rewrites::streaming::PreparedSelectedOptimization::prepare(
         native_target,

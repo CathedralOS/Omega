@@ -681,6 +681,9 @@ pub fn compile_registered_tests(
             .admit_runtime(&[], &mut Vec::new())
             .map(CompletedProduct::from_runtime),
         ExecutionEngine::Native => {
+            // Psi inspects the linked image before it runs the same entry.
+            // This needs final function evidence even for a single test.
+            let prepared = prepared.with_object_readback();
             let image = timings.record_scope(stages::EMIT_TARGET, |timings| {
                 if entries.len() == 1 {
                     prepared
