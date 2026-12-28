@@ -136,17 +136,26 @@ machine history_join(
 // Different incoming histories invalidate earlier observations. A unique
 // block marker outside the instruction range ends the backward walk, but
 // a new observation after the join can still be reused.
+// High-bit tag separating block join markers (`2^31 + block`) from instruction
+// effect identifiers (`1..2^31`) within a 32-bit effect handle.
+public const JOIN_EFFECT_TAG_OFFSET: u64 = 2147483648u64;
+
 public machine join(
     left: u32,
     right: u32,
     destination: u64
 ) -> u32
-    requires destination > 0 && destination <= |lowered_program|::MAX_LOWERED_BLOCKS
+    requires destination > 0u64
 {
-    transition left == right {
+    let outcome: u32 = match left == right {
         true -> left,
-        false -> (|lowered_program|::MAX_LOWERED_INSTS + destination) as u32
-    }
+        false ->
+            match destination < JOIN_EFFECT_TAG_OFFSET {
+                true -> (JOIN_EFFECT_TAG_OFFSET + destination) as u32,
+                false -> 0u32
+            }
+    };
+    outcome
 }
 
 // Unknown effects break reuse. Record the link after checking the current
@@ -731,8 +740,8 @@ machine follow_effects(
     let outcome: JoinQueue = match {
         effect == prior -> JoinQueue::Ready { count: count },
         remaining == 0u64 || effect_id == 0u64 -> JoinQueue::Failed,
-        effect_id > |lowered_program|::MAX_LOWERED_INSTS -> {
-            let slot: u64 = effect_id - |lowered_program|::MAX_LOWERED_INSTS - 1u64;
+        effect_id > JOIN_EFFECT_TAG_OFFSET -> {
+            let slot: u64 = effect_id - JOIN_EFFECT_TAG_OFFSET - 1u64;
             let range: JoinRange = history_join(history, slot);
             match {
                 slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
@@ -864,7 +873,7 @@ public machine unchanged_with_types(
     let outcome: bool8 = match {
         effect == prior -> true,
         remaining == 0 || effect_id == 0 -> false,
-        effect_id > |lowered_program|::MAX_LOWERED_INSTS -> {
+        effect_id > JOIN_EFFECT_TAG_OFFSET -> {
             unchanged_across_joins(program, facts, history, effect, prior, local, field, remaining)
         },
         effect_id <= history.inst_base || effect_id - 1u64 - history.inst_base >= history.inst_count || effect_id > program.insts.length || effect_id > program.inst_count as u64 ->

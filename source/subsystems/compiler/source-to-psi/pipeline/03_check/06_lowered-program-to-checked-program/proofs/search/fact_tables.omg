@@ -746,10 +746,10 @@ machine arm_bound_dir_loop(
     visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> DirectBound
-    requires stack.length <= 1048576u64
+    requires stack.length <= 4294967294u64
     requires sp <= stack.length
-    requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp
+    requires rem_unvisited <= 4294967294u64
+    terminates by 4294967295u64 * rem_unvisited + sp
 {
     let outcome: DirectBound = match sp == 0u64 {
         true -> DirectBound {
@@ -790,7 +790,7 @@ machine arm_bound_dir_loop(
                                                     },
                                                 false -> next_sp
                                             };
-                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                            match (4294967295u64 * next_rem + sp2) < (4294967295u64 * rem_unvisited + sp) {
                                                 true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
                                                 false ->
                                                     DirectBound {
@@ -854,15 +854,15 @@ machine min_visit_cap(
     visited_len: u64
 ) -> u64
     ensures result <= visited_len
-    ensures result <= 1048576u64
+    ensures result <= 4294967294u64
 {
     let bounded_nodes: u64 = match node_len <= visited_len {
         true -> node_len,
         false -> visited_len
     };
-    transition bounded_nodes <= 1048576u64 {
+    transition bounded_nodes <= 4294967294u64 {
         true -> bounded_nodes,
-        false -> 1048576u64
+        false -> 4294967294u64
     }
 }
 
@@ -876,7 +876,7 @@ public machine arm_direct_bound_directions_with_scratch(
 ) -> DirectBound
     requires stack.length >= 1u64
 {
-    let outcome: DirectBound = match stack.length <= 1048576u64 {
+    let outcome: DirectBound = match stack.length <= 4294967294u64 {
         false -> DirectBound {
                 present: false,
                 value_id: target,
@@ -927,16 +927,16 @@ machine collect_arm0_candidates(
     visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
-    requires stack.length <= 1048576u64
+    requires stack.length <= 4294967294u64
     requires sp <= stack.length
     requires cand_len <= cands.length
     requires cand_len <= cand_lower.length
     requires cand_len <= cand_upper.length
-    requires rem_unvisited <= 1048576u64
+    requires rem_unvisited <= 4294967294u64
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
-    terminates by 1048577u64 * rem_unvisited + sp
+    terminates by 4294967295u64 * rem_unvisited + sp
 {
     let outcome: u64 = match sp == 0u64 {
         true -> cand_len,
@@ -967,7 +967,7 @@ machine collect_arm0_candidates(
                                                     },
                                                 false -> next_sp
                                             };
-                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                            match (4294967295u64 * next_rem + sp2) < (4294967295u64 * rem_unvisited + sp) {
                                                 true ->
                                                     collect_arm0_candidates(
                                                         nodes,
@@ -1033,13 +1033,13 @@ machine scan_arm_candidates_loop(
     visited: @mutable [bool8],
     rem_unvisited: u64
 )
-    requires stack.length <= 1048576u64
+    requires stack.length <= 4294967294u64
     requires sp <= stack.length
     requires cand_len <= cands.length
     requires cand_len <= arm_lower.length
     requires cand_len <= arm_upper.length
-    requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp
+    requires rem_unvisited <= 4294967294u64
+    terminates by 4294967295u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
         true -> {},
@@ -1070,7 +1070,7 @@ machine scan_arm_candidates_loop(
                                                     },
                                                 false -> next_sp
                                             };
-                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                            match (4294967295u64 * next_rem + sp2) < (4294967295u64 * rem_unvisited + sp) {
                                                 true ->
                                                     scan_arm_candidates_loop(
                                                         nodes,
@@ -1172,7 +1172,7 @@ machine filter_remaining_arms_loop(
     requires arm_end <= children.length
     requires arm_pos <= arm_end
     requires stack.length >= 1u64
-    requires stack.length <= 1048576u64
+    requires stack.length <= 4294967294u64
     requires cand_len <= cands.length
     requires cand_len <= cand_lower.length
     requires cand_len <= cand_upper.length
@@ -1255,7 +1255,7 @@ public machine unanimous_disjunction_bound_values_with_scratch(
     requires stack.length >= 1u64
     ensures result <= out.length
 {
-    let scratch_ok: bool8 = (arm_start < arm_end) && (stack.length <= 1048576u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
+    let scratch_ok: bool8 = (arm_start < arm_end) && (stack.length <= 4294967294u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
     let outcome: u64 = match scratch_ok {
         false -> 0u64,
         true -> {
@@ -1578,7 +1578,7 @@ machine count_value_fact_degrees(
             match value_id < value_count && value_id + 1u64 < offsets.length {
                 true -> {
                     let degree: u64 = offsets[value_id + 1u64];
-                    match degree < 1048576u64 {
+                    match degree < 18446744073709551615u64 {
                         true -> {
                             offsets[value_id + 1u64] = degree + 1u64;
                         },
@@ -1606,7 +1606,7 @@ machine prefix_sum_bound_offsets(
         false -> {
             let previous: u64 = offsets[slot_index];
             let degree: u64 = offsets[slot_index + 1u64];
-            match previous <= 1048576u64 && degree <= 1048576u64 {
+            match previous <= 18446744073709551615u64 - degree {
                 true -> {
                     offsets[slot_index + 1u64] = previous + degree;
                 },
@@ -1650,7 +1650,6 @@ machine scatter_value_fact_pairs(
     requires pair_index <= pair_count
     requires pair_count <= pairs.length
     requires value_count <= write_cursors.length
-    requires written <= 1048576u64
     terminates by pair_count - pair_index
 {
     let outcome: u64 = match pair_index >= pair_count {
@@ -1660,7 +1659,7 @@ machine scatter_value_fact_pairs(
             let next_written: u64 = match pair.value_id < value_count && pair.value_id < write_cursors.length {
                 true -> {
                     let position: u64 = write_cursors[pair.value_id];
-                    match position < by_value_facts.length && position < 1048576u64 && written < 1048576u64 {
+                    match position < by_value_facts.length && position < 18446744073709551615u64 && written < 18446744073709551615u64 {
                         true -> {
                             by_value_facts[position] = pair.fact_index;
                             write_cursors[pair.value_id] = position + 1u64;

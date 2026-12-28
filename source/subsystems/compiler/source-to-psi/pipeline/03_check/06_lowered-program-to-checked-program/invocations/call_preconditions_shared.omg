@@ -30,7 +30,7 @@ machine push_block_param_predecessors(
         false -> {
             let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
             let def_block: u64 = |check_workspace|::val_def_block_at(workspace, param_inst_id - 1u64) as u64;
-            match def_block == 0u64 || def_block >(owner.block_count as u64) || def_block > |check_workspace|::MAX_MACHINE_BLOCKS {
+            match def_block == 0u64 || def_block >(owner.block_count as u64) || def_block > 4294967294u64 {
                 true -> 0u64,
                 false -> {
                     let start: u64 = |check_workspace|::pred_offsets_at(workspace, def_block - 1u64);
@@ -64,10 +64,8 @@ machine push_block_param_predecessors(
             false -> {
                 let source_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
                 let absolute_source_block: u64 = (owner.block_start as u64) +| source_local;
-                match source_local < (owner.block_count as u64) && source_local < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(
-                        workspace,
-                        source_local
-                    ) && absolute_source_block < program.blocks.length {
+                match source_local < (owner.block_count as u64) && source_local < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source_local)
+                        && absolute_source_block < program.blocks.length {
                     false -> 0u64,
                     true -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, absolute_source_block);

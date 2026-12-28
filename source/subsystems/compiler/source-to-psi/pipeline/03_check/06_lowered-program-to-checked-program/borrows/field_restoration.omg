@@ -1059,7 +1059,7 @@ machine ordered_branch_proves(
     use_nested: bool8,
     slot: u64
 ) -> bool8
-    requires block < |flow|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    requires block < 4294967294u64 && slot <= workspace.branches.length
     terminates by workspace.branches.length - slot
 {
     let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |flow|::dominators_at(workspace, block).positive.limit && slot >= |flow|::dominators_at(
@@ -1296,7 +1296,7 @@ machine ordered_relation_holds(
     let root_raw: u64 = bound.ordered_field & 65535u64;
     let child_raw: u64 = (bound.ordered_field >> 16u64) & 65535u64;
     let pool: @|types|::TypePool = @facts.pool;
-    let outcome: bool8 = match !ordered_relation(bound) || root_raw == 0u64 || block_local_slot >= |flow|::MAX_MACHINE_BLOCKS {
+    let outcome: bool8 = match !ordered_relation(bound) || root_raw == 0u64 || block_local_slot >= 4294967294u64 {
         true -> false,
         false -> {
             let mid_value: u32 = ordered_field_arg(program, owner, inst, root_raw - 1u64);
@@ -1461,7 +1461,7 @@ machine ordered_from_source_record(
             false -> {
                 let phi_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, eff_slot);
                 let def_one: u64 = |flow|::val_def_block_at(workspace, eff_slot) as u64;
-                match phi_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > workspace.dominators.length || def_one > |flow|::MAX_MACHINE_BLOCKS {
+                match phi_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > workspace.dominators.length || def_one > 4294967294u64 {
                     true -> false,
                     false -> {
                         let join_slot: u64 = def_one - 1u64;
@@ -1469,7 +1469,7 @@ machine ordered_from_source_record(
                         let pred_end: u64 = |flow|::pred_offsets_at(workspace, join_slot + 1u64);
                         let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
                         let block_start: u64 = owner_row.block_start as u64;
-                        pred_begin < pred_end && pred_end <= |flow|::MAX_MACHINE_EDGES && check_all_preds(
+                        pred_begin < pred_end && pred_end <= 8589934588u64 && check_all_preds(
                             program,
                             pool,
                             workspace,
@@ -1503,7 +1503,7 @@ machine ordered_from_source_record(
             edge_index: u64,
             edge_end: u64
         ) -> bool8
-            requires edge_index <= edge_end && edge_end <= |flow|::MAX_MACHINE_EDGES
+            requires edge_index <= edge_end && edge_end <= 8589934588u64
             terminates by edge_end - edge_index
         {
             let outcome: bool8 = match edge_index >= edge_end {

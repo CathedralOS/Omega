@@ -617,7 +617,7 @@ machine check_boundary_preconditions(
         row: |lowered_program|::BoundaryRequirementPrecondition,
         slot: u64
     ) -> bool8
-        requires block_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block_slot < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block_slot).positive.limit
@@ -672,7 +672,7 @@ machine check_boundary_preconditions(
             false -> {
                 let b_start: u64 = |lowered_program|::machines_at(program, m_slot).block_start as u64;
                 let b_idx: u64 = block_idx as u64;
-                match b_idx >= b_start && (b_idx - b_start) < |check_workspace|::MAX_MACHINE_BLOCKS && (b_idx - b_start) < workspace.dominators.length {
+                match b_idx >= b_start && (b_idx - b_start) < 4294967294u64 && (b_idx - b_start) < workspace.dominators.length {
                     false -> false,
                     true -> scan_length_branches(program, facts, workspace, verdict, b_idx - b_start, target_local, row, 0u64)
                 }

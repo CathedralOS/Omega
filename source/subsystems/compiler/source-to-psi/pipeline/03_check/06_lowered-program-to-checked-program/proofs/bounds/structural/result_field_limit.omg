@@ -113,9 +113,9 @@ machine visit_dynamic(
     root_item: Value,
     edge_hint: u64
 ) -> bool8 {
-    let capacity: u64 = match edge_hint > |flow|::MAX_MACHINE_EDGES {
-        true -> edge_hint,
-        false -> |flow|::MAX_MACHINE_EDGES
+    let capacity: u64 = match edge_hint < 64u64 {
+        true -> 64u64,
+        false -> edge_hint
     };
     let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Value>(capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -277,7 +277,7 @@ machine visit(
                         false -> |types|::TYPE_U64
                     };
                     match {
-                        block == 0 || block >(owner.block_count as u64) || block > |flow|::MAX_MACHINE_BLOCKS || instruction.type_id != expected -> false,
+                        block == 0 || block >(owner.block_count as u64) || block > 4294967294u64 || instruction.type_id != expected -> false,
                         instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                             let next: u64 = inputs(program, workspace, owner, block, initializer_id, item.record, item.field, pending, slot, 0);
                             match next > slot {
@@ -546,9 +546,9 @@ machine reaching(
     let effect_id: u64 = effect as u64;
     let outcome: u64 = match {
         effect_id == 0 || count >= pending.length || fuel == 0 || goal.owner >= program.machines.length -> 0,
-        effect_id > |lowered_program|::MAX_LOWERED_INSTS -> {
-            let def_slot: u64 = effect_id - |lowered_program|::MAX_LOWERED_INSTS;
-            match def_slot <= |flow|::MAX_MACHINE_BLOCKS && def_slot <= |lowered_program|::machines_at(program, goal.owner).block_count {
+        effect_id > |projection|::JOIN_EFFECT_TAG_OFFSET -> {
+            let def_slot: u64 = effect_id - |projection|::JOIN_EFFECT_TAG_OFFSET;
+            match def_slot <= 4294967294u64 && def_slot <= |lowered_program|::machines_at(program, goal.owner).block_count {
                 false -> 0,
                 true ->
                     predecessors(
@@ -572,7 +572,7 @@ machine reaching(
             let def_slot: u64 = |flow|::val_def_block_at(workspace, effect_id - 1) as u64;
             let prior: u32 = |projection|::previous_at(@workspace.history, effect_id);
             match {
-                def_slot == 0 || def_slot > |lowered_program|::machines_at(program, goal.owner).block_count || def_slot > |flow|::MAX_MACHINE_BLOCKS -> 0,
+                def_slot == 0 || def_slot > |lowered_program|::machines_at(program, goal.owner).block_count || def_slot > 4294967294u64 -> 0,
                 whole || (write.op == |lowered_program|::OP_FIELD_WRITE && target == local && write.imm_u64 == field) -> {
                     pending[count] = Value {
                         id: write.arg_b,
@@ -892,7 +892,7 @@ machine ctor_same_cond_phi_ordered(
             false -> {
                 let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                 let next: UniquePredBlock = match {
-                    pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || !|flow|::block_checked_at(workspace, pred_local) ->
+                    pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || !|flow|::block_checked_at(workspace, pred_local) ->
                         UniquePredBlock { block_local: 0u64, found: false, valid: false },
                     !|flow|::normal_exit_at(workspace, pred_local) -> acc,
                     acc.found -> UniquePredBlock { block_local: 0u64, found: false, valid: false },
@@ -973,7 +973,7 @@ machine ctor_same_cond_phi_ordered(
                 let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                 let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
                 let next: TwoJumpPreds = match {
-                    pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length || !|flow|::block_checked_at(workspace, pred_local) ->
+                    pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || pred_abs >= program.blocks.length || !|flow|::block_checked_at(workspace, pred_local) ->
                         TwoJumpPreds { valid: false, .. },
                     !|flow|::normal_exit_at(workspace, pred_local) -> acc,
                     _ -> {
@@ -1189,7 +1189,7 @@ machine ctor_phi_pivot_ordered(
             false -> {
                 let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                 let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
-                let next_count: u64 = match pred_local < (owner_row.block_count as u64) && pred_local < |flow|::MAX_MACHINE_BLOCKS && pred_abs < program.blocks.length
+                let next_count: u64 = match pred_local < (owner_row.block_count as u64) && pred_local < 4294967294u64 && pred_abs < program.blocks.length
                         && |flow|::block_checked_at(workspace, pred_local) && |flow|::normal_exit_at(workspace, pred_local) {
                     false -> count,
                     true -> {
@@ -1344,8 +1344,10 @@ machine ctor_phi_pivot_ordered(
                 false -> {
                     let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
                     let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
-                    match pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length
-                            || !|flow|::block_checked_at(workspace, pred_local) {
+                    match pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || pred_abs >= program.blocks.length || !|flow|::block_checked_at(
+                            workspace,
+                            pred_local
+                        ) {
                         true -> 0u64,
                         false -> {
                             let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
@@ -2654,19 +2656,19 @@ machine inputs(
     count: u64,
     incoming: u64
 ) -> u64
-    requires block > 0 && block <= |flow|::MAX_MACHINE_BLOCKS
-    requires incoming <= |flow|::MAX_MACHINE_EDGES
-    terminates by |flow|::MAX_MACHINE_EDGES - incoming
+    requires block > 0 && block <= 4294967294u64
+    requires incoming <= 8589934588u64
+    terminates by 8589934588u64 - incoming
 {
     let edge: u64 = |flow|::pred_offsets_at(workspace, block - 1) +| incoming;
     let end: u64 = |flow|::pred_offsets_at(workspace, block);
     let outcome: u64 = match {
         edge == end -> count,
-        incoming == |flow|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0,
+        incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0,
         _ -> {
             let source: u64 = |flow|::pred_sources_at(workspace, edge);
             let slot: u64 = (owner.block_start as u64) +| source;
-            match source < (owner.block_count as u64) && source < |flow|::MAX_MACHINE_BLOCKS && |flow|::block_checked_at(workspace, source) && slot < program.blocks.length {
+            match source < (owner.block_count as u64) && source < 4294967294u64 && |flow|::block_checked_at(workspace, source) && slot < program.blocks.length {
                 false -> 0,
                 true -> {
                     let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -2817,10 +2819,10 @@ machine strict_edge(
     length: bool8,
     slot: u64
 ) -> bool8
-    requires slot <= |flow|::MAX_MACHINE_BLOCKS
-    terminates by |flow|::MAX_MACHINE_BLOCKS - slot
+    requires slot <= 4294967294u64
+    terminates by 4294967294u64 - slot
 {
-    let outcome: bool8 = match slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+    let outcome: bool8 = match slot < 4294967294u64 && (slot < path.positive.limit || slot < path.negative.limit) {
         false -> false,
         true -> {
             let branch: |bounds|::Branch = |flow|::branches_at(workspace, slot);
@@ -2885,9 +2887,9 @@ public machine proves_lower(
                         },
                         false -> {
                             let edge_hint: u64 = (owner.block_count as u64) *| 2u64;
-                            let capacity: u64 = match edge_hint > |flow|::MAX_MACHINE_EDGES {
+                            let capacity: u64 = match edge_hint > 8589934588u64 {
                                 true -> edge_hint,
-                                false -> |flow|::MAX_MACHINE_EDGES
+                                false -> 8589934588u64
                             };
                             match |dynamic_buffer|::allocate_zeroed::<LowerWork>(capacity) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -2937,7 +2939,7 @@ public machine proves_lower(
                         match {
                             instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                 let def_block: u64 = |flow|::val_def_block_at(workspace, initializer_id - 1u64) as u64;
-                                match def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
+                                match def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= 4294967294u64 {
                                     false -> false,
                                     true -> {
                                         let next: u64 = lower_inputs(program, workspace, owner, def_block, initializer_id, pending, slot, 0u64);
@@ -3252,7 +3254,7 @@ public machine proves_lower(
                                     drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, slot, fuel - 1u64),
                                 instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                     let def_block: u64 = |flow|::val_def_block_at(workspace, first_wide_raw_id - 1u64) as u64;
-                                    let next_count: u64 = match def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
+                                    let next_count: u64 = match def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= 4294967294u64 {
                                         true -> push_scalar_inputs(program, workspace, owner, def_block, first_wide_raw_id, item.strict, work, slot, 0u64),
                                         false -> 0u64
                                     };
@@ -3407,20 +3409,19 @@ public machine proves_lower(
             count: u64,
             incoming: u64
         ) -> u64
-            requires block > 0u64 && block <= |flow|::MAX_MACHINE_BLOCKS && count <= 64u64 && incoming <= |flow|::MAX_MACHINE_EDGES
+            requires block > 0u64 && block <= 4294967294u64 && count <= 64u64 && incoming <= 8589934588u64
             ensures result <= 64u64
-            terminates by |flow|::MAX_MACHINE_EDGES - incoming
+            terminates by 8589934588u64 - incoming
         {
             let edge: u64 = |flow|::pred_offsets_at(workspace, block - 1u64) +| incoming;
             let end: u64 = |flow|::pred_offsets_at(workspace, block);
             let outcome: u64 = match {
                 edge == end -> count,
-                incoming == |flow|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+                incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
                 _ -> {
                     let source: u64 = |flow|::pred_sources_at(workspace, edge);
                     let slot: u64 = (owner.block_start as u64) +| source;
-                    match source < (owner.block_count as u64) && source < |flow|::MAX_MACHINE_BLOCKS && |flow|::block_checked_at(workspace, source)
-                            && slot < program.blocks.length {
+                    match source < (owner.block_count as u64) && source < 4294967294u64 && |flow|::block_checked_at(workspace, source) && slot < program.blocks.length {
                         false -> 0u64,
                         true -> {
                             let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -3850,20 +3851,19 @@ public machine proves_lower(
         count: u64,
         incoming: u64
     ) -> u64
-        requires block > 0u64 && block <= |flow|::MAX_MACHINE_BLOCKS
-        requires incoming <= |flow|::MAX_MACHINE_EDGES
-        terminates by |flow|::MAX_MACHINE_EDGES - incoming
+        requires block > 0u64 && block <= 4294967294u64
+        requires incoming <= 8589934588u64
+        terminates by 8589934588u64 - incoming
     {
         let edge: u64 = |flow|::pred_offsets_at(workspace, block - 1u64) +| incoming;
         let end: u64 = |flow|::pred_offsets_at(workspace, block);
         let outcome: u64 = match {
             edge == end -> count,
-            incoming == |flow|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+            incoming == 8589934588u64 || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
             _ -> {
                 let source: u64 = |flow|::pred_sources_at(workspace, edge);
                 let slot: u64 = (owner.block_start as u64) +| source;
-                match source < (owner.block_count as u64) && source < |flow|::MAX_MACHINE_BLOCKS && |flow|::block_checked_at(workspace, source)
-                        && slot < program.blocks.length {
+                match source < (owner.block_count as u64) && source < 4294967294u64 && |flow|::block_checked_at(workspace, source) && slot < program.blocks.length {
                     false -> 0u64,
                     true -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
@@ -3895,10 +3895,10 @@ public machine proves_lower(
         strict: bool8,
         slot: u64
     ) -> bool8
-        requires slot <= |flow|::MAX_MACHINE_BLOCKS
-        terminates by |flow|::MAX_MACHINE_BLOCKS - slot
+        requires slot <= 4294967294u64
+        terminates by 4294967294u64 - slot
     {
-        let outcome: bool8 = match slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+        let outcome: bool8 = match slot < 4294967294u64 && (slot < path.positive.limit || slot < path.negative.limit) {
             false -> false,
             true -> {
                 let branch: |bounds|::Branch = |flow|::branches_at(workspace, slot);

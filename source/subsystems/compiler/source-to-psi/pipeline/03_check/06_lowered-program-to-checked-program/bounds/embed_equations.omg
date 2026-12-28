@@ -5582,7 +5582,7 @@ machine proves_mod_zero(
             false -> {
                 let phi_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, phi_slot - 1u64);
                 let def_one: u64 = |flow|::val_def_block_at(workspace, phi_slot - 1u64) as u64;
-                match phi_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > workspace.dominators.length || def_one > |flow|::MAX_MACHINE_BLOCKS {
+                match phi_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > workspace.dominators.length || def_one > 4294967294u64 {
                     true -> PhiModStep { .. },
                     false -> {
                         let join_slot: u64 = def_one - 1u64;
@@ -5590,7 +5590,7 @@ machine proves_mod_zero(
                         let pred_end: u64 = |flow|::pred_offsets_at(workspace, join_slot + 1u64);
                         let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
                         let block_start: u64 = owner_row.block_start as u64;
-                        match pred_begin < pred_end && pred_end <= |flow|::MAX_MACHINE_EDGES {
+                        match pred_begin < pred_end && pred_end <= 8589934588u64 {
                             false -> PhiModStep { .. },
                             true ->
                                 scan_phi_preds(
@@ -5628,7 +5628,7 @@ machine proves_mod_zero(
             found_pred: u64,
             found_count: u64
         ) -> PhiModStep
-            requires edge_index <= edge_end && edge_end <= |flow|::MAX_MACHINE_EDGES
+            requires edge_index <= edge_end && edge_end <= 8589934588u64
             terminates by edge_end - edge_index
         {
             let outcome: PhiModStep = match edge_index >= edge_end {
@@ -5705,12 +5705,12 @@ machine proves_mod_zero(
     ) -> PredBranchStep {
         let machine_slot: u64 = (machine_idx as u64) -| 1u64;
         let outcome: PredBranchStep = match machine_idx == 0u32 || machine_slot >= program.machines.length || target_slot >= workspace.dominators.length
-                || target_slot >= |flow|::MAX_MACHINE_BLOCKS {
+                || target_slot >= 4294967294u64 {
             true -> PredBranchStep { .. },
             false -> {
                 let pred_begin: u64 = |flow|::pred_offsets_at(workspace, target_slot);
                 let pred_end: u64 = |flow|::pred_offsets_at(workspace, target_slot + 1u64);
-                match pred_begin < pred_end && pred_end - pred_begin == 1u64 && pred_end <= |flow|::MAX_MACHINE_EDGES {
+                match pred_begin < pred_end && pred_end - pred_begin == 1u64 && pred_end <= 8589934588u64 {
                     false -> PredBranchStep { .. },
                     true -> {
                         let parent_slot: u64 = |flow|::pred_sources_at(workspace, pred_begin);

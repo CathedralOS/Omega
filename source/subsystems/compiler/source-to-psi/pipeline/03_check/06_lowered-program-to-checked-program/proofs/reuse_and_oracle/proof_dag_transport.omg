@@ -100,8 +100,7 @@ public machine add_bounded_indices(
     left_index: u64,
     right_index: u64
 ) -> u64
-    requires left_index <= |model|::MAX_PROOF_ARENA_CAPACITY
-    requires right_index <= |model|::MAX_PROOF_ARENA_CAPACITY
+    requires right_index <= |model|::INVALID_INDEX - left_index
 {
     left_index + right_index
 }
@@ -121,7 +120,7 @@ machine transport_remap_axiom(
                         mapped_index: explicit_axioms[slot].target_axiom_index
                     },
                 false ->
-                    match source_axiom_index <= |model|::MAX_PROOF_ARENA_CAPACITY && policy.axiom_index_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                    match source_axiom_index < |model|::INVALID_INDEX && policy.axiom_index_offset < |model|::INVALID_INDEX - source_axiom_index {
                         true -> AxiomRemapResult {
                                 status: |model|::STATUS_OK,
                                 mapped_index: source_axiom_index + policy.axiom_index_offset
@@ -581,7 +580,7 @@ machine transport_remap_assumption_rule(
                 true -> {
                     let local_offset: u64 = source_cited_index - policy.evidence_assumption_count;
                     let target_assumptions: u64 = policy.target_assumption_count;
-                    match target_assumptions <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                    match target_assumptions < |model|::INVALID_INDEX && local_offset < |model|::INVALID_INDEX - target_assumptions {
                         false -> built_proof_err(|model|::STATUS_CAPACITY_EXCEEDED, resolved_proof, base_counts),
                         true -> {
                             mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
@@ -591,7 +590,7 @@ machine transport_remap_assumption_rule(
                     }
                 },
                 false ->
-                    match source_cited_index <= |model|::MAX_PROOF_ARENA_CAPACITY && policy.assumption_index_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                    match source_cited_index < |model|::INVALID_INDEX && policy.assumption_index_offset < |model|::INVALID_INDEX - source_cited_index {
                         false -> built_proof_err(|model|::STATUS_CAPACITY_EXCEEDED, resolved_proof, base_counts),
                         true -> {
                             mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
@@ -1039,12 +1038,12 @@ machine emit_transported_proof_node(
 {
     let outcome: ProofEmitResult = match use_existing_proof {
         true -> ProofEmitResult {
-                ok: existing_proof_id <= |tables|::MAX_TABLE_ENTRIES,
+                ok: existing_proof_id < (|tables|::EMPTY_TABLE_BUCKET as u64),
                 proof_id: existing_proof_id,
                 proof_count: dest_proof_count
             },
         false ->
-            match dest_proof_count < dest_proofs.length && dest_proof_count <= |tables|::MAX_TABLE_ENTRIES {
+            match dest_proof_count < dest_proofs.length && dest_proof_count < (|tables|::EMPTY_TABLE_BUCKET as u64) {
                 true -> {
                     dest_proofs[dest_proof_count] = built_proof;
                     ProofEmitResult {
@@ -1338,7 +1337,7 @@ machine transport_proof_dag_build_node(
                                 lit_axiom_count: built.counts.lit_axiom_count,
                                 transport_index_entry_count: entry_counts.transport_index_entry_count
                             };
-                            match emitted.ok && emitted.proof_id <= |tables|::MAX_TABLE_ENTRIES {
+                            match emitted.ok && emitted.proof_id < (|tables|::EMPTY_TABLE_BUCKET as u64) {
                                 false ->
                                     |model|::NodeTransportResult {
                                         status: |model|::STATUS_CAPACITY_EXCEEDED,

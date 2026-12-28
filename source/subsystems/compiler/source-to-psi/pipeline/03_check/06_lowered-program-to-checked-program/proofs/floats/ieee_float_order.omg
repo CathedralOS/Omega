@@ -921,7 +921,7 @@ machine count_order_out_degrees(
             match from_t < term_count && from_t + 1u64 < edge_offsets.length {
                 true -> {
                     let degree: u64 = edge_offsets[from_t + 1u64];
-                    match degree < 1048576u64 {
+                    match degree < 18446744073709551615u64 {
                         true -> {
                             edge_offsets[from_t + 1u64] = degree + 1u64;
                         },
@@ -949,7 +949,7 @@ machine prefix_sum_order_offsets(
         false -> {
             let previous: u64 = edge_offsets[slot_index];
             let degree: u64 = edge_offsets[slot_index + 1u64];
-            match previous <= 1048576u64 && degree <= 1048576u64 {
+            match previous <= 18446744073709551615u64 - degree {
                 true -> {
                     edge_offsets[slot_index + 1u64] = previous + degree;
                 },
@@ -993,7 +993,6 @@ machine scatter_order_csr_edges(
     requires edge_index <= edge_count
     requires edge_count <= raw_edges.length
     requires term_count <= write_cursors.length
-    requires written <= 1048576u64
     terminates by edge_count - edge_index
 {
     let outcome: u64 = match edge_index >= edge_count {
@@ -1003,7 +1002,7 @@ machine scatter_order_csr_edges(
             let next_written: u64 = match edge.from_term < term_count && edge.from_term < write_cursors.length {
                 true -> {
                     let position: u64 = write_cursors[edge.from_term];
-                    match position < csr_edges.length && position < 1048576u64 && written < 1048576u64 {
+                    match position < csr_edges.length && position < 18446744073709551615u64 && written < 18446744073709551615u64 {
                         true -> {
                             csr_edges[position] = edge;
                             write_cursors[edge.from_term] = position + 1u64;

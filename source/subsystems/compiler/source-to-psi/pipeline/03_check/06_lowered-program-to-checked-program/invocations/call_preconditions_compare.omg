@@ -2061,7 +2061,7 @@ machine comparison_pass3_holds(
     let sum_lt_ok: bool8 = !bp_efb_ok && !bp_scalar_ok && !rfi_length_valid && is_le && !eff_left_length && block < workspace.dominators.length
         && carrier == |lowered_types|::TYPE_U64 && dom_sum_or_plus1_holds(program, facts, workspace, verdict, block, eff_left, eff_right, eff_right_length);
     let offset_len_ok: bool8 = !bp_efb_ok && !bp_scalar_ok && !rfi_length_valid && !sum_lt_ok && !is_eq && !eff_left_length && eff_right_length
-        && block < |check_workspace|::MAX_MACHINE_BLOCKS && carrier == |lowered_types|::TYPE_U64 && caller_offset_guard_proves_add_len(
+        && block < 4294967294u64 && carrier == |lowered_types|::TYPE_U64 && caller_offset_guard_proves_add_len(
         program,
         facts,
         workspace,
@@ -5670,8 +5670,10 @@ machine cp_add_phi_arms_le_target(
             false -> {
                 let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge_idx);
                 let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
-                match pred_local >= (owner_row.block_count as u64) || pred_local >= |check_workspace|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length
-                        || !|check_workspace|::block_checked_at(workspace, pred_local) {
+                match pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || pred_abs >= program.blocks.length || !|check_workspace|::block_checked_at(
+                        workspace,
+                        pred_local
+                    ) {
                     true -> 0u64,
                     false -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
@@ -7560,7 +7562,7 @@ machine caller_offset_guard_proves_add_len(
     eff_right: u32,
     require_strict: bool8
 ) -> bool8
-    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block < 4294967294u64
 {
     let peeled: |cp_shared|::CpConstOffset = |cp_shared|::cp_peel_add_const(program, verdict, eff_left, 0u64, 4u8);
     let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, eff_right);
@@ -7595,7 +7597,7 @@ machine caller_offset_guard_proves_add_len(
         capacity: u64,
         require_strict: bool8
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block < 4294967294u64
     {
         let need_strict_base: bool8 = require_strict && delta == capacity;
         let mode: u8 = match need_strict_base {
@@ -7629,7 +7631,7 @@ machine caller_offset_guard_proves_add_len(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot == limit {

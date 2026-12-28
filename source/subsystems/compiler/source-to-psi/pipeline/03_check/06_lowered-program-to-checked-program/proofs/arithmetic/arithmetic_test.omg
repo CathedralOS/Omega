@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Verification suite for Stage 06 parameter-width endpoints, offset isolation,
 // bitwise prefix range propagation, and quotient/remainder arithmetic rules.
 
@@ -624,6 +625,13 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         }
     ];
 
+    mutable premise_out: |dynamic_buffer|::DynamicBuffer<u64> = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+
     // Positive 1: ptr % 8 == 0 proved from ptr == base + index * 24 and base % 8 == 0, emitting RULE_INT_MATH_REMAINDER_ZERO (35).
     let goal_mod8: |ranges|::MrzProposition = |ranges|::MrzProposition {
         kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
@@ -634,7 +642,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_mod8
+        goal_mod8,
+        @mutable premise_out
     );
     assert_true(result_mod8.proved && result_mod8.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_mod8.resolved_divisor == 8i64);
     assert_true(result_mod8.premise_count == 2u64);
@@ -649,7 +658,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_mod4_flipped
+        goal_mod4_flipped,
+        @mutable premise_out
     );
     assert_true(result_mod4.proved && result_mod4.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_mod4.resolved_divisor == 4i64);
 
@@ -663,7 +673,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_symbol
+        goal_symbol,
+        @mutable premise_out
     );
     assert_true(result_symbol.proved && result_symbol.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_symbol.resolved_divisor == 8i64
         && result_symbol.premise_count == 3u64);
@@ -678,7 +689,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_bad_offset
+        goal_bad_offset,
+        @mutable premise_out
     );
     assert_true(!result_invalid_offset.proved && result_invalid_offset.refusal_code == |ranges|::MRZ_DIVISIBILITY_MISMATCH);
 
@@ -693,7 +705,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts_mod6[..],
-        goal_bad_refine
+        goal_bad_refine,
+        @mutable premise_out
     );
     assert_true(!result_invalid_refine.proved && result_invalid_refine.refusal_code == |ranges|::MRZ_DIVISIBILITY_MISMATCH);
 
@@ -707,7 +720,8 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_zero_div
+        goal_zero_div,
+        @mutable premise_out
     );
     assert_true(!zero_divisor_result.proved && zero_divisor_result.refusal_code == |ranges|::MRZ_DIVISOR_MISMATCH);
 
@@ -721,7 +735,230 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_invalid_operation
+        goal_invalid_operation,
+        @mutable premise_out
     );
     assert_true(!result_invalid_operation.proved && result_invalid_operation.refusal_code == |ranges|::MRZ_POLYNOMIAL_MISMATCH);
+    |dynamic_buffer|::release::<u64>(move premise_out);
+}
+
+public machine test_math_remainder_zero_dynamic_scale()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+{
+    mutable math_terms: |dynamic_buffer|::DynamicBuffer<|ranges|::MrzMathTerm> = match |dynamic_buffer|::allocate_zeroed::<|ranges|::MrzMathTerm>(122u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    mutable facts_buf: |dynamic_buffer|::DynamicBuffer<|ranges|::MrzProposition> = match |dynamic_buffer|::allocate_zeroed::<|ranges|::MrzProposition>(40u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|ranges|::MrzMathTerm>(move math_terms);
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    mutable premise_out: |dynamic_buffer|::DynamicBuffer<u64> = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|ranges|::MrzProposition>(move facts_buf);
+            |dynamic_buffer|::release::<|ranges|::MrzMathTerm>(move math_terms);
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+
+    let empty_scalars: [|ranges|::MrzScalarTerm; 0] = [];
+    init_sum_scale_case(@mutable math_terms, @mutable facts_buf);
+
+    let goal_40: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
+        left_index: 121u32,
+        right_index: 0u32
+    };
+    let proved_40: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        |dynamic_buffer|::as_slice::<|ranges|::MrzMathTerm>(@math_terms),
+        @empty_scalars[..],
+        |dynamic_buffer|::as_slice::<|ranges|::MrzProposition>(@facts_buf),
+        goal_40,
+        @mutable premise_out
+    );
+    assert_true(proved_40.proved && proved_40.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && proved_40.resolved_divisor == 8i64);
+    assert_true(proved_40.premise_count == 40u64 && premise_out.length == 40u64);
+
+    assert_true(facts_buf.length >= 40u64 && math_terms.length >= 122u64);
+    let facts_39_slice: @[|ranges|::MrzProposition] = |dynamic_buffer|::as_slice::<|ranges|::MrzProposition>(@facts_buf);
+    assert_true(facts_39_slice.length >= 39u64);
+    let refused_39: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        |dynamic_buffer|::as_slice::<|ranges|::MrzMathTerm>(@math_terms),
+        @empty_scalars[..],
+        @facts_39_slice[0u64..39u64],
+        goal_40,
+        @mutable premise_out
+    );
+    assert_true(!refused_39.proved && refused_39.refusal_code == |ranges|::MRZ_DIVISIBILITY_MISMATCH);
+
+    init_product_scale_case(@mutable math_terms);
+    let facts_all_slice: @[|ranges|::MrzProposition] = |dynamic_buffer|::as_slice::<|ranges|::MrzProposition>(@facts_buf);
+    assert_true(facts_all_slice.length >= 10u64);
+    let proved_10_factors: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        |dynamic_buffer|::as_slice::<|ranges|::MrzMathTerm>(@math_terms),
+        @empty_scalars[..],
+        @facts_all_slice[9u64..10u64],
+        goal_40,
+        @mutable premise_out
+    );
+    assert_true(proved_10_factors.proved && proved_10_factors.premise_count == 1u64 && premise_out.length == 1u64);
+
+    |dynamic_buffer|::release::<u64>(move premise_out);
+    |dynamic_buffer|::release::<|ranges|::MrzProposition>(move facts_buf);
+    |dynamic_buffer|::release::<|ranges|::MrzMathTerm>(move math_terms);
+
+    machine init_sum_scale_case(
+        math_terms: @mutable |dynamic_buffer|::DynamicBuffer<|ranges|::MrzMathTerm>,
+        facts_buf: @mutable |dynamic_buffer|::DynamicBuffer<|ranges|::MrzProposition>
+    )
+        requires math_terms.length >= 122u64 && facts_buf.length >= 40u64
+    {
+        let terms_slice: @mutable [|ranges|::MrzMathTerm] = |dynamic_buffer|::as_mut_slice::<|ranges|::MrzMathTerm>(math_terms);
+        let facts_slice: @mutable [|ranges|::MrzProposition] = |dynamic_buffer|::as_mut_slice::<|ranges|::MrzProposition>(facts_buf);
+        terms_slice[0u64] = |ranges|::MrzMathTerm {
+            kind: |ranges|::MRZ_MATH_LITERAL,
+            carrier_id: 0u32,
+            value_id: 0u32,
+            literal_value: 0i64,
+            left_index: 0u32,
+            right_index: 0u32
+        };
+        terms_slice[1u64] = |ranges|::MrzMathTerm {
+            kind: |ranges|::MRZ_MATH_LITERAL,
+            carrier_id: 0u32,
+            value_id: 0u32,
+            literal_value: 8i64,
+            left_index: 0u32,
+            right_index: 0u32
+        };
+        fill_scale_vars(terms_slice, facts_slice, 0u64);
+        fill_scale_sum(terms_slice, 1u64);
+        terms_slice[121u64] = |ranges|::MrzMathTerm {
+            kind: |ranges|::MRZ_MATH_REMAINDER,
+            carrier_id: 0u32,
+            value_id: 0u32,
+            literal_value: 0i64,
+            left_index: 120u32,
+            right_index: 1u32
+        };
+    }
+
+    machine init_product_scale_case(
+        math_terms: @mutable |dynamic_buffer|::DynamicBuffer<|ranges|::MrzMathTerm>
+    )
+        requires math_terms.length >= 122u64
+    {
+        let terms_slice: @mutable [|ranges|::MrzMathTerm] = |dynamic_buffer|::as_mut_slice::<|ranges|::MrzMathTerm>(math_terms);
+        fill_scale_product(terms_slice, 1u64);
+        terms_slice[121u64] = |ranges|::MrzMathTerm {
+            kind: |ranges|::MRZ_MATH_REMAINDER,
+            carrier_id: 0u32,
+            value_id: 0u32,
+            literal_value: 0i64,
+            left_index: 90u32,
+            right_index: 1u32
+        };
+    }
+
+    machine fill_scale_vars(
+        terms: @mutable [|ranges|::MrzMathTerm],
+        facts: @mutable [|ranges|::MrzProposition],
+        var_index: u64
+    )
+        requires terms.length >= 122u64 && facts.length >= 40u64 && var_index <= 40u64
+        terminates by 40u64 - var_index
+    {
+        match var_index == 40u64 {
+            true -> {},
+            false -> {
+                let var_slot: u64 = 2u64 + var_index;
+                let rem_slot: u64 = 42u64 + var_index;
+                terms[var_slot] = |ranges|::MrzMathTerm {
+                    kind: |ranges|::MRZ_MATH_VALUE,
+                    carrier_id: 1u32,
+                    value_id: (var_index + 1u64) as u32,
+                    literal_value: 0i64,
+                    left_index: 0u32,
+                    right_index: 0u32
+                };
+                terms[rem_slot] = |ranges|::MrzMathTerm {
+                    kind: |ranges|::MRZ_MATH_REMAINDER,
+                    carrier_id: 0u32,
+                    value_id: 0u32,
+                    literal_value: 0i64,
+                    left_index: var_slot as u32,
+                    right_index: 1u32
+                };
+                facts[var_index] = |ranges|::MrzProposition {
+                    kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
+                    left_index: rem_slot as u32,
+                    right_index: 0u32
+                };
+                fill_scale_vars(terms, facts, var_index + 1u64)
+            }
+        };
+    }
+
+    machine fill_scale_sum(
+        terms: @mutable [|ranges|::MrzMathTerm],
+        step_index: u64
+    )
+        requires terms.length >= 122u64 && step_index >= 1u64 && step_index <= 40u64
+        terminates by 40u64 - step_index
+    {
+        match step_index == 40u64 {
+            true -> {},
+            false -> {
+                let left_term: u32 = match step_index == 1u64 {
+                    true -> 2u32,
+                    false -> (80u64 + step_index) as u32
+                };
+                let right_term: u32 = (2u64 + step_index) as u32;
+                terms[81u64 + step_index] = |ranges|::MrzMathTerm {
+                    kind: |ranges|::MRZ_MATH_ADD,
+                    carrier_id: 0u32,
+                    value_id: 0u32,
+                    literal_value: 0i64,
+                    left_index: left_term,
+                    right_index: right_term
+                };
+                fill_scale_sum(terms, step_index + 1u64)
+            }
+        };
+    }
+
+    machine fill_scale_product(
+        terms: @mutable [|ranges|::MrzMathTerm],
+        step_index: u64
+    )
+        requires terms.length >= 122u64 && step_index >= 1u64 && step_index <= 10u64
+        terminates by 10u64 - step_index
+    {
+        match step_index == 10u64 {
+            true -> {},
+            false -> {
+                let left_term: u32 = match step_index == 1u64 {
+                    true -> 2u32,
+                    false -> (80u64 + step_index) as u32
+                };
+                let right_term: u32 = (2u64 + step_index) as u32;
+                terms[81u64 + step_index] = |ranges|::MrzMathTerm {
+                    kind: |ranges|::MRZ_MATH_MULTIPLY,
+                    carrier_id: 0u32,
+                    value_id: 0u32,
+                    literal_value: 0i64,
+                    left_index: left_term,
+                    right_index: right_term
+                };
+                fill_scale_product(terms, step_index + 1u64)
+            }
+        };
+    }
 }

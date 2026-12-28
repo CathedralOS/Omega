@@ -1161,7 +1161,7 @@ machine block_reaches(
         end: u64
     ) -> u64
         requires edge <= end
-            && end <= |check_workspace|::MAX_MACHINE_EDGES
+            && end <= 8589934588u64
             && block_count < 18446744073709551615u64
             && block_count <= visited.length
             && block_count <= stack.length
@@ -1215,7 +1215,7 @@ machine block_reaches(
                     false -> {
                         let start: u64 = |check_workspace|::succ_offsets_at(workspace, current);
                         let end: u64 = |check_workspace|::succ_offsets_at(workspace, current + 1u64);
-                        match start > end || end > |check_workspace|::MAX_MACHINE_EDGES {
+                        match start > end || end > 8589934588u64 {
                             true -> true,
                             false -> {
                                 let after: u64 = push_succs(workspace, block_count, target_local, visited, stack, popped, start, end);

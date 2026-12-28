@@ -311,12 +311,12 @@ machine block_param_dependencies(
         false -> 0u64
     };
     let local_block: u64 = def_block -| 1u64;
-    let outcome: bool8 = match def_block == 0u64 || local_block >= |check_workspace|::MAX_MACHINE_BLOCKS || local_block + 1u64 >= workspace.pred_offsets.length {
+    let outcome: bool8 = match def_block == 0u64 || local_block >= 4294967294u64 || local_block + 1u64 >= workspace.pred_offsets.length {
         true -> false,
         false -> {
             let edge_start: u64 = |check_workspace|::pred_offsets_at(workspace, local_block);
             let edge_end: u64 = |check_workspace|::pred_offsets_at(workspace, local_block + 1u64);
-            match edge_start >= edge_end || edge_end > |check_workspace|::MAX_MACHINE_EDGES {
+            match edge_start >= edge_end || edge_end > 8589934588u64 {
                 true -> false,
                 false -> scan_phi_preds(program, workspace, owner.block_start as u64, edge_start, edge_end, stack, visited, lens, false)
             }
@@ -336,17 +336,14 @@ machine scan_phi_preds(
     lens: @mutable BinderLens,
     found_live: bool8
 ) -> bool8
-    requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+    requires edge <= end && end <= 8589934588u64
     terminates by end - edge
 {
     let outcome: bool8 = match edge == end {
         true -> found_live,
         false -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            match source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
-                    workspace,
-                    source
-                ) {
+            match source < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                 true -> scan_phi_preds(program, workspace, first, edge + 1u64, end, stack, visited, lens, found_live),
                 false -> {
                     let within_bounds: bool8 = match first <= program.blocks.length && source < program.blocks.length - first {

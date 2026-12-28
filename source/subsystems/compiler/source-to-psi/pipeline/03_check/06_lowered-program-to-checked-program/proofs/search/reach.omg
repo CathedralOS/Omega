@@ -326,12 +326,12 @@ machine collect_term_values(
     rem_unvisited: u64
 ) -> CollectTermResult
     requires term_count <= terms.length
-    requires tstack.length <= 1048576u64
+    requires tstack.length <= 4294967294u64
     requires tsp <= tstack.length
     requires plen <= pending.length
-    requires rem_unvisited <= 1048576u64
+    requires rem_unvisited <= 4294967294u64
     ensures result.plen <= pending.length
-    terminates by 1048577u64 * rem_unvisited + tsp
+    terminates by 4294967295u64 * rem_unvisited + tsp
 {
     let outcome: CollectTermResult = match tsp == 0u64 {
         true -> CollectTermResult { ok: true, plen: plen },
@@ -409,15 +409,15 @@ machine min_term_visit_cap(
     visited_len: u64
 ) -> u64
     ensures result <= visited_len
-    ensures result <= 1048576u64
+    ensures result <= 4294967294u64
 {
     let bounded_terms: u64 = match term_count <= visited_len {
         true -> term_count,
         false -> visited_len
     };
-    transition bounded_terms <= 1048576u64 {
+    transition bounded_terms <= 4294967294u64 {
         true -> bounded_terms,
-        false -> 1048576u64
+        false -> 4294967294u64
     }
 }
 
@@ -432,7 +432,7 @@ machine collect_term_values_root(
 ) -> CollectTermResult
     requires term_count <= terms.length
     requires tstack.length >= 1u64
-    requires tstack.length <= 1048576u64
+    requires tstack.length <= 4294967294u64
     requires plen <= pending.length
     ensures result.plen <= pending.length
 {
@@ -475,7 +475,7 @@ machine scan_value_defs(
     requires term_count <= within_ok.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
-    requires tstack.length <= 1048576u64
+    requires tstack.length <= 4294967294u64
     requires plen <= pending.length
     ensures result.pending_len <= pending.length
     terminates by def_count - def_pos
@@ -674,11 +674,11 @@ machine beyond_rules_loop(
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
-    requires tstack.length <= 1048576u64
-    requires pending.length <= 1048576u64
+    requires tstack.length <= 4294967294u64
+    requires pending.length <= 4294967294u64
     requires plen <= pending.length
-    requires rem_unseen <= 1048576u64
-    terminates by 1048577u64 * rem_unseen + plen
+    requires rem_unseen <= 4294967294u64
+    terminates by 4294967295u64 * rem_unseen + plen
 {
     let outcome: bool8 = match plen == 0u64 {
         true -> false,
@@ -754,7 +754,7 @@ machine beyond_rules_loop(
                                                     match scan.beyond {
                                                         true -> true,
                                                         false ->
-                                                            match (1048577u64 * next_rem + scan.pending_len) < (1048577u64 * rem_unseen + plen) {
+                                                            match (4294967295u64 * next_rem + scan.pending_len) < (4294967295u64 * rem_unseen + plen) {
                                                                 true ->
                                                                     beyond_rules_loop(
                                                                         defs,
@@ -817,15 +817,15 @@ public machine beyond_rules_with_scratch(
     let outcome: bool8 = match goal_value_count == 0u64 {
         true -> false,
         false ->
-            match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
+            match tstack.length <= 4294967294u64 && pending.length <= 4294967294u64 {
                 false -> true,
                 true -> {
                     compute_within_rules(terms, term_count, within_ok);
                     zero_seen(seen, 0u64, values.length);
                     copy_u64_slice(goal_values, pending, 0u64, goal_value_count);
-                    let init_rem: u64 = match values.length <= 1048576u64 {
+                    let init_rem: u64 = match values.length <= 4294967294u64 {
                         true -> values.length,
-                        false -> 1048576u64
+                        false -> 4294967294u64
                     };
                     beyond_rules_loop(
                         defs,

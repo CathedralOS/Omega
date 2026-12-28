@@ -2074,7 +2074,7 @@ machine comparison_holds_direct(
             true,
         against_length && block < workspace.dominators.length && relation in |lowered_program|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), length_right_local, true, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
             true,
-        against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lowered_program|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, length_right_value, eff_left, 1) ->
+        against_length && block < 4294967294u64 && !(relation in |lowered_program|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, length_right_value, eff_left, 1) ->
             true,
         _ -> {
             let first: |cverdict|::Interval = match eff_left_length {

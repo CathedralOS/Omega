@@ -910,12 +910,12 @@ machine merge_predecessor_local_states(
     states: @mutable |check_workspace|::LocalStateTable
 ) -> BlockEntry
     requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let pred_begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let pred_end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
     let outcome: BlockEntry = match {
-        pred_begin > pred_end || pred_end > |check_workspace|::MAX_MACHINE_EDGES -> BlockEntry::Capacity,
+        pred_begin > pred_end || pred_end > 8589934588u64 -> BlockEntry::Capacity,
         !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
         !merge_all_locals(program, facts, verdict, local_start, 0u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states) ->
             BlockEntry::Capacity,
@@ -937,8 +937,8 @@ machine merge_predecessor_local_states(
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
         requires offset <= local_count && local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
-        requires pred_begin <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
+        requires block_local_slot < 4294967294u64
+        requires pred_begin <= pred_end && pred_end <= 8589934588u64
         terminates by local_count - offset
     {
         let outcome: bool8 = match offset < local_count {
@@ -992,14 +992,14 @@ machine merge_predecessor_local_states(
         pred_end: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> bool8
-        requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
+        requires edge_index <= pred_end && pred_end <= 8589934588u64
         terminates by pred_end - edge_index
     {
         let outcome: bool8 = match edge_index < pred_end {
             false -> false,
             true -> {
                 let pred_slot: u64 = |check_workspace|::pred_sources_at(workspace, edge_index);
-                match pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, pred_slot) {
+                match pred_slot < 4294967294u64 && |check_workspace|::block_checked_at(workspace, pred_slot) {
                     true -> true,
                     false -> has_predecessor(edge_index + 1u64, pred_end, workspace)
                 }
@@ -1028,8 +1028,8 @@ machine merge_predecessor_local_states(
         global_slot: u64,
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
-        requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
+        requires block_local_slot < 4294967294u64
+        requires edge_index <= pred_end && pred_end <= 8589934588u64
         requires local_offset < local_count && global_slot < 4294967294u64
         terminates by pred_end - edge_index
     {
@@ -1069,13 +1069,12 @@ machine merge_predecessor_local_states(
                     true -> |check_workspace|::cfg_edges_at(workspace, edge - 1).target_block,
                     false -> 0
                 };
-                let skip_infeasible: bool8 = pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::normal_entry_at(
+                let skip_infeasible: bool8 = pred_slot < 4294967294u64 && |check_workspace|::normal_entry_at(workspace, block_local_slot) && (!|check_workspace|::normal_exit_at(
                     workspace,
-                    block_local_slot
-                ) && (!|check_workspace|::normal_exit_at(workspace, pred_slot) || (|check_workspace|::known_taken_at(workspace, pred_slot) != 0u32
-                    && (|check_workspace|::known_taken_at(workspace, pred_slot) as u64) != block_local_slot + 1u64));
+                    pred_slot
+                ) || (|check_workspace|::known_taken_at(workspace, pred_slot) != 0u32 && (|check_workspace|::known_taken_at(workspace, pred_slot) as u64) != block_local_slot + 1u64));
                 match {
-                    pred_slot >= |check_workspace|::MAX_MACHINE_BLOCKS -> false,
+                    pred_slot >= 4294967294u64 -> false,
                     !|check_workspace|::block_checked_at(workspace, pred_slot) || skip_infeasible ->
                         merge_one_local(
                             program,

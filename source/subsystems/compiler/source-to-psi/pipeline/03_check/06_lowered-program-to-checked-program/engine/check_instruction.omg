@@ -1825,7 +1825,7 @@ machine sub_or_field_guard_proves_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -4329,7 +4329,7 @@ machine branch_proves_field_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -5031,7 +5031,7 @@ machine check_instruction(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u32
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     mutable completed_callee: u32 = |lowered_program|::MACHINE_NONE;
     let instruction_id: u32 = (inst_slot + 1u64) as u32;
@@ -5190,7 +5190,7 @@ machine check_instruction(
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != |lowered_program|::machines_at(
                     program,
                     machine_slot - 1
-                ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && start < end && end <= 8589934588u64 {
                 true ->
                     |block_arguments|::check_block_param_types(
                         program,
@@ -5208,7 +5208,7 @@ machine check_instruction(
                 false -> {}
             };
             match machine_slot > 0 && machine_slot <= program.machines.length && |lowered_types|::type_kind(@facts.pool, instruction.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
-                    && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                    && start < end && end <= 8589934588u64 {
                 true ->
                     |value_transfer|::inherit_reference_loans(
                         program,
@@ -5239,7 +5239,7 @@ machine check_instruction(
                     program,
                     machine_slot - 1
                 ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && ((bit_width > 0 && bit_width <= 64)
-                    || is_bool_param || is_float_param || is_untyped_int_param) && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                    || is_bool_param || is_float_param || is_untyped_int_param) && start < end && end <= 8589934588u64 {
                 true -> {
                     let argument_facts: |block_arguments|::ArgumentFacts = |block_arguments|::argument_bounds(
                         program,
@@ -5272,7 +5272,7 @@ machine check_instruction(
                     program,
                     machine_slot - 1
                 ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && is_slice_parameter && start < end
-                    && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                    && end <= 8589934588u64 {
                 true -> {
                     let joined_length: |cverdict|::Interval = |block_arguments|::argument_collection_length(
                         program,
@@ -8761,7 +8761,7 @@ machine check_borrow_at(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
     match inst.arg_b != 0u32 {
@@ -8854,7 +8854,7 @@ machine check_upgrade_mutability(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
     match |cverdict|::is_ok(verdict) {
@@ -10341,8 +10341,10 @@ machine phi_add_fits_by_arms(
             false -> {
                 let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge_idx);
                 let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
-                match pred_local >= (owner_row.block_count as u64) || pred_local >= |check_workspace|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length
-                        || !|check_workspace|::block_checked_at(workspace, pred_local) {
+                match pred_local >= (owner_row.block_count as u64) || pred_local >= 4294967294u64 || pred_abs >= program.blocks.length || !|check_workspace|::block_checked_at(
+                        workspace,
+                        pred_local
+                    ) {
                     true -> 0u64,
                     false -> {
                         let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
@@ -11042,7 +11044,7 @@ machine branch_excludes_signed_div_overflow(
     carrier_min: i128,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     scan_exc(program, facts, verdict, dividend, divisor, carrier_min, |check_workspace|::branches_slice(workspace), @local_block_dominators, 0u64)
@@ -12989,7 +12991,7 @@ machine signed_transitivity_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -14251,7 +14253,7 @@ machine disjunctive_u64_add_fits(
     lhs_iv: |cverdict|::Interval,
     rhs_iv: |cverdict|::Interval
 ) -> bool8
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    requires block_local_slot < 4294967294u64
 {
     let left_term: ScaledAddTerm = peel_scaled_term(program, verdict, lhs_val, lhs_iv);
     let right_term: ScaledAddTerm = peel_scaled_term(program, verdict, rhs_val, rhs_iv);
@@ -14274,7 +14276,7 @@ machine disjunctive_u64_add_fits(
         base_val: u32,
         delta: u64
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block_local_slot < 4294967294u64
     {
         let limit: u64 = match program.guard_count <= program.guards.length {
             true -> program.guard_count,
@@ -14294,7 +14296,7 @@ machine disjunctive_u64_add_fits(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        requires block_local_slot < 4294967294u64 && slot <= limit && limit <= program.guards.length
         terminates by limit - slot
     {
         let outcome: bool8 = match slot == limit {
@@ -14804,7 +14806,7 @@ machine disjunctive_u64_add_fits(
         addend_max: i128,
         slot: u64
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        requires block_local_slot < 4294967294u64 && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot
     {
         let branch_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
@@ -14854,7 +14856,7 @@ machine disjunctive_u64_add_fits(
         addend_val: u32,
         addend_max: i128
     ) -> bool8
-        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+        requires block_local_slot < 4294967294u64
     {
         let indexed: bool8 = |lowered_program|::guard_index_ready(program);
         let first: u64 = match indexed {

@@ -528,3 +528,11 @@ public machine test_internal_helper_law_exclusion_and_public_law_citation()
     assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 1u64, false));
     assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 0u64, true));
 }
+
+public machine test_laws_counts_beyond_one_million()
+    satisfies LawsTests::run
+    crashes? Trap
+{
+    assert_true(|judg|::signature_step_budget(2000000u64, 10u64) == 20000010u64);
+    assert_true(|judg|::signature_step_budget(18446744073709551615u64, 2u64) == 18446744073709551615u64);
+}

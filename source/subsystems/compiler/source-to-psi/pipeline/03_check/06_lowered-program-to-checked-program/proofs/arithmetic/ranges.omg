@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Stage 06 arithmetic range propagation: endpoint-chain operand routing,
 // bitwise literal prefix bounds, exact remainder/quotient bounds, and
 // multiple-remainder polynomial divisibility.
@@ -319,12 +321,6 @@ public const MRZ_PROP_INT_MATH_EQUAL: u8 = 0u8;
 public const MRZ_PROP_SCALAR_EQUAL: u8 = 1u8;
 public const MRZ_PROP_OTHER: u8 = 2u8;
 
-public const MRZ_MAX_PREMISES: u64 = 32u64;
-const MRZ_MAX_WORKLIST: u64 = 64u64;
-const MRZ_MAX_FACTORS: u64 = 8u64;
-const MRZ_MAX_MONOMIALS: u64 = 32u64;
-const MRZ_MAX_FRAMES: u64 = 48u64;
-const MRZ_MAX_EVAL_STEPS: u64 = 1024u64;
 const MRZ_I64_MIN_128: i128 = -9223372036854775808i128;
 const MRZ_I64_MAX_128: i128 = 9223372036854775807i128;
 
@@ -372,7 +368,6 @@ public data MathRemainderZeroProofResult [copy] {
     refusal_code: u8;
     resolved_divisor: i64;
     premise_count: u64;
-    premise_fact_indices: [u64; 32];
 }
 
 data MrzCheckedI64 [copy] {
@@ -398,21 +393,22 @@ data MrzResolvedDivisor [copy] {
     fact_index: u64;
 }
 
-data MrzMonomial [copy] {
-    len: u64;
-    factors: [MrzVarKey; 8];
+data MrzFactorRange [copy] {
+    ok: bool8;
+    factor_start: u64;
+    factor_len: u64;
 }
 
-data MrzMonomialMerge [copy] {
-    ok: bool8;
-    monomial: MrzMonomial;
+data MrzPolyTerm [copy] {
+    factor_start: u64;
+    factor_len: u64;
+    coeff: i64;
 }
 
-data MrzPolynomial [copy] {
+data MrzPolyRef [copy] {
     ok: bool8;
-    len: u64;
-    monomials: [MrzMonomial; 32];
-    coeffs: [i64; 32];
+    term_start: u64;
+    term_len: u64;
 }
 
 data MrzDefMatch [copy] {
@@ -421,6 +417,7 @@ data MrzDefMatch [copy] {
     is_preferred: bool8;
     rhs_is_scalar: bool8;
     rhs_index: u32;
+    allocation_failed: bool8;
 }
 
 data MrzSelectedDef [copy] {
@@ -435,21 +432,50 @@ data MrzEvalFrame [copy] {
     binary_op: u8;
     right_is_scalar: bool8;
     def_slot: u64;
-    depth: u64;
 }
 
-data MrzCollectState {
-    worklist: [MrzVarKey; 64];
-    worklist_len: u64;
-    processed: [MrzVarKey; 64];
-    processed_len: u64;
-    divisible_vars: [MrzVarKey; 32];
-    divisible_len: u64;
-    selected_defs: [MrzSelectedDef; 32];
-    selected_def_len: u64;
-    premise_fact_indices: [u64; 32];
-    premise_count: u64;
-    overflowed: bool8;
+data MrzExpandCheckResult [copy] {
+    expandable: bool8;
+    mentions_forbidden: bool8;
+    allocation_failed: bool8;
+}
+
+data MrzCollectState [linear] {
+    worklist: |dynamic_buffer|::DynamicBuffer<MrzVarKey>;
+    processed: |dynamic_buffer|::DynamicBuffer<MrzVarKey>;
+    divisible_vars: |dynamic_buffer|::DynamicBuffer<MrzVarKey>;
+    selected_defs: |dynamic_buffer|::DynamicBuffer<MrzSelectedDef>;
+    premise_fact_indices: |dynamic_buffer|::DynamicBuffer<u64>;
+    walk_is_scalar: |dynamic_buffer|::DynamicBuffer<bool8>;
+    walk_index: |dynamic_buffer|::DynamicBuffer<u32>;
+    probe_vars: |dynamic_buffer|::DynamicBuffer<MrzVarKey>;
+    allocation_failed: bool8;
+}
+
+data MrzCollectCreate {
+    case Ready(state: MrzCollectState);
+    case Failed;
+}
+
+data MrzPolyArena [linear] {
+    factors: |dynamic_buffer|::DynamicBuffer<MrzVarKey>;
+    terms: |dynamic_buffer|::DynamicBuffer<MrzPolyTerm>;
+    frames: |dynamic_buffer|::DynamicBuffer<MrzEvalFrame>;
+    frame_polys: |dynamic_buffer|::DynamicBuffer<MrzPolyRef>;
+    active_defs: |dynamic_buffer|::DynamicBuffer<bool8>;
+    allocation_failed: bool8;
+}
+
+data MrzPolyArenaCreate {
+    case Ready(arena: MrzPolyArena);
+    case Failed;
+}
+
+data MrzStepOutcome [copy] {
+    done: bool8;
+    delivering: bool8;
+    frame_len: u64;
+    delivered: MrzPolyRef;
 }
 
 machine mrz_checked_i64(
@@ -804,12 +830,241 @@ machine mrz_fact_indices_contain(
     }
 }
 
-// Single explicit-stack checker for `is_expandable_math` / `is_expandable_scalar`
-// that simultaneously collects referenced variables (no mutual recursion!).
-data MrzExpandCheckResult [copy] {
-    expandable: bool8;
-    mentions_forbidden: bool8;
-    var_count: u64;
+machine mrz_create_collect_state(
+) -> MrzCollectCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MrzCollectCreate = match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MrzCollectCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as worklist } ->
+            match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                    MrzCollectCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as processed } ->
+                    match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                            MrzCollectCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as divisible_vars } ->
+                            match |dynamic_buffer|::allocate_zeroed::<MrzSelectedDef>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                    MrzCollectCreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as selected_defs } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
+                                            |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+                                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                            MrzCollectCreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as premise_fact_indices } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
+                                                    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
+                                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+                                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                    MrzCollectCreate::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as walk_is_scalar } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
+                                                            |dynamic_buffer|::release::<u64>(move premise_fact_indices);
+                                                            |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
+                                                            |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+                                                            |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                                                            |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                            MrzCollectCreate::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as walk_index } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move walk_index);
+                                                                    |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
+                                                                    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
+                                                                    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
+                                                                    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+                                                                    |dynamic_buffer|::release::<MrzVarKey>(move processed);
+                                                                    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+                                                                    MrzCollectCreate::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as probe_vars } ->
+                                                                    MrzCollectCreate::Ready {
+                                                                        state: MrzCollectState {
+                                                                            worklist: move worklist,
+                                                                            processed: move processed,
+                                                                            divisible_vars: move divisible_vars,
+                                                                            selected_defs: move selected_defs,
+                                                                            premise_fact_indices: move premise_fact_indices,
+                                                                            walk_is_scalar: move walk_is_scalar,
+                                                                            walk_index: move walk_index,
+                                                                            probe_vars: move probe_vars,
+                                                                            allocation_failed: false
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine mrz_release_collect_state(
+    state: MrzCollectState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        worklist,
+        processed,
+        divisible_vars,
+        selected_defs,
+        premise_fact_indices,
+        walk_is_scalar,
+        walk_index,
+        probe_vars,
+        allocation_failed as _
+    } = move state;
+    |dynamic_buffer|::release::<MrzVarKey>(move probe_vars);
+    |dynamic_buffer|::release::<u32>(move walk_index);
+    |dynamic_buffer|::release::<bool8>(move walk_is_scalar);
+    |dynamic_buffer|::release::<u64>(move premise_fact_indices);
+    |dynamic_buffer|::release::<MrzSelectedDef>(move selected_defs);
+    |dynamic_buffer|::release::<MrzVarKey>(move divisible_vars);
+    |dynamic_buffer|::release::<MrzVarKey>(move processed);
+    |dynamic_buffer|::release::<MrzVarKey>(move worklist);
+}
+
+machine mrz_create_poly_arena(
+    def_count: u64
+) -> MrzPolyArenaCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MrzPolyArenaCreate = match |dynamic_buffer|::allocate_zeroed::<MrzVarKey>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MrzPolyArenaCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as factors } ->
+            match |dynamic_buffer|::allocate_zeroed::<MrzPolyTerm>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                    MrzPolyArenaCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as terms } ->
+                    match |dynamic_buffer|::allocate_zeroed::<MrzEvalFrame>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
+                            |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                            MrzPolyArenaCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
+                            match |dynamic_buffer|::allocate_zeroed::<MrzPolyRef>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
+                                    |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
+                                    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                                    MrzPolyArenaCreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as frame_polys } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<bool8>(def_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<MrzPolyRef>(move frame_polys);
+                                            |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
+                                            |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
+                                            |dynamic_buffer|::release::<MrzVarKey>(move factors);
+                                            MrzPolyArenaCreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as active_defs } ->
+                                            MrzPolyArenaCreate::Ready {
+                                                arena: MrzPolyArena {
+                                                    factors: move factors,
+                                                    terms: move terms,
+                                                    frames: move frames,
+                                                    frame_polys: move frame_polys,
+                                                    active_defs: move active_defs,
+                                                    allocation_failed: false
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine mrz_release_poly_arena(
+    arena: MrzPolyArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        factors,
+        terms,
+        frames,
+        frame_polys,
+        active_defs,
+        allocation_failed as _
+    } = move arena;
+    |dynamic_buffer|::release::<bool8>(move active_defs);
+    |dynamic_buffer|::release::<MrzPolyRef>(move frame_polys);
+    |dynamic_buffer|::release::<MrzEvalFrame>(move frames);
+    |dynamic_buffer|::release::<MrzPolyTerm>(move terms);
+    |dynamic_buffer|::release::<MrzVarKey>(move factors);
+}
+
+machine mrz_set_walk_slot(
+    walk_is_scalar: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+    walk_index: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    slot_index: u64,
+    is_scalar: bool8,
+    term_index: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = match slot_index < walk_is_scalar.length && slot_index < walk_index.length {
+        true -> true,
+        false ->
+            match slot_index == 18446744073709551615u64 {
+                true -> false,
+                false -> {
+                    let required: u64 = slot_index + 1u64;
+                    let scalar_ok: bool8 = match walk_is_scalar.length < required {
+                        true -> |dynamic_buffer|::resize_zeroed_in_place::<bool8>(walk_is_scalar, required),
+                        false -> true
+                    };
+                    let index_ok: bool8 = match scalar_ok && walk_index.length < required {
+                        true -> |dynamic_buffer|::resize_zeroed_in_place::<u32>(walk_index, required),
+                        false -> scalar_ok
+                    };
+                    index_ok
+                }
+            }
+    };
+    let outcome: bool8 = match ready && slot_index < walk_is_scalar.length && slot_index < walk_index.length {
+        false -> false,
+        true -> {
+            let scalar_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(walk_is_scalar);
+            scalar_slice[slot_index] = is_scalar;
+            let index_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(walk_index);
+            index_slice[slot_index] = term_index;
+            true
+        }
+    };
+    outcome
 }
 
 machine mrz_check_and_collect_vars(
@@ -819,257 +1074,304 @@ machine mrz_check_and_collect_vars(
     root_index: u32,
     check_forbidden: bool8,
     forbidden_key: MrzVarKey,
-    out_vars: @mutable [MrzVarKey],
-    out_count: u64
+    walk_is_scalar: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+    walk_index: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    out_vars: @mutable |dynamic_buffer|::DynamicBuffer<MrzVarKey>
 ) -> MrzExpandCheckResult
-    requires out_count <= out_vars.length
-    ensures result.var_count <= out_vars.length
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable stack_is_scalar: [bool8; 48];
-    mutable stack_index: [u32; 48];
-    stack_is_scalar[0u64] = root_is_scalar;
-    stack_index[0u64] = root_index;
-    walk(
-        math_terms,
-        scalar_terms,
-        check_forbidden,
-        forbidden_key,
-        @mutable stack_is_scalar[..],
-        @mutable stack_index[..],
-        1u64,
-        out_vars,
-        out_count,
-        false,
-        256u64
-    )
+    let seeded: bool8 = mrz_set_walk_slot(walk_is_scalar, walk_index, 0u64, root_is_scalar, root_index);
+    let raw_budget: u64 = (math_terms.length +| scalar_terms.length +| 1u64) *| 8u64;
+    let step_budget: u64 = match raw_budget < 1024u64 {
+        true -> 1024u64,
+        false -> raw_budget
+    };
+    let outcome: MrzExpandCheckResult = match seeded {
+        false -> MrzExpandCheckResult {
+                expandable: false,
+                mentions_forbidden: false,
+                allocation_failed: true
+            },
+        true -> walk(math_terms, scalar_terms, check_forbidden, forbidden_key, walk_is_scalar, walk_index, 1u64, out_vars, false, step_budget)
+    };
+    outcome
 
     machine walk(
         math_terms: @[MrzMathTerm],
         scalar_terms: @[MrzScalarTerm],
         check_forbidden: bool8,
         forbidden_key: MrzVarKey,
-        stack_is_scalar: @mutable [bool8],
-        stack_index: @mutable [u32],
+        walk_is_scalar: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        walk_index: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         stack_len: u64,
-        out_vars: @mutable [MrzVarKey],
-        var_count: u64,
+        out_vars: @mutable |dynamic_buffer|::DynamicBuffer<MrzVarKey>,
         saw_forbidden: bool8,
         remaining_steps: u64
     ) -> MrzExpandCheckResult
-        requires stack_len <= stack_is_scalar.length && stack_is_scalar.length == stack_index.length
-        requires var_count <= out_vars.length
-        ensures result.var_count <= out_vars.length
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining_steps
     {
         let outcome: MrzExpandCheckResult = match {
             stack_len == 0u64 -> MrzExpandCheckResult {
                     expandable: true,
                     mentions_forbidden: saw_forbidden,
-                    var_count: var_count
+                    allocation_failed: false
                 },
             remaining_steps == 0u64 -> MrzExpandCheckResult {
                     expandable: false,
                     mentions_forbidden: saw_forbidden,
-                    var_count: var_count
+                    allocation_failed: false
                 },
             _ -> {
                 let top_slot: u64 = stack_len - 1u64;
-                let is_scalar: bool8 = stack_is_scalar[top_slot];
-                let term_slot: u64 = stack_index[top_slot] as u64;
-                match {
-                    !is_scalar && term_slot >= math_terms.length ->
-                        MrzExpandCheckResult {
+                match top_slot >= walk_is_scalar.length || top_slot >= walk_index.length {
+                    true -> MrzExpandCheckResult {
                             expandable: false,
                             mentions_forbidden: saw_forbidden,
-                            var_count: var_count
+                            allocation_failed: true
                         },
-                    !is_scalar && term_slot < math_terms.length -> {
-                        let node: MrzMathTerm = math_terms[term_slot];
+                    false -> {
+                        let is_scalar: bool8 = |dynamic_buffer|::as_slice::<bool8>(walk_is_scalar)[top_slot];
+                        let term_slot: u64 = |dynamic_buffer|::as_slice::<u32>(walk_index)[top_slot] as u64;
                         match {
-                            node.kind == MRZ_MATH_LITERAL ->
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot,
-                                    out_vars,
-                                    var_count,
-                                    saw_forbidden,
-                                    remaining_steps - 1u64
-                                ),
-                            node.kind == MRZ_MATH_VALUE -> {
-                                let key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                                let next_forb: bool8 = saw_forbidden || (check_forbidden && mrz_var_key_eq(key, forbidden_key));
-                                let next_count: u64 = match !mrz_var_list_contains(@out_vars[..], var_count, key) && var_count < out_vars.length {
-                                    true -> {
-                                        out_vars[var_count] = key;
-                                        var_count + 1u64
-                                    },
-                                    false -> var_count
-                                };
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot,
-                                    out_vars,
-                                    next_count,
-                                    next_forb,
-                                    remaining_steps - 1u64
-                                )
-                            },
-                            node.kind == MRZ_MATH_EMBED -> {
-                                stack_is_scalar[top_slot] = true;
-                                stack_index[top_slot] = node.left_index;
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot + 1u64,
-                                    out_vars,
-                                    var_count,
-                                    saw_forbidden,
-                                    remaining_steps - 1u64
-                                )
-                            },
-                            node.kind == MRZ_MATH_ADD || node.kind == MRZ_MATH_SUBTRACT || node.kind == MRZ_MATH_MULTIPLY ->
-                                match top_slot + 1u64 < stack_index.length {
-                                    false -> MrzExpandCheckResult {
-                                            expandable: false,
-                                            mentions_forbidden: saw_forbidden,
-                                            var_count: var_count
-                                        },
-                                    true -> {
-                                        stack_is_scalar[top_slot] = false;
-                                        stack_index[top_slot] = node.left_index;
-                                        stack_is_scalar[top_slot + 1u64] = false;
-                                        stack_index[top_slot + 1u64] = node.right_index;
+                            !is_scalar && term_slot >= math_terms.length ->
+                                MrzExpandCheckResult {
+                                    expandable: false,
+                                    mentions_forbidden: saw_forbidden,
+                                    allocation_failed: false
+                                },
+                            !is_scalar && term_slot < math_terms.length -> {
+                                let node: MrzMathTerm = math_terms[term_slot];
+                                match {
+                                    node.kind == MRZ_MATH_LITERAL ->
                                         walk(
                                             math_terms,
                                             scalar_terms,
                                             check_forbidden,
                                             forbidden_key,
-                                            stack_is_scalar,
-                                            stack_index,
-                                            top_slot + 2u64,
+                                            walk_is_scalar,
+                                            walk_index,
+                                            top_slot,
                                             out_vars,
-                                            var_count,
                                             saw_forbidden,
                                             remaining_steps - 1u64
-                                        )
-                                    }
-                                },
-                            _ -> MrzExpandCheckResult {
-                                    expandable: false,
-                                    mentions_forbidden: saw_forbidden,
-                                    var_count: var_count
-                                }
-                        }
-                    },
-                    term_slot >= scalar_terms.length -> MrzExpandCheckResult {
-                            expandable: false,
-                            mentions_forbidden: saw_forbidden,
-                            var_count: var_count
-                        },
-                    _ -> {
-                        let node: MrzScalarTerm = scalar_terms[term_slot];
-                        match {
-                            node.kind == MRZ_SCALAR_INTEGER_LITERAL && node.is_integer_carrier ->
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot,
-                                    out_vars,
-                                    var_count,
-                                    saw_forbidden,
-                                    remaining_steps - 1u64
-                                ),
-                            node.kind == MRZ_SCALAR_VALUE && node.is_integer_carrier -> {
-                                let key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                                let next_forb: bool8 = saw_forbidden || (check_forbidden && mrz_var_key_eq(key, forbidden_key));
-                                let next_count: u64 = match !mrz_var_list_contains(@out_vars[..], var_count, key) && var_count < out_vars.length {
-                                    true -> {
-                                        out_vars[var_count] = key;
-                                        var_count + 1u64
+                                        ),
+                                    node.kind == MRZ_MATH_VALUE -> {
+                                        let key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
+                                        let next_forb: bool8 = saw_forbidden || (check_forbidden && mrz_var_key_eq(key, forbidden_key));
+                                        let already_present: bool8 = mrz_var_list_contains(
+                                            |dynamic_buffer|::as_slice::<MrzVarKey>(out_vars),
+                                            out_vars.length,
+                                            key
+                                        );
+                                        let pushed_ok: bool8 = match already_present {
+                                            true -> true,
+                                            false -> |dynamic_buffer|::push_in_place::<MrzVarKey>(out_vars, key)
+                                        };
+                                        match pushed_ok {
+                                            false -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: next_forb,
+                                                    allocation_failed: true
+                                                },
+                                            true ->
+                                                walk(
+                                                    math_terms,
+                                                    scalar_terms,
+                                                    check_forbidden,
+                                                    forbidden_key,
+                                                    walk_is_scalar,
+                                                    walk_index,
+                                                    top_slot,
+                                                    out_vars,
+                                                    next_forb,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
                                     },
-                                    false -> var_count
-                                };
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot,
-                                    out_vars,
-                                    next_count,
-                                    next_forb,
-                                    remaining_steps - 1u64
-                                )
-                            },
-                            (node.kind == MRZ_SCALAR_WIDEN && node.can_widen && node.carrier_id != node.source_carrier_id) || (node.kind == MRZ_SCALAR_EXACT_CAST && node.can_exact_cast && !node.can_widen && node.carrier_id != node.source_carrier_id) -> {
-                                stack_is_scalar[top_slot] = true;
-                                stack_index[top_slot] = node.left_index;
-                                walk(
-                                    math_terms,
-                                    scalar_terms,
-                                    check_forbidden,
-                                    forbidden_key,
-                                    stack_is_scalar,
-                                    stack_index,
-                                    top_slot + 1u64,
-                                    out_vars,
-                                    var_count,
-                                    saw_forbidden,
-                                    remaining_steps - 1u64
-                                )
-                            },
-                            (node.kind == MRZ_SCALAR_EXACT_ADD || node.kind == MRZ_SCALAR_EXACT_SUBTRACT || node.kind == MRZ_SCALAR_EXACT_MULTIPLY) && node.is_integer_carrier ->
-                                match top_slot + 1u64 < stack_index.length {
-                                    false -> MrzExpandCheckResult {
+                                    node.kind == MRZ_MATH_EMBED ->
+                                        match mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot, true, node.left_index) {
+                                            false -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: saw_forbidden,
+                                                    allocation_failed: true
+                                                },
+                                            true ->
+                                                walk(
+                                                    math_terms,
+                                                    scalar_terms,
+                                                    check_forbidden,
+                                                    forbidden_key,
+                                                    walk_is_scalar,
+                                                    walk_index,
+                                                    stack_len,
+                                                    out_vars,
+                                                    saw_forbidden,
+                                                    remaining_steps - 1u64
+                                                )
+                                        },
+                                    node.kind == MRZ_MATH_ADD || node.kind == MRZ_MATH_SUBTRACT || node.kind == MRZ_MATH_MULTIPLY ->
+                                        match top_slot >= 18446744073709551614u64 {
+                                            true -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: saw_forbidden,
+                                                    allocation_failed: true
+                                                },
+                                            false -> {
+                                                let left_ok: bool8 = mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot, false, node.left_index);
+                                                let right_ok: bool8 = match left_ok {
+                                                    true -> mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot + 1u64, false, node.right_index),
+                                                    false -> false
+                                                };
+                                                match right_ok {
+                                                    false ->
+                                                        MrzExpandCheckResult {
+                                                            expandable: false,
+                                                            mentions_forbidden: saw_forbidden,
+                                                            allocation_failed: true
+                                                        },
+                                                    true ->
+                                                        walk(
+                                                            math_terms,
+                                                            scalar_terms,
+                                                            check_forbidden,
+                                                            forbidden_key,
+                                                            walk_is_scalar,
+                                                            walk_index,
+                                                            top_slot + 2u64,
+                                                            out_vars,
+                                                            saw_forbidden,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                }
+                                            }
+                                        },
+                                    _ -> MrzExpandCheckResult {
                                             expandable: false,
                                             mentions_forbidden: saw_forbidden,
-                                            var_count: var_count
-                                        },
-                                    true -> {
-                                        stack_is_scalar[top_slot] = true;
-                                        stack_index[top_slot] = node.left_index;
-                                        stack_is_scalar[top_slot + 1u64] = true;
-                                        stack_index[top_slot + 1u64] = node.right_index;
+                                            allocation_failed: false
+                                        }
+                                }
+                            },
+                            term_slot >= scalar_terms.length ->
+                                MrzExpandCheckResult {
+                                    expandable: false,
+                                    mentions_forbidden: saw_forbidden,
+                                    allocation_failed: false
+                                },
+                            _ -> {
+                                let node: MrzScalarTerm = scalar_terms[term_slot];
+                                match {
+                                    node.kind == MRZ_SCALAR_INTEGER_LITERAL && node.is_integer_carrier ->
                                         walk(
                                             math_terms,
                                             scalar_terms,
                                             check_forbidden,
                                             forbidden_key,
-                                            stack_is_scalar,
-                                            stack_index,
-                                            top_slot + 2u64,
+                                            walk_is_scalar,
+                                            walk_index,
+                                            top_slot,
                                             out_vars,
-                                            var_count,
                                             saw_forbidden,
                                             remaining_steps - 1u64
-                                        )
-                                    }
-                                },
-                            _ -> MrzExpandCheckResult {
-                                    expandable: false,
-                                    mentions_forbidden: saw_forbidden,
-                                    var_count: var_count
+                                        ),
+                                    node.kind == MRZ_SCALAR_VALUE && node.is_integer_carrier -> {
+                                        let key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
+                                        let next_forb: bool8 = saw_forbidden || (check_forbidden && mrz_var_key_eq(key, forbidden_key));
+                                        let already_present: bool8 = mrz_var_list_contains(
+                                            |dynamic_buffer|::as_slice::<MrzVarKey>(out_vars),
+                                            out_vars.length,
+                                            key
+                                        );
+                                        let pushed_ok: bool8 = match already_present {
+                                            true -> true,
+                                            false -> |dynamic_buffer|::push_in_place::<MrzVarKey>(out_vars, key)
+                                        };
+                                        match pushed_ok {
+                                            false -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: next_forb,
+                                                    allocation_failed: true
+                                                },
+                                            true ->
+                                                walk(
+                                                    math_terms,
+                                                    scalar_terms,
+                                                    check_forbidden,
+                                                    forbidden_key,
+                                                    walk_is_scalar,
+                                                    walk_index,
+                                                    top_slot,
+                                                    out_vars,
+                                                    next_forb,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    },
+                                    (node.kind == MRZ_SCALAR_WIDEN && node.can_widen && node.carrier_id != node.source_carrier_id) || (node.kind == MRZ_SCALAR_EXACT_CAST && node.can_exact_cast && !node.can_widen && node.carrier_id != node.source_carrier_id) ->
+                                        match mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot, true, node.left_index) {
+                                            false -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: saw_forbidden,
+                                                    allocation_failed: true
+                                                },
+                                            true ->
+                                                walk(
+                                                    math_terms,
+                                                    scalar_terms,
+                                                    check_forbidden,
+                                                    forbidden_key,
+                                                    walk_is_scalar,
+                                                    walk_index,
+                                                    stack_len,
+                                                    out_vars,
+                                                    saw_forbidden,
+                                                    remaining_steps - 1u64
+                                                )
+                                        },
+                                    (node.kind == MRZ_SCALAR_EXACT_ADD || node.kind == MRZ_SCALAR_EXACT_SUBTRACT || node.kind == MRZ_SCALAR_EXACT_MULTIPLY) && node.is_integer_carrier ->
+                                        match top_slot >= 18446744073709551614u64 {
+                                            true -> MrzExpandCheckResult {
+                                                    expandable: false,
+                                                    mentions_forbidden: saw_forbidden,
+                                                    allocation_failed: true
+                                                },
+                                            false -> {
+                                                let left_ok: bool8 = mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot, true, node.left_index);
+                                                let right_ok: bool8 = match left_ok {
+                                                    true -> mrz_set_walk_slot(walk_is_scalar, walk_index, top_slot + 1u64, true, node.right_index),
+                                                    false -> false
+                                                };
+                                                match right_ok {
+                                                    false ->
+                                                        MrzExpandCheckResult {
+                                                            expandable: false,
+                                                            mentions_forbidden: saw_forbidden,
+                                                            allocation_failed: true
+                                                        },
+                                                    true ->
+                                                        walk(
+                                                            math_terms,
+                                                            scalar_terms,
+                                                            check_forbidden,
+                                                            forbidden_key,
+                                                            walk_is_scalar,
+                                                            walk_index,
+                                                            top_slot + 2u64,
+                                                            out_vars,
+                                                            saw_forbidden,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                }
+                                            }
+                                        },
+                                    _ -> MrzExpandCheckResult {
+                                            expandable: false,
+                                            mentions_forbidden: saw_forbidden,
+                                            allocation_failed: false
+                                        }
                                 }
+                            }
                         }
                     }
                 }
@@ -1155,81 +1457,151 @@ machine mrz_find_best_definition(
     used_count: u64,
     var_key: MrzVarKey,
     fact_index: u64,
-    best: MrzDefMatch
+    best: MrzDefMatch,
+    walk_is_scalar: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+    walk_index: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    probe_vars: @mutable |dynamic_buffer|::DynamicBuffer<MrzVarKey>
 ) -> MrzDefMatch
     requires used_count <= used_indices.length
     requires fact_index <= facts.length
+    reaches |virtual_memory|::OsPageMemory
     terminates by facts.length - fact_index
 {
-    let outcome: MrzDefMatch = match {
-        fact_index == facts.length -> best,
-        mrz_fact_indices_contain(used_indices, used_count, fact_index) ->
-            mrz_find_best_definition(math_terms, scalar_terms, facts, used_indices, used_count, var_key, fact_index + 1u64, best),
-        _ -> {
-            let fact: MrzProposition = facts[fact_index];
-            let candidate_is_scalar: bool8 = fact.kind == MRZ_PROP_SCALAR_EQUAL;
-            let candidate_right_operand: u32 = match fact.kind {
-                0u8 ->
-                    match mrz_matches_math_var(math_terms, fact.left_index, var_key) && !mrz_matches_math_var(math_terms, fact.right_index, var_key) {
-                        true -> fact.right_index,
-                        false ->
-                            match mrz_matches_math_var(math_terms, fact.right_index, var_key) && !mrz_matches_math_var(math_terms, fact.left_index, var_key) {
-                                true -> fact.left_index,
-                                false -> 4294967295u32
-                            }
-                    },
-                1u8 ->
-                    match mrz_matches_scalar_var(scalar_terms, fact.left_index, var_key) && !mrz_matches_scalar_var(scalar_terms, fact.right_index, var_key) {
-                        true -> fact.right_index,
-                        false ->
-                            match mrz_matches_scalar_var(scalar_terms, fact.right_index, var_key) && !mrz_matches_scalar_var(
-                                    scalar_terms,
-                                    fact.left_index,
-                                    var_key
-                                ) {
-                                true -> fact.left_index,
-                                false -> 4294967295u32
-                            }
-                    },
-                _ -> 4294967295u32
-            };
-            match candidate_right_operand == 4294967295u32 {
-                true -> mrz_find_best_definition(math_terms, scalar_terms, facts, used_indices, used_count, var_key, fact_index + 1u64, best),
-                false -> {
-                    mutable probe_vars: [MrzVarKey; 32];
-                    let checked: MrzExpandCheckResult = mrz_check_and_collect_vars(
+    let outcome: MrzDefMatch = match fact_index == facts.length || best.allocation_failed {
+        true -> best,
+        false ->
+            match mrz_fact_indices_contain(used_indices, used_count, fact_index) {
+                true ->
+                    mrz_find_best_definition(
                         math_terms,
                         scalar_terms,
-                        candidate_is_scalar,
-                        candidate_right_operand,
-                        true,
+                        facts,
+                        used_indices,
+                        used_count,
                         var_key,
-                        @mutable probe_vars[..],
-                        0u64
-                    );
-                    let is_preferred: bool8 = match candidate_is_scalar {
-                        false -> (candidate_right_operand as u64) < math_terms.length && math_terms[candidate_right_operand as u64].kind != MRZ_MATH_VALUE,
-                        true -> (candidate_right_operand as u64) < scalar_terms.length && scalar_terms[candidate_right_operand as u64].kind != MRZ_SCALAR_VALUE
-                    };
-                    let take_candidate: bool8 = checked.expandable && !checked.mentions_forbidden && (!best.found || is_preferred);
-                    let next_best: MrzDefMatch = match take_candidate {
-                        true ->
-                            MrzDefMatch {
-                                found: true,
-                                fact_index: fact_index,
-                                is_preferred: is_preferred,
-                                rhs_is_scalar: candidate_is_scalar,
-                                rhs_index: candidate_right_operand
+                        fact_index + 1u64,
+                        best,
+                        walk_is_scalar,
+                        walk_index,
+                        probe_vars
+                    ),
+                false -> {
+                    let fact: MrzProposition = facts[fact_index];
+                    let candidate_is_scalar: bool8 = fact.kind == MRZ_PROP_SCALAR_EQUAL;
+                    let candidate_right_operand: u32 = match {
+                        fact.kind == MRZ_PROP_INT_MATH_EQUAL ->
+                            match mrz_matches_math_var(math_terms, fact.left_index, var_key) && !mrz_matches_math_var(math_terms, fact.right_index, var_key) {
+                                true -> fact.right_index,
+                                false ->
+                                    match mrz_matches_math_var(math_terms, fact.right_index, var_key) && !mrz_matches_math_var(
+                                            math_terms,
+                                            fact.left_index,
+                                            var_key
+                                        ) {
+                                        true -> fact.left_index,
+                                        false -> 4294967295u32
+                                    }
                             },
-                        false -> best
+                        fact.kind == MRZ_PROP_SCALAR_EQUAL ->
+                            match mrz_matches_scalar_var(scalar_terms, fact.left_index, var_key) && !mrz_matches_scalar_var(
+                                    scalar_terms,
+                                    fact.right_index,
+                                    var_key
+                                ) {
+                                true -> fact.right_index,
+                                false ->
+                                    match mrz_matches_scalar_var(scalar_terms, fact.right_index, var_key) && !mrz_matches_scalar_var(
+                                            scalar_terms,
+                                            fact.left_index,
+                                            var_key
+                                        ) {
+                                        true -> fact.left_index,
+                                        false -> 4294967295u32
+                                    }
+                            },
+                        _ -> 4294967295u32
                     };
-                    match take_candidate && is_preferred {
-                        true -> next_best,
-                        false -> mrz_find_best_definition(math_terms, scalar_terms, facts, used_indices, used_count, var_key, fact_index + 1u64, next_best)
+                    match candidate_right_operand == 4294967295u32 {
+                        true ->
+                            mrz_find_best_definition(
+                                math_terms,
+                                scalar_terms,
+                                facts,
+                                used_indices,
+                                used_count,
+                                var_key,
+                                fact_index + 1u64,
+                                best,
+                                walk_is_scalar,
+                                walk_index,
+                                probe_vars
+                            ),
+                        false -> {
+                            |dynamic_buffer|::clear::<MrzVarKey>(probe_vars);
+                            let checked: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                                math_terms,
+                                scalar_terms,
+                                candidate_is_scalar,
+                                candidate_right_operand,
+                                true,
+                                var_key,
+                                walk_is_scalar,
+                                walk_index,
+                                probe_vars
+                            );
+                            match checked.allocation_failed {
+                                true ->
+                                    MrzDefMatch {
+                                        found: false,
+                                        fact_index: 0u64,
+                                        is_preferred: false,
+                                        rhs_is_scalar: false,
+                                        rhs_index: 0u32,
+                                        allocation_failed: true
+                                    },
+                                false -> {
+                                    let is_preferred: bool8 = match candidate_is_scalar {
+                                        false ->
+                                            (candidate_right_operand as u64) < math_terms.length && math_terms[candidate_right_operand as u64].kind != MRZ_MATH_VALUE,
+                                        true ->
+                                            (candidate_right_operand as u64) < scalar_terms.length && scalar_terms[candidate_right_operand as u64].kind != MRZ_SCALAR_VALUE
+                                    };
+                                    let take_candidate: bool8 = checked.expandable && !checked.mentions_forbidden && (!best.found || is_preferred);
+                                    let next_best: MrzDefMatch = match take_candidate {
+                                        true ->
+                                            MrzDefMatch {
+                                                found: true,
+                                                fact_index: fact_index,
+                                                is_preferred: is_preferred,
+                                                rhs_is_scalar: candidate_is_scalar,
+                                                rhs_index: candidate_right_operand,
+                                                allocation_failed: false
+                                            },
+                                        false -> best
+                                    };
+                                    match take_candidate && is_preferred {
+                                        true -> next_best,
+                                        false ->
+                                            mrz_find_best_definition(
+                                                math_terms,
+                                                scalar_terms,
+                                                facts,
+                                                used_indices,
+                                                used_count,
+                                                var_key,
+                                                fact_index + 1u64,
+                                                next_best,
+                                                walk_is_scalar,
+                                                walk_index,
+                                                probe_vars
+                                            )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
     };
     outcome
 }
@@ -1243,100 +1615,148 @@ machine mrz_collect_premises_loop(
     cursor: u64,
     remaining_steps: u64
 )
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining_steps
 {
     match {
-        remaining_steps == 0u64 || state.overflowed -> {},
-        cursor >= state.worklist_len || cursor >= MRZ_MAX_WORKLIST || state.worklist_len > MRZ_MAX_WORKLIST || state.processed_len >= MRZ_MAX_WORKLIST -> {},
-        state.divisible_len > MRZ_MAX_PREMISES || state.premise_count > MRZ_MAX_PREMISES || state.selected_def_len > MRZ_MAX_PREMISES -> {},
+        remaining_steps == 0u64 || state.allocation_failed || cursor >= state.worklist.length -> {},
         _ -> {
-            let key: MrzVarKey = state.worklist[cursor];
-            let already_done: bool8 = mrz_var_list_contains(@state.processed[..], state.processed_len, key);
+            let key: MrzVarKey = |dynamic_buffer|::as_slice::<MrzVarKey>(@state.worklist)[cursor];
+            let already_done: bool8 = mrz_var_list_contains(|dynamic_buffer|::as_slice::<MrzVarKey>(@state.processed), state.processed.length, key);
             match already_done {
                 true -> mrz_collect_premises_loop(math_terms, scalar_terms, facts, goal_divisor, state, cursor + 1u64, remaining_steps - 1u64),
                 false -> {
-                    state.processed[state.processed_len] = key;
-                    state.processed_len = state.processed_len + 1u64;
-                    let div_fact: u64 = mrz_find_divisible_fact(math_terms, scalar_terms, facts, key, goal_divisor, 0u64);
-                    match div_fact < facts.length {
-                        true -> {
-                            match !mrz_var_list_contains(@state.divisible_vars[..], state.divisible_len, key) {
-                                true ->
-                                    match state.divisible_len < MRZ_MAX_PREMISES {
-                                        true -> {
-                                            state.divisible_vars[state.divisible_len] = key;
-                                            state.divisible_len = state.divisible_len + 1u64;
-                                        },
-                                        false -> {
-                                            state.overflowed = true;
-                                        }
-                                    },
-                                false -> {}
-                            };
-                            match !mrz_fact_indices_contain(@state.premise_fact_indices[..], state.premise_count, div_fact) {
-                                true ->
-                                    match state.premise_count < MRZ_MAX_PREMISES {
-                                        true -> {
-                                            state.premise_fact_indices[state.premise_count] = div_fact;
-                                            state.premise_count = state.premise_count + 1u64;
-                                        },
-                                        false -> {
-                                            state.overflowed = true;
-                                        }
-                                    },
-                                false -> {}
-                            };
-                            mrz_collect_premises_loop(math_terms, scalar_terms, facts, goal_divisor, state, cursor + 1u64, remaining_steps - 1u64)
-                        },
+                    match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable state.processed, key) {
                         false -> {
-                            let empty_def: MrzDefMatch = MrzDefMatch {
-                                found: false,
-                                fact_index: 0u64,
-                                is_preferred: false,
-                                rhs_is_scalar: false,
-                                rhs_index: 0u32
-                            };
-                            let found_def: MrzDefMatch = mrz_find_best_definition(
-                                math_terms,
-                                scalar_terms,
-                                facts,
-                                @state.premise_fact_indices[..],
-                                state.premise_count,
-                                key,
-                                0u64,
-                                empty_def
-                            );
-                            match found_def.found {
-                                false -> {},
-                                true ->
-                                    match state.premise_count < MRZ_MAX_PREMISES && state.selected_def_len < MRZ_MAX_PREMISES {
+                            state.allocation_failed = true;
+                        },
+                        true -> {
+                            let div_fact: u64 = mrz_find_divisible_fact(math_terms, scalar_terms, facts, key, goal_divisor, 0u64);
+                            match div_fact < facts.length {
+                                true -> {
+                                    let div_already: bool8 = mrz_var_list_contains(
+                                        |dynamic_buffer|::as_slice::<MrzVarKey>(@state.divisible_vars),
+                                        state.divisible_vars.length,
+                                        key
+                                    );
+                                    let div_ok: bool8 = match div_already {
+                                        true -> true,
+                                        false -> |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable state.divisible_vars, key)
+                                    };
+                                    let fact_already: bool8 = mrz_fact_indices_contain(
+                                        |dynamic_buffer|::as_slice::<u64>(@state.premise_fact_indices),
+                                        state.premise_fact_indices.length,
+                                        div_fact
+                                    );
+                                    let fact_ok: bool8 = match div_ok && !fact_already {
+                                        true -> |dynamic_buffer|::push_in_place::<u64>(@mutable state.premise_fact_indices, div_fact),
+                                        false -> div_ok
+                                    };
+                                    match fact_ok {
                                         false -> {
-                                            state.overflowed = true;
+                                            state.allocation_failed = true;
                                         },
-                                        true -> {
-                                            state.premise_fact_indices[state.premise_count] = found_def.fact_index;
-                                            state.premise_count = state.premise_count + 1u64;
-                                            state.selected_defs[state.selected_def_len] = MrzSelectedDef {
-                                                var_key: key,
-                                                rhs_is_scalar: found_def.rhs_is_scalar,
-                                                rhs_index: found_def.rhs_index
-                                            };
-                                            state.selected_def_len = state.selected_def_len + 1u64;
-                                            let next_wl: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                                        true ->
+                                            mrz_collect_premises_loop(
                                                 math_terms,
                                                 scalar_terms,
-                                                found_def.rhs_is_scalar,
-                                                found_def.rhs_index,
-                                                false,
-                                                key,
-                                                @mutable state.worklist[..],
-                                                state.worklist_len
-                                            );
-                                            state.worklist_len = next_wl.var_count;
+                                                facts,
+                                                goal_divisor,
+                                                state,
+                                                cursor + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    let empty_def: MrzDefMatch = MrzDefMatch {
+                                        found: false,
+                                        fact_index: 0u64,
+                                        is_preferred: false,
+                                        rhs_is_scalar: false,
+                                        rhs_index: 0u32,
+                                        allocation_failed: false
+                                    };
+                                    let found_def: MrzDefMatch = mrz_find_best_definition(
+                                        math_terms,
+                                        scalar_terms,
+                                        facts,
+                                        |dynamic_buffer|::as_slice::<u64>(@state.premise_fact_indices),
+                                        state.premise_fact_indices.length,
+                                        key,
+                                        0u64,
+                                        empty_def,
+                                        @mutable state.walk_is_scalar,
+                                        @mutable state.walk_index,
+                                        @mutable state.probe_vars
+                                    );
+                                    match found_def.allocation_failed {
+                                        true -> {
+                                            state.allocation_failed = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    match state.allocation_failed {
+                                        true -> {},
+                                        false -> {
+                                            match found_def.found {
+                                                false -> {},
+                                                true -> {
+                                                    let prem_ok: bool8 = |dynamic_buffer|::push_in_place::<u64>(
+                                                        @mutable state.premise_fact_indices,
+                                                        found_def.fact_index
+                                                    );
+                                                    let def_ok: bool8 = match prem_ok {
+                                                        true ->
+                                                            |dynamic_buffer|::push_in_place::<MrzSelectedDef>(
+                                                                @mutable state.selected_defs,
+                                                                MrzSelectedDef {
+                                                                    var_key: key,
+                                                                    rhs_is_scalar: found_def.rhs_is_scalar,
+                                                                    rhs_index: found_def.rhs_index
+                                                                }
+                                                            ),
+                                                        false -> false
+                                                    };
+                                                    match def_ok {
+                                                        false -> {
+                                                            state.allocation_failed = true;
+                                                        },
+                                                        true -> {
+                                                            let collected: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                                                                math_terms,
+                                                                scalar_terms,
+                                                                found_def.rhs_is_scalar,
+                                                                found_def.rhs_index,
+                                                                false,
+                                                                key,
+                                                                @mutable state.walk_is_scalar,
+                                                                @mutable state.walk_index,
+                                                                @mutable state.worklist
+                                                            );
+                                                            match collected.allocation_failed {
+                                                                true -> {
+                                                                    state.allocation_failed = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        }
+                                                    };
+                                                }
+                                            };
+                                            mrz_collect_premises_loop(
+                                                math_terms,
+                                                scalar_terms,
+                                                facts,
+                                                goal_divisor,
+                                                state,
+                                                cursor + 1u64,
+                                                remaining_steps - 1u64
+                                            )
                                         }
                                     }
-                            };
-                            mrz_collect_premises_loop(math_terms, scalar_terms, facts, goal_divisor, state, cursor + 1u64, remaining_steps - 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -1345,49 +1765,101 @@ machine mrz_collect_premises_loop(
     };
 }
 
-machine mrz_empty_monomial(
-) -> MrzMonomial {
-    let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
-    MrzMonomial {
-        len: 0u64,
-        factors: [
-            zero_key,
-            zero_key,
-            zero_key,
-            zero_key,
-            zero_key,
-            zero_key,
-            zero_key,
-            zero_key
-        ]
-    }
+machine mrz_poly_zero(
+) -> MrzPolyRef {
+    MrzPolyRef { ok: true, term_start: 0u64, term_len: 0u64 }
+}
+
+machine mrz_poly_fail(
+) -> MrzPolyRef {
+    MrzPolyRef { ok: false, term_start: 0u64, term_len: 0u64 }
+}
+
+machine mrz_poly_const(
+    arena: @mutable MrzPolyArena,
+    literal_value: i64
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MrzPolyRef = match literal_value == 0i64 {
+        true -> mrz_poly_zero(),
+        false -> {
+            let start_slot: u64 = arena.terms.length;
+            let term: MrzPolyTerm = MrzPolyTerm { factor_start: 0u64, factor_len: 0u64, coeff: literal_value };
+            match |dynamic_buffer|::push_in_place::<MrzPolyTerm>(@mutable arena.terms, term) {
+                false -> {
+                    arena.allocation_failed = true;
+                    mrz_poly_fail()
+                },
+                true -> MrzPolyRef { ok: true, term_start: start_slot, term_len: 1u64 }
+            }
+        }
+    };
+    outcome
+}
+
+machine mrz_poly_var(
+    arena: @mutable MrzPolyArena,
+    var_key: MrzVarKey
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
+{
+    let factor_start: u64 = arena.factors.length;
+    let outcome: MrzPolyRef = match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable arena.factors, var_key) {
+        false -> {
+            arena.allocation_failed = true;
+            mrz_poly_fail()
+        },
+        true -> {
+            let term_start: u64 = arena.terms.length;
+            let term: MrzPolyTerm = MrzPolyTerm { factor_start: factor_start, factor_len: 1u64, coeff: 1i64 };
+            match |dynamic_buffer|::push_in_place::<MrzPolyTerm>(@mutable arena.terms, term) {
+                false -> {
+                    arena.allocation_failed = true;
+                    mrz_poly_fail()
+                },
+                true -> MrzPolyRef { ok: true, term_start: term_start, term_len: 1u64 }
+            }
+        }
+    };
+    outcome
 }
 
 machine mrz_monomial_cmp(
-    left_mono: MrzMonomial,
-    right_mono: MrzMonomial
+    factors: @[MrzVarKey],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
 ) -> i8 {
-    transition {
-        left_mono.len < right_mono.len -> -1i8,
-        left_mono.len > right_mono.len -> 1i8,
-        _ -> compare_factors(left_mono, right_mono, 0u64)
-    }
+    let outcome: i8 = match {
+        left_len < right_len -> -1i8,
+        left_len > right_len -> 1i8,
+        left_start > factors.length || left_len > factors.length - left_start -> 0i8,
+        right_start > factors.length || left_len > factors.length - right_start -> 0i8,
+        _ -> compare_factors(factors, left_start, right_start, left_len, 0u64)
+    };
+    outcome
 
     machine compare_factors(
-        left_mono: MrzMonomial,
-        right_mono: MrzMonomial,
+        factors: @[MrzVarKey],
+        left_start: u64,
+        right_start: u64,
+        factor_count: u64,
         factor_index: u64
     ) -> i8
-        requires factor_index <= MRZ_MAX_FACTORS
-        terminates by MRZ_MAX_FACTORS - factor_index
+        requires left_start <= factors.length && factor_count <= factors.length - left_start
+        requires right_start <= factors.length && factor_count <= factors.length - right_start
+        requires factor_index <= factor_count
+        terminates by factor_count - factor_index
     {
-        let outcome: i8 = match factor_index >= left_mono.len || factor_index >= MRZ_MAX_FACTORS {
+        let outcome: i8 = match factor_index == factor_count {
             true -> 0i8,
             false -> {
-                let comparison: i8 = mrz_var_key_cmp(left_mono.factors[factor_index], right_mono.factors[factor_index]);
+                let comparison: i8 = mrz_var_key_cmp(factors[left_start + factor_index], factors[right_start + factor_index]);
                 match comparison != 0i8 {
                     true -> comparison,
-                    false -> compare_factors(left_mono, right_mono, factor_index + 1u64)
+                    false -> compare_factors(factors, left_start, right_start, factor_count, factor_index + 1u64)
                 }
             }
         };
@@ -1396,244 +1868,106 @@ machine mrz_monomial_cmp(
 }
 
 machine mrz_merge_monomials(
-    left_mono: MrzMonomial,
-    right_mono: MrzMonomial
-) -> MrzMonomialMerge {
-    let outcome: MrzMonomialMerge = match left_mono.len > MRZ_MAX_FACTORS || right_mono.len > MRZ_MAX_FACTORS || left_mono.len + right_mono.len > MRZ_MAX_FACTORS {
-        true -> MrzMonomialMerge { ok: false, monomial: mrz_empty_monomial() },
-        false -> {
-            mutable merged: MrzMonomial = mrz_empty_monomial();
-            let final_length: u64 = merge_step(left_mono, right_mono, 0u64, 0u64, @mutable merged, 0u64);
-            merged.len = final_length;
-            MrzMonomialMerge { ok: true, monomial: merged }
+    arena: @mutable MrzPolyArena,
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> MrzFactorRange
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_factor_count: u64 = arena.factors.length;
+    let valid_inputs: bool8 = left_start <= initial_factor_count && left_len <= initial_factor_count - left_start && right_start <= initial_factor_count
+        && right_len <= initial_factor_count - right_start && left_len <= 18446744073709551615u64 - right_len;
+    let outcome: MrzFactorRange = match valid_inputs {
+        false -> MrzFactorRange { ok: false, factor_start: 0u64, factor_len: 0u64 },
+        true -> {
+            let merged_start: u64 = arena.factors.length;
+            let merged_len: u64 = left_len + right_len;
+            let ok: bool8 = merge_step(arena, left_start, left_len, 0u64, right_start, right_len, 0u64, merged_len);
+            match ok {
+                false -> MrzFactorRange { ok: false, factor_start: 0u64, factor_len: 0u64 },
+                true -> MrzFactorRange { ok: true, factor_start: merged_start, factor_len: merged_len }
+            }
         }
     };
     outcome
 
     machine merge_step(
-        left_mono: MrzMonomial,
-        right_mono: MrzMonomial,
+        arena: @mutable MrzPolyArena,
+        left_start: u64,
+        left_len: u64,
         left_pos: u64,
+        right_start: u64,
+        right_len: u64,
         right_pos: u64,
-        out_mono: @mutable MrzMonomial,
-        out_pos: u64
-    ) -> u64
-        requires left_mono.len <= MRZ_MAX_FACTORS && right_mono.len <= MRZ_MAX_FACTORS
-        requires left_pos <= left_mono.len && right_pos <= right_mono.len
-        requires out_pos == left_pos + right_pos
-        requires out_pos <= MRZ_MAX_FACTORS
-        requires left_mono.len + right_mono.len <= MRZ_MAX_FACTORS
-        terminates by MRZ_MAX_FACTORS - out_pos
-    {
-        let outcome: u64 = match {
-            out_pos >= MRZ_MAX_FACTORS || (left_pos >= left_mono.len && right_pos >= right_mono.len) -> out_pos,
-            left_pos >= left_mono.len && right_pos < right_mono.len -> {
-                out_mono.factors[out_pos] = right_mono.factors[right_pos];
-                merge_step(left_mono, right_mono, left_pos, right_pos + 1u64, out_mono, out_pos + 1u64)
-            },
-            right_pos >= right_mono.len && left_pos < left_mono.len -> {
-                out_mono.factors[out_pos] = left_mono.factors[left_pos];
-                merge_step(left_mono, right_mono, left_pos + 1u64, right_pos, out_mono, out_pos + 1u64)
-            },
-            left_pos < left_mono.len && right_pos < right_mono.len && mrz_var_key_cmp(left_mono.factors[left_pos], right_mono.factors[right_pos]) <= 0i8 -> {
-                out_mono.factors[out_pos] = left_mono.factors[left_pos];
-                merge_step(left_mono, right_mono, left_pos + 1u64, right_pos, out_mono, out_pos + 1u64)
-            },
-            right_pos < right_mono.len -> {
-                out_mono.factors[out_pos] = right_mono.factors[right_pos];
-                merge_step(left_mono, right_mono, left_pos, right_pos + 1u64, out_mono, out_pos + 1u64)
-            },
-            _ -> out_pos
-        };
-        outcome
-    }
-}
-
-machine mrz_poly_set_zero(
-    poly: @mutable MrzPolynomial
-) {
-    poly.ok = true;
-    poly.len = 0u64;
-}
-
-machine mrz_poly_set_fail(
-    poly: @mutable MrzPolynomial
-) {
-    poly.ok = false;
-    poly.len = 0u64;
-}
-
-machine mrz_poly_set_const(
-    poly: @mutable MrzPolynomial,
-    literal_value: i64
-) {
-    poly.ok = true;
-    match literal_value == 0i64 {
-        true -> {
-            poly.len = 0u64;
-        },
-        false -> {
-            poly.len = 1u64;
-            poly.monomials[0u64].len = 0u64;
-            poly.coeffs[0u64] = literal_value;
-        }
-    };
-}
-
-machine mrz_poly_set_var(
-    poly: @mutable MrzPolynomial,
-    var_key: MrzVarKey
-) {
-    poly.ok = true;
-    poly.len = 1u64;
-    poly.monomials[0u64].len = 1u64;
-    poly.monomials[0u64].factors[0u64] = var_key;
-    poly.coeffs[0u64] = 1i64;
-}
-
-machine mrz_poly_copy_active(
-    destination: @mutable MrzPolynomial,
-    source: @MrzPolynomial
-) {
-    destination.ok = source.ok;
-    let active_length: u64 = match source.len <= MRZ_MAX_MONOMIALS {
-        true -> source.len,
-        false -> 0u64
-    };
-    destination.len = active_length;
-    copy_step(destination, source, active_length, 0u64);
-
-    machine copy_step(
-        destination: @mutable MrzPolynomial,
-        source: @MrzPolynomial,
-        active_len: u64,
-        slot: u64
-    )
-        requires active_len <= MRZ_MAX_MONOMIALS && slot <= active_len
-        terminates by active_len - slot
-    {
-        match slot == active_len {
-            true -> {},
-            false -> {
-                destination.monomials[slot] = source.monomials[slot];
-                destination.coeffs[slot] = source.coeffs[slot];
-                copy_step(destination, source, active_len, slot + 1u64)
-            }
-        };
-    }
-}
-
-machine mrz_poly_add_term(
-    poly: @mutable MrzPolynomial,
-    mono: MrzMonomial,
-    coeff: i64
-) -> bool8 {
-    transition {
-        !poly.ok || poly.len > MRZ_MAX_MONOMIALS -> false,
-        coeff == 0i64 -> true,
-        _ -> insert_or_merge(poly, mono, coeff, 0u64)
-    }
-
-    machine shift_left_step(
-        poly: @mutable MrzPolynomial,
-        remove_pos: u64,
-        last_pos: u64
-    )
-        requires last_pos < MRZ_MAX_MONOMIALS && remove_pos <= last_pos
-        terminates by last_pos - remove_pos
-    {
-        match remove_pos == last_pos {
-            true -> {},
-            false -> {
-                poly.monomials[remove_pos] = poly.monomials[remove_pos + 1u64];
-                poly.coeffs[remove_pos] = poly.coeffs[remove_pos + 1u64];
-                shift_left_step(poly, remove_pos + 1u64, last_pos)
-            }
-        };
-    }
-
-    machine shift_right_step(
-        poly: @mutable MrzPolynomial,
-        insert_pos: u64,
-        cursor: u64
-    )
-        requires cursor < MRZ_MAX_MONOMIALS && insert_pos <= cursor
-        terminates by cursor - insert_pos
-    {
-        match cursor == insert_pos {
-            true -> {},
-            false -> {
-                poly.monomials[cursor] = poly.monomials[cursor - 1u64];
-                poly.coeffs[cursor] = poly.coeffs[cursor - 1u64];
-                shift_right_step(poly, insert_pos, cursor - 1u64)
-            }
-        };
-    }
-
-    machine insert_or_merge(
-        poly: @mutable MrzPolynomial,
-        mono: MrzMonomial,
-        coeff: i64,
-        slot: u64
+        remaining_steps: u64
     ) -> bool8
-        requires poly.len <= MRZ_MAX_MONOMIALS && slot <= poly.len
-        terminates by poly.len - slot
+        requires left_pos <= left_len && right_pos <= right_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_steps
     {
-        let outcome: bool8 = match slot == poly.len {
-            true ->
-                match poly.len < MRZ_MAX_MONOMIALS {
-                    false -> {
-                        poly.ok = false;
-                        false
-                    },
+        let outcome: bool8 = match {
+            left_pos == left_len && right_pos == right_len -> true,
+            remaining_steps == 0u64 -> false,
+            left_pos == left_len -> {
+                let factor_count: u64 = arena.factors.length;
+                match right_start <= factor_count && right_pos < factor_count - right_start {
+                    false -> false,
                     true -> {
-                        poly.monomials[slot] = mono;
-                        poly.coeffs[slot] = coeff;
-                        poly.len = poly.len + 1u64;
-                        true
+                        let next_key: MrzVarKey = |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors)[right_start + right_pos];
+                        match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable arena.factors, next_key) {
+                            false -> {
+                                arena.allocation_failed = true;
+                                false
+                            },
+                            true -> merge_step(arena, left_start, left_len, left_pos, right_start, right_len, right_pos + 1u64, remaining_steps - 1u64)
+                        }
                     }
-                },
-            false -> {
-                let comparison: i8 = mrz_monomial_cmp(poly.monomials[slot], mono);
-                match {
-                    comparison == -1i8 -> insert_or_merge(poly, mono, coeff, slot + 1u64),
-                    comparison == 0i8 -> {
-                        let summed: MrzCheckedI64 = mrz_checked_i64((poly.coeffs[slot] as i128) + (coeff as i128));
-                        match !summed.ok {
-                            true -> {
-                                poly.ok = false;
+                }
+            },
+            right_pos == right_len -> {
+                let factor_count: u64 = arena.factors.length;
+                match left_start <= factor_count && left_pos < factor_count - left_start {
+                    false -> false,
+                    true -> {
+                        let next_key: MrzVarKey = |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors)[left_start + left_pos];
+                        match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable arena.factors, next_key) {
+                            false -> {
+                                arena.allocation_failed = true;
                                 false
                             },
-                            false -> {
-                                match summed.value == 0i64 {
-                                    true -> {
-                                        let last_position: u64 = poly.len - 1u64;
-                                        shift_left_step(poly, slot, last_position);
-                                        poly.len = last_position;
-                                    },
+                            true -> merge_step(arena, left_start, left_len, left_pos + 1u64, right_start, right_len, right_pos, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let factor_count: u64 = arena.factors.length;
+                match left_start <= factor_count && left_pos < factor_count - left_start && right_start <= factor_count && right_pos < factor_count - right_start {
+                    false -> false,
+                    true -> {
+                        let left_key: MrzVarKey = |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors)[left_start + left_pos];
+                        let right_key: MrzVarKey = |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors)[right_start + right_pos];
+                        match mrz_var_key_cmp(left_key, right_key) <= 0i8 {
+                            true ->
+                                match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable arena.factors, left_key) {
                                     false -> {
-                                        poly.coeffs[slot] = summed.value;
-                                    }
-                                };
-                                true
-                            }
+                                        arena.allocation_failed = true;
+                                        false
+                                    },
+                                    true -> merge_step(arena, left_start, left_len, left_pos + 1u64, right_start, right_len, right_pos, remaining_steps - 1u64)
+                                },
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<MrzVarKey>(@mutable arena.factors, right_key) {
+                                    false -> {
+                                        arena.allocation_failed = true;
+                                        false
+                                    },
+                                    true -> merge_step(arena, left_start, left_len, left_pos, right_start, right_len, right_pos + 1u64, remaining_steps - 1u64)
+                                }
                         }
-                    },
-                    _ ->
-                        match poly.len < MRZ_MAX_MONOMIALS {
-                            false -> {
-                                poly.ok = false;
-                                false
-                            },
-                            true -> {
-                                let new_last: u64 = poly.len;
-                                shift_right_step(poly, slot, new_last);
-                                poly.monomials[slot] = mono;
-                                poly.coeffs[slot] = coeff;
-                                poly.len = new_last + 1u64;
-                                true
-                            }
-                        }
+                    }
                 }
             }
         };
@@ -1641,76 +1975,301 @@ machine mrz_poly_add_term(
     }
 }
 
-machine mrz_poly_combine_into(
-    left_poly: @MrzPolynomial,
-    right_poly: @MrzPolynomial,
-    binary_op: u8,
-    out_poly: @mutable MrzPolynomial
-) {
-    match {
-        !left_poly.ok || !right_poly.ok || left_poly.len > MRZ_MAX_MONOMIALS || right_poly.len > MRZ_MAX_MONOMIALS -> mrz_poly_set_fail(out_poly),
-        binary_op == MRZ_BIN_MUL -> {
-            mrz_poly_set_zero(out_poly);
-            match mul_outer(left_poly, right_poly, 0u64, out_poly) {
-                true -> {},
-                false -> mrz_poly_set_fail(out_poly)
-            }
-        },
-        _ -> {
-            mrz_poly_set_zero(out_poly);
-            let left_ok: bool8 = add_right_step(left_poly, false, 0u64, out_poly);
-            let negate_right: bool8 = binary_op == MRZ_BIN_SUB;
-            match left_ok && add_right_step(right_poly, negate_right, 0u64, out_poly) {
-                true -> {},
-                false -> mrz_poly_set_fail(out_poly)
+machine mrz_poly_add_sub(
+    arena: @mutable MrzPolyArena,
+    left_poly: MrzPolyRef,
+    right_poly: MrzPolyRef,
+    negate_right: bool8
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_terms: u64 = arena.terms.length;
+    let inputs_ok: bool8 = !arena.allocation_failed && left_poly.ok && right_poly.ok && left_poly.term_start <= initial_terms && left_poly.term_len <= initial_terms - left_poly.term_start
+        && right_poly.term_start <= initial_terms && right_poly.term_len <= initial_terms - right_poly.term_start && left_poly.term_len <= 18446744073709551615u64 - right_poly.term_len;
+    let outcome: MrzPolyRef = match inputs_ok {
+        false -> mrz_poly_fail(),
+        true -> {
+            let out_start: u64 = arena.terms.length;
+            let total_steps: u64 = left_poly.term_len + right_poly.term_len;
+            let merged_ok: bool8 = merge_terms(arena, left_poly, 0u64, right_poly, 0u64, negate_right, total_steps);
+            match merged_ok && out_start <= arena.terms.length {
+                false -> mrz_poly_fail(),
+                true -> MrzPolyRef {
+                        ok: true,
+                        term_start: out_start,
+                        term_len: arena.terms.length - out_start
+                    }
             }
         }
     };
+    outcome
 
-    machine add_right_step(
-        right_poly: @MrzPolynomial,
+    machine merge_terms(
+        arena: @mutable MrzPolyArena,
+        left_poly: MrzPolyRef,
+        left_offset: u64,
+        right_poly: MrzPolyRef,
+        right_offset: u64,
         negate_right: bool8,
-        slot: u64,
-        out_poly: @mutable MrzPolynomial
+        remaining_steps: u64
     ) -> bool8
-        requires right_poly.len <= MRZ_MAX_MONOMIALS && slot <= right_poly.len
-        terminates by right_poly.len - slot
+        requires left_offset <= left_poly.term_len && right_offset <= right_poly.term_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_steps
     {
-        let outcome: bool8 = match slot == right_poly.len {
-            true -> true,
-            false -> {
-                let raw_coeff: i64 = right_poly.coeffs[slot];
-                let signed_coeff: MrzCheckedI64 = match negate_right {
-                    true -> mrz_checked_i64(0i128 - (raw_coeff as i128)),
-                    false -> MrzCheckedI64 { ok: true, value: raw_coeff }
-                };
-                match !signed_coeff.ok || !mrz_poly_add_term(out_poly, right_poly.monomials[slot], signed_coeff.value) {
-                    true -> false,
-                    false -> add_right_step(right_poly, negate_right, slot + 1u64, out_poly)
+        let outcome: bool8 = match {
+            left_offset == left_poly.term_len && right_offset == right_poly.term_len -> true,
+            remaining_steps == 0u64 -> false,
+            left_offset == left_poly.term_len -> {
+                let term_count: u64 = arena.terms.length;
+                match right_poly.term_start <= term_count && right_offset < term_count - right_poly.term_start {
+                    false -> false,
+                    true -> {
+                        let right_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[right_poly.term_start + right_offset];
+                        let signed_right: MrzCheckedI64 = match negate_right {
+                            true -> mrz_checked_i64(-(right_term.coeff as i128)),
+                            false -> MrzCheckedI64 { ok: true, value: right_term.coeff }
+                        };
+                        match !signed_right.ok {
+                            true -> false,
+                            false -> {
+                                let pushed_ok: bool8 = match signed_right.value == 0i64 {
+                                    true -> true,
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<MrzPolyTerm>(
+                                            @mutable arena.terms,
+                                            MrzPolyTerm {
+                                                factor_start: right_term.factor_start,
+                                                factor_len: right_term.factor_len,
+                                                coeff: signed_right.value
+                                            }
+                                        )
+                                };
+                                match pushed_ok {
+                                    false -> {
+                                        arena.allocation_failed = true;
+                                        false
+                                    },
+                                    true -> merge_terms(arena, left_poly, left_offset, right_poly, right_offset + 1u64, negate_right, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            right_offset == right_poly.term_len -> {
+                let term_count: u64 = arena.terms.length;
+                match left_poly.term_start <= term_count && left_offset < term_count - left_poly.term_start {
+                    false -> false,
+                    true -> {
+                        let left_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[left_poly.term_start + left_offset];
+                        let pushed_ok: bool8 = match left_term.coeff == 0i64 {
+                            true -> true,
+                            false -> |dynamic_buffer|::push_in_place::<MrzPolyTerm>(@mutable arena.terms, left_term)
+                        };
+                        match pushed_ok {
+                            false -> {
+                                arena.allocation_failed = true;
+                                false
+                            },
+                            true -> merge_terms(arena, left_poly, left_offset + 1u64, right_poly, right_offset, negate_right, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let term_count: u64 = arena.terms.length;
+                match left_poly.term_start <= term_count && left_offset < term_count - left_poly.term_start && right_poly.term_start <= term_count
+                        && right_offset < term_count - right_poly.term_start {
+                    false -> false,
+                    true -> {
+                        let left_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[left_poly.term_start + left_offset];
+                        let right_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[right_poly.term_start + right_offset];
+                        let comparison: i8 = mrz_monomial_cmp(
+                            |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors),
+                            left_term.factor_start,
+                            left_term.factor_len,
+                            right_term.factor_start,
+                            right_term.factor_len
+                        );
+                        match {
+                            comparison < 0i8 -> {
+                                let pushed_ok: bool8 = match left_term.coeff == 0i64 {
+                                    true -> true,
+                                    false -> |dynamic_buffer|::push_in_place::<MrzPolyTerm>(@mutable arena.terms, left_term)
+                                };
+                                match pushed_ok {
+                                    false -> {
+                                        arena.allocation_failed = true;
+                                        false
+                                    },
+                                    true -> merge_terms(arena, left_poly, left_offset + 1u64, right_poly, right_offset, negate_right, remaining_steps - 1u64)
+                                }
+                            },
+                            comparison > 0i8 -> {
+                                let signed_right: MrzCheckedI64 = match negate_right {
+                                    true -> mrz_checked_i64(-(right_term.coeff as i128)),
+                                    false -> MrzCheckedI64 { ok: true, value: right_term.coeff }
+                                };
+                                match !signed_right.ok {
+                                    true -> false,
+                                    false -> {
+                                        let pushed_ok: bool8 = match signed_right.value == 0i64 {
+                                            true -> true,
+                                            false ->
+                                                |dynamic_buffer|::push_in_place::<MrzPolyTerm>(
+                                                    @mutable arena.terms,
+                                                    MrzPolyTerm {
+                                                        factor_start: right_term.factor_start,
+                                                        factor_len: right_term.factor_len,
+                                                        coeff: signed_right.value
+                                                    }
+                                                )
+                                        };
+                                        match pushed_ok {
+                                            false -> {
+                                                arena.allocation_failed = true;
+                                                false
+                                            },
+                                            true ->
+                                                merge_terms(
+                                                    arena,
+                                                    left_poly,
+                                                    left_offset,
+                                                    right_poly,
+                                                    right_offset + 1u64,
+                                                    negate_right,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let signed_right: MrzCheckedI64 = match negate_right {
+                                    true -> mrz_checked_i64(-(right_term.coeff as i128)),
+                                    false -> MrzCheckedI64 { ok: true, value: right_term.coeff }
+                                };
+                                match !signed_right.ok {
+                                    true -> false,
+                                    false -> {
+                                        let summed: MrzCheckedI64 = mrz_checked_i64((left_term.coeff as i128) + (signed_right.value as i128));
+                                        match !summed.ok {
+                                            true -> false,
+                                            false -> {
+                                                let pushed_ok: bool8 = match summed.value == 0i64 {
+                                                    true -> true,
+                                                    false ->
+                                                        |dynamic_buffer|::push_in_place::<MrzPolyTerm>(
+                                                            @mutable arena.terms,
+                                                            MrzPolyTerm {
+                                                                factor_start: left_term.factor_start,
+                                                                factor_len: left_term.factor_len,
+                                                                coeff: summed.value
+                                                            }
+                                                        )
+                                                };
+                                                match pushed_ok {
+                                                    false -> {
+                                                        arena.allocation_failed = true;
+                                                        false
+                                                    },
+                                                    true ->
+                                                        merge_terms(
+                                                            arena,
+                                                            left_poly,
+                                                            left_offset + 1u64,
+                                                            right_poly,
+                                                            right_offset + 1u64,
+                                                            negate_right,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         };
         outcome
     }
+}
 
-    machine mul_inner(
-        left_mono: MrzMonomial,
-        left_coeff: i64,
-        right_poly: @MrzPolynomial,
-        right_slot: u64,
-        out_poly: @mutable MrzPolynomial
+machine mrz_poly_mul(
+    arena: @mutable MrzPolyArena,
+    left_poly: MrzPolyRef,
+    right_poly: MrzPolyRef
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_terms: u64 = arena.terms.length;
+    let inputs_ok: bool8 = !arena.allocation_failed && left_poly.ok && right_poly.ok && left_poly.term_start <= initial_terms && left_poly.term_len <= initial_terms - left_poly.term_start
+        && right_poly.term_start <= initial_terms && right_poly.term_len <= initial_terms - right_poly.term_start;
+    let outcome: MrzPolyRef = match {
+        !inputs_ok -> mrz_poly_fail(),
+        left_poly.term_len == 0u64 || right_poly.term_len == 0u64 -> mrz_poly_zero(),
+        _ -> mul_outer(arena, left_poly, 0u64, right_poly, mrz_poly_zero())
+    };
+    outcome
+
+    machine mul_row(
+        arena: @mutable MrzPolyArena,
+        left_term: MrzPolyTerm,
+        right_poly: MrzPolyRef,
+        right_offset: u64
     ) -> bool8
-        requires right_poly.len <= MRZ_MAX_MONOMIALS && right_slot <= right_poly.len
-        terminates by right_poly.len - right_slot
+        requires right_offset <= right_poly.term_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by right_poly.term_len - right_offset
     {
-        let outcome: bool8 = match right_slot == right_poly.len {
+        let outcome: bool8 = match right_offset == right_poly.term_len {
             true -> true,
             false -> {
-                let coeff_prod: MrzCheckedI64 = mrz_checked_i64((left_coeff as i128) * (right_poly.coeffs[right_slot] as i128));
-                let merged: MrzMonomialMerge = mrz_merge_monomials(left_mono, right_poly.monomials[right_slot]);
-                match !coeff_prod.ok || !merged.ok || !mrz_poly_add_term(out_poly, merged.monomial, coeff_prod.value) {
-                    true -> false,
-                    false -> mul_inner(left_mono, left_coeff, right_poly, right_slot + 1u64, out_poly)
+                let term_count: u64 = arena.terms.length;
+                match right_poly.term_start <= term_count && right_offset < term_count - right_poly.term_start {
+                    false -> false,
+                    true -> {
+                        let right_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[right_poly.term_start + right_offset];
+                        let prod_coeff: MrzCheckedI64 = mrz_checked_i64((left_term.coeff as i128) * (right_term.coeff as i128));
+                        match !prod_coeff.ok {
+                            true -> false,
+                            false ->
+                                match prod_coeff.value == 0i64 {
+                                    true -> mul_row(arena, left_term, right_poly, right_offset + 1u64),
+                                    false -> {
+                                        let merged_factors: MrzFactorRange = mrz_merge_monomials(
+                                            arena,
+                                            left_term.factor_start,
+                                            left_term.factor_len,
+                                            right_term.factor_start,
+                                            right_term.factor_len
+                                        );
+                                        match !merged_factors.ok {
+                                            true -> false,
+                                            false ->
+                                                match |dynamic_buffer|::push_in_place::<MrzPolyTerm>(
+                                                        @mutable arena.terms,
+                                                        MrzPolyTerm {
+                                                            factor_start: merged_factors.factor_start,
+                                                            factor_len: merged_factors.factor_len,
+                                                            coeff: prod_coeff.value
+                                                        }
+                                                    ) {
+                                                    false -> {
+                                                        arena.allocation_failed = true;
+                                                        false
+                                                    },
+                                                    true -> mul_row(arena, left_term, right_poly, right_offset + 1u64)
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
                 }
             }
         };
@@ -1718,221 +2277,412 @@ machine mrz_poly_combine_into(
     }
 
     machine mul_outer(
-        left_poly: @MrzPolynomial,
-        right_poly: @MrzPolynomial,
-        left_slot: u64,
-        out_poly: @mutable MrzPolynomial
-    ) -> bool8
-        requires left_poly.len <= MRZ_MAX_MONOMIALS && right_poly.len <= MRZ_MAX_MONOMIALS && left_slot <= left_poly.len
-        terminates by left_poly.len - left_slot
+        arena: @mutable MrzPolyArena,
+        left_poly: MrzPolyRef,
+        left_offset: u64,
+        right_poly: MrzPolyRef,
+        accumulator: MrzPolyRef
+    ) -> MrzPolyRef
+        requires left_offset <= left_poly.term_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by left_poly.term_len - left_offset
     {
-        let outcome: bool8 = match left_slot == left_poly.len {
-            true -> true,
-            false ->
-                match mul_inner(left_poly.monomials[left_slot], left_poly.coeffs[left_slot], right_poly, 0u64, out_poly) {
-                    false -> false,
-                    true -> mul_outer(left_poly, right_poly, left_slot + 1u64, out_poly)
+        let outcome: MrzPolyRef = match {
+            !accumulator.ok -> mrz_poly_fail(),
+            left_offset == left_poly.term_len -> accumulator,
+            _ -> {
+                let term_count: u64 = arena.terms.length;
+                match left_poly.term_start <= term_count && left_offset < term_count - left_poly.term_start {
+                    false -> mrz_poly_fail(),
+                    true -> {
+                        let left_term: MrzPolyTerm = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms)[left_poly.term_start + left_offset];
+                        let row_start: u64 = arena.terms.length;
+                        let row_ok: bool8 = mul_row(arena, left_term, right_poly, 0u64);
+                        match !row_ok || row_start > arena.terms.length {
+                            true -> mrz_poly_fail(),
+                            false -> {
+                                let row_poly: MrzPolyRef = MrzPolyRef {
+                                    ok: true,
+                                    term_start: row_start,
+                                    term_len: arena.terms.length - row_start
+                                };
+                                let next_accum: MrzPolyRef = mrz_poly_add_sub(arena, accumulator, row_poly, false);
+                                mul_outer(arena, left_poly, left_offset + 1u64, right_poly, next_accum)
+                            }
+                        }
+                    }
                 }
+            }
         };
         outcome
     }
 }
 
+machine mrz_poly_combine(
+    arena: @mutable MrzPolyArena,
+    left_poly: MrzPolyRef,
+    right_poly: MrzPolyRef,
+    binary_op: u8
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MrzPolyRef = match {
+        binary_op == MRZ_BIN_ADD -> mrz_poly_add_sub(arena, left_poly, right_poly, false),
+        binary_op == MRZ_BIN_SUB -> mrz_poly_add_sub(arena, left_poly, right_poly, true),
+        binary_op == MRZ_BIN_MUL -> mrz_poly_mul(arena, left_poly, right_poly),
+        _ -> mrz_poly_fail()
+    };
+    outcome
+}
+
+machine mrz_set_eval_frame(
+    arena: @mutable MrzPolyArena,
+    slot_index: u64,
+    frame: MrzEvalFrame
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = match slot_index < arena.frames.length {
+        true -> true,
+        false ->
+            match slot_index == 18446744073709551615u64 {
+                true -> false,
+                false -> |dynamic_buffer|::resize_zeroed_in_place::<MrzEvalFrame>(@mutable arena.frames, slot_index + 1u64)
+            }
+    };
+    let outcome: bool8 = match ready && slot_index < arena.frames.length {
+        false -> {
+            arena.allocation_failed = true;
+            false
+        },
+        true -> {
+            let slice: @mutable [MrzEvalFrame] = |dynamic_buffer|::as_mut_slice::<MrzEvalFrame>(@mutable arena.frames);
+            slice[slot_index] = frame;
+            true
+        }
+    };
+    outcome
+}
+
+machine mrz_set_frame_poly(
+    arena: @mutable MrzPolyArena,
+    slot_index: u64,
+    poly: MrzPolyRef
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = match slot_index < arena.frame_polys.length {
+        true -> true,
+        false ->
+            match slot_index == 18446744073709551615u64 {
+                true -> false,
+                false -> |dynamic_buffer|::resize_zeroed_in_place::<MrzPolyRef>(@mutable arena.frame_polys, slot_index + 1u64)
+            }
+    };
+    let outcome: bool8 = match ready && slot_index < arena.frame_polys.length {
+        false -> {
+            arena.allocation_failed = true;
+            false
+        },
+        true -> {
+            let slice: @mutable [MrzPolyRef] = |dynamic_buffer|::as_mut_slice::<MrzPolyRef>(@mutable arena.frame_polys);
+            slice[slot_index] = poly;
+            true
+        }
+    };
+    outcome
+}
+
 machine mrz_find_selected_def(
     defs: @[MrzSelectedDef],
-    def_count: u64,
     active_defs: @[bool8],
     var_key: MrzVarKey,
     slot: u64
 ) -> u64
-    requires def_count <= defs.length && def_count <= active_defs.length && slot <= def_count
-    terminates by def_count - slot
+    requires defs.length <= active_defs.length && slot <= defs.length
+    terminates by defs.length - slot
 {
-    let outcome: u64 = match slot == def_count {
-        true -> def_count,
+    let outcome: u64 = match slot == defs.length {
+        true -> defs.length,
         false ->
             match !active_defs[slot] && mrz_var_key_eq(defs[slot].var_key, var_key) {
                 true -> slot,
-                false -> mrz_find_selected_def(defs, def_count, active_defs, var_key, slot + 1u64)
+                false -> mrz_find_selected_def(defs, active_defs, var_key, slot + 1u64)
             }
     };
     outcome
 }
 
-data MrzStepOutcome [copy] {
-    done: bool8;
-    delivering: bool8;
-    frame_len: u64;
-}
-
 machine mrz_push_def_or_var(
     defs: @[MrzSelectedDef],
-    def_count: u64,
-    frames: @mutable [MrzEvalFrame],
-    active_defs: @mutable [bool8],
-    delivered: @mutable MrzPolynomial,
+    arena: @mutable MrzPolyArena,
     frame_len: u64,
-    depth: u64,
     var_key: MrzVarKey
 ) -> MrzStepOutcome
-    requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
-    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
-    requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
-    requires depth < 32u64
-    ensures result.frame_len <= MRZ_MAX_FRAMES
+    requires frame_len > 0u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let top_slot: u64 = frame_len - 1u64;
-    let def_slot: u64 = mrz_find_selected_def(defs, def_count, active_defs, var_key, 0u64);
+    let def_slot: u64 = match defs.length <= arena.active_defs.length {
+        true -> mrz_find_selected_def(defs, |dynamic_buffer|::as_slice::<bool8>(@arena.active_defs), var_key, 0u64),
+        false -> defs.length
+    };
     let outcome: MrzStepOutcome = match {
-        def_slot >= def_count -> {
-            mrz_poly_set_var(delivered, var_key);
-            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+        def_slot >= defs.length -> {
+            let poly: MrzPolyRef = mrz_poly_var(arena, var_key);
+            MrzStepOutcome {
+                done: !poly.ok,
+                delivering: true,
+                frame_len: top_slot,
+                delivered: poly
+            }
         },
-        frame_len >= MRZ_MAX_FRAMES -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-        },
+        frame_len == 18446744073709551615u64 || def_slot >= arena.active_defs.length ->
+            MrzStepOutcome {
+                done: true,
+                delivering: true,
+                frame_len: 0u64,
+                delivered: mrz_poly_fail()
+            },
         _ -> {
             let def_row: MrzSelectedDef = defs[def_slot];
-            active_defs[def_slot] = true;
-            frames[top_slot] = MrzEvalFrame {
-                frame_kind: MRZ_FRAME_EXIT_DEF,
-                term_index: 0u32,
-                binary_op: 0u8,
-                right_is_scalar: false,
-                def_slot: def_slot,
-                depth: depth
+            let active_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arena.active_defs);
+            active_slice[def_slot] = true;
+            let exit_ok: bool8 = mrz_set_eval_frame(
+                arena,
+                top_slot,
+                MrzEvalFrame {
+                    frame_kind: MRZ_FRAME_EXIT_DEF,
+                    term_index: 0u32,
+                    binary_op: 0u8,
+                    right_is_scalar: false,
+                    def_slot: def_slot
+                }
+            );
+            let child_ok: bool8 = match exit_ok {
+                true ->
+                    mrz_set_eval_frame(
+                        arena,
+                        frame_len,
+                        MrzEvalFrame {
+                            frame_kind: match def_row.rhs_is_scalar {
+                                true -> MRZ_FRAME_EVAL_SCALAR,
+                                false -> MRZ_FRAME_EVAL_MATH
+                            },
+                            term_index: def_row.rhs_index,
+                            binary_op: 0u8,
+                            right_is_scalar: false,
+                            def_slot: 0u64
+                        }
+                    ),
+                false -> false
             };
-            frames[frame_len] = MrzEvalFrame {
-                frame_kind: match def_row.rhs_is_scalar {
-                    true -> MRZ_FRAME_EVAL_SCALAR,
-                    false -> MRZ_FRAME_EVAL_MATH
-                },
-                term_index: def_row.rhs_index,
-                binary_op: 0u8,
-                right_is_scalar: false,
-                def_slot: 0u64,
-                depth: depth + 1u64
-            };
-            MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
+            match child_ok {
+                false -> MrzStepOutcome {
+                        done: true,
+                        delivering: true,
+                        frame_len: 0u64,
+                        delivered: mrz_poly_fail()
+                    },
+                true -> MrzStepOutcome {
+                        done: false,
+                        delivering: false,
+                        frame_len: frame_len + 1u64,
+                        delivered: mrz_poly_zero()
+                    }
+            }
         }
     };
     outcome
 }
 
 machine mrz_push_binary(
-    frames: @mutable [MrzEvalFrame],
-    delivered: @mutable MrzPolynomial,
+    arena: @mutable MrzPolyArena,
     frame_len: u64,
-    depth: u64,
     bin_op: u8,
     is_scalar: bool8,
     left_index: u32,
     right_index: u32
 ) -> MrzStepOutcome
-    requires frames.length >= MRZ_MAX_FRAMES
-    requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
-    requires depth < 32u64
-    ensures result.frame_len <= MRZ_MAX_FRAMES
+    requires frame_len > 0u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MrzStepOutcome = match frame_len >= MRZ_MAX_FRAMES {
-        true -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-        },
+    let outcome: MrzStepOutcome = match frame_len == 18446744073709551615u64 {
+        true -> MrzStepOutcome {
+                done: true,
+                delivering: true,
+                frame_len: 0u64,
+                delivered: mrz_poly_fail()
+            },
         false -> {
             let top_slot: u64 = frame_len - 1u64;
-            frames[top_slot] = MrzEvalFrame {
-                frame_kind: MRZ_FRAME_BINARY_RIGHT,
-                term_index: right_index,
-                binary_op: bin_op,
-                right_is_scalar: is_scalar,
-                def_slot: 0u64,
-                depth: depth
+            let right_ok: bool8 = mrz_set_eval_frame(
+                arena,
+                top_slot,
+                MrzEvalFrame {
+                    frame_kind: MRZ_FRAME_BINARY_RIGHT,
+                    term_index: right_index,
+                    binary_op: bin_op,
+                    right_is_scalar: is_scalar,
+                    def_slot: 0u64
+                }
+            );
+            let left_ok: bool8 = match right_ok {
+                true ->
+                    mrz_set_eval_frame(
+                        arena,
+                        frame_len,
+                        MrzEvalFrame {
+                            frame_kind: match is_scalar {
+                                true -> MRZ_FRAME_EVAL_SCALAR,
+                                false -> MRZ_FRAME_EVAL_MATH
+                            },
+                            term_index: left_index,
+                            binary_op: 0u8,
+                            right_is_scalar: false,
+                            def_slot: 0u64
+                        }
+                    ),
+                false -> false
             };
-            frames[frame_len] = MrzEvalFrame {
-                frame_kind: match is_scalar {
-                    true -> MRZ_FRAME_EVAL_SCALAR,
-                    false -> MRZ_FRAME_EVAL_MATH
-                },
-                term_index: left_index,
-                binary_op: 0u8,
-                right_is_scalar: false,
-                def_slot: 0u64,
-                depth: depth + 1u64
-            };
-            MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
+            match left_ok {
+                false -> MrzStepOutcome {
+                        done: true,
+                        delivering: true,
+                        frame_len: 0u64,
+                        delivered: mrz_poly_fail()
+                    },
+                true -> MrzStepOutcome {
+                        done: false,
+                        delivering: false,
+                        frame_len: frame_len + 1u64,
+                        delivered: mrz_poly_zero()
+                    }
+            }
         }
     };
     outcome
 }
 
 machine mrz_step_deliver(
-    frames: @mutable [MrzEvalFrame],
-    frame_polys: @mutable [MrzPolynomial],
-    active_defs: @mutable [bool8],
+    arena: @mutable MrzPolyArena,
     frame_len: u64,
-    delivered: @mutable MrzPolynomial,
-    combine_scratch: @mutable MrzPolynomial
+    delivered: MrzPolyRef
 ) -> MrzStepOutcome
-    requires frames.length >= MRZ_MAX_FRAMES && frame_polys.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
-    requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
-    ensures result.frame_len <= MRZ_MAX_FRAMES
+    requires frame_len > 0u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let top_slot: u64 = frame_len - 1u64;
-    let frame: MrzEvalFrame = frames[top_slot];
-    let outcome: MrzStepOutcome = match {
-        !delivered.ok -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-        },
-        frame.frame_kind == MRZ_FRAME_EXIT_DEF -> {
-            match frame.def_slot < MRZ_MAX_PREMISES {
-                true -> {
-                    active_defs[frame.def_slot] = false;
-                },
-                false -> {}
-            };
-            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
-        },
-        frame.frame_kind == MRZ_FRAME_BINARY_RIGHT ->
-            match frame_len >= MRZ_MAX_FRAMES || frame.depth >= 32u64 {
-                true -> {
-                    mrz_poly_set_fail(delivered);
-                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-                },
-                false -> {
-                    mrz_poly_copy_active(@mutable frame_polys[top_slot], delivered);
-                    frames[top_slot] = MrzEvalFrame {
-                        frame_kind: MRZ_FRAME_BINARY_FINISH,
-                        term_index: 0u32,
-                        binary_op: frame.binary_op,
-                        right_is_scalar: false,
-                        def_slot: 0u64,
-                        depth: frame.depth
-                    };
-                    frames[frame_len] = MrzEvalFrame {
-                        frame_kind: match frame.right_is_scalar {
-                            true -> MRZ_FRAME_EVAL_SCALAR,
-                            false -> MRZ_FRAME_EVAL_MATH
-                        },
-                        term_index: frame.term_index,
-                        binary_op: 0u8,
-                        right_is_scalar: false,
-                        def_slot: 0u64,
-                        depth: frame.depth + 1u64
-                    };
-                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
-                }
+    let outcome: MrzStepOutcome = match !delivered.ok || top_slot >= arena.frames.length {
+        true -> MrzStepOutcome {
+                done: true,
+                delivering: true,
+                frame_len: 0u64,
+                delivered: mrz_poly_fail()
             },
-        frame.frame_kind == MRZ_FRAME_BINARY_FINISH -> {
-            mrz_poly_combine_into(@frame_polys[top_slot], delivered, frame.binary_op, combine_scratch);
-            mrz_poly_copy_active(delivered, combine_scratch);
-            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
-        },
-        _ -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        false -> {
+            let frame: MrzEvalFrame = |dynamic_buffer|::as_slice::<MrzEvalFrame>(@arena.frames)[top_slot];
+            match {
+                frame.frame_kind == MRZ_FRAME_EXIT_DEF -> {
+                    match frame.def_slot < arena.active_defs.length {
+                        true -> {
+                            let active_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arena.active_defs);
+                            active_slice[frame.def_slot] = false;
+                        },
+                        false -> {}
+                    };
+                    MrzStepOutcome {
+                        done: false,
+                        delivering: true,
+                        frame_len: top_slot,
+                        delivered: delivered
+                    }
+                },
+                frame.frame_kind == MRZ_FRAME_BINARY_RIGHT ->
+                    match frame_len == 18446744073709551615u64 {
+                        true -> MrzStepOutcome {
+                                done: true,
+                                delivering: true,
+                                frame_len: 0u64,
+                                delivered: mrz_poly_fail()
+                            },
+                        false -> {
+                            let saved_ok: bool8 = mrz_set_frame_poly(arena, top_slot, delivered);
+                            let fin_ok: bool8 = match saved_ok {
+                                true ->
+                                    mrz_set_eval_frame(
+                                        arena,
+                                        top_slot,
+                                        MrzEvalFrame {
+                                            frame_kind: MRZ_FRAME_BINARY_FINISH,
+                                            term_index: 0u32,
+                                            binary_op: frame.binary_op,
+                                            right_is_scalar: false,
+                                            def_slot: 0u64
+                                        }
+                                    ),
+                                false -> false
+                            };
+                            let rhs_ok: bool8 = match fin_ok {
+                                true ->
+                                    mrz_set_eval_frame(
+                                        arena,
+                                        frame_len,
+                                        MrzEvalFrame {
+                                            frame_kind: match frame.right_is_scalar {
+                                                true -> MRZ_FRAME_EVAL_SCALAR,
+                                                false -> MRZ_FRAME_EVAL_MATH
+                                            },
+                                            term_index: frame.term_index,
+                                            binary_op: 0u8,
+                                            right_is_scalar: false,
+                                            def_slot: 0u64
+                                        }
+                                    ),
+                                false -> false
+                            };
+                            match rhs_ok {
+                                false -> MrzStepOutcome {
+                                        done: true,
+                                        delivering: true,
+                                        frame_len: 0u64,
+                                        delivered: mrz_poly_fail()
+                                    },
+                                true -> MrzStepOutcome {
+                                        done: false,
+                                        delivering: false,
+                                        frame_len: frame_len + 1u64,
+                                        delivered: mrz_poly_zero()
+                                    }
+                            }
+                        }
+                    },
+                frame.frame_kind == MRZ_FRAME_BINARY_FINISH ->
+                    match top_slot >= arena.frame_polys.length {
+                        true -> MrzStepOutcome {
+                                done: true,
+                                delivering: true,
+                                frame_len: 0u64,
+                                delivered: mrz_poly_fail()
+                            },
+                        false -> {
+                            let left_poly: MrzPolyRef = |dynamic_buffer|::as_slice::<MrzPolyRef>(@arena.frame_polys)[top_slot];
+                            let combined: MrzPolyRef = mrz_poly_combine(arena, left_poly, delivered, frame.binary_op);
+                            MrzStepOutcome {
+                                done: !combined.ok,
+                                delivering: true,
+                                frame_len: top_slot,
+                                delivered: combined
+                            }
+                        }
+                    },
+                _ -> MrzStepOutcome {
+                        done: true,
+                        delivering: true,
+                        frame_len: 0u64,
+                        delivered: mrz_poly_fail()
+                    }
+            }
         }
     };
     outcome
@@ -1941,60 +2691,77 @@ machine mrz_step_deliver(
 machine mrz_step_eval_math(
     math_terms: @[MrzMathTerm],
     defs: @[MrzSelectedDef],
-    def_count: u64,
-    frames: @mutable [MrzEvalFrame],
-    active_defs: @mutable [bool8],
-    delivered: @mutable MrzPolynomial,
+    arena: @mutable MrzPolyArena,
     frame_len: u64,
     frame: MrzEvalFrame
 ) -> MrzStepOutcome
-    requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
-    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
-    requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
-    requires frame.depth < 32u64
-    ensures result.frame_len <= MRZ_MAX_FRAMES
+    requires frame_len > 0u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = frame.term_index as u64;
     let top_slot: u64 = frame_len - 1u64;
     let outcome: MrzStepOutcome = match slot >= math_terms.length {
-        true -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-        },
+        true -> MrzStepOutcome {
+                done: true,
+                delivering: true,
+                frame_len: 0u64,
+                delivered: mrz_poly_fail()
+            },
         false -> {
             let node: MrzMathTerm = math_terms[slot];
             match {
                 node.kind == MRZ_MATH_LITERAL -> {
-                    mrz_poly_set_const(delivered, node.literal_value);
-                    MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+                    let poly: MrzPolyRef = mrz_poly_const(arena, node.literal_value);
+                    MrzStepOutcome {
+                        done: !poly.ok,
+                        delivering: true,
+                        frame_len: top_slot,
+                        delivered: poly
+                    }
                 },
                 node.kind == MRZ_MATH_VALUE -> {
                     let var_key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                    mrz_push_def_or_var(defs, def_count, frames, active_defs, delivered, frame_len, frame.depth, var_key)
+                    mrz_push_def_or_var(defs, arena, frame_len, var_key)
                 },
-                node.kind == MRZ_MATH_EMBED -> {
-                    frames[top_slot] = MrzEvalFrame {
-                        frame_kind: MRZ_FRAME_EVAL_SCALAR,
-                        term_index: node.left_index,
-                        binary_op: 0u8,
-                        right_is_scalar: false,
-                        def_slot: 0u64,
-                        depth: frame.depth + 1u64
-                    };
-                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len }
-                },
+                node.kind == MRZ_MATH_EMBED ->
+                    match mrz_set_eval_frame(
+                            arena,
+                            top_slot,
+                            MrzEvalFrame {
+                                frame_kind: MRZ_FRAME_EVAL_SCALAR,
+                                term_index: node.left_index,
+                                binary_op: 0u8,
+                                right_is_scalar: false,
+                                def_slot: 0u64
+                            }
+                        ) {
+                        false -> MrzStepOutcome {
+                                done: true,
+                                delivering: true,
+                                frame_len: 0u64,
+                                delivered: mrz_poly_fail()
+                            },
+                        true -> MrzStepOutcome {
+                                done: false,
+                                delivering: false,
+                                frame_len: frame_len,
+                                delivered: mrz_poly_zero()
+                            }
+                    },
                 node.kind == MRZ_MATH_ADD || node.kind == MRZ_MATH_SUBTRACT || node.kind == MRZ_MATH_MULTIPLY -> {
-                    let bin_operation: u8 = match node.kind {
-                        3u8 -> MRZ_BIN_ADD,
-                        4u8 -> MRZ_BIN_SUB,
+                    let bin_operation: u8 = match {
+                        node.kind == MRZ_MATH_ADD -> MRZ_BIN_ADD,
+                        node.kind == MRZ_MATH_SUBTRACT -> MRZ_BIN_SUB,
                         _ -> MRZ_BIN_MUL
                     };
-                    mrz_push_binary(frames, delivered, frame_len, frame.depth, bin_operation, false, node.left_index, node.right_index)
+                    mrz_push_binary(arena, frame_len, bin_operation, false, node.left_index, node.right_index)
                 },
-                _ -> {
-                    mrz_poly_set_fail(delivered);
-                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-                }
+                _ -> MrzStepOutcome {
+                        done: true,
+                        delivering: true,
+                        frame_len: 0u64,
+                        delivered: mrz_poly_fail()
+                    }
             }
         }
     };
@@ -2004,26 +2771,22 @@ machine mrz_step_eval_math(
 machine mrz_step_eval_scalar(
     scalar_terms: @[MrzScalarTerm],
     defs: @[MrzSelectedDef],
-    def_count: u64,
-    frames: @mutable [MrzEvalFrame],
-    active_defs: @mutable [bool8],
-    delivered: @mutable MrzPolynomial,
+    arena: @mutable MrzPolyArena,
     frame_len: u64,
     frame: MrzEvalFrame
 ) -> MrzStepOutcome
-    requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
-    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
-    requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
-    requires frame.depth < 32u64
-    ensures result.frame_len <= MRZ_MAX_FRAMES
+    requires frame_len > 0u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = frame.term_index as u64;
     let top_slot: u64 = frame_len - 1u64;
     let outcome: MrzStepOutcome = match slot >= scalar_terms.length {
-        true -> {
-            mrz_poly_set_fail(delivered);
-            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-        },
+        true -> MrzStepOutcome {
+                done: true,
+                delivering: true,
+                frame_len: 0u64,
+                delivered: mrz_poly_fail()
+            },
         false -> {
             let node: MrzScalarTerm = scalar_terms[slot];
             let valid_cast: bool8 = (node.kind == MRZ_SCALAR_WIDEN && node.can_widen && node.carrier_id != node.source_carrier_id) || (node.kind == MRZ_SCALAR_EXACT_CAST
@@ -2032,161 +2795,144 @@ machine mrz_step_eval_scalar(
                 && node.is_integer_carrier;
             match {
                 node.kind == MRZ_SCALAR_INTEGER_LITERAL && node.is_integer_carrier -> {
-                    mrz_poly_set_const(delivered, node.literal_value);
-                    MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+                    let poly: MrzPolyRef = mrz_poly_const(arena, node.literal_value);
+                    MrzStepOutcome {
+                        done: !poly.ok,
+                        delivering: true,
+                        frame_len: top_slot,
+                        delivered: poly
+                    }
                 },
                 node.kind == MRZ_SCALAR_VALUE && node.is_integer_carrier -> {
                     let var_key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                    mrz_push_def_or_var(defs, def_count, frames, active_defs, delivered, frame_len, frame.depth, var_key)
+                    mrz_push_def_or_var(defs, arena, frame_len, var_key)
                 },
-                valid_cast -> {
-                    frames[top_slot] = MrzEvalFrame {
-                        frame_kind: MRZ_FRAME_EVAL_SCALAR,
-                        term_index: node.left_index,
-                        binary_op: 0u8,
-                        right_is_scalar: false,
-                        def_slot: 0u64,
-                        depth: frame.depth + 1u64
-                    };
-                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len }
-                },
+                valid_cast ->
+                    match mrz_set_eval_frame(
+                            arena,
+                            top_slot,
+                            MrzEvalFrame {
+                                frame_kind: MRZ_FRAME_EVAL_SCALAR,
+                                term_index: node.left_index,
+                                binary_op: 0u8,
+                                right_is_scalar: false,
+                                def_slot: 0u64
+                            }
+                        ) {
+                        false -> MrzStepOutcome {
+                                done: true,
+                                delivering: true,
+                                frame_len: 0u64,
+                                delivered: mrz_poly_fail()
+                            },
+                        true -> MrzStepOutcome {
+                                done: false,
+                                delivering: false,
+                                frame_len: frame_len,
+                                delivered: mrz_poly_zero()
+                            }
+                    },
                 valid_bin -> {
-                    let bin_operation: u8 = match node.kind {
-                        4u8 -> MRZ_BIN_ADD,
-                        5u8 -> MRZ_BIN_SUB,
+                    let bin_operation: u8 = match {
+                        node.kind == MRZ_SCALAR_EXACT_ADD -> MRZ_BIN_ADD,
+                        node.kind == MRZ_SCALAR_EXACT_SUBTRACT -> MRZ_BIN_SUB,
                         _ -> MRZ_BIN_MUL
                     };
-                    mrz_push_binary(frames, delivered, frame_len, frame.depth, bin_operation, true, node.left_index, node.right_index)
+                    mrz_push_binary(arena, frame_len, bin_operation, true, node.left_index, node.right_index)
                 },
-                _ -> {
-                    mrz_poly_set_fail(delivered);
-                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-                }
+                _ -> MrzStepOutcome {
+                        done: true,
+                        delivering: true,
+                        frame_len: 0u64,
+                        delivered: mrz_poly_fail()
+                    }
             }
         }
     };
     outcome
 }
 
-// Single explicit-stack polynomial expander (zero `zero_value` anywhere in `proofs/`!).
-machine mrz_expand_dividend_into(
+machine mrz_expand_dividend(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     defs: @[MrzSelectedDef],
-    def_count: u64,
     dividend_index: u32,
-    delivered: @mutable MrzPolynomial
-) -> bool8
-    requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
+    arena: @mutable MrzPolyArena
+) -> MrzPolyRef
+    reaches |virtual_memory|::OsPageMemory
 {
-    mutable frames: [MrzEvalFrame; 48];
-    mutable frame_polys: [MrzPolynomial; 48];
-    mutable active_definitions: [bool8; 32];
-    mutable combine_buffer: [MrzPolynomial; 1];
-    mrz_poly_set_zero(delivered);
-    clear_active_defs(@mutable active_definitions[..], def_count, 0u64);
-    frames[0u64] = MrzEvalFrame {
-        frame_kind: MRZ_FRAME_EVAL_MATH,
-        term_index: dividend_index,
-        binary_op: 0u8,
-        right_is_scalar: false,
-        def_slot: 0u64,
-        depth: 0u64
-    };
-    let expand_succeeded: bool8 = expand_loop(
-        math_terms,
-        scalar_terms,
-        defs,
-        def_count,
-        @mutable frames[..],
-        @mutable frame_polys[..],
-        @mutable active_definitions[..],
-        1u64,
-        false,
-        delivered,
-        @mutable combine_buffer[0u64],
-        MRZ_MAX_EVAL_STEPS
-    );
-    let outcome: bool8 = match expand_succeeded {
-        true -> delivered.ok && delivered.len <= MRZ_MAX_MONOMIALS,
-        false -> {
-            mrz_poly_set_fail(delivered);
-            false
+    let seeded: bool8 = mrz_set_eval_frame(
+        arena,
+        0u64,
+        MrzEvalFrame {
+            frame_kind: MRZ_FRAME_EVAL_MATH,
+            term_index: dividend_index,
+            binary_op: 0u8,
+            right_is_scalar: false,
+            def_slot: 0u64
         }
+    );
+    let raw_budget: u64 = (math_terms.length +| scalar_terms.length +| defs.length +| 1u64) *| 64u64;
+    let eval_budget: u64 = match raw_budget < 4096u64 {
+        true -> 4096u64,
+        false -> raw_budget
+    };
+    let outcome: MrzPolyRef = match seeded {
+        false -> mrz_poly_fail(),
+        true -> expand_loop(math_terms, scalar_terms, defs, arena, 1u64, false, mrz_poly_zero(), eval_budget)
     };
     outcome
-
-    machine clear_active_defs(
-        active_defs: @mutable [bool8],
-        def_count: u64,
-        slot: u64
-    )
-        requires def_count <= active_defs.length && slot <= def_count
-        terminates by def_count - slot
-    {
-        match slot == def_count {
-            true -> {},
-            false -> {
-                active_defs[slot] = false;
-                clear_active_defs(active_defs, def_count, slot + 1u64)
-            }
-        };
-    }
 
     machine expand_loop(
         math_terms: @[MrzMathTerm],
         scalar_terms: @[MrzScalarTerm],
         defs: @[MrzSelectedDef],
-        def_count: u64,
-        frames: @mutable [MrzEvalFrame],
-        frame_polys: @mutable [MrzPolynomial],
-        active_defs: @mutable [bool8],
+        arena: @mutable MrzPolyArena,
         frame_len: u64,
         delivering: bool8,
-        delivered: @mutable MrzPolynomial,
-        combine_scratch: @mutable MrzPolynomial,
+        delivered: MrzPolyRef,
         remaining_steps: u64
-    ) -> bool8
-        requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
-        requires frames.length >= MRZ_MAX_FRAMES && frame_polys.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
-        requires frame_len <= MRZ_MAX_FRAMES
+    ) -> MrzPolyRef
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining_steps
     {
-        let selected_outcome: bool8 = match {
-            remaining_steps == 0u64 -> false,
-            delivering && frame_len == 0u64 -> true,
-            !delivering && frame_len == 0u64 -> false,
+        let selected_outcome: MrzPolyRef = match {
+            remaining_steps == 0u64 -> mrz_poly_fail(),
+            delivering && frame_len == 0u64 -> delivered,
+            !delivering && frame_len == 0u64 -> mrz_poly_fail(),
             _ -> {
-                let outcome: MrzStepOutcome = match delivering {
-                    true -> mrz_step_deliver(frames, frame_polys, active_defs, frame_len, delivered, combine_scratch),
+                let step_result: MrzStepOutcome = match delivering {
+                    true -> mrz_step_deliver(arena, frame_len, delivered),
                     false -> {
-                        let frame: MrzEvalFrame = frames[frame_len - 1u64];
-                        match {
-                            frame.depth >= 32u64 -> {
-                                mrz_poly_set_fail(delivered);
-                                MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
-                            },
-                            frame.frame_kind == MRZ_FRAME_EVAL_MATH ->
-                                mrz_step_eval_math(math_terms, defs, def_count, frames, active_defs, delivered, frame_len, frame),
-                            _ -> mrz_step_eval_scalar(scalar_terms, defs, def_count, frames, active_defs, delivered, frame_len, frame)
+                        let top_slot: u64 = frame_len - 1u64;
+                        match top_slot >= arena.frames.length {
+                            true -> MrzStepOutcome {
+                                    done: true,
+                                    delivering: true,
+                                    frame_len: 0u64,
+                                    delivered: mrz_poly_fail()
+                                },
+                            false -> {
+                                let frame: MrzEvalFrame = |dynamic_buffer|::as_slice::<MrzEvalFrame>(@arena.frames)[top_slot];
+                                match {
+                                    frame.frame_kind == MRZ_FRAME_EVAL_MATH -> mrz_step_eval_math(math_terms, defs, arena, frame_len, frame),
+                                    _ -> mrz_step_eval_scalar(scalar_terms, defs, arena, frame_len, frame)
+                                }
+                            }
                         }
                     }
                 };
-                match outcome.done {
-                    true -> true,
+                match step_result.done {
+                    true -> step_result.delivered,
                     false ->
                         expand_loop(
                             math_terms,
                             scalar_terms,
                             defs,
-                            def_count,
-                            frames,
-                            frame_polys,
-                            active_defs,
-                            outcome.frame_len,
-                            outcome.delivering,
-                            delivered,
-                            combine_scratch,
+                            arena,
+                            step_result.frame_len,
+                            step_result.delivering,
+                            step_result.delivered,
                             remaining_steps - 1u64
                         )
                 }
@@ -2197,34 +2943,34 @@ machine mrz_expand_dividend_into(
 }
 
 machine mrz_monomial_divisible(
-    mono: MrzMonomial,
-    divisible_vars: @[MrzVarKey],
-    divisible_len: u64
-) -> bool8
-    requires divisible_len <= divisible_vars.length
-{
-    let limit: u64 = match mono.len <= MRZ_MAX_FACTORS {
-        true -> mono.len,
-        false -> MRZ_MAX_FACTORS
+    factors: @[MrzVarKey],
+    factor_start: u64,
+    factor_len: u64,
+    divisible_vars: @[MrzVarKey]
+) -> bool8 {
+    let outcome: bool8 = match factor_start <= factors.length && factor_len <= factors.length - factor_start {
+        false -> false,
+        true -> scan_factors(factors, factor_start, factor_len, divisible_vars, 0u64)
     };
-    scan_factors(mono, limit, divisible_vars, divisible_len, 0u64)
+    outcome
 
     machine scan_factors(
-        mono: MrzMonomial,
-        limit: u64,
+        factors: @[MrzVarKey],
+        factor_start: u64,
+        factor_len: u64,
         divisible_vars: @[MrzVarKey],
-        divisible_len: u64,
         factor_index: u64
     ) -> bool8
-        requires limit <= MRZ_MAX_FACTORS && divisible_len <= divisible_vars.length && factor_index <= limit
-        terminates by limit - factor_index
+        requires factor_start <= factors.length && factor_len <= factors.length - factor_start
+        requires factor_index <= factor_len
+        terminates by factor_len - factor_index
     {
-        let outcome: bool8 = match factor_index == limit {
+        let outcome: bool8 = match factor_index == factor_len {
             true -> false,
             false ->
-                match mrz_var_list_contains(divisible_vars, divisible_len, mono.factors[factor_index]) {
+                match mrz_var_list_contains(divisible_vars, divisible_vars.length, factors[factor_start + factor_index]) {
                     true -> true,
-                    false -> scan_factors(mono, limit, divisible_vars, divisible_len, factor_index + 1u64)
+                    false -> scan_factors(factors, factor_start, factor_len, divisible_vars, factor_index + 1u64)
                 }
         };
         outcome
@@ -2232,29 +2978,68 @@ machine mrz_monomial_divisible(
 }
 
 machine mrz_poly_divisible(
-    poly: @MrzPolynomial,
-    poly_len: u64,
+    arena: @MrzPolyArena,
+    poly: MrzPolyRef,
     goal_divisor: i64,
-    divisible_vars: @[MrzVarKey],
-    divisible_len: u64,
-    term_index: u64
-) -> bool8
-    requires poly_len <= MRZ_MAX_MONOMIALS && divisible_len <= divisible_vars.length && term_index <= poly_len
-    terminates by poly_len - term_index
-{
-    let outcome: bool8 = match term_index == poly_len {
-        true -> true,
-        false -> {
-            let covered: bool8 = mrz_divisible_by(poly.coeffs[term_index], goal_divisor) || mrz_monomial_divisible(
-                poly.monomials[term_index],
-                divisible_vars,
-                divisible_len
-            );
-            match covered {
-                true -> mrz_poly_divisible(poly, poly_len, goal_divisor, divisible_vars, divisible_len, term_index + 1u64),
-                false -> false
+    divisible_vars: @[MrzVarKey]
+) -> bool8 {
+    let terms: @[MrzPolyTerm] = |dynamic_buffer|::as_slice::<MrzPolyTerm>(@arena.terms);
+    let factors: @[MrzVarKey] = |dynamic_buffer|::as_slice::<MrzVarKey>(@arena.factors);
+    let outcome: bool8 = match poly.ok && poly.term_start <= terms.length && poly.term_len <= terms.length - poly.term_start {
+        false -> false,
+        true -> scan_terms(terms, factors, poly.term_start, poly.term_len, goal_divisor, divisible_vars, 0u64)
+    };
+    outcome
+
+    machine scan_terms(
+        terms: @[MrzPolyTerm],
+        factors: @[MrzVarKey],
+        term_start: u64,
+        term_len: u64,
+        goal_divisor: i64,
+        divisible_vars: @[MrzVarKey],
+        term_index: u64
+    ) -> bool8
+        requires term_start <= terms.length && term_len <= terms.length - term_start
+        requires term_index <= term_len
+        terminates by term_len - term_index
+    {
+        let outcome: bool8 = match term_index == term_len {
+            true -> true,
+            false -> {
+                let term: MrzPolyTerm = terms[term_start + term_index];
+                let covered: bool8 = mrz_divisible_by(term.coeff, goal_divisor) || mrz_monomial_divisible(
+                    factors,
+                    term.factor_start,
+                    term.factor_len,
+                    divisible_vars
+                );
+                match covered {
+                    true -> scan_terms(terms, factors, term_start, term_len, goal_divisor, divisible_vars, term_index + 1u64),
+                    false -> false
+                }
             }
-        }
+        };
+        outcome
+    }
+}
+
+machine mrz_copy_premises_out(
+    source: @[u64],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    slot_index: u64
+) -> bool8
+    requires slot_index <= source.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source.length - slot_index
+{
+    let outcome: bool8 = match slot_index == source.length {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u64>(destination, source[slot_index]) {
+                false -> false,
+                true -> mrz_copy_premises_out(source, destination, slot_index + 1u64)
+            }
     };
     outcome
 }
@@ -2262,14 +3047,12 @@ machine mrz_poly_divisible(
 machine mrz_refuse(
     code: u8
 ) -> MathRemainderZeroProofResult {
-    mutable empty_indices: [u64; 32];
     MathRemainderZeroProofResult {
         proved: false,
         rule_kind: 0u8,
         refusal_code: code,
         resolved_divisor: 0i64,
-        premise_count: 0u64,
-        premise_fact_indices: empty_indices
+        premise_count: 0u64
     }
 }
 
@@ -2278,46 +3061,57 @@ machine mrz_verify_collected(
     scalar_terms: @[MrzScalarTerm],
     state: @MrzCollectState,
     dividend_index: u32,
-    divisor_value: i64
-) -> MathRemainderZeroProofResult {
-    let outcome: MathRemainderZeroProofResult = match
-    state.overflowed || state.selected_def_len > MRZ_MAX_PREMISES || state.divisible_len > MRZ_MAX_PREMISES {
-        true -> mrz_refuse(MRZ_CAPACITY_EXCEEDED), false -> {
-            mutable polynomial_buffer: [MrzPolynomial; 1];
-            let expanded_ok: bool8 = mrz_expand_dividend_into(
-                math_terms,
-                scalar_terms,
-                @state.selected_defs[..],
-                state.selected_def_len,
-                dividend_index,
-                @mutable polynomial_buffer[0u64]
-            );
-            match !expanded_ok || !polynomial_buffer[0u64].ok || polynomial_buffer[0u64].len > MRZ_MAX_MONOMIALS {
-                true -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
-                false ->
-                    match mrz_poly_divisible(
-                            @polynomial_buffer[0u64],
-                            polynomial_buffer[0u64].len,
-                            divisor_value,
-                            @state.divisible_vars[..],
-                            state.divisible_len,
-                            0u64
-                        ) {
-                        false -> mrz_refuse(MRZ_DIVISIBILITY_MISMATCH),
-                        true ->
-                            MathRemainderZeroProofResult {
-                                proved: true,
-                                rule_kind: RULE_INT_MATH_REMAINDER_ZERO,
-                                refusal_code: MRZ_OK,
-                                resolved_divisor: divisor_value,
-                                premise_count: state.premise_count,
-                                premise_fact_indices: state.premise_fact_indices
+    divisor_value: i64,
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> MathRemainderZeroProofResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathRemainderZeroProofResult = match state.allocation_failed {
+        true -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+        false ->
+            match mrz_create_poly_arena(state.selected_defs.length) {
+                MrzPolyArenaCreate::Failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                MrzPolyArenaCreate::Ready { arena as created_arena } -> {
+                    mutable arena: MrzPolyArena = move created_arena;
+                    let expanded: MrzPolyRef = mrz_expand_dividend(
+                        math_terms,
+                        scalar_terms,
+                        |dynamic_buffer|::as_slice::<MrzSelectedDef>(@state.selected_defs),
+                        dividend_index,
+                        @mutable arena
+                    );
+                    let result: MathRemainderZeroProofResult = match {
+                        arena.allocation_failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                        !expanded.ok -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
+                        _ ->
+                            match mrz_poly_divisible(@arena, expanded, divisor_value, |dynamic_buffer|::as_slice::<MrzVarKey>(@state.divisible_vars)) {
+                                false -> mrz_refuse(MRZ_DIVISIBILITY_MISMATCH),
+                                true -> {
+                                    |dynamic_buffer|::clear::<u64>(premise_fact_indices_out);
+                                    let copied: bool8 = mrz_copy_premises_out(
+                                        |dynamic_buffer|::as_slice::<u64>(@state.premise_fact_indices),
+                                        premise_fact_indices_out,
+                                        0u64
+                                    );
+                                    match copied {
+                                        false -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                                        true ->
+                                            MathRemainderZeroProofResult {
+                                                proved: true,
+                                                rule_kind: RULE_INT_MATH_REMAINDER_ZERO,
+                                                refusal_code: MRZ_OK,
+                                                resolved_divisor: divisor_value,
+                                                premise_count: state.premise_fact_indices.length
+                                            }
+                                    }
+                                }
                             }
-                    }
+                    };
+                    mrz_release_poly_arena(move arena);
+                    result
+                }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -2326,12 +3120,75 @@ machine mrz_verify_collected(
 // factor divisibility (with divisor refinement `d_prem % d == 0`), and
 // expandable equality premises, then verifying polynomial divisibility and
 // emitting `RULE_INT_MATH_REMAINDER_ZERO` (`35u8`).
+machine mrz_maybe_push_u64(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    should_push: bool8,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match should_push {
+        true -> |dynamic_buffer|::push_in_place::<u64>(buffer, value),
+        false -> true
+    };
+    outcome
+}
+
+machine mrz_prove_with_state(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    dividend_index: u32,
+    resolved: MrzResolvedDivisor,
+    state: @mutable MrzCollectState,
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> MathRemainderZeroProofResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let div_pushed: bool8 = mrz_maybe_push_u64(@mutable state.premise_fact_indices, resolved.has_fact_index, resolved.fact_index);
+    let outcome: MathRemainderZeroProofResult = match !div_pushed {
+        true -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+        false -> {
+            let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
+            let seed: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                math_terms,
+                scalar_terms,
+                false,
+                dividend_index,
+                false,
+                zero_key,
+                @mutable state.walk_is_scalar,
+                @mutable state.walk_index,
+                @mutable state.worklist
+            );
+            match {
+                seed.allocation_failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                !seed.expandable -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
+                _ -> {
+                    let raw_collect_steps: u64 = (math_terms.length +| scalar_terms.length +| facts.length +| 1u64) *| 4u64;
+                    let collect_budget: u64 = match raw_collect_steps < 256u64 {
+                        true -> 256u64,
+                        false -> raw_collect_steps
+                    };
+                    mrz_collect_premises_loop(math_terms, scalar_terms, facts, resolved.divisor_value, state, 0u64, collect_budget);
+                    mrz_verify_collected(math_terms, scalar_terms, state, dividend_index, resolved.divisor_value, premise_fact_indices_out)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine prove_math_remainder_zero(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     facts: @[MrzProposition],
-    goal: MrzProposition
-) -> MathRemainderZeroProofResult {
+    goal: MrzProposition,
+    premise_fact_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> MathRemainderZeroProofResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(premise_fact_indices_out);
     let parts: MrzGoalParts = mrz_extract_goal(math_terms, goal);
     let outcome: MathRemainderZeroProofResult = match !parts.valid {
         true -> mrz_refuse(MRZ_CONCLUSION_MISMATCH),
@@ -2339,50 +3196,24 @@ public machine prove_math_remainder_zero(
             let resolved: MrzResolvedDivisor = mrz_resolve_divisor(math_terms, scalar_terms, facts, parts.divisor_index);
             match !resolved.found {
                 true -> mrz_refuse(MRZ_DIVISOR_MISMATCH),
-                false -> {
-                    mutable state_buffer: [MrzCollectState; 1];
-                    state_buffer[0u64].worklist_len = 0u64;
-                    state_buffer[0u64].processed_len = 0u64;
-                    state_buffer[0u64].divisible_len = 0u64;
-                    state_buffer[0u64].selected_def_len = 0u64;
-                    state_buffer[0u64].overflowed = false;
-                    match resolved.has_fact_index {
-                        true -> {
-                            state_buffer[0u64].premise_fact_indices[0u64] = resolved.fact_index;
-                            state_buffer[0u64].premise_count = 1u64;
-                        },
-                        false -> {
-                            state_buffer[0u64].premise_count = 0u64;
-                        }
-                    };
-                    let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
-                    let seed: MrzExpandCheckResult = mrz_check_and_collect_vars(
-                        math_terms,
-                        scalar_terms,
-                        false,
-                        parts.dividend_index,
-                        false,
-                        zero_key,
-                        @mutable state_buffer[0u64].worklist[..],
-                        0u64
-                    );
-                    match !seed.expandable {
-                        true -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
-                        false -> {
-                            state_buffer[0u64].worklist_len = seed.var_count;
-                            mrz_collect_premises_loop(
+                false ->
+                    match mrz_create_collect_state() {
+                        MrzCollectCreate::Failed -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
+                        MrzCollectCreate::Ready { state as created_state } -> {
+                            mutable state: MrzCollectState = move created_state;
+                            let result: MathRemainderZeroProofResult = mrz_prove_with_state(
                                 math_terms,
                                 scalar_terms,
                                 facts,
-                                resolved.divisor_value,
-                                @mutable state_buffer[0u64],
-                                0u64,
-                                MRZ_MAX_WORKLIST
+                                parts.dividend_index,
+                                resolved,
+                                @mutable state,
+                                premise_fact_indices_out
                             );
-                            mrz_verify_collected(math_terms, scalar_terms, @state_buffer[0u64], parts.dividend_index, resolved.divisor_value)
+                            mrz_release_collect_state(move state);
+                            result
                         }
                     }
-                }
             }
         }
     };

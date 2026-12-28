@@ -318,8 +318,8 @@ machine push_app_children_loop(
     pending: @mutable [u64],
     sp: u64
 ) -> PushChildrenResult
-    requires child_start <= 1048576u64
-    requires child_count <= 1048576u64
+    requires child_start <= 4294967294u64
+    requires child_count <= 4294967294u64
     requires offset <= child_count
     requires sp <= pending.length
     ensures result.sp <= pending.length
@@ -410,10 +410,10 @@ machine validate_app_stack_loop(
     requires arg_count <= args.length
     requires conformance_count <= conformances.length
     requires param_count <= params.length
-    requires pending.length <= 1048576u64
+    requires pending.length <= 4294967294u64
     requires sp <= pending.length
-    requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp
+    requires rem_unvisited <= 4294967294u64
+    terminates by 4294967295u64 * rem_unvisited + sp
 {
     let outcome: u64 = match sp == 0u64 {
         true -> STATIC_REACH_OK,
@@ -448,7 +448,7 @@ machine validate_app_stack_loop(
                                     match check_app_arg_refinement(argument_value, conformances, conformance_count, params, param_count) {
                                         false -> STATIC_REACH_REFINEMENT_MISMATCH,
                                         true ->
-                                            match argument_value.child_start <= 1048576u64 && argument_value.child_count <= 1048576u64 {
+                                            match argument_value.child_start <= 4294967294u64 && argument_value.child_count <= 4294967294u64 {
                                                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                                                 true -> {
                                                     let pushed: PushChildrenResult = push_app_children_loop(
@@ -459,7 +459,7 @@ machine validate_app_stack_loop(
                                                         pending,
                                                         top
                                                     );
-                                                    match pushed.ok && rem_unvisited > 0u64 && pushed.sp <= pending.length && 1048577u64 * (rem_unvisited - 1u64) + pushed.sp < 1048577u64 * rem_unvisited + sp {
+                                                    match pushed.ok && rem_unvisited > 0u64 && pushed.sp <= pending.length && 4294967295u64 * (rem_unvisited - 1u64) + pushed.sp < 4294967295u64 * rem_unvisited + sp {
                                                         true ->
                                                             validate_app_stack_loop(
                                                                 args,
@@ -512,14 +512,14 @@ machine validate_root_apps_loop(
     let outcome: u64 = match index < root_count {
         false -> STATIC_REACH_OK,
         true ->
-            match pending.length > 0u64 && pending.length <= 1048576u64 {
+            match pending.length > 0u64 && pending.length <= 4294967294u64 {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                 true -> {
                     zero_app_visited(visited_words, 0u64);
                     pending[0u64] = root_indices[index];
-                    let init_rem: u64 = match arg_count <= 1048576u64 {
+                    let init_rem: u64 = match arg_count <= 4294967294u64 {
                         true -> arg_count,
-                        false -> 1048576u64
+                        false -> 4294967294u64
                     };
                     let status: u64 = validate_app_stack_loop(
                         args,
