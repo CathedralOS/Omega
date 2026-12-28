@@ -1226,3 +1226,168 @@ public machine test_param_field_bound_proves_length_bound_twins()
 
     |lpir|::lowered_program_release(move program);
 }
+
+public trait SubtractedFieldIndexTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// Guarded field subtraction index:
+//   `s.depth >= 1 && s.<guard_field_off> >= guard_sub_const && s.<guard_field_off> - guard_sub_const < stack.length -> stack[s.depth - 1]`
+// Variants:
+// - `store_before_guard`: mutates `s.depth` before the guard (still admitted).
+// - `mutate_between`: mutates `s.depth` between guard and index, then re-checks `s.depth >= 1` so `OP_SUB` succeeds and `OP_INDEX_READ` fails closed.
+// - `guard_sub_const`: subtracted constant in guard (`1` positive, `2` negative).
+// - `guard_field_off`: field read in guard (`0` positive, `1` negative).
+machine build_subtracted_field_index_program(
+    program: @mutable |lpir|::LoweredProgram,
+    store_before_guard: bool8,
+    mutate_between: bool8,
+    guard_sub_const: u64,
+    guard_field_off: u32
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+
+    let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, state_ty);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
+    let state_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, state_ty);
+    let i32_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_I32, 0u32, 0u32);
+    let stack_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, i32_slice_ty);
+
+    let state_local: u32 = |lpir|::append_local(program, 1u32, state_ref_ty, true, false);
+    let stack_local: u32 = |lpir|::append_local(program, 2u32, stack_ty, true, false);
+
+    let b_entry: u32 = |lpir|::append_block(program);
+    let b_check_guard_ge: u32 = |lpir|::append_block(program);
+    let b_check_lt: u32 = |lpir|::append_block(program);
+    let b_post_mut: u32 = |lpir|::append_block(program);
+    let b_index: u32 = |lpir|::append_block(program);
+    let b_else: u32 = |lpir|::append_block(program);
+
+    // b_entry: optional store to s.depth before guard, then check s.depth >= 1
+    |lpir|::begin_block_insts(program, b_entry);
+    _ = |lpir|::append_inst(program, b_entry, |lpir|::OP_PARAM, state_ref_ty, state_local, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, b_entry, |lpir|::OP_PARAM, stack_ty, stack_local, 0u32, 0u64);
+    match store_before_guard {
+        false -> {},
+        true -> {
+            let st_pre: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+            let v_pre: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64);
+            _ = |lpir|::append_inst(program, b_entry, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, st_pre, v_pre, 0u64);
+        }
+    };
+    let st_e: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+    let st_ed: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_DEREF, state_ty, st_e, 0u32, 0u64);
+    let f_e: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, st_ed, 0u32, 0u64);
+    let c_one: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let ge_one: u32 = |lpir|::append_inst(program, b_entry, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, f_e, c_one, 0u64);
+    |lpir|::set_block_terminator(program, b_entry, |lpir|::TERM_BRANCH, ge_one, 0u32, b_check_guard_ge, b_else);
+
+    // b_check_guard_ge: check s.<guard_field_off> >= guard_sub_const
+    |lpir|::begin_block_insts(program, b_check_guard_ge);
+    let st_ge: u32 = |lpir|::append_inst(program, b_check_guard_ge, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+    let st_ged: u32 = |lpir|::append_inst(program, b_check_guard_ge, |lpir|::OP_DEREF, state_ty, st_ge, 0u32, 0u64);
+    let f_ge: u32 = |lpir|::append_inst(program, b_check_guard_ge, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, st_ged, guard_field_off, 0u64);
+    let c_ge: u32 = |lpir|::append_inst(program, b_check_guard_ge, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, guard_sub_const);
+    let ge_cond: u32 = |lpir|::append_inst(program, b_check_guard_ge, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, f_ge, c_ge, 0u64);
+    |lpir|::set_block_terminator(program, b_check_guard_ge, |lpir|::TERM_BRANCH, ge_cond, 0u32, b_check_lt, b_else);
+
+    // b_check_lt: check (s.<guard_field_off> - guard_sub_const) < stack.length
+    |lpir|::begin_block_insts(program, b_check_lt);
+    let st_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+    let st_gd: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_DEREF, state_ty, st_g, 0u32, 0u64);
+    let f_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, st_gd, guard_field_off, 0u64);
+    let c_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, guard_sub_const);
+    let sub_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, f_g, c_g, 0u64);
+    let stk_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_LOAD_LOCAL, stack_ty, stack_local, 0u32, 0u64);
+    let len_g: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, stk_g, 0u32, 0u64);
+    let lt_cond: u32 = |lpir|::append_inst(program, b_check_lt, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, sub_g, len_g, 0u64);
+    |lpir|::set_block_terminator(program, b_check_lt, |lpir|::TERM_BRANCH, lt_cond, 0u32, b_post_mut, b_else);
+
+    // b_post_mut: optional mutation of s.depth followed by s.depth >= 1 re-check
+    |lpir|::begin_block_insts(program, b_post_mut);
+    match mutate_between {
+        false -> {
+            |lpir|::set_block_terminator(program, b_post_mut, |lpir|::TERM_JUMP, 0u32, 0u32, b_index, 0u32);
+        },
+        true -> {
+            let st_m: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+            let v_m: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 99u64);
+            _ = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, st_m, v_m, 0u64);
+            let st_m2: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+            let st_m2d: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_DEREF, state_ty, st_m2, 0u32, 0u64);
+            let f_m2: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, st_m2d, 0u32, 0u64);
+            let c_m2: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+            let ge_m2: u32 = |lpir|::append_inst(program, b_post_mut, |lpir|::OP_GE, |lowered_types|::TYPE_BOOL, f_m2, c_m2, 0u64);
+            |lpir|::set_block_terminator(program, b_post_mut, |lpir|::TERM_BRANCH, ge_m2, 0u32, b_index, b_else);
+        }
+    };
+
+    // b_index: stack[s.depth - 1]
+    |lpir|::begin_block_insts(program, b_index);
+    let st_i: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_LOAD_LOCAL, state_ref_ty, state_local, 0u32, 0u64);
+    let st_id: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_DEREF, state_ty, st_i, 0u32, 0u64);
+    let f_i: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, st_id, 0u32, 0u64);
+    let c_i: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let sub_i: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, f_i, c_i, 0u64);
+    let stk_i: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_LOAD_LOCAL, stack_ty, stack_local, 0u32, 0u64);
+    let elem: u32 = |lpir|::append_inst(program, b_index, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_I32, stk_i, sub_i, 0u64);
+    |lpir|::set_block_terminator(program, b_index, |lpir|::TERM_RETURN, elem, 0u32, 0u32, 0u32);
+
+    // b_else: return 0i32
+    |lpir|::begin_block_insts(program, b_else);
+    let zero: u32 = |lpir|::append_inst(program, b_else, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_else, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(951u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b_entry, 6u32))
+    );
+}
+
+public machine test_subtracted_field_index_twins()
+    satisfies SubtractedFieldIndexTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 1: s.depth >= 1 && s.depth - 1 < stack.length -> stack[s.depth - 1]
+    mutable pos1: |lpir|::LoweredProgram = make_program();
+    build_subtracted_field_index_program(@mutable pos1, false, false, 1u64, 0u32);
+    expect_admitted(@pos1);
+    |lpir|::lowered_program_release(move pos1);
+
+    // Positive 2: store to s.depth before guard, then s.depth >= 1 && s.depth - 1 < stack.length -> stack[s.depth - 1]
+    mutable pos2: |lpir|::LoweredProgram = make_program();
+    build_subtracted_field_index_program(@mutable pos2, true, false, 1u64, 0u32);
+    expect_admitted(@pos2);
+    |lpir|::lowered_program_release(move pos2);
+
+    // Negative 1: mutating s.depth between guard and index must fail closed
+    mutable neg1: |lpir|::LoweredProgram = make_program();
+    build_subtracted_field_index_program(@mutable neg1, false, true, 1u64, 0u32);
+    expect_refused(@neg1, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    |lpir|::lowered_program_release(move neg1);
+
+    // Negative 2: guard checks s.depth - 2 < stack.length while index uses s.depth - 1
+    mutable neg2: |lpir|::LoweredProgram = make_program();
+    build_subtracted_field_index_program(@mutable neg2, false, false, 2u64, 0u32);
+    expect_refused(@neg2, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    |lpir|::lowered_program_release(move neg2);
+
+    // Negative 3: guard checks s.other - 1 < stack.length while index uses s.depth - 1
+    mutable neg3: |lpir|::LoweredProgram = make_program();
+    build_subtracted_field_index_program(@mutable neg3, false, false, 1u64, 1u32);
+    expect_refused(@neg3, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    |lpir|::lowered_program_release(move neg3);
+}

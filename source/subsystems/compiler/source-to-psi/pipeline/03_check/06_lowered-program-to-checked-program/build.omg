@@ -126,4 +126,5 @@ machine build(
     _ = builder.tests.group::<|window_guarded_tests|::WindowAndGuardedLengthTests::run>();
     _ = builder.tests.group::<|sibling_cast_linear_window_tests|::SiblingCastAndLinearWindowTests::run>();
     _ = builder.tests.group::<|transitive_field_order_tests|::TransitiveFieldOrderTests::run>();
+    _ = builder.tests.group::<|transitive_field_order_tests|::SubtractedFieldIndexTests::run>();
 }
