@@ -68,14 +68,6 @@ pub(super) fn try_declaration(
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
     };
-    let unary_16_to_8 = MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
-    let unary_4_to_16 = MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
     let unary_16_to_4 = MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
@@ -125,7 +117,7 @@ pub(super) fn try_declaration(
         )
     } else {
         #[allow(clippy::wildcard_enum_match_arm)]
-        // Subset dispatch over 600+ variant ISA catalog enum; returns `None` for non-memory forms.
+        // Subset dispatch over the ISA catalog returns `None` for non-memory forms.
         match semantic {
             Semantic::AccessorScalarAccess(form) => (
                 if form.write { vec![0, 1] } else { vec![0] },
@@ -145,76 +137,7 @@ pub(super) fn try_declaration(
                     _ => range(2, Some(9)),
                 },
             ),
-            // Packed 16-byte binary memory forms (default 15..=22 bytes).
-            Semantic::PackedAddI16x8
-            | Semantic::PackedSubI16x8
-            | Semantic::PackedAddU8x16
-            | Semantic::PackedMinI16x8
-            | Semantic::PackedCmpGtI16x8
-            | Semantic::PackedBitAndI16x8
-            | Semantic::PackedBitAndNotI16x8
-            | Semantic::PackedAddU32x4
-            | Semantic::PackedBitXorU64x2
-            | Semantic::PackedAddF32x4
-            | Semantic::PackedCmpEqU8x16
-            | Semantic::PackedCmpGtI8x16
-            | Semantic::PackedBitAndU8x16
-            | Semantic::PackedBitAndU32x4
-            | Semantic::PackedBitAndNotU32x4
-            | Semantic::PackedBitXorU32x4
-            | Semantic::PackedBitOrU32x4
-            | Semantic::PackedSubU8x16
-            | Semantic::PackedMinU8x16
-            | Semantic::PackedMaxU8x16
-            | Semantic::PackedCmpEqU32x4
-            | Semantic::PackedCmpGtI32x4
-            | Semantic::PackedDivF32x4
-            | Semantic::PackedAddF64x2
-            | Semantic::PackedSubF64x2
-            | Semantic::PackedMulF64x2
-            | Semantic::PackedDivF64x2
-            | Semantic::PackedMulHighI16x8
-            | Semantic::PackedAddU64x2
-            | Semantic::PackedSubU64x2
-            | Semantic::PackedMaxI16x8
-            | Semantic::PackedCmpEqI16x8
-            | Semantic::PackedSaturatingAddU8x16
-            | Semantic::PackedSaturatingSubU8x16
-            | Semantic::PackedSaturatingAddI8x16
-            | Semantic::PackedSaturatingSubI8x16
-            | Semantic::PackedSaturatingAddI16x8
-            | Semantic::PackedSaturatingSubI16x8
-            | Semantic::PackedSaturatingAddU16x8
-            | Semantic::PackedSaturatingSubU16x8
-            | Semantic::PackedAvgU8x16
-            | Semantic::PackedAvgU16x8
-            | Semantic::PackedMulHighU16x8
-            | Semantic::PackedMulAddWordsToI32x4
-            | Semantic::PackedMulAddBytesU8I8SatToI16x8
-            | Semantic::PackedSubF32x4
-            | Semantic::PackedMulF32x4
-            | Semantic::PackedMulI16x8
-            | Semantic::PackedBitOrU8x16
-            | Semantic::PackedSubI32x4 => (vec![0, 1, 2], vec![], pack_bin(), range(15, Some(22))),
-            Semantic::PackedMulI32x4
-            | Semantic::PackedMinI8x16
-            | Semantic::PackedMaxI8x16
-            | Semantic::PackedMinU16x8
-            | Semantic::PackedMaxU16x8
-            | Semantic::PackedMinI32x4
-            | Semantic::PackedMaxI32x4
-            | Semantic::PackedMinU32x4
-            | Semantic::PackedMaxU32x4
-            | Semantic::PackedCmpEqU64x2
-            | Semantic::PackedCmpGtI64x2
-            | Semantic::PackedCmpEqF32x4
-            | Semantic::PackedCmpLtF32x4
-            | Semantic::PackedCmpLeF32x4
-            | Semantic::PackedCmpEqF64x2
-            | Semantic::PackedCmpLtF64x2
-            | Semantic::PackedCmpLeF64x2 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(17, Some(23)))
-            }
+            Semantic::PackedCmpEqU8x16 => (vec![0, 1, 2], vec![], pack_bin(), range(15, Some(22))),
             Semantic::PackedAesEncryptRound
             | Semantic::PackedAesEncryptLastRound
             | Semantic::PackedAesDecryptRound
@@ -223,95 +146,11 @@ pub(super) fn try_declaration(
             | Semantic::PackedSha256Message2 => {
                 (vec![0, 1, 2], vec![], pack_bin(), range(16, Some(23)))
             }
-            Semantic::PackedPackI32x4PairToI16x8Saturating
-            | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
-            | Semantic::PackedConcatU8x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(16, Some(22)))
-            }
-            Semantic::PackedMinF32x4
-            | Semantic::PackedMaxF32x4
-            | Semantic::PackedMinF64x2
-            | Semantic::PackedMaxF64x2 => (vec![0, 1, 2], vec![], pack_bin(), range(46, Some(56))),
-            Semantic::PackedWidenAddU8x8ToI16x8 | Semantic::PackedWidenAddLowU8x16ToI16x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(24, Some(36)))
-            }
-            Semantic::PackedWidenAddHighU8x16ToI16x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(32, Some(46)))
-            }
-            // Byte lookup normalizes indices before the shuffle and each memory operand can widen.
-            Semantic::PackedTblU8x16 => (vec![0, 1, 2], vec![], pack_bin(), range(42, Some(48))),
-            Semantic::PackedAlignRightBytesU8x16 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(18, Some(24)))
-            }
-            Semantic::PackedUdotU8x16ToU32x4 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(53, Some(59)))
-            }
-            Semantic::PackedAbsDiffI16x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(36, Some(42)))
-            }
-            Semantic::PackedMulHighRoundScaleI16x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(34, Some(40)))
-            }
-            Semantic::PackedClmulStepU64x2 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(28, Some(34)))
-            }
-            Semantic::PackedShuffleI16x8 => {
-                (vec![0, 1, 2], vec![], pack_bin(), range(16, Some(26)))
-            }
-            Semantic::PackedShuffleGeneralI16x8 => {
-                (vec![0, 1, 2], vec![3], pack_bin(), range(92, Some(114)))
-            }
-            // Packed 16-byte ternary memory forms.
-            Semantic::PackedFmaF32x4
-            | Semantic::PackedFmaF64x2
-            | Semantic::PackedBitSelectF32x4 => {
-                (vec![0, 1, 2, 3], vec![], pack_tern(), range(21, Some(40)))
-            }
-            Semantic::PackedTableLookup2U8x16 => {
-                (vec![0, 1, 2, 3], vec![], pack_tern(), range(96, Some(140)))
-            }
-            Semantic::PackedUdotAddU8x16ToU32x4 => {
-                (vec![0, 1, 2, 3], vec![], pack_tern(), range(64, Some(100)))
-            }
             Semantic::PackedUsdotAddU8I8x16ToI32x4 => {
                 (vec![0, 1, 2, 3], vec![], pack_tern(), range(48, Some(96)))
             }
-            Semantic::PackedSdotAddI8x16ToI32x4 => {
-                (vec![0, 1, 2, 3], vec![], pack_tern(), range(80, Some(124)))
-            }
             Semantic::PackedSha256Rounds2 => {
                 (vec![0, 1, 2, 3], vec![], pack_tern(), range(20, Some(28)))
-            }
-            // Packed 16->16 unary memory forms.
-            Semantic::PackedShiftRightArithmeticI16x8
-            | Semantic::PackedShiftRightArithmeticI32x4
-            | Semantic::PackedShiftLeftU32x4
-            | Semantic::PackedShiftRightLogicalU32x4
-            | Semantic::PackedShiftLeftI16x8
-            | Semantic::PackedShiftRightLogicalI16x8
-            | Semantic::PackedShiftLeftU64x2
-            | Semantic::PackedShiftRightLogicalU64x2
-            | Semantic::PackedShiftLeftBytesU8x16
-            | Semantic::PackedShiftRightBytesU8x16
-            | Semantic::PackedShuffleU32x4
-            | Semantic::PackedWidenLowI16x8ToI32x4
-            | Semantic::PackedAbsI16x8
-            | Semantic::PackedAbsI8x16
-            | Semantic::PackedAbsI32x4 => (vec![0, 1], vec![], unary_16_to_16, range(13, Some(17))),
-            Semantic::PackedSqrtF32x4
-            | Semantic::PackedSqrtF64x2
-            | Semantic::PackedConvertI32x4ToF32x4 => {
-                (vec![0, 1], vec![], unary_16_to_16, range(12, Some(16)))
-            }
-            Semantic::PackedNegF32x4 => (vec![0, 1], vec![], unary_16_to_16, range(16, Some(32))),
-            Semantic::PackedConvertF32x4ToI32x4Saturating => {
-                (vec![0, 1], vec![], unary_16_to_16, range(34, Some(40)))
-            }
-            Semantic::PackedWidenHighI16x8ToI32x4 => {
-                (vec![0, 1], vec![], unary_16_to_16, range(17, Some(21)))
-            }
-            Semantic::PackedRoundingShiftRightArithmeticI32x4 => {
-                (vec![0, 1], vec![], unary_16_to_16, range(12, Some(31)))
             }
             Semantic::PackedDeinterleave3U8x16 => {
                 (vec![0, 1], vec![], unary_16_to_16, range(180, Some(210)))
@@ -328,32 +167,10 @@ pub(super) fn try_declaration(
             Semantic::PackedInterleave4U8x8 => {
                 (vec![0, 1], vec![], unary_16_to_16, range(44, Some(56)))
             }
-            // Width-changing packed unary memory forms.
-            Semantic::PackedWidenU8x8ToI16x8 => {
-                (vec![0, 1], vec![], unary_8_to_16, range(16, Some(20)))
-            }
-            Semantic::PackedWidenI16x4ToI32x4 => {
-                (vec![0, 1], vec![], unary_8_to_16, range(13, Some(17)))
-            }
             Semantic::PackedLoadI16x4ZeroExtend => {
                 (vec![0, 1], vec![], unary_8_to_16, range(8, Some(12)))
             }
-            Semantic::PackedNarrowI16x8ToU8x8Saturating
-            | Semantic::PackedNarrowI32x4ToI16x4Saturating => {
-                (vec![0, 1], vec![], unary_16_to_8, range(12, Some(16)))
-            }
-            Semantic::PackedWidenU8x4ToI16x8 => {
-                (vec![0, 1], vec![], unary_4_to_16, range(16, Some(20)))
-            }
-            Semantic::PackedWidenDupU8x4ToI16x8 => {
-                (vec![0, 1], vec![], unary_4_to_16, range(17, Some(21)))
-            }
-            Semantic::PackedNarrowI16x8ToU8x4Saturating => {
-                (vec![0, 1], vec![], unary_16_to_4, range(12, Some(16)))
-            }
-            Semantic::PackedMovemaskU8x16
-            | Semantic::PackedMovemaskU32x4
-            | Semantic::PackedMovemaskU64x2 => {
+            Semantic::PackedMovemaskU8x16 => {
                 (vec![0, 1], vec![2], unary_16_to_4, range(10, Some(15)))
             }
             // Vector register-memory loads, stores, and deinterleave/interleave transfers.

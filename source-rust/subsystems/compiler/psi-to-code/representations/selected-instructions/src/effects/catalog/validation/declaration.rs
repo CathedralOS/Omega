@@ -165,31 +165,16 @@ pub(super) fn validate_declaration_header(
                 crate::MachineMemoryEffect::ReadPointerV1
             }
         }
-        packed_binary_without_register_write!()
-        | MachineSemanticKind::PackedShuffleGeneralI16x8 => {
-            crate::MachineMemoryEffect::PackedBinary16BytesV1
-        }
-        packed_ternary_without_dot_product!() | packed_dot_product!() => {
+        packed_binary!() => crate::MachineMemoryEffect::PackedBinary16BytesV1,
+        MachineSemanticKind::PackedSha256Rounds2
+        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
         packed_unary_16_to_16!() => crate::MachineMemoryEffect::PackedUnary16To16BytesV1,
-        MachineSemanticKind::PackedWidenU8x8ToI16x8
-        | MachineSemanticKind::PackedLoadI16x4ZeroExtend
-        | MachineSemanticKind::PackedWidenI16x4ToI32x4 => {
+        MachineSemanticKind::PackedLoadI16x4ZeroExtend => {
             crate::MachineMemoryEffect::PackedUnary8To16BytesV1
         }
-        MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
-        | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating => {
-            crate::MachineMemoryEffect::PackedUnary16To8BytesV1
-        }
-        MachineSemanticKind::PackedWidenU8x4ToI16x8
-        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => {
-            crate::MachineMemoryEffect::PackedUnary4To16BytesV1
-        }
-        MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-        | MachineSemanticKind::PackedMovemaskU8x16
-        | MachineSemanticKind::PackedMovemaskU32x4
-        | MachineSemanticKind::PackedMovemaskU64x2 => {
+        MachineSemanticKind::PackedMovemaskU8x16 => {
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1
         }
         packed_vector_load!() => crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
@@ -263,27 +248,17 @@ pub(super) fn validate_declaration_header(
         semantic if has_policy_trap(semantic) => crate::MachineTrapBehavior::TrappingIntegerV1,
         MachineSemanticKind::HostedExitProcessI32 => HostedExitReturnedV1,
         MachineSemanticKind::HostedWriteByteI32 => crate::MachineTrapBehavior::HostedWriteFailureV1,
-        packed_binary_without_register_write!()
-        | packed_ternary_without_dot_product!()
-        | packed_dot_product!()
+        packed_binary!()
+        | MachineSemanticKind::PackedSha256Rounds2
+        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
+        | MachineSemanticKind::PackedMovemaskU8x16
         | packed_unary_16_to_16!()
         | packed_vector_load!()
         | packed_vector_store!()
         | pointer_load_forms!()
         | frame_store_forms!()
         | frame_load_forms!()
-        | MachineSemanticKind::PackedShuffleGeneralI16x8
-        | MachineSemanticKind::PackedWidenU8x8ToI16x8
-        | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
         | MachineSemanticKind::PackedLoadI16x4ZeroExtend
-        | MachineSemanticKind::PackedWidenU8x4ToI16x8
-        | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-        | MachineSemanticKind::PackedMovemaskU8x16
-        | MachineSemanticKind::PackedMovemaskU32x4
-        | MachineSemanticKind::PackedMovemaskU64x2
-        | MachineSemanticKind::PackedWidenI16x4ToI32x4
-        | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
-        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
         | MachineSemanticKind::CopyBytes
         | MachineSemanticKind::VectorCopyBytes
         | MachineSemanticKind::StreamingCopy

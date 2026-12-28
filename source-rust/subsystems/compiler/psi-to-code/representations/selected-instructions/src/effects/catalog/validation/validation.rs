@@ -44,52 +44,14 @@ macro_rules! semantic_group {
     };
 }
 
-// PackedShuffleGeneralI16x8 also writes register operand 3. Its positional
-// roster is validated separately in encoded_packed_memory.
-semantic_group! { packed_binary_without_register_write:
-    PackedAddI16x8, PackedSubI16x8, PackedShuffleI16x8, PackedAddU8x16, PackedMinI16x8,
-    PackedCmpGtI16x8, PackedBitAndI16x8, PackedBitAndNotI16x8, PackedAddU32x4,
-    PackedUdotU8x16ToU32x4, PackedBitXorU64x2, PackedClmulStepU64x2, PackedAesEncryptRound,
-    PackedAesEncryptLastRound, PackedAesDecryptRound, PackedAesDecryptLastRound,
-    PackedSha256Message1, PackedSha256Message2, PackedAddF32x4, PackedSubF32x4, PackedMulF32x4,
-    PackedAbsDiffI16x8, PackedMulI16x8, PackedTblU8x16, PackedAlignRightBytesU8x16,
-    PackedBitOrU8x16, PackedCmpEqU8x16, PackedCmpGtI8x16, PackedBitAndU8x16, PackedBitAndU32x4,
-    PackedBitAndNotU32x4, PackedBitXorU32x4, PackedBitOrU32x4, PackedSubU8x16, PackedMinU8x16,
-    PackedMaxU8x16, PackedCmpEqU32x4, PackedCmpGtI32x4, PackedDivF32x4, PackedAddF64x2,
-    PackedSubF64x2, PackedMulF64x2, PackedDivF64x2, PackedMinF32x4, PackedMaxF32x4,
-    PackedMinF64x2, PackedMaxF64x2, PackedCmpEqF32x4, PackedCmpLtF32x4, PackedCmpLeF32x4,
-    PackedCmpEqF64x2, PackedCmpLtF64x2, PackedCmpLeF64x2, PackedMulHighI16x8,
-    PackedMulHighRoundScaleI16x8, PackedAddU64x2, PackedSubU64x2, PackedMaxI16x8,
-    PackedCmpEqI16x8, PackedSaturatingAddU8x16, PackedSaturatingSubU8x16,
-    PackedSaturatingAddI8x16, PackedSaturatingSubI8x16, PackedSaturatingAddI16x8,
-    PackedSaturatingSubI16x8, PackedSaturatingAddU16x8, PackedSaturatingSubU16x8, PackedMinI8x16,
-    PackedMaxI8x16, PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4, PackedMaxI32x4,
-    PackedMinU32x4, PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8, PackedMulHighU16x8,
-    PackedMulAddWordsToI32x4, PackedMulAddBytesU8I8SatToI16x8, PackedCmpEqU64x2, PackedCmpGtI64x2,
-    PackedMulI32x4, PackedSubI32x4, PackedPackI32x4PairToI16x8Saturating, PackedConcatU8x8,
-    PackedWidenAddU8x8ToI16x8, PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8,
-    PackedNarrowPairI16x8ToU8x16Saturating,
-}
-
-semantic_group! { packed_ternary_without_dot_product:
-    PackedFmaF32x4, PackedSha256Rounds2, PackedFmaF64x2, PackedBitSelectF32x4,
-    PackedTableLookup2U8x16,
-}
-
-semantic_group! { packed_dot_product:
-    PackedUdotAddU8x16ToU32x4, PackedSdotAddI8x16ToI32x4, PackedUsdotAddU8I8x16ToI32x4,
+semantic_group! { packed_binary:
+    PackedAesEncryptRound, PackedAesEncryptLastRound, PackedAesDecryptRound,
+    PackedAesDecryptLastRound, PackedSha256Message1, PackedSha256Message2, PackedCmpEqU8x16,
 }
 
 semantic_group! { packed_unary_16_to_16:
-    PackedShiftRightArithmeticI16x8, PackedShiftRightArithmeticI32x4,
-    PackedRoundingShiftRightArithmeticI32x4, PackedShiftLeftU32x4, PackedShiftRightLogicalU32x4,
-    PackedShiftLeftI16x8, PackedShiftRightLogicalI16x8, PackedShiftLeftU64x2,
-    PackedShiftRightLogicalU64x2, PackedShiftLeftBytesU8x16, PackedShiftRightBytesU8x16,
-    PackedShuffleU32x4, PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4, PackedSqrtF32x4,
-    PackedNegF32x4, PackedSqrtF64x2, PackedConvertI32x4ToF32x4,
-    PackedConvertF32x4ToI32x4Saturating, PackedDeinterleave3U8x16, PackedInterleave3U8x16,
-    PackedDeinterleave4U8x16, PackedInterleave4U8x16, PackedInterleave4U8x8,
-    PackedWidenLowI16x8ToI32x4, PackedWidenHighI16x8ToI32x4,
+    PackedDeinterleave3U8x16, PackedInterleave3U8x16, PackedDeinterleave4U8x16,
+    PackedInterleave4U8x16, PackedInterleave4U8x8,
 }
 
 semantic_group! { packed_vector_load:

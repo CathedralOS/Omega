@@ -427,182 +427,19 @@ pub(super) fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpS
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted packed-SIMD opcode specification table; non-packed instructions return None.
     match kind {
-        SelectedInstructionKind::PackedAddI16x8
-        | SelectedInstructionKind::PackedSubI16x8
-        | SelectedInstructionKind::PackedShuffleI16x8 { .. }
-        | SelectedInstructionKind::PackedAddU8x16
-        | SelectedInstructionKind::PackedMinI16x8
-        | SelectedInstructionKind::PackedCmpGtI16x8
-        | SelectedInstructionKind::PackedBitAndI16x8
-        | SelectedInstructionKind::PackedBitAndNotI16x8
-        | SelectedInstructionKind::PackedAddU32x4
-        | SelectedInstructionKind::PackedUdotU8x16ToU32x4
-        | SelectedInstructionKind::PackedBitXorU64x2
-        | SelectedInstructionKind::PackedClmulStepU64x2
-        | SelectedInstructionKind::PackedAddF32x4
-        | SelectedInstructionKind::PackedSubF32x4
-        | SelectedInstructionKind::PackedMulF32x4
-        | SelectedInstructionKind::PackedAbsDiffI16x8
-        | SelectedInstructionKind::PackedMulI16x8
-        | SelectedInstructionKind::PackedTblU8x16
-        | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
-        | SelectedInstructionKind::PackedBitOrU8x16
-        | SelectedInstructionKind::PackedCmpEqU8x16
-        | SelectedInstructionKind::PackedCmpGtI8x16
-        | SelectedInstructionKind::PackedBitAndU8x16
-        | SelectedInstructionKind::PackedBitAndU32x4
-        | SelectedInstructionKind::PackedBitAndNotU32x4
-        | SelectedInstructionKind::PackedBitXorU32x4
-        | SelectedInstructionKind::PackedBitOrU32x4
-        | SelectedInstructionKind::PackedSubU8x16
-        | SelectedInstructionKind::PackedMinU8x16
-        | SelectedInstructionKind::PackedMaxU8x16
-        | SelectedInstructionKind::PackedCmpEqU32x4
-        | SelectedInstructionKind::PackedCmpGtI32x4
-        | SelectedInstructionKind::PackedDivF32x4
-        | SelectedInstructionKind::PackedAddF64x2
-        | SelectedInstructionKind::PackedSubF64x2
-        | SelectedInstructionKind::PackedMulF64x2
-        | SelectedInstructionKind::PackedDivF64x2
-        | SelectedInstructionKind::PackedMinF32x4
-        | SelectedInstructionKind::PackedMaxF32x4
-        | SelectedInstructionKind::PackedMinF64x2
-        | SelectedInstructionKind::PackedMaxF64x2
-        | SelectedInstructionKind::PackedCmpEqF32x4
-        | SelectedInstructionKind::PackedCmpLtF32x4
-        | SelectedInstructionKind::PackedCmpLeF32x4
-        | SelectedInstructionKind::PackedCmpEqF64x2
-        | SelectedInstructionKind::PackedCmpLtF64x2
-        | SelectedInstructionKind::PackedCmpLeF64x2
-        | SelectedInstructionKind::PackedMulHighI16x8
-        | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
-        | SelectedInstructionKind::PackedAddU64x2
-        | SelectedInstructionKind::PackedSubU64x2
-        | SelectedInstructionKind::PackedMaxI16x8
-        | SelectedInstructionKind::PackedCmpEqI16x8
-        | SelectedInstructionKind::PackedSaturatingAddU8x16
-        | SelectedInstructionKind::PackedSaturatingSubU8x16
-        | SelectedInstructionKind::PackedSaturatingAddI8x16
-        | SelectedInstructionKind::PackedSaturatingSubI8x16
-        | SelectedInstructionKind::PackedSaturatingAddI16x8
-        | SelectedInstructionKind::PackedSaturatingSubI16x8
-        | SelectedInstructionKind::PackedSaturatingAddU16x8
-        | SelectedInstructionKind::PackedSaturatingSubU16x8
-        | SelectedInstructionKind::PackedMinI8x16
-        | SelectedInstructionKind::PackedMaxI8x16
-        | SelectedInstructionKind::PackedMinU16x8
-        | SelectedInstructionKind::PackedMaxU16x8
-        | SelectedInstructionKind::PackedMinI32x4
-        | SelectedInstructionKind::PackedMaxI32x4
-        | SelectedInstructionKind::PackedMinU32x4
-        | SelectedInstructionKind::PackedMaxU32x4
-        | SelectedInstructionKind::PackedAvgU8x16
-        | SelectedInstructionKind::PackedAvgU16x8
-        | SelectedInstructionKind::PackedMulHighU16x8
-        | SelectedInstructionKind::PackedMulAddWordsToI32x4
-        | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
-        | SelectedInstructionKind::PackedCmpEqU64x2
-        | SelectedInstructionKind::PackedCmpGtI64x2
-        | SelectedInstructionKind::PackedMulI32x4
-        | SelectedInstructionKind::PackedSubI32x4
-        | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
-        | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedCmpEqU8x16 => Some(PackedOpSpec {
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedFmaF32x4
-        | SelectedInstructionKind::PackedFmaF64x2
-        | SelectedInstructionKind::PackedBitSelectF32x4
-        | SelectedInstructionKind::PackedTableLookup2U8x16 => Some(PackedOpSpec {
-            in_widths: [16, 16, 16],
-            in_count: 3,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
-        | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
-        | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
-        | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
-        | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
-        | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
-        | SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
-        | SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
-        | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
-        | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
-        | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
-        | SelectedInstructionKind::PackedShuffleU32x4 { .. }
-        | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
-        | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
-        | SelectedInstructionKind::PackedAbsI16x8
-        | SelectedInstructionKind::PackedAbsI8x16
-        | SelectedInstructionKind::PackedAbsI32x4
-        | SelectedInstructionKind::PackedSqrtF32x4
-        | SelectedInstructionKind::PackedNegF32x4
-        | SelectedInstructionKind::PackedSqrtF64x2
-        | SelectedInstructionKind::PackedConvertI32x4ToF32x4
-        | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => Some(PackedOpSpec {
-            in_widths: [16, 0, 0],
-            in_count: 1,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedWidenU8x8ToI16x8
-        | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
-        | SelectedInstructionKind::PackedWidenI16x4ToI32x4 => Some(PackedOpSpec {
-            in_widths: [8, 0, 0],
-            in_count: 1,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedWidenU8x4ToI16x8
-        | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => Some(PackedOpSpec {
-            in_widths: [4, 0, 0],
-            in_count: 1,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
-        | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating => Some(PackedOpSpec {
-            in_widths: [16, 0, 0],
-            in_count: 1,
-            out_bytes: 8,
-        }),
-        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => Some(PackedOpSpec {
-            in_widths: [16, 0, 0],
-            in_count: 1,
-            out_bytes: 4,
         }),
         SelectedInstructionKind::PackedMovemaskU8x16 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
-        SelectedInstructionKind::PackedMovemaskU32x4 => Some(PackedOpSpec {
-            in_widths: [16, 0, 0],
+        SelectedInstructionKind::PackedLoadI16x4ZeroExtend => Some(PackedOpSpec {
+            in_widths: [8, 0, 0],
             in_count: 1,
-            out_bytes: 4,
-        }),
-        SelectedInstructionKind::PackedMovemaskU64x2 => Some(PackedOpSpec {
-            in_widths: [16, 0, 0],
-            in_count: 1,
-            out_bytes: 4,
-        }),
-        SelectedInstructionKind::PackedConcatU8x8 => Some(PackedOpSpec {
-            in_widths: [8, 8, 0],
-            in_count: 2,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => Some(PackedOpSpec {
-            in_widths: [8, 8, 0],
-            in_count: 2,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => Some(PackedOpSpec {
-            in_widths: [16, 16, 0],
-            in_count: 2,
-            out_bytes: 16,
-        }),
-        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
-            in_widths: [16, 16, 0],
-            in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedDeinterleave3U8x16 => Some(PackedOpSpec {

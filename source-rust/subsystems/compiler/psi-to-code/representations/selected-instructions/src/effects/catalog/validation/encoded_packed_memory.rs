@@ -57,10 +57,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(
-            declaration.semantic,
-            packed_binary_without_register_write!()
-        ) && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
+        ) if matches!(declaration.semantic, packed_binary!())
+            && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1, 2]
@@ -81,32 +79,14 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ) if matches!(
             declaration.semantic,
-            packed_ternary_without_dot_product!() | packed_dot_product!()
+            MachineSemanticKind::PackedSha256Rounds2
+                | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1, 2, 3]
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 4, 4)
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
-            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                left_pointer_operand: 0,
-                right_pointer_operand: 1,
-                destination_pointer_operand: 2,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedShuffleGeneralI16x8
-            && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
-            && declaration.trap == MayArchitecturalFaultV1
-            && encoded.control == MachineEncodedControlEffect::FallThroughV1
-            && encoded.external_operand_reads == [0, 1, 2]
-            && encoded.external_operand_writes == [3]
-            && positional_roster(constraint, 3, 4)
             && implicit_roster_matches(encoded, constraint) =>
         {
             true
@@ -136,54 +116,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(
-            declaration.semantic,
-            MachineSemanticKind::PackedWidenU8x8ToI16x8
-                | MachineSemanticKind::PackedLoadI16x4ZeroExtend
-                | MachineSemanticKind::PackedWidenI16x4ToI32x4
-        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary8To16BytesV1
-            && declaration.trap == MayArchitecturalFaultV1
-            && encoded.control == MachineEncodedControlEffect::FallThroughV1
-            && encoded.external_operand_reads == [0, 1]
-            && encoded.external_operand_writes.is_empty()
-            && positional_roster(constraint, 2, 2)
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
-            MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(
-            declaration.semantic,
-            MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
-                | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
-        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To8BytesV1
-            && declaration.trap == MayArchitecturalFaultV1
-            && encoded.control == MachineEncodedControlEffect::FallThroughV1
-            && encoded.external_operand_reads == [0, 1]
-            && encoded.external_operand_writes.is_empty()
-            && positional_roster(constraint, 2, 2)
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
-            MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(
-            declaration.semantic,
-            MachineSemanticKind::PackedWidenU8x4ToI16x8
-                | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
-        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary4To16BytesV1
+        ) if declaration.semantic == MachineSemanticKind::PackedLoadI16x4ZeroExtend
+            && declaration.memory == crate::MachineMemoryEffect::PackedUnary8To16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]
@@ -200,30 +134,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+        ) if declaration.semantic == MachineSemanticKind::PackedMovemaskU8x16
             && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To4BytesV1
-            && declaration.trap == MayArchitecturalFaultV1
-            && encoded.control == MachineEncodedControlEffect::FallThroughV1
-            && encoded.external_operand_reads == [0, 1]
-            && encoded.external_operand_writes.is_empty()
-            && positional_roster(constraint, 2, 2)
-            && implicit_roster_matches(encoded, constraint) =>
-        {
-            true
-        }
-        (
-            MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(
-            declaration.semantic,
-            MachineSemanticKind::PackedMovemaskU8x16
-                | MachineSemanticKind::PackedMovemaskU32x4
-                | MachineSemanticKind::PackedMovemaskU64x2
-        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To4BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]

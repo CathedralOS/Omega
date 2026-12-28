@@ -1,11 +1,11 @@
 // Encodes register-resident AArch64 NEON vector ops, indexed/pair vector
 // loads/stores, F16/F32 conversions, reductions, and structure transfers.
 use super::{
-    BINARY_MEM, Encoded, Error, Fam, Fast, Kind, LDR_Q0, MachineAlternativeKey, MemEff,
-    MovemaskKind, RegisterViewId, STR_Q0, ScratchRegisters, Trap, ValidatedPhysicalRegisterModel,
-    append_fast_shuffle, append_movemask_body, append_shuffle_u32x4, check_alt, enc,
-    encode_vector_mem_word, make_encoded, make_encoded_bytes, neon_rr, neon_rrr,
-    resolve_exact_gprs, resolve_float64, resolve_gpr, resolve_vec,
+    Encoded, Error, Fam, Fast, Kind, MachineAlternativeKey, MemEff, MovemaskKind, RegisterViewId,
+    ScratchRegisters, Trap, ValidatedPhysicalRegisterModel, append_fast_shuffle,
+    append_movemask_body, append_shuffle_u32x4, check_alt, enc, encode_vector_mem_word,
+    make_encoded, make_encoded_bytes, neon_rr, neon_rrr, resolve_exact_gprs, resolve_float64,
+    resolve_gpr, resolve_vec,
 };
 use register_model::RegisterUnitId;
 
@@ -784,7 +784,7 @@ fn try_other_op_inner(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<Option<Encoded>, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Handle the remaining register and transfer forms.
     #[allow(clippy::wildcard_enum_match_arm)]
     let encoded = 'handled: {
         Some(match kind {
@@ -1342,51 +1342,24 @@ fn try_other_op_inner(
                 0x2e21_2800,
                 0x6e21_2800,
             )?,
-            Kind::PackedMulHighI16x8
-            | Kind::PackedMulHighU16x8
-            | Kind::PackedMulAddWordsToI32x4
-            | Kind::PackedMulHighI16x8Reg
+            Kind::PackedMulHighI16x8Reg
             | Kind::PackedMulHighU16x8Reg
             | Kind::PackedMulAddWordsToI32x4Reg => {
-                let (family, is_reg, lo_op, hi_op, combine_op) = match kind {
-                    Kind::PackedMulHighI16x8 => (
-                        Fam::PackedMulHighI16x8,
-                        false,
-                        0x0e60_c000,
-                        0x4e60_c000,
-                        0x4e40_5800,
-                    ),
-                    Kind::PackedMulHighU16x8 => (
-                        Fam::PackedMulHighU16x8,
-                        false,
-                        0x2e60_c000,
-                        0x6e60_c000,
-                        0x4e40_5800,
-                    ),
-                    Kind::PackedMulAddWordsToI32x4 => (
-                        Fam::PackedMulAddWordsToI32x4,
-                        false,
-                        0x0e60_c000,
-                        0x4e60_c000,
-                        0x4ea0_bc00,
-                    ),
+                let (family, low_opcode, high_opcode, combine_opcode) = match kind {
                     Kind::PackedMulHighI16x8Reg => (
                         Fam::PackedMulHighI16x8Reg,
-                        true,
                         0x0e60_c000,
                         0x4e60_c000,
                         0x4e40_5800,
                     ),
                     Kind::PackedMulHighU16x8Reg => (
                         Fam::PackedMulHighU16x8Reg,
-                        true,
                         0x2e60_c000,
                         0x6e60_c000,
                         0x4e40_5800,
                     ),
                     Kind::PackedMulAddWordsToI32x4Reg => (
                         Fam::PackedMulAddWordsToI32x4Reg,
-                        true,
                         0x0e60_c000,
                         0x4e60_c000,
                         0x4ea0_bc00,
@@ -1394,48 +1367,15 @@ fn try_other_op_inner(
                     _ => return Err(Error::EncodedFormMismatch),
                 };
                 check_alt(physical, alternative, family)?;
-                if is_reg {
-                    let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;
-                    let [first_scratch, second_scratch] =
-                        pick_vec_scratches::<2>(&[28, 29, 30, 31], &[left, right]);
-                    let words = [
-                        neon_rrr(lo_op, first_scratch, left, right),
-                        neon_rrr(hi_op, second_scratch, left, right),
-                        neon_rrr(combine_op, destination, first_scratch, second_scratch),
-                    ];
-                    finish_reg_ops(&words, operands, 2, ScratchRegisters::vectors(28, 4))
-                } else {
-                    let [left, right, destination] = resolve_exact_gprs::<3>(physical, operands)?;
-                    let words = [
-                        LDR_Q0 | (u32::from(left) << 5),
-                        (LDR_Q0 | 1) | (u32::from(right) << 5),
-                        neon_rrr(lo_op, 2, 0, 1),
-                        neon_rrr(hi_op, 3, 0, 1),
-                        neon_rrr(combine_op, 0, 2, 3),
-                        STR_Q0 | (u32::from(destination) << 5),
-                    ];
-                    super::finish_mem(
-                        &words,
-                        operands,
-                        ScratchRegisters::vectors(0, 4),
-                        BINARY_MEM,
-                    )
-                }
-            }
-            Kind::PackedMulAddBytesU8I8SatToI16x8 => {
-                check_alt(physical, alternative, Fam::PackedMulAddBytesU8I8SatToI16x8)?;
-                let [left, right, destination] = resolve_exact_gprs::<3>(physical, operands)?;
-                let mut words = enc::WordBuf::<12>::new();
-                words.push(LDR_Q0 | (u32::from(left) << 5));
-                words.push((LDR_Q0 | 1) | (u32::from(right) << 5));
-                words.extend_slice(&mul_add_bytes_words(0, 1, 0, [2, 3, 0], 1));
-                words.push(STR_Q0 | (u32::from(destination) << 5));
-                super::finish_mem_bytes(
-                    words.into_bytes(),
-                    operands,
-                    ScratchRegisters::vectors(0, 4),
-                    BINARY_MEM,
-                )
+                let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;
+                let [first_scratch, second_scratch] =
+                    pick_vec_scratches::<2>(&[28, 29, 30, 31], &[left, right]);
+                let words = [
+                    neon_rrr(low_opcode, first_scratch, left, right),
+                    neon_rrr(high_opcode, second_scratch, left, right),
+                    neon_rrr(combine_opcode, destination, first_scratch, second_scratch),
+                ];
+                finish_reg_ops(&words, operands, 2, ScratchRegisters::vectors(28, 4))
             }
             Kind::PackedMulAddBytesU8I8SatToI16x8Reg => {
                 check_alt(

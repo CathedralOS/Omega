@@ -69,140 +69,19 @@ impl SelectedInstructionKind {
             Self::PackedStore64 { .. }
             | Self::PackedStore64Indexed { .. }
             | Self::PackedInterleave4U8x8RegsToMem => (Bits64, Role::Store, false),
-            Self::PackedAddI16x8
-            | Self::PackedSubI16x8
-            | Self::PackedShuffleI16x8 { .. }
-            | Self::PackedShuffleGeneralI16x8 { .. }
-            | Self::PackedShiftRightArithmeticI16x8 { .. }
-            | Self::PackedWidenU8x8ToI16x8
-            | Self::PackedNarrowI16x8ToU8x8Saturating
-            | Self::PackedWidenU8x4ToI16x8
-            | Self::PackedNarrowI16x8ToU8x4Saturating
-            | Self::PackedAddU8x16
-            | Self::PackedMinI16x8
-            | Self::PackedCmpGtI16x8
-            | Self::PackedBitAndI16x8
-            | Self::PackedBitAndNotI16x8
-            | Self::PackedAddU32x4
-            | Self::PackedUdotU8x16ToU32x4
-            | Self::PackedBitXorU64x2
-            | Self::PackedClmulStepU64x2
-            | Self::PackedAesEncryptRound
+            Self::PackedAesEncryptRound
             | Self::PackedAesEncryptLastRound
             | Self::PackedAesDecryptRound
             | Self::PackedAesDecryptLastRound
             | Self::PackedSha256Message1
             | Self::PackedSha256Message2
-            | Self::PackedAddF32x4
-            | Self::PackedSubF32x4
-            | Self::PackedMulF32x4
-            | Self::PackedFmaF32x4
             | Self::PackedSha256Rounds2
-            | Self::PackedFmaF64x2
-            | Self::PackedTableLookup2U8x16
-            | Self::PackedAbsDiffI16x8
-            | Self::PackedMulI16x8
-            | Self::PackedTblU8x16
-            | Self::PackedBitOrU8x16
-            | Self::PackedMulI32x4
-            | Self::PackedShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenI16x4ToI32x4
-            | Self::PackedNarrowI32x4ToI16x4Saturating
-            | Self::PackedSubI32x4
-            | Self::PackedPackI32x4PairToI16x8Saturating
             | Self::PackedDeinterleave3U8x16
             | Self::PackedInterleave3U8x16
             | Self::PackedDeinterleave4U8x16
             | Self::PackedInterleave4U8x16
-            | Self::PackedConcatU8x8
-            | Self::PackedWidenAddU8x8ToI16x8
-            | Self::PackedWidenAddLowU8x16ToI16x8
-            | Self::PackedWidenAddHighU8x16ToI16x8
-            | Self::PackedNarrowPairI16x8ToU8x16Saturating
-            | Self::PackedWidenDupU8x4ToI16x8
-            | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | Self::PackedWidenLowI16x8ToI32x4
-            | Self::PackedWidenHighI16x8ToI32x4
             | Self::PackedCmpEqU8x16
-            | Self::PackedCmpGtI8x16
-            | Self::PackedBitAndU8x16
             | Self::PackedMovemaskU8x16
-            | Self::PackedMovemaskU32x4
-            | Self::PackedMovemaskU64x2
-            | Self::PackedShiftLeftU32x4 { .. }
-            | Self::PackedShiftRightLogicalU32x4 { .. }
-            | Self::PackedShiftLeftI16x8 { .. }
-            | Self::PackedShiftRightLogicalI16x8 { .. }
-            | Self::PackedShiftLeftU64x2 { .. }
-            | Self::PackedShiftRightLogicalU64x2 { .. }
-            | Self::PackedShiftLeftBytesU8x16 { .. }
-            | Self::PackedShiftRightBytesU8x16 { .. }
-            | Self::PackedAlignRightBytesU8x16 { .. }
-            | Self::PackedShuffleU32x4 { .. }
-            | Self::PackedBitAndU32x4
-            | Self::PackedBitAndNotU32x4
-            | Self::PackedBitXorU32x4
-            | Self::PackedBitOrU32x4
-            | Self::PackedSubU8x16
-            | Self::PackedMinU8x16
-            | Self::PackedMaxU8x16
-            | Self::PackedCmpEqU32x4
-            | Self::PackedCmpGtI32x4
-            | Self::PackedDivF32x4
-            | Self::PackedAddF64x2
-            | Self::PackedSubF64x2
-            | Self::PackedMulF64x2
-            | Self::PackedDivF64x2
-            | Self::PackedMinF32x4
-            | Self::PackedMaxF32x4
-            | Self::PackedMinF64x2
-            | Self::PackedMaxF64x2
-            | Self::PackedNegF32x4
-            | Self::PackedBitSelectF32x4
-            | Self::PackedCmpEqF32x4
-            | Self::PackedCmpLtF32x4
-            | Self::PackedCmpLeF32x4
-            | Self::PackedCmpEqF64x2
-            | Self::PackedCmpLtF64x2
-            | Self::PackedCmpLeF64x2
-            | Self::PackedMulHighI16x8
-            | Self::PackedMulHighRoundScaleI16x8
-            | Self::PackedAddU64x2
-            | Self::PackedSubU64x2
-            | Self::PackedMaxI16x8
-            | Self::PackedCmpEqI16x8
-            | Self::PackedSaturatingAddU8x16
-            | Self::PackedSaturatingSubU8x16
-            | Self::PackedSaturatingAddI8x16
-            | Self::PackedSaturatingSubI8x16
-            | Self::PackedSaturatingAddI16x8
-            | Self::PackedSaturatingSubI16x8
-            | Self::PackedSaturatingAddU16x8
-            | Self::PackedSaturatingSubU16x8
-            | Self::PackedMinI8x16
-            | Self::PackedMaxI8x16
-            | Self::PackedMinU16x8
-            | Self::PackedMaxU16x8
-            | Self::PackedMinI32x4
-            | Self::PackedMaxI32x4
-            | Self::PackedMinU32x4
-            | Self::PackedMaxU32x4
-            | Self::PackedAvgU8x16
-            | Self::PackedAvgU16x8
-            | Self::PackedMulHighU16x8
-            | Self::PackedMulAddWordsToI32x4
-            | Self::PackedMulAddBytesU8I8SatToI16x8
-            | Self::PackedCmpEqU64x2
-            | Self::PackedCmpGtI64x2
-            | Self::PackedAbsI16x8
-            | Self::PackedAbsI8x16
-            | Self::PackedAbsI32x4
-            | Self::PackedSqrtF32x4
-            | Self::PackedSqrtF64x2
-            | Self::PackedConvertI32x4ToF32x4
-            | Self::PackedConvertF32x4ToI32x4Saturating
-            | Self::PackedUdotAddU8x16ToU32x4
-            | Self::PackedSdotAddI8x16ToI32x4
             | Self::PackedUsdotAddU8I8x16ToI32x4
             | Self::PackedMaterializeZero
             | Self::PackedFromGpr64ZeroExtend

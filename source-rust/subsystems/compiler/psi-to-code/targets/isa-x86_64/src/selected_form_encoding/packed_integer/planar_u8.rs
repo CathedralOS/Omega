@@ -1,5 +1,4 @@
-// Encodes packed byte-concatenation, widening-add, and 3-/4-channel planar
-// RGB/RGBA deinterleave and interleave selected forms.
+// Encodes 3-/4-channel planar RGB/RGBA deinterleave and interleave selected forms.
 
 use super::super::request_validation::byte_loop_registers;
 use super::*;
@@ -203,53 +202,9 @@ pub(super) fn spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Subset dispatch over the ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
-        Kind::PackedConcatU8x8 => {
-            let [left, right, destination] = byte_loop_registers::<3>(
-                physical,
-                alternative,
-                Family::PackedConcatU8x8,
-                operands,
-                3,
-            )?;
-            Ok(mem_spec(
-                vec![
-                    vmovq_load(0, left, 0),
-                    vmovq_load(1, right, 0),
-                    xmm3!(Vpunpcklqdq, 0, 0, 1),
-                    vmovdqu_store(destination, 0, 0),
-                ],
-                operands,
-                XMM01,
-                BINARY_MEM,
-            ))
-        }
-        Kind::PackedWidenAddU8x8ToI16x8 => widen_add_u8_to_i16x8_spec(
-            physical,
-            alternative,
-            operands,
-            Family::PackedWidenAddU8x8ToI16x8,
-            true,
-            false,
-        ),
-        Kind::PackedWidenAddLowU8x16ToI16x8 => widen_add_u8_to_i16x8_spec(
-            physical,
-            alternative,
-            operands,
-            Family::PackedWidenAddLowU8x16ToI16x8,
-            false,
-            false,
-        ),
-        Kind::PackedWidenAddHighU8x16ToI16x8 => widen_add_u8_to_i16x8_spec(
-            physical,
-            alternative,
-            operands,
-            Family::PackedWidenAddHighU8x16ToI16x8,
-            false,
-            true,
-        ),
         Kind::PackedDeinterleave3U8x16MemToRegs => {
             check_alt(
                 physical,
@@ -636,36 +591,4 @@ pub(super) fn spec(
         }
         _ => Err(Error::EncodedFormMismatch),
     }
-}
-
-fn widen_add_u8_to_i16x8_spec(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-    family: Family,
-    load_quad: bool,
-    extract_high: bool,
-) -> Result<PackedSpec, Error> {
-    let [left, right, destination] =
-        byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
-    let mut instructions = Vec::with_capacity(if extract_high { 8 } else { 6 });
-    for (destination_xmm, base) in [(0, left), (1, right)] {
-        instructions.push(if load_quad {
-            vmovq_load(destination_xmm, base, 0)
-        } else {
-            vmovdqu_load(destination_xmm, base, 0)
-        });
-        if extract_high {
-            instructions.push(xmm3!(
-                Vpunpckhqdq,
-                destination_xmm,
-                destination_xmm,
-                destination_xmm
-            ));
-        }
-        instructions.push(xmm2!(Vpmovzxbw, destination_xmm, destination_xmm));
-    }
-    instructions.push(xmm3!(Vpaddw, 0, 0, 1));
-    instructions.push(vmovdqu_store(destination, 0, 0));
-    Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
 }

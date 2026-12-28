@@ -116,11 +116,6 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
     apply_aarch64_optional_instruction_keys(&mut rows);
     rows.packed_clmul_xor_u64x2_reg =
         (target.object_format == ObjectFormat::MachO).then_some(AARCH64_PACKED_CLMUL_XOR_U64X2_REG);
-    rows.packed_dot_add_u8x16_to_u32x4 = Some(if target == NativeTarget::macos_arm64() {
-        AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4
-    } else {
-        AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON
-    });
     rows.packed_dot_add_u8x16_to_u32x4_reg = Some(if target == NativeTarget::macos_arm64() {
         AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG
     } else {

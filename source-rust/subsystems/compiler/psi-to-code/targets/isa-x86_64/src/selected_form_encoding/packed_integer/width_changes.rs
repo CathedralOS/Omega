@@ -1,7 +1,6 @@
 // Encodes 128-bit packed widening, saturating narrowing, rounding right-shift,
 // and unary register-to-register XMM selected forms.
 
-use super::super::request_validation::byte_loop_registers;
 use super::*;
 
 pub(super) fn saturating_f32x4_to_i32x4_insns(destination_xmm: u8) -> Vec<Insn> {
@@ -27,33 +26,6 @@ enum Unary {
     Round(u8),
 }
 
-fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let unary_op = match family {
-        Family::PackedWidenI16x4ToI32x4
-        | Family::PackedWidenI16x4ToI32x4Reg
-        | Family::PackedWidenLowI16x8ToI32x4
-        | Family::PackedWidenLowI16x8ToI32x4Reg => Unary::Widen,
-        Family::PackedWidenHighI16x8ToI32x4 | Family::PackedWidenHighI16x8ToI32x4Reg => {
-            Unary::WidenHigh
-        }
-        Family::PackedWidenDupU8x4ToI16x8 | Family::PackedWidenDupU8x4ToI16x8Reg => {
-            Unary::DuplicateBytes
-        }
-        Family::PackedNarrowI32x4ToI16x4Saturating
-        | Family::PackedNarrowI32x4ToI16x4SaturatingReg => Unary::Narrow,
-        _ => match kind {
-            Kind::PackedRoundingShiftRightArithmeticI32x4 { count: n @ 0..=31 }
-            | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { count: n @ 0..=31 } => {
-                Unary::Round(n)
-            }
-            _ => return Err(Error::EncodedFormMismatch),
-        },
-    };
-    Ok(unary_op)
-}
-
 fn push_unary_instructions(
     unary_op: Unary,
     source: u8,
@@ -71,7 +43,10 @@ fn push_unary_instructions(
             xmm2!(Vpmovzxbw, destination, source),
             xmm3!(Vpunpcklwd, destination, destination, destination),
         ]),
-        Unary::Narrow => ops.push(xmm3!(Vpackssdw, destination, source, source)),
+        Unary::Narrow => ops.extend([
+            xmm3!(Vpxor, destination, source, source),
+            xmm3!(Vpackssdw, destination, source, destination),
+        ]),
         Unary::Round(0) => ops.push(xmm2!(VmovapsReg, destination, source)),
         Unary::Round(count) => {
             // Rounding adds the highest discarded bit to the signed quotient.
@@ -91,78 +66,10 @@ fn push_unary_instructions(
 
 fn unary_instruction_count(unary_op: Unary) -> usize {
     match unary_op {
-        Unary::Widen | Unary::Narrow | Unary::Round(0) => 1,
-        Unary::WidenHigh | Unary::DuplicateBytes => 2,
+        Unary::Widen | Unary::Round(0) => 1,
+        Unary::WidenHigh | Unary::DuplicateBytes | Unary::Narrow => 2,
         Unary::Round(_) => 4,
     }
-}
-
-pub(super) fn memory(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Result<PackedSpec, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let family = match kind {
-        Kind::PackedWidenI16x4ToI32x4 => Family::PackedWidenI16x4ToI32x4,
-        Kind::PackedWidenLowI16x8ToI32x4 => Family::PackedWidenLowI16x8ToI32x4,
-        Kind::PackedWidenHighI16x8ToI32x4 => Family::PackedWidenHighI16x8ToI32x4,
-        Kind::PackedWidenDupU8x4ToI16x8 => Family::PackedWidenDupU8x4ToI16x8,
-        Kind::PackedNarrowI32x4ToI16x4Saturating => Family::PackedNarrowI32x4ToI16x4Saturating,
-        Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
-            Family::PackedRoundingShiftRightArithmeticI32x4
-        }
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    let [source, destination] =
-        byte_loop_registers::<2>(physical, alternative, family, operands, 2)?;
-    let unary_op = unary(family, kind)?;
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let (load, effect) = match kind {
-        Kind::PackedWidenI16x4ToI32x4 => (
-            vmovq_load(0, source, 0),
-            MemEff::PackedUnary8To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-        ),
-        Kind::PackedWidenDupU8x4ToI16x8 => (
-            vmovd_load(0, source, 0),
-            MemEff::PackedUnary4To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-        ),
-        Kind::PackedNarrowI32x4ToI16x4Saturating => (
-            vmovdqu_load(0, source, 0),
-            MemEff::PackedUnary16To8BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-        ),
-        _ => (vmovdqu_load(0, source, 0), UNARY_16_16),
-    };
-    let mut ops = Vec::with_capacity(2 + unary_instruction_count(unary_op));
-    ops.push(load);
-    push_unary_instructions(unary_op, 0, 0, 1, &mut ops);
-    ops.push(if matches!(unary_op, Unary::Narrow) {
-        vmovq_store(destination, 0, 0)
-    } else {
-        vmovdqu_store(destination, 0, 0)
-    });
-    Ok(mem_spec(
-        ops,
-        operands,
-        if matches!(unary_op, Unary::Round(_)) {
-            XMM01
-        } else {
-            XMM0
-        },
-        effect,
-    ))
 }
 
 fn round_and_pack(left: u8, right: u8, destination: u8, count: u8) -> Vec<Insn> {
@@ -198,19 +105,28 @@ pub(super) fn register(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Subset dispatch over the ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let family = match kind {
-        Kind::PackedWidenI16x4ToI32x4Reg => Family::PackedWidenI16x4ToI32x4Reg,
-        Kind::PackedWidenLowI16x8ToI32x4Reg => Family::PackedWidenLowI16x8ToI32x4Reg,
-        Kind::PackedWidenHighI16x8ToI32x4Reg => Family::PackedWidenHighI16x8ToI32x4Reg,
-        Kind::PackedWidenDupU8x4ToI16x8Reg => Family::PackedWidenDupU8x4ToI16x8Reg,
+    let (family, unary_op) = match kind {
+        Kind::PackedWidenI16x4ToI32x4Reg => (Family::PackedWidenI16x4ToI32x4Reg, Unary::Widen),
+        Kind::PackedWidenLowI16x8ToI32x4Reg => {
+            (Family::PackedWidenLowI16x8ToI32x4Reg, Unary::Widen)
+        }
+        Kind::PackedWidenHighI16x8ToI32x4Reg => {
+            (Family::PackedWidenHighI16x8ToI32x4Reg, Unary::WidenHigh)
+        }
+        Kind::PackedWidenDupU8x4ToI16x8Reg => {
+            (Family::PackedWidenDupU8x4ToI16x8Reg, Unary::DuplicateBytes)
+        }
         Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
-            Family::PackedNarrowI32x4ToI16x4SaturatingReg
+            (Family::PackedNarrowI32x4ToI16x4SaturatingReg, Unary::Narrow)
         }
-        Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
-            Family::PackedRoundingShiftRightArithmeticI32x4Reg
-        }
+        Kind::PackedRoundingShiftRightArithmeticI32x4Reg {
+            count: count @ 0..=31,
+        } => (
+            Family::PackedRoundingShiftRightArithmeticI32x4Reg,
+            Unary::Round(count),
+        ),
         Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
             count: count @ 18..=31,
         } => {
@@ -229,22 +145,10 @@ pub(super) fn register(
     };
     check_alt(physical, alternative, family)?;
     let [source, destination] = resolve_xmms::<2>(physical, operands)?;
-    let unary_op = unary(family, kind)?;
-    if matches!(unary_op, Unary::Narrow) {
-        // Zero `destination` first and pack `(source, destination)` so the upper 64 bits are
-        // deterministically zeroed rather than duplicating the low 4 lanes;
-        // `source` must not alias `destination` or `vpxor` would wipe the input.
-        if source == destination {
-            return Err(Error::EncodedFormMismatch);
-        }
-        return Ok(pure_spec(
-            vec![
-                xmm3!(Vpxor, destination, source, source),
-                xmm3!(Vpackssdw, destination, source, destination),
-            ],
-            operands,
-            1,
-        ));
+    // Narrowing zeros the destination before packing to clear the upper four lanes.
+    // An aliased destination would destroy the source before the pack.
+    if matches!(unary_op, Unary::Narrow) && source == destination {
+        return Err(Error::EncodedFormMismatch);
     }
     // Keep the result allocatable even across overlapping rounded live ranges.
     let scratch = u8::from(destination == 0);
@@ -275,7 +179,7 @@ pub(super) fn unary_reg_spec(
             plain: { $($plain_kind:ident => $plain_insn:ident),+ $(,)? },
             shift: { $($shift_kind:ident ($limit:expr) => $shift_insn:ident),+ $(,)? }
         ) => {{
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            // Subset dispatch over the ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 $(Kind::$plain_kind => (Family::$plain_kind, UnaryKind::Plain(|d, s| xmm2!($plain_insn, d, s))),)+
@@ -301,20 +205,15 @@ pub(super) fn unary_reg_spec(
                     Family::PackedShiftRightArithmeticI32x4Reg,
                     UnaryKind::SseShift(count, |xmm, c| Insn::ShiftRightArithmeticDoublewords { xmm, count: c }),
                 ),
-                Kind::PackedVexShiftLeftU32x4Reg { .. }
-                | Kind::PackedShiftLeftU32x4Reg { .. }
-                | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
-                | Kind::PackedShiftRightArithmeticI32x4Reg { .. } => {
-                    return Err(Error::EncodedFormMismatch);
-                }
                 Kind::PackedShuffleU32x4Reg { control } => (
                     Family::PackedShuffleU32x4Reg,
                     UnaryKind::Shift(control, |d, s, c| xmm2!(Vpshufd, d, s, control = c)),
                 ),
-                _ => (
+                Kind::PackedNarrowI16x8ToU8x8SaturatingReg => (
                     Family::PackedNarrowI16x8ToU8x8SaturatingReg,
-                    UnaryKind::Plain(|d, s| xmm3!(Vpackuswb, d, s, s)),
+                    UnaryKind::Plain(|destination, source| xmm3!(Vpackuswb, destination, source, source)),
                 ),
+                _ => return Err(Error::EncodedFormMismatch),
             }
         }};
     }

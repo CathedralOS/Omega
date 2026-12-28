@@ -1,8 +1,6 @@
-// Encodes and validates x86-64 packed SIMD selected forms, covering both
-// memory-to-memory 128-bit operations (loaded into fixed scratch XMM
-// registers, computed, and stored back) and direct register-to-register
-// XMM/YMM/ZMM operations, plus direct and SIB-indexed vector transfers
-// (`VectorTransfer`).
+// Encodes and validates x86-64 XMM/YMM/ZMM operations, vector transfers,
+// and the remaining memory forms for cryptography, planar shuffles,
+// zero-extension, byte comparisons, movemasks, and mixed dot products.
 //
 // Each non-transfer form lowers to a `PackedSpec` — a sequence of
 // `x86_64_encoding::packed_integer::Instruction` values paired with its
@@ -10,7 +8,7 @@
 // behavior — then encodes to bytes and validates by exact byte equality.
 // Submodules partition the catalog by domain: `avx2_vector256` (256-bit YMM,
 // 512-bit ZMM, and `vzeroupper`), `planar_u8` (3-/4-channel RGB/RGBA planar
-// shuffles and byte widening adds), `register_ops` (128-bit register forms,
+// shuffles), `register_ops` (128-bit register forms,
 // reductions, lane shifts, and baseline SSE), `width_changes` (widening,
 // narrowing, and rounding shifts), and `float_minmax` (IEEE minNum/maxNum).
 
@@ -515,9 +513,7 @@ fn try_spec(
     avx2_vector256::try_spec(physical, kind, alternative, operands)
         .or_else(|| try_binary_mem_op(physical, kind, alternative, operands))
         .or_else(|| try_binary_crypto_op(physical, kind, alternative, operands))
-        .or_else(|| try_shift_mem_op(physical, kind, alternative, operands))
         .or_else(|| try_unary_mem_op(physical, kind, alternative, operands))
-        .or_else(|| try_movemask_mem_op(physical, kind, alternative, operands))
         .or_else(|| register_ops::try_spec(physical, kind, alternative, operands))
         .or_else(|| try_special_spec(physical, kind, alternative, operands).transpose())
 }
@@ -528,15 +524,11 @@ fn try_special_spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<Option<PackedSpec>, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Subset dispatch over the ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let spec = 'handled: {
         Some(match kind {
-            Kind::PackedConcatU8x8
-            | Kind::PackedWidenAddU8x8ToI16x8
-            | Kind::PackedWidenAddLowU8x16ToI16x8
-            | Kind::PackedWidenAddHighU8x16ToI16x8
-            | Kind::PackedDeinterleave3U8x16
+            Kind::PackedDeinterleave3U8x16
             | Kind::PackedInterleave3U8x16
             | Kind::PackedDeinterleave4U8x16
             | Kind::PackedInterleave4U8x16
@@ -586,96 +578,39 @@ fn try_special_spec(
                     TERNARY_MEM,
                 )
             }
-            Kind::PackedClmulStepU64x2 => {
-                let [left, right, destination] = loop_regs::<3>(
+            Kind::PackedMovemaskU8x16 => {
+                let [source, destination, scratch] = loop_regs::<3>(
                     physical,
                     alternative,
-                    Family::PackedClmulStepU64x2,
+                    Family::PackedMovemaskU8x16,
                     operands,
-                    3,
+                    2,
                 )?;
-                let mut instructions = Vec::with_capacity(6);
-                instructions.extend([vmovdqu_load(0, left, 0), vmovdqu_load(1, right, 0)]);
-                instructions.extend(carryless_fold(0, 1, 2, 0));
-                instructions.push(vmovdqu_store(destination, 0, 2));
-                mem_spec(instructions, operands, XMM0_TO_2, BINARY_MEM)
-            }
-            Kind::PackedWidenI16x4ToI32x4
-            | Kind::PackedWidenLowI16x8ToI32x4
-            | Kind::PackedWidenHighI16x8ToI32x4
-            | Kind::PackedWidenDupU8x4ToI16x8
-            | Kind::PackedNarrowI32x4ToI16x4Saturating
-            | Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
-                width_changes::memory(physical, kind, alternative, operands)?
-            }
-            Kind::PackedAbsDiffI16x8 => {
-                let [left, right, destination] = loop_regs::<3>(
-                    physical,
-                    alternative,
-                    Family::PackedAbsDiffI16x8,
-                    operands,
-                    3,
-                )?;
-                mem_spec(
-                    vec![
-                        vmovdqu_load(0, left, 0),
-                        vmovdqu_load(1, right, 0),
-                        // XMM2 starts as a copy of the left input so it can hold twice the minimum.
-                        xmm3!(Vpxor, 2, 2, 2),
-                        xmm3!(Vpor, 2, 2, 0),
-                        xmm3!(Vpminsw, 2, 2, 1),
-                        xmm3!(Vpaddw, 2, 2, 2),
-                        xmm3!(Vpaddw, 0, 0, 1),
-                        xmm3!(Vpsubw, 0, 0, 2),
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0_TO_2,
-                    BINARY_MEM,
-                )
-            }
-            Kind::PackedMulHighRoundScaleI16x8 => {
-                let [left, right, destination] = loop_regs::<3>(
-                    physical,
-                    alternative,
-                    Family::PackedMulHighRoundScaleI16x8,
-                    operands,
-                    3,
-                )?;
-                // `pmulhrsw` matches saturating Q15 (`sqrdmulh`) on every pair except
-                // `(-32768, -32768)`, which wraps to `-32768` (0x8000) and is the only
-                // input pair that can produce `0x8000`. Flip `0x8000` to `0x7FFF` (+32767).
-                mem_spec(
-                    vec![
-                        vmovdqu_load(0, left, 0),
-                        vmovdqu_load(1, right, 0),
-                        xmm3!(Vpmulhrsw, 0, 0, 1),
-                        xmm3!(Vpcmpeqw, 2, 2, 2),
-                        xmm2!(VpsllwImm, 2, 2, count = 15),
-                        xmm3!(Vpcmpeqw, 2, 2, 0),
-                        xmm3!(Vpxor, 0, 0, 2),
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0_TO_2,
-                    BINARY_MEM,
-                )
-            }
-            Kind::PackedUdotU8x16ToU32x4 | Kind::PackedUdotU8x16ToU32x4Reg => {
-                if kind == Kind::PackedUdotU8x16ToU32x4 {
-                    let [left, right, destination] = loop_regs::<3>(
-                        physical,
-                        alternative,
-                        Family::PackedUdotU8x16ToU32x4,
+                PackedSpec {
+                    memory: MemEff::PackedUnary16To4BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                    trap: Trap::MayArchitecturalFaultV1,
+                    ..pure_spec(
+                        vec![
+                            vmovdqu_load(0, source, 0),
+                            Insn::Vpmovmskb {
+                                destination_gpr: scratch,
+                                source_xmm: 0,
+                            },
+                            Insn::StoreDwordFromGpr {
+                                base: destination,
+                                source_gpr: scratch,
+                            },
+                        ],
                         operands,
-                        3,
-                    )?;
-                    let mut ops = Vec::with_capacity(12);
-                    ops.extend([vmovdqu_load(3, left, 0), vmovdqu_load(4, right, 0)]);
-                    ops.extend(unsigned_dot(3, 4, 0, [0, 1, 2]));
-                    ops.push(vmovdqu_store(destination, 0, 0));
-                    return Ok(Some(mem_spec(ops, operands, XMM0_TO_4, BINARY_MEM)));
+                        2,
+                    )
+                    .with_regs(XMM0)
                 }
+            }
+            Kind::PackedUdotU8x16ToU32x4Reg => {
                 check_alt(physical, alternative, Family::PackedUdotU8x16ToU32x4Reg)?;
                 let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
                 // Preserve both inputs until both halves have been read, including when
@@ -688,16 +623,11 @@ fn try_special_spec(
                 )
                 .with_regs(XMM0_TO_4)
             }
-            Kind::PackedUdotAddU8x16ToU32x4
-            | Kind::PackedSdotAddI8x16ToI32x4
-            | Kind::PackedUsdotAddU8I8x16ToI32x4
+            Kind::PackedUsdotAddU8I8x16ToI32x4
             | Kind::PackedUdotAddU8x16ToU32x4Reg
             | Kind::PackedSdotAddI8x16ToI32x4Reg
             | Kind::PackedUsdotAddU8I8x16ToI32x4Reg => {
-                let signed = matches!(
-                    kind,
-                    Kind::PackedSdotAddI8x16ToI32x4 | Kind::PackedSdotAddI8x16ToI32x4Reg
-                );
+                let signed = kind == Kind::PackedSdotAddI8x16ToI32x4Reg;
                 let mixed = matches!(
                     kind,
                     Kind::PackedUsdotAddU8I8x16ToI32x4 | Kind::PackedUsdotAddU8I8x16ToI32x4Reg
@@ -767,19 +697,8 @@ fn try_special_spec(
                         xmm3!(Vpaddd, destination, accumulator, t1),
                     ]);
                 };
-                if matches!(
-                    kind,
-                    Kind::PackedUdotAddU8x16ToU32x4
-                        | Kind::PackedSdotAddI8x16ToI32x4
-                        | Kind::PackedUsdotAddU8I8x16ToI32x4
-                ) {
-                    let family = if mixed {
-                        Family::PackedUsdotAddU8I8x16ToI32x4
-                    } else if signed {
-                        Family::PackedSdotAddI8x16ToI32x4
-                    } else {
-                        Family::PackedUdotAddU8x16ToU32x4
-                    };
+                if kind == Kind::PackedUsdotAddU8I8x16ToI32x4 {
+                    let family = Family::PackedUsdotAddU8I8x16ToI32x4;
                     let [first, second, accumulator, destination] =
                         loop_regs::<4>(physical, alternative, family, operands, 4)?;
                     let mut ops = Vec::with_capacity(21);
@@ -806,167 +725,6 @@ fn try_special_spec(
                 let mut ops = Vec::with_capacity(17);
                 emit_dot_add(&mut ops, first, second, accumulator, destination, scratch);
                 pure_spec(ops, operands, 3).with_regs(XMM0_TO_5)
-            }
-            Kind::PackedTblU8x16 => {
-                let [table, indices, destination] =
-                    loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
-                let mut instructions = Vec::with_capacity(10);
-                instructions.push(vmovdqu_load(1, indices, 0));
-                instructions.extend(table_selectors(0, 1));
-                instructions.extend([
-                    vmovdqu_load(1, table, 0),
-                    xmm3!(Vpshufb, 0, 1, 0),
-                    vmovdqu_store(destination, 0, 0),
-                ]);
-                mem_spec(instructions, operands, XMM01, BINARY_MEM)
-            }
-            Kind::PackedTableLookup2U8x16 => {
-                let [
-                    first_table_ptr,
-                    second_table_ptr,
-                    indices_ptr,
-                    destination_ptr,
-                ] = loop_regs::<4>(
-                    physical,
-                    alternative,
-                    Family::PackedTableLookup2U8x16,
-                    operands,
-                    4,
-                )?;
-                let mut instructions = Vec::with_capacity(25);
-                instructions.extend([
-                    vmovdqu_load(0, first_table_ptr, 0),
-                    vmovdqu_load(1, second_table_ptr, 0),
-                    vmovdqu_load(2, indices_ptr, 0),
-                ]);
-                append_table_lookup_2_u8x16(&mut instructions, 0, 1, 2, 0, [3, 4, 5]);
-                instructions.push(vmovdqu_store(destination_ptr, 0, 0));
-                mem_spec(instructions, operands, XMM0_TO_5, TERNARY_MEM)
-            }
-            Kind::PackedBitSelectF32x4 => {
-                let [mask, when_true, when_false, destination] = loop_regs::<4>(
-                    physical,
-                    alternative,
-                    Family::PackedBitSelectF32x4,
-                    operands,
-                    4,
-                )?;
-                mem_spec(
-                    vec![
-                        vmovdqu_load(0, mask, 0),
-                        vmovdqu_load(1, when_true, 0),
-                        vmovdqu_load(2, when_false, 0),
-                        xmm3!(Vpand, 1, 0, 1),
-                        xmm3!(Vpandn, 2, 0, 2),
-                        xmm3!(Vpor, 0, 1, 2),
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0_TO_2,
-                    TERNARY_MEM,
-                )
-            }
-            Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
-                let is_f64 = matches!(kind, Kind::PackedFmaF64x2);
-                let family = if is_f64 {
-                    Family::PackedFmaF64x2
-                } else {
-                    Family::PackedFmaF32x4
-                };
-                let [first, second, third, destination] =
-                    loop_regs::<4>(physical, alternative, family, operands, 4)?;
-                let fma_instruction = if is_f64 {
-                    Insn::Vfmadd231pd {
-                        destination_xmm: 0,
-                        a_xmm: 1,
-                        b_xmm: 2,
-                    }
-                } else {
-                    Insn::Vfmadd231ps {
-                        destination_xmm: 0,
-                        a_xmm: 1,
-                        b_xmm: 2,
-                    }
-                };
-                mem_spec(
-                    vec![
-                        vmovdqu_load(0, third, 0),
-                        vmovdqu_load(1, first, 0),
-                        vmovdqu_load(2, second, 0),
-                        fma_instruction,
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0_TO_2,
-                    TERNARY_MEM,
-                )
-            }
-            Kind::PackedShuffleI16x8 { lanes } => {
-                let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
-                let [left, right, destination] = loop_regs::<3>(
-                    physical,
-                    alternative,
-                    Family::PackedShuffleI16x8,
-                    operands,
-                    3,
-                )?;
-                let mut instructions = Vec::with_capacity(5);
-                instructions.extend([vmovdqu_load(0, left, 0), vmovdqu_load(1, right, 0)]);
-                push_fast_shuffle(&mut instructions, pattern, 0, 0, 1);
-                instructions.push(vmovdqu_store(destination, 0, 0));
-                mem_spec(instructions, operands, XMM01, BINARY_MEM)
-            }
-            Kind::PackedShuffleGeneralI16x8 { lanes } => {
-                if lanes.iter().any(|&lane| lane >= 16) {
-                    return Err(Error::EncodedFormMismatch);
-                }
-                let [left, right, destination, scratch] = loop_regs::<4>(
-                    physical,
-                    alternative,
-                    Family::PackedShuffleGeneralI16x8,
-                    operands,
-                    3,
-                )?;
-                let mut instructions = Vec::with_capacity(19);
-                instructions.extend([vmovdqu_load(0, left, 0), vmovdqu_load(1, right, 0)]);
-                for (destination_lane, &source_lane) in lanes.iter().enumerate() {
-                    instructions.push(Insn::Vpextrw {
-                        destination_gpr: scratch,
-                        source_xmm: u8::from(source_lane >= 8),
-                        lane: source_lane & 7,
-                    });
-                    instructions.push(Insn::Vpinsrw {
-                        destination_xmm: 2,
-                        source_xmm: 2,
-                        source_gpr: scratch,
-                        lane: destination_lane as u8,
-                    });
-                }
-                instructions.push(vmovdqu_store(destination, 0, 2));
-                PackedSpec {
-                    memory: BINARY_MEM,
-                    trap: Trap::MayArchitecturalFaultV1,
-                    ..pure_spec(instructions, operands, 3).with_regs(XMM0_TO_2)
-                }
-            }
-            Kind::PackedShuffleU32x4 { control } => {
-                let [source, destination] = loop_regs::<2>(
-                    physical,
-                    alternative,
-                    Family::PackedShuffleU32x4,
-                    operands,
-                    2,
-                )?;
-                mem_spec(
-                    vec![
-                        vmovdqu_load(0, source, 0),
-                        xmm2!(Vpshufd, 0, 0, control = control),
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0,
-                    UNARY_16_16,
-                )
             }
             _ => break 'handled None,
         })
@@ -1002,143 +760,19 @@ fn try_binary_mem_op(
     operands: &[RegisterViewId],
 ) -> Option<Result<PackedSpec, Error>> {
     macro_rules! binary_xmm_mem_ops {
-        (
-            plain: { $($plain_kind:ident => $plain_insn:ident),+ $(,)? }
-            cmp_f32: { $($f32_kind:ident => $f32_pred:expr),+ $(,)? }
-            cmp_f64: { $($f64_kind:ident => $f64_pred:expr),+ $(,)? }
-        ) => {{
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        ($($variant:ident => $instruction:ident),+ $(,)?) => {{
+            // Only the listed memory forms use the fixed XMM0/XMM1 sequence.
             #[allow(clippy::wildcard_enum_match_arm)]
-            let matched = match kind {
-                $(
-                    Kind::$plain_kind => (
-                        Family::$plain_kind,
-                        Insn::$plain_insn {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                        },
-                    ),
-                )+
-                $(
-                    Kind::$f32_kind => (
-                        Family::$f32_kind,
-                        Insn::Vcmpps {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                            predicate: $f32_pred,
-                        },
-                    ),
-                )+
-                $(
-                    Kind::$f64_kind => (
-                        Family::$f64_kind,
-                        Insn::Vcmppd {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                            predicate: $f64_pred,
-                        },
-                    ),
-                )+
-                Kind::PackedAlignRightBytesU8x16 { count } => {
-                    if count >= 16 {
-                        return Some(Err(Error::EncodedFormMismatch));
-                    }
-                    (
-                        Family::PackedAlignRightBytesU8x16,
-                        Insn::Vpalignr {
-                            destination_xmm: 0,
-                            left_xmm: 0,
-                            right_xmm: 1,
-                            count,
-                        },
-                    )
-                }
+            let (family, instruction) = match kind {
+                $(Kind::$variant => (Family::$variant, xmm3!($instruction, 0, 0, 1)),)+
                 _ => return None,
             };
-            let (family, instruction) = matched;
             Some(finish_binary_mem_op(physical, alternative, operands, family, instruction))
         }};
     }
 
     binary_xmm_mem_ops! {
-        plain: {
-            PackedAddI16x8 => Vpaddw,
-            PackedSubI16x8 => Vpsubw,
-            PackedMulI16x8 => Vpmullw,
-            PackedMulHighI16x8 => Vpmulhw,
-            PackedAddU64x2 => Vpaddq,
-            PackedSubU64x2 => Vpsubq,
-            PackedMaxI16x8 => Vpmaxsw,
-            PackedCmpEqI16x8 => Vpcmpeqw,
-            PackedSaturatingAddU8x16 => Vpaddusb,
-            PackedSaturatingSubU8x16 => Vpsubusb,
-            PackedSaturatingAddI8x16 => Vpaddsb,
-            PackedSaturatingSubI8x16 => Vpsubsb,
-            PackedSaturatingAddI16x8 => Vpaddsw,
-            PackedSaturatingSubI16x8 => Vpsubsw,
-            PackedSaturatingAddU16x8 => Vpaddusw,
-            PackedSaturatingSubU16x8 => Vpsubusw,
-            PackedMinI8x16 => Vpminsb,
-            PackedMaxI8x16 => Vpmaxsb,
-            PackedMinU16x8 => Vpminuw,
-            PackedMaxU16x8 => Vpmaxuw,
-            PackedMinI32x4 => Vpminsd,
-            PackedMaxI32x4 => Vpmaxsd,
-            PackedMinU32x4 => Vpminud,
-            PackedMaxU32x4 => Vpmaxud,
-            PackedAvgU8x16 => Vpavgb,
-            PackedAvgU16x8 => Vpavgw,
-            PackedMulHighU16x8 => Vpmulhuw,
-            PackedMulAddWordsToI32x4 => Vpmaddwd,
-            PackedMulAddBytesU8I8SatToI16x8 => Vpmaddubsw,
-            PackedCmpEqU64x2 => Vpcmpeqq,
-            PackedCmpGtI64x2 => Vpcmpgtq,
-            PackedAddU8x16 => Vpaddb,
-            PackedMinI16x8 => Vpminsw,
-            PackedCmpGtI16x8 => Vpcmpgtw,
-            PackedBitAndI16x8 => Vpand,
-            PackedBitAndNotI16x8 => Vpandn,
-            PackedAddF32x4 => Vaddps,
-            PackedSubF32x4 => Vsubps,
-            PackedMulI32x4 => Vpmulld,
-            PackedSubI32x4 => Vpsubd,
-            PackedMulF32x4 => Vmulps,
-            PackedCmpEqU8x16 => Vpcmpeqb,
-            PackedCmpGtI8x16 => Vpcmpgtb,
-            PackedBitAndU8x16 => Vpand,
-            PackedBitAndU32x4 => Vpand,
-            PackedBitAndNotU32x4 => Vpandn,
-            PackedBitXorU64x2 => Vpxor,
-            PackedBitXorU32x4 => Vpxor,
-            PackedBitOrU8x16 => Vpor,
-            PackedBitOrU32x4 => Vpor,
-            PackedSubU8x16 => Vpsubb,
-            PackedMinU8x16 => Vpminub,
-            PackedMaxU8x16 => Vpmaxub,
-            PackedCmpEqU32x4 => Vpcmpeqd,
-            PackedCmpGtI32x4 => Vpcmpgtd,
-            PackedDivF32x4 => Vdivps,
-            PackedAddF64x2 => Vaddpd,
-            PackedSubF64x2 => Vsubpd,
-            PackedMulF64x2 => Vmulpd,
-            PackedDivF64x2 => Vdivpd,
-            PackedAddU32x4 => Vpaddd,
-            PackedPackI32x4PairToI16x8Saturating => Vpackssdw,
-            PackedNarrowPairI16x8ToU8x16Saturating => Vpackuswb,
-        }
-        cmp_f32: {
-            PackedCmpEqF32x4 => 0,
-            PackedCmpLtF32x4 => 1,
-            PackedCmpLeF32x4 => 2,
-        }
-        cmp_f64: {
-            PackedCmpEqF64x2 => 0,
-            PackedCmpLtF64x2 => 1,
-            PackedCmpLeF64x2 => 2,
-        }
+        PackedCmpEqU8x16 => Vpcmpeqb,
     }
 }
 
@@ -1151,7 +785,7 @@ fn try_binary_crypto_op(
     use crate::x86_64_encoding::crypto::{CryptoInstruction, CryptoOperation};
     macro_rules! crypto_ops {
         ($($name:ident => $op:ident),+ $(,)?) => {{
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            // Subset dispatch over the ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 $(Kind::$name => (Family::$name, CryptoOperation::$op),)+
@@ -1196,74 +830,6 @@ fn try_binary_crypto_op(
     })())
 }
 
-fn try_shift_mem_op(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Option<Result<PackedSpec, Error>> {
-    macro_rules! shift_mem_ops {
-        ($($shift_kind:ident => ($max_count:expr, $shift_insn:ident)),+ $(,)?) => {{
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (family, max_count, count, shift_instruction) = match kind {
-                $(
-                    Kind::$shift_kind { count } => (
-                        Family::$shift_kind,
-                        $max_count,
-                        count,
-                        Insn::$shift_insn {
-                            destination_xmm: 0,
-                            source_xmm: 0,
-                            count,
-                        },
-                    ),
-                )+
-                _ => return None,
-            };
-            if count >= max_count {
-                return Some(Err(Error::EncodedFormMismatch));
-            }
-            Some((|| {
-                let [source, destination] =
-                    loop_regs::<2>(physical, alternative, family, operands, 2)?;
-                Ok(mem_spec(
-                    vec![
-                        vmovdqu_load(0, source, 0),
-                        shift_instruction,
-                        vmovdqu_store(destination, 0, 0),
-                    ],
-                    operands,
-                    XMM0,
-                    UNARY_16_16,
-                ))
-            })())
-        }};
-    }
-
-    shift_mem_ops! {
-        PackedShiftRightArithmeticI16x8 => (16, VpsrawImm),
-        PackedShiftLeftU32x4 => (32, VpslldImm),
-        PackedShiftRightArithmeticI32x4 => (32, VpsradImm),
-        PackedShiftRightLogicalU32x4 => (32, VpsrldImm),
-        PackedShiftLeftI16x8 => (16, VpsllwImm),
-        PackedShiftRightLogicalI16x8 => (16, VpsrlwImm),
-        PackedShiftLeftU64x2 => (64, VpsllqImm),
-        PackedShiftRightLogicalU64x2 => (64, VpsrlqImm),
-        PackedShiftLeftBytesU8x16 => (16, VpslldqImm),
-        PackedShiftRightBytesU8x16 => (16, VpsrldqImm),
-    }
-}
-
-enum UnaryMemBody {
-    Single(Insn),
-    NegFloat32,
-    ConvertFloat32ToInt32Saturating,
-    WidenUnsignedBytes { quad: bool },
-    NarrowWordsToUnsignedBytes { quad: bool },
-    LoadQuadZeroExtend,
-}
-
 fn try_unary_mem_op(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -1274,137 +840,27 @@ fn try_unary_mem_op(
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
     };
-    const UNARY_16_8: MemEff = MemEff::PackedUnary16To8BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
-    const UNARY_4_16: MemEff = MemEff::PackedUnary4To16BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
-    const UNARY_16_4: MemEff = MemEff::PackedUnary16To4BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
-
     macro_rules! unary_mem_ops {
-        (single: { $($name:ident => $insn:ident),+ $(,)? }) => {{
-            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        ($($variant:ident => ($memory:expr, $load:ident, $store:ident)),+ $(,)?) => {{
+            // Other forms have their own operand and memory contracts.
             #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
-                $(Kind::$name => (Family::$name, XMM0, UNARY_16_16, UnaryMemBody::Single(Insn::$insn { destination_xmm: 0, source_xmm: 0 })),)+
-                Kind::PackedNegF32x4 => (Family::PackedNegF32x4, XMM01, UNARY_16_16, UnaryMemBody::NegFloat32),
-                Kind::PackedConvertF32x4ToI32x4Saturating => (Family::PackedConvertF32x4ToI32x4Saturating, XMM0_TO_3, UNARY_16_16, UnaryMemBody::ConvertFloat32ToInt32Saturating),
-                Kind::PackedWidenU8x8ToI16x8 => (Family::PackedWidenU8x8ToI16x8, XMM01, UNARY_8_16, UnaryMemBody::WidenUnsignedBytes { quad: true }),
-                Kind::PackedWidenU8x4ToI16x8 => (Family::PackedWidenU8x4ToI16x8, XMM01, UNARY_4_16, UnaryMemBody::WidenUnsignedBytes { quad: false }),
-                Kind::PackedNarrowI16x8ToU8x8Saturating => (Family::PackedNarrowI16x8ToU8x8Saturating, XMM0, UNARY_16_8, UnaryMemBody::NarrowWordsToUnsignedBytes { quad: true }),
-                Kind::PackedNarrowI16x8ToU8x4Saturating => (Family::PackedNarrowI16x8ToU8x4Saturating, XMM0, UNARY_16_4, UnaryMemBody::NarrowWordsToUnsignedBytes { quad: false }),
-                Kind::PackedLoadI16x4ZeroExtend => (Family::PackedLoadI16x4ZeroExtend, XMM0, UNARY_8_16, UnaryMemBody::LoadQuadZeroExtend),
+                $(Kind::$variant => (Family::$variant, $memory, $load, $store),)+
                 _ => return None,
             }
         }};
     }
-    let (family, clobbers, memory, body) = unary_mem_ops! {
-        single: {
-            PackedAbsI16x8 => Vpabsw,
-            PackedAbsI8x16 => Vpabsb,
-            PackedAbsI32x4 => Vpabsd,
-            PackedSqrtF32x4 => Vsqrtps,
-            PackedSqrtF64x2 => Vsqrtpd,
-            PackedConvertI32x4ToF32x4 => Vcvtdq2ps,
-        }
+    let (family, memory, load, store) = unary_mem_ops! {
+        PackedLoadI16x4ZeroExtend => (UNARY_8_16, vmovq_load, vmovdqu_store),
     };
     Some((|| {
         let [source, destination] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
-        let load_dqu = vmovdqu_load(0, source, 0);
-        let store_dqu = vmovdqu_store(destination, 0, 0);
-        let instructions = match body {
-            UnaryMemBody::Single(middle) => vec![load_dqu, middle, store_dqu],
-            UnaryMemBody::NegFloat32 => vec![
-                load_dqu,
-                xmm3!(Vpcmpeqd, 1, 1, 1),
-                xmm2!(VpslldImm, 1, 1, count = 31),
-                xmm3!(Vpxor, 0, 0, 1),
-                store_dqu,
-            ],
-            UnaryMemBody::ConvertFloat32ToInt32Saturating => {
-                let mut sequence = Vec::with_capacity(8);
-                sequence.push(load_dqu);
-                sequence.extend(width_changes::saturating_f32x4_to_i32x4_insns(1));
-                sequence.push(vmovdqu_store(destination, 0, 1));
-                sequence
-            }
-            UnaryMemBody::WidenUnsignedBytes { quad } => vec![
-                if quad {
-                    vmovq_load(0, source, 0)
-                } else {
-                    vmovd_load(0, source, 0)
-                },
-                xmm3!(Vpxor, 1, 1, 1),
-                xmm3!(Vpunpcklbw, 0, 0, 1),
-                store_dqu,
-            ],
-            UnaryMemBody::NarrowWordsToUnsignedBytes { quad } => vec![
-                load_dqu,
-                xmm3!(Vpackuswb, 0, 0, 0),
-                if quad {
-                    vmovq_store(destination, 0, 0)
-                } else {
-                    vmovd_store(destination, 0, 0)
-                },
-            ],
-            UnaryMemBody::LoadQuadZeroExtend => vec![vmovq_load(0, source, 0), store_dqu],
-        };
-        Ok(mem_spec(instructions, operands, clobbers, memory))
-    })())
-}
-
-fn try_movemask_mem_op(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Option<Result<PackedSpec, Error>> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let (family, make_instruction): (Family, fn(u8) -> Insn) = match kind {
-        Kind::PackedMovemaskU8x16 => (Family::PackedMovemaskU8x16, |scratch| Insn::Vpmovmskb {
-            destination_gpr: scratch,
-            source_xmm: 0,
-        }),
-        Kind::PackedMovemaskU32x4 => (Family::PackedMovemaskU32x4, |scratch| Insn::Vmovmskps {
-            destination_gpr: scratch,
-            source_xmm: 0,
-        }),
-        Kind::PackedMovemaskU64x2 => (Family::PackedMovemaskU64x2, |scratch| Insn::Vmovmskpd {
-            destination_gpr: scratch,
-            source_xmm: 0,
-        }),
-        _ => return None,
-    };
-    Some((|| {
-        let [source, destination, scratch] =
-            loop_regs::<3>(physical, alternative, family, operands, 2)?;
-        Ok(PackedSpec {
-            memory: MemEff::PackedUnary16To4BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            trap: Trap::MayArchitecturalFaultV1,
-            ..pure_spec(
-                vec![
-                    vmovdqu_load(0, source, 0),
-                    make_instruction(scratch),
-                    Insn::StoreDwordFromGpr {
-                        base: destination,
-                        source_gpr: scratch,
-                    },
-                ],
-                operands,
-                2,
-            )
-            .with_regs(XMM0)
-        })
+        Ok(mem_spec(
+            vec![load(0, source, 0), store(destination, 0, 0)],
+            operands,
+            XMM0,
+            memory,
+        ))
     })())
 }
 
@@ -1538,7 +994,7 @@ impl VectorTransfer {
                 byte_offset,
             })
         };
-        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        // Subset dispatch over the ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         Ok(match kind {
             Kind::PackedLoad128 { byte_offset } | Kind::PackedStore128 { byte_offset } => {

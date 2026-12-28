@@ -1423,6 +1423,82 @@ mod tests {
         );
     }
 
+    // Model the load/load/add/store selected for two addressable inputs.
+    pub(crate) fn packed_add_in_place(
+        environment: &register_environment::ValidatedTargetRegisterEnvironment,
+        registers: &mut Vec<VirtualRegister>,
+        next_register: &mut u32,
+        next_instruction: &mut u32,
+        destination: VirtualRegisterId,
+        source: VirtualRegisterId,
+    ) -> [SelectedInstruction; 4] {
+        use selected_instruction_analyses::rewriting::instruction;
+        let keys = environment.selected_keys();
+        let load = environment
+            .constraint(keys.packed_load_128.unwrap())
+            .unwrap();
+        let add = environment
+            .constraint(keys.packed_add_i16x8_reg.unwrap())
+            .unwrap();
+        let store = environment
+            .constraint(keys.packed_store_128.unwrap())
+            .unwrap();
+        let mut vector = |offset, operand| {
+            let id = VirtualRegisterId(*next_register);
+            *next_register += 1;
+            registers.push(VirtualRegister {
+                id,
+                scalar_type: ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        128,
+                    )
+                    .unwrap(),
+                ),
+                class: load.operands[1].class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(*next_instruction + offset),
+                    operand,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            id
+        };
+        let left = vector(0, 1);
+        let right = vector(1, 1);
+        let sum = vector(2, 2);
+        let first = *next_instruction;
+        *next_instruction += 4;
+        let read = SelectedInstructionKind::PackedLoad128 { byte_offset: 0 };
+        [
+            instruction(
+                SelectedInstructionId(first),
+                read,
+                load,
+                &[destination, left],
+            ),
+            instruction(
+                SelectedInstructionId(first + 1),
+                read,
+                load,
+                &[source, right],
+            ),
+            instruction(
+                SelectedInstructionId(first + 2),
+                SelectedInstructionKind::PackedAddI16x8Reg,
+                add,
+                &[left, right, sum],
+            ),
+            instruction(
+                SelectedInstructionId(first + 3),
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store,
+                &[destination, sum],
+            ),
+        ]
+    }
+
     #[test]
     fn empty_selections_makes_stage_06_literal_identity() {
         let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
@@ -1439,9 +1515,6 @@ mod tests {
         // fire if they were not gated on explicit selections.
         let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
         let load64_row = environment.constraint(keys.load64.unwrap()).unwrap();
-        let add_row = environment
-            .constraint(keys.packed_add_i16x8.unwrap())
-            .unwrap();
         let gp_class = fa_row.operands[0].class;
         let u64_type = ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
@@ -1527,21 +1600,17 @@ mod tests {
         selected_instructions::compaction::renumber_function(&mut caller);
 
         let argument_register = VirtualRegisterId(0);
-        callee.blocks[0].instructions.push(SelectedInstruction {
-            id: SelectedInstructionId(10),
-            kind: SelectedInstructionKind::PackedAddI16x8,
-            constraint: add_row.key,
-            operands: (vec![
-                selected_operand(&add_row.operands[0], argument_register),
-                selected_operand(&add_row.operands[1], argument_register),
-                selected_operand(&add_row.operands[2], argument_register),
-            ])
-            .into(),
-            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
-            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
-            clobbers: (add_row.clobbers.as_slice()).into(),
-            provenance: SelectedInstructionProvenance::default(),
-        });
+        let registers = &mut Arc::make_mut(&mut callee.contracts).virtual_registers;
+        let mut next_register = registers.len() as u32;
+        let mut next_instruction = 10;
+        callee.blocks[0].instructions.extend(packed_add_in_place(
+            &environment,
+            registers,
+            &mut next_register,
+            &mut next_instruction,
+            argument_register,
+            argument_register,
+        ));
         selected_instructions::compaction::renumber_function(&mut callee);
 
         let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();

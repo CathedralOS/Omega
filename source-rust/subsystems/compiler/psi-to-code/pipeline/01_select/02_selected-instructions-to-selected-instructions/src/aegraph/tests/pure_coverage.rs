@@ -76,7 +76,7 @@ fn every_pure_total_kind_round_trips_and_every_untied_row_is_admitted() {
         )
         .unwrap()
     });
-    let mut graph = AeGraph::with_capacity(665);
+    let mut graph = AeGraph::with_capacity(544);
     let mut pure_count = 0;
     let mut admitted = [0; 2];
     let mut refused = Vec::new();
@@ -352,7 +352,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
 
     macro_rules! examples {
         (units [$( $unit:ident ),+ $(,)?] $( [$( $name:ident ),+ $(,)?] $fields:tt )+) => {{
-            let kinds: [Kind; 665] = [
+            let kinds: [Kind; 544] = [
                 $( Kind::$unit, )+
                 $( $( Kind::$name $fields, )+ )+
             ];
@@ -367,43 +367,17 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
 
     examples! {
         units [
-            AtomicFence, CopyFloat64, Crash, PrivilegedCrash, PackedAddI16x8, PackedSubI16x8,
-            PackedWidenU8x8ToI16x8, PackedNarrowI16x8ToU8x8Saturating, PackedLoadI16x4ZeroExtend,
-            PackedWidenU8x4ToI16x8, PackedNarrowI16x8ToU8x4Saturating, PackedAddU8x16,
-            PackedMinI16x8, PackedCmpGtI16x8, PackedBitAndI16x8, PackedBitAndNotI16x8,
-            PackedAddU32x4, PackedUdotU8x16ToU32x4, PackedBitXorU64x2, PackedClmulStepU64x2,
+            AtomicFence, CopyFloat64, Crash, PrivilegedCrash,
+            PackedLoadI16x4ZeroExtend, PackedCmpEqU8x16, PackedMovemaskU8x16,
+            PackedUsdotAddU8I8x16ToI32x4,
             PackedAesEncryptRound, PackedAesEncryptLastRound, PackedAesDecryptRound,
             PackedAesDecryptLastRound, PackedSha256Message1, PackedSha256Message2,
-            PackedAddF32x4, PackedInsertHigh256Of512Reg, PackedWidenU8x32ToI16x32Reg,
-            PackedAddF32x16, PackedSubF32x4, PackedMulF32x4, PackedMulF32x16, PackedFmaF32x4,
-            PackedUsdotAddU8I8x64ToI32x16, PackedFmaF32x16, PackedSha256Rounds2, PackedFmaF64x2,
-            PackedTableLookup2U8x16, PackedAbsDiffI16x8, PackedMulI16x8, PackedTblU8x16,
-            PackedBitOrU8x16, PackedMulI32x4, PackedWidenI16x4ToI32x4,
-            PackedNarrowI32x4ToI16x4Saturating, PackedSubI32x4,
-            PackedPackI32x4PairToI16x8Saturating, PackedDeinterleave3U8x16,
+            PackedInsertHigh256Of512Reg, PackedWidenU8x32ToI16x32Reg,
+            PackedAddF32x16, PackedMulF32x16,
+            PackedUsdotAddU8I8x64ToI32x16, PackedFmaF32x16, PackedSha256Rounds2,
+            PackedDeinterleave3U8x16,
             PackedInterleave3U8x16, PackedDeinterleave4U8x16, PackedInterleave4U8x16,
-            PackedInterleave4U8x8, PackedConcatU8x8, PackedWidenAddU8x8ToI16x8,
-            PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8,
-            PackedNarrowPairI16x8ToU8x16Saturating, PackedWidenDupU8x4ToI16x8,
-            PackedWidenLowI16x8ToI32x4, PackedWidenHighI16x8ToI32x4, PackedCmpEqU8x16,
-            PackedCmpGtI8x16, PackedBitAndU8x16, PackedMovemaskU8x16, PackedMovemaskU32x4,
-            PackedMovemaskU64x2, PackedBitAndU32x4, PackedBitAndNotU32x4, PackedBitXorU32x4,
-            PackedBitOrU32x4, PackedSubU8x16, PackedMinU8x16, PackedMaxU8x16, PackedCmpEqU32x4,
-            PackedCmpGtI32x4, PackedDivF32x4, PackedAddF64x2, PackedSubF64x2, PackedMulF64x2,
-            PackedDivF64x2, PackedMinF32x4, PackedMaxF32x4, PackedMinF64x2, PackedMaxF64x2,
-            PackedNegF32x4, PackedBitSelectF32x4, PackedCmpEqF32x4, PackedCmpLtF32x4,
-            PackedCmpLeF32x4, PackedCmpEqF64x2, PackedCmpLtF64x2, PackedCmpLeF64x2,
-            PackedMulHighI16x8, PackedMulHighRoundScaleI16x8, PackedAddU64x2, PackedSubU64x2,
-            PackedMaxI16x8, PackedCmpEqI16x8, PackedSaturatingAddU8x16, PackedSaturatingSubU8x16,
-            PackedSaturatingAddI8x16, PackedSaturatingSubI8x16, PackedSaturatingAddI16x8,
-            PackedSaturatingSubI16x8, PackedSaturatingAddU16x8, PackedSaturatingSubU16x8,
-            PackedMinI8x16, PackedMaxI8x16, PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4,
-            PackedMaxI32x4, PackedMinU32x4, PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8,
-            PackedMulHighU16x8, PackedMulAddWordsToI32x4, PackedMulAddBytesU8I8SatToI16x8,
-            PackedCmpEqU64x2, PackedCmpGtI64x2, PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4,
-            PackedSqrtF32x4, PackedSqrtF64x2, PackedConvertI32x4ToF32x4,
-            PackedConvertF32x4ToI32x4Saturating, PackedUdotAddU8x16ToU32x4,
-            PackedSdotAddI8x16ToI32x4, PackedUsdotAddU8I8x16ToI32x4,
+            PackedInterleave4U8x8,
             PackedLoad32ZeroExtendIndexed, PackedStore32Indexed, PackedMaterializeZero,
             PackedFromGpr64ZeroExtend, PackedToGpr64, PackedHighToGpr64, PackedMovemaskU8x16Reg,
             PackedMovemaskU8x32Reg, PackedMovemaskU32x4Reg, PackedMovemaskU64x2Reg,
@@ -526,15 +500,10 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         [ScalarFloatCompareFlags] { format: IeeeFloatFormat::Binary32 }
         [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
         [
-            PackedShuffleI16x8, PackedShuffleGeneralI16x8, PackedShuffleI16x8Reg,
+            PackedShuffleI16x8Reg,
             PackedShuffleGeneralI16x8Reg,
         ] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
         [
-            PackedShiftRightArithmeticI16x8, PackedShiftRightArithmeticI32x4,
-            PackedRoundingShiftRightArithmeticI32x4, PackedShiftLeftU32x4,
-            PackedShiftRightLogicalU32x4, PackedShiftLeftI16x8, PackedShiftRightLogicalI16x8,
-            PackedShiftLeftU64x2, PackedShiftRightLogicalU64x2, PackedShiftLeftBytesU8x16,
-            PackedShiftRightBytesU8x16, PackedAlignRightBytesU8x16,
             PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
             PackedRoundingShiftRightArithmeticI32x4Reg, PackedVexShiftLeftU32x4Reg,
             PackedVexShiftRightArithmeticI32x4Reg, PackedShiftLeftU32x4Reg,
@@ -553,7 +522,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         ] { count: 1 }
         [PackedExtract256Of512Reg] { high: false, linear_pack: false }
         [Vpternlogd128, Vpternlogd256, Vpternlogd512] { imm8: 0 }
-        [PackedShuffleU32x4, PackedShuffleU32x4Reg] { control: 0 }
+        [PackedShuffleU32x4Reg] { control: 0 }
         [AddressOffset, AddMemI64] { byte_offset: 0 }
         [
             PackedLoad32ScaledIndexed, PackedLoad64ZeroExtendIndexed, PackedLoad128Indexed,
