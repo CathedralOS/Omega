@@ -21,12 +21,16 @@
 // `#![deny(clippy::wildcard_enum_match_arm)]`. Exhaustive ARMv8-A logical
 // immediate round-trip tests live at the bottom of this file.
 
+mod algebraic_properties;
 mod effect_introspection;
 mod evex;
 mod operand_list;
 mod scheduling_class;
 mod slot_introspection;
 mod vector_metadata;
+pub use algebraic_properties::{
+    AlgebraicProperties, ObligationSafety, OperandValueWidth, RematTier, ZeroIdentity,
+};
 pub use effect_introspection::{InstructionEffect, MemoryEffect, RematerializationClass};
 pub use operand_list::SelectedOperands;
 pub use register_model::RegisterUnitList;
