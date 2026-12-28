@@ -846,3 +846,69 @@ fn avx2_movemask_u8x32_srl_i16x16_and_popcnt_encode_and_validate() {
         }
     }
 }
+
+#[test]
+fn packed_store_128_streaming_encodes_validates_and_rejects_unaligned_offsets() {
+    let flags = physical_register_model()
+        .model()
+        .view_named("condition_flags")
+        .unwrap()
+        .units
+        .clone();
+
+    // `rax` + `xmm0`, disp=0: 4 + 2 + 4 + 2 + 4 = 16 bytes
+    let low = packed_form!(PackedStore128Streaming { byte_offset: 0 }).check_bytes(
+        &["rax", "xmm0"],
+        &[
+            0x40, 0xf6, 0xc0, 0x0f, // testb $0xf, al
+            0x75, 0x06, // jnz +6
+            0x66, 0x0f, 0xe7, 0x00, // movntdq [rax], xmm0
+            0xeb, 0x04, // jmp +4
+            0xf3, 0x0f, 0x7f, 0x00, // movdqu [rax], xmm0
+        ],
+    );
+    assert!(low.footprint().writes_rflags);
+    assert_eq!(low.footprint().encoded.implicit_unit_clobbers, flags);
+    assert_byte_fragility(low.bytes(), |candidate| {
+        packed_form!(PackedStore128Streaming { byte_offset: 0 })
+            .validate(&["rax", "xmm0"], candidate)
+            .is_err()
+    });
+    assert_every_bit_flip_rejected(low.bytes(), |candidate| {
+        packed_form!(PackedStore128Streaming { byte_offset: 0 })
+            .validate(&["rax", "xmm0"], candidate)
+            .is_err()
+    });
+
+    // `r12` (needs SIB) + `xmm15` (needs REX.R+B) + disp32=256: 4 + 2 + 10 + 2 + 10 = 28 bytes (max)
+    let max_len = packed_form!(PackedStore128Streaming { byte_offset: 256 }).check_bytes(
+        &["r12", "xmm15"],
+        &[
+            0x41, 0xf6, 0xc4, 0x0f, // testb $0xf, r12b
+            0x75, 0x0c, // jnz +12
+            0x66, 0x45, 0x0f, 0xe7, 0xbc, 0x24, 0x00, 0x01, 0x00,
+            0x00, // movntdq [r12+256], xmm15
+            0xeb, 0x0a, // jmp +10
+            0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0x00, 0x01, 0x00,
+            0x00, // movdqu [r12+256], xmm15
+        ],
+    );
+    assert_eq!(max_len.bytes().len(), 28);
+    assert!(max_len.footprint().writes_rflags);
+
+    // `r13` + disp=0 (requires disp8=0) + `xmm8`, and `rsi` + disp=16 + `xmm1`
+    packed_form!(PackedStore128Streaming { byte_offset: 0 }).check_roundtrip(&["r13", "xmm8"]);
+    packed_form!(PackedStore128Streaming { byte_offset: 16 }).check_roundtrip(&["rsi", "xmm1"]);
+
+    // Non-16-byte-multiple displacements and > i32::MAX fail closed.
+    for invalid_offset in [1u32, 4, 8, 15, 24, i32::MAX as u32 + 1] {
+        assert!(
+            packed_form!(PackedStore128Streaming {
+                byte_offset: invalid_offset
+            })
+            .encode(&["rax", "xmm0"])
+            .is_err(),
+            "offset {invalid_offset} must be rejected"
+        );
+    }
+}

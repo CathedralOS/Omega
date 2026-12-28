@@ -24,10 +24,11 @@ enum PackedClobberSet {
     Deinterleave3Reg = 10,
     Interleave3Reg = 11,
     Ymm0123 = 12,
+    ConditionFlags = 13,
 }
 
 impl PackedClobberSet {
-    const COUNT: usize = 13;
+    const COUNT: usize = 14;
 
     const NAMES: [&'static [&'static str]; Self::COUNT] = [
         &[],
@@ -47,6 +48,7 @@ impl PackedClobberSet {
         ],
         &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"],
         &["ymm0", "ymm1", "ymm2", "ymm3"],
+        &["condition_flags"],
     ];
 }
 
@@ -153,6 +155,7 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = {
         (GprVec128Store, None) => [
             X86_64_PACKED_STORE_128, X86_64_PACKED_STORE_64, X86_64_PACKED_STORE_32,
         ];
+        (GprVec128Store, ConditionFlags) => [X86_64_PACKED_STORE_128_STREAMING];
         (Vec128Zero, None) => [X86_64_PACKED_MATERIALIZE_ZERO];
         (Vec128ToGpr, None) => [
             X86_64_PACKED_TO_GPR64, X86_64_PACKED_HIGH_TO_GPR64,

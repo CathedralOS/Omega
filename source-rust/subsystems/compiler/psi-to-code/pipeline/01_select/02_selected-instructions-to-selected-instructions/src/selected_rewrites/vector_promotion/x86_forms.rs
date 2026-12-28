@@ -9,8 +9,10 @@ use selected_instruction_analyses::FunctionMachineContext;
 
 use selected_instructions::instructions::SseIntegerOp;
 use selected_instructions::{
-    SelectedFunction, SelectedInstructionId, SelectedInstructionKind as Kind,
-    SelectedInstructionPlan, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    MemoryFenceKind, RegisterOperation, SelectedFunction, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind as Kind, SelectedInstructionPlan,
+    SelectedInstructionProvenance, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use std::sync::Arc;
 use target::{Architecture, X86TargetFeature};
@@ -29,15 +31,17 @@ pub(crate) fn select_x86_forms_for_function(
     machines: &mut super::MachineContexts<'_>,
     ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> Result<bool, StructuralRewriteError> {
-    if environment.target().architecture != Architecture::X86_64
-        || !has_x86_form_candidate(function)
-    {
+    if environment.target().architecture != Architecture::X86_64 {
         return Ok(false);
     }
-    let Some(machine) = machines.for_function(function, entry) else {
-        return Ok(false);
-    };
-    apply_x86_forms_to_function(function, machine, ranges, environment)
+    let mut changed = false;
+    if has_x86_form_candidate(function)
+        && let Some(machine) = machines.for_function(function, entry)
+    {
+        changed |= apply_x86_forms_to_function(function, machine, ranges, environment)?;
+    }
+    changed |= insert_x86_streaming_store_fences(function, ranges, environment)?;
+    Ok(changed)
 }
 
 pub(crate) fn select_x86_forms(
@@ -51,35 +55,45 @@ pub(crate) fn select_x86_forms(
     let has_any_candidate = function_refs
         .iter()
         .any(|function| has_x86_form_candidate(function));
-    if !has_any_candidate {
+    let has_any_streaming = function_refs
+        .iter()
+        .any(|function| has_x86_streaming_store(function));
+    if !has_any_candidate && !has_any_streaming {
         return Ok(false);
     }
-    let entries = FunctionMachineContext::entry_features(
-        &function_refs,
-        Some(&plan.contracts),
-        X86_FORM_FEATURES,
-    );
+    let entries = if has_any_candidate {
+        FunctionMachineContext::entry_features(
+            &function_refs,
+            Some(&plan.contracts),
+            X86_FORM_FEATURES,
+        )
+    } else {
+        vec![target::X86FeatureSet::EMPTY; function_refs.len()]
+    };
     let contracts = Arc::clone(&plan.contracts);
     let check_needs_edit =
         |machines: &mut super::MachineContexts<'_>,
          (index, &entry): (usize, &target::X86FeatureSet)| {
             let function = function_refs[index];
-            if !has_x86_form_candidate(function) {
-                return None;
-            }
-            let machine = machines.for_function(function, entry)?;
-            let needs_edit = function.blocks.iter().any(|block| {
-                let features = machine.x86_features_at_block(block.id);
-                block_needs_x86_form_rewrite(
-                    block,
-                    features,
-                    contracts.selected_value_ranges(function.machine),
-                )
-            });
-            needs_edit.then_some((index, entry))
+            let needs_streaming = has_x86_streaming_store(function);
+            let needs_forms = if has_x86_form_candidate(function)
+                && let Some(machine) = machines.for_function(function, entry)
+            {
+                function.blocks.iter().any(|block| {
+                    let features = machine.x86_features_at_block(block.id);
+                    block_needs_x86_form_rewrite(
+                        block,
+                        features,
+                        contracts.selected_value_ranges(function.machine),
+                    )
+                })
+            } else {
+                false
+            };
+            (needs_forms || needs_streaming).then_some((index, entry, needs_forms))
         };
     let mut machines = super::MachineContexts::new(&contracts, environment);
-    let to_edit: Vec<(usize, target::X86FeatureSet)> = entries
+    let to_edit: Vec<(usize, target::X86FeatureSet, bool)> = entries
         .iter()
         .enumerate()
         .filter_map(|pair| check_needs_edit(&mut machines, pair))
@@ -90,13 +104,16 @@ pub(crate) fn select_x86_forms(
     let mut machines = super::MachineContexts::new(&contracts, environment);
     let mut changed = false;
     let mut updates = Vec::new();
-    for (index, entry) in to_edit {
+    for (index, entry, needs_forms) in to_edit {
         let function = &mut Arc::make_mut(plan).functions[index];
-        let Some(machine) = machines.for_function(function, entry) else {
-            continue;
-        };
         let mut ranges = contracts.shared_selected_value_ranges(function.machine);
-        if apply_x86_forms_to_function(function, machine, &mut ranges, environment)? {
+        let mut func_changed = false;
+        if needs_forms && let Some(machine) = machines.for_function(function, entry) {
+            func_changed |=
+                apply_x86_forms_to_function(function, machine, &mut ranges, environment)?;
+        }
+        func_changed |= insert_x86_streaming_store_fences(function, &mut ranges, environment)?;
+        if func_changed {
             changed = true;
             updates.extend(ranges.map(|ranges| (function.machine, ranges)));
         }
@@ -116,23 +133,34 @@ pub(crate) fn select_x86_forms_in_place(
         return Ok(false);
     }
     let has_any_candidate = functions.iter().any(has_x86_form_candidate);
-    if !has_any_candidate {
+    let has_any_streaming = functions.iter().any(has_x86_streaming_store);
+    if !has_any_candidate && !has_any_streaming {
         return Ok(false);
     }
-    let entries =
-        FunctionMachineContext::entry_features(functions, Some(contracts), X86_FORM_FEATURES);
+    let entries = if has_any_candidate {
+        FunctionMachineContext::entry_features(functions, Some(contracts), X86_FORM_FEATURES)
+    } else {
+        vec![target::X86FeatureSet::EMPTY; functions.len()]
+    };
     let contracts_ref = Arc::clone(contracts);
     let run = |machines: &mut super::MachineContexts<'_>,
                (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<Option<Option<RangeUpdate>>, StructuralRewriteError> {
-        if !has_x86_form_candidate(function) {
+        let needs_forms = has_x86_form_candidate(function);
+        let needs_streaming = has_x86_streaming_store(function);
+        if !needs_forms && !needs_streaming {
             return Ok(None);
         }
-        let Some(machine) = machines.for_function(function, entry) else {
-            return Ok(None);
-        };
         let mut ranges = contracts_ref.shared_selected_value_ranges(function.machine);
-        if apply_x86_forms_to_function(function, machine, &mut ranges, environment)? {
+        let mut func_changed = false;
+        if needs_forms && let Some(machine) = machines.for_function(function, entry) {
+            func_changed |=
+                apply_x86_forms_to_function(function, machine, &mut ranges, environment)?;
+        }
+        if needs_streaming {
+            func_changed |= insert_x86_streaming_store_fences(function, &mut ranges, environment)?;
+        }
+        if func_changed {
             Ok(Some(ranges.map(|ranges| (function.machine, ranges))))
         } else {
             Ok(None)
@@ -153,6 +181,276 @@ pub(crate) fn select_x86_forms_in_place(
     let any_changed = !changed.is_empty();
     publish_range_updates(contracts, changed.into_iter().flatten());
     Ok(any_changed)
+}
+
+fn has_x86_streaming_store(function: &SelectedFunction) -> bool {
+    function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.kind, Kind::PackedStore128Streaming { .. }))
+    })
+}
+
+enum StreamingFenceAction {
+    SetDirty,
+    AlreadyFenced,
+    FenceBefore,
+    Preserve,
+}
+
+fn classify_streaming_fence_instruction(kind: &Kind) -> StreamingFenceAction {
+    if matches!(kind, Kind::PackedStore128Streaming { .. }) {
+        return StreamingFenceAction::SetDirty;
+    }
+    if matches!(kind, Kind::AtomicFence | Kind::StreamingCopy) {
+        return StreamingFenceAction::AlreadyFenced;
+    }
+    if *kind == Kind::VZeroUpper {
+        return StreamingFenceAction::Preserve;
+    }
+    if let Kind::RegisterAccess { operation } = kind {
+        return match operation {
+            RegisterOperation::MemoryFence(MemoryFenceKind::Store | MemoryFenceKind::Full) => {
+                StreamingFenceAction::AlreadyFenced
+            }
+            RegisterOperation::MemoryFence(
+                MemoryFenceKind::Load
+                | MemoryFenceKind::Aarch64Load
+                | MemoryFenceKind::Aarch64Store
+                | MemoryFenceKind::Aarch64Full,
+            ) => StreamingFenceAction::FenceBefore,
+            RegisterOperation::PrefetchRead { .. }
+            | RegisterOperation::CpuPause
+            | RegisterOperation::CpuFeatureProbe(_)
+            | RegisterOperation::TimeStampCounterRead
+            | RegisterOperation::SystemRead(_)
+            | RegisterOperation::SegmentRead(_)
+            | RegisterOperation::TaskRegisterRead => StreamingFenceAction::Preserve,
+            RegisterOperation::InterruptControl(_)
+            | RegisterOperation::SystemWrite(_)
+            | RegisterOperation::PrivilegeExit(_)
+            | RegisterOperation::ModelSpecificRead
+            | RegisterOperation::ModelSpecificWrite
+            | RegisterOperation::ModelSpecificEntryWrite
+            | RegisterOperation::ProcessorHalt
+            | RegisterOperation::SwapGsBase
+            | RegisterOperation::PortRead
+            | RegisterOperation::PortWrite
+            | RegisterOperation::PortRead16
+            | RegisterOperation::PortWrite16
+            | RegisterOperation::PortRead32
+            | RegisterOperation::PortWrite32
+            | RegisterOperation::GlobalDescriptorTable(_)
+            | RegisterOperation::TaskRegisterActivate
+            | RegisterOperation::SegmentReload(_)
+            | RegisterOperation::FxState(_)
+            | RegisterOperation::SoftwareInterrupt(_) => StreamingFenceAction::FenceBefore,
+        };
+    }
+    if kind.effect().call_or_barrier {
+        StreamingFenceAction::FenceBefore
+    } else {
+        StreamingFenceAction::Preserve
+    }
+}
+
+fn terminator_requires_streaming_fence(terminator: &SelectedTerminator) -> bool {
+    match terminator {
+        SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::PrivilegeExit { .. } => true,
+        SelectedTerminator::Jump { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::EliminateEmpty { .. } => false,
+    }
+}
+
+/// Inserts hoisted x86-64 `sfence` instructions for functions containing
+/// `PackedStore128Streaming`. Forward dataflow keeps non-temporal store loops
+/// free of per-iteration fences and places a single `sfence` on exits, calls,
+/// atomics, and hardware I/O boundaries where a prior streaming store may be live.
+fn insert_x86_streaming_store_fences(
+    function: &mut SelectedFunction,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<bool, StructuralRewriteError> {
+    if !has_x86_streaming_store(function) {
+        return Ok(false);
+    }
+    let fence_key = environment
+        .selected_keys()
+        .memory_fence
+        .ok_or_else(StructuralRewriteError::custody)?;
+    let fence_row = constraint_row(environment, fence_key)?;
+
+    let block_count = function.blocks.len();
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut block_index_by_id = vec![None; max_block_id + 1];
+    for (index, block) in function.blocks.iter().enumerate() {
+        block_index_by_id[block.id.0 as usize] = Some(index);
+    }
+
+    let mut in_dirty = vec![false; block_count];
+    let mut out_dirty = vec![false; block_count];
+    loop {
+        let mut changed = false;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let mut dirty = in_dirty[block_index];
+            for instruction in &block.instructions {
+                match classify_streaming_fence_instruction(&instruction.kind) {
+                    StreamingFenceAction::SetDirty => dirty = true,
+                    StreamingFenceAction::AlreadyFenced | StreamingFenceAction::FenceBefore => {
+                        dirty = false;
+                    }
+                    StreamingFenceAction::Preserve => {}
+                }
+            }
+            if terminator_requires_streaming_fence(&block.terminator) {
+                dirty = false;
+            }
+            if dirty != out_dirty[block_index] {
+                out_dirty[block_index] = dirty;
+                changed = true;
+            }
+            if dirty {
+                for successor_id in
+                    crate::selected_rewrites::successors::terminator_successor_blocks(
+                        &block.terminator,
+                    )
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(successor_index) = block_index_by_id
+                        .get(successor_id.0 as usize)
+                        .copied()
+                        .flatten()
+                        && !in_dirty[successor_index]
+                    {
+                        in_dirty[successor_index] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut next_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .map(|inst| inst.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let make_sfence = |id: &mut u32| {
+        let instruction = SelectedInstruction {
+            id: SelectedInstructionId(*id),
+            kind: Kind::RegisterAccess {
+                operation: RegisterOperation::MemoryFence(MemoryFenceKind::Store),
+            },
+            constraint: fence_key,
+            operands: Default::default(),
+            implicit_uses: (fence_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (fence_row.implicit_defs.as_slice()).into(),
+            clobbers: (fence_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        *id = id.saturating_add(1);
+        instruction
+    };
+
+    let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
+    let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut inserted = false;
+
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        let mut dirty = in_dirty[block_index];
+        let track_settlement = has_settlements && settled_blocks.contains(block.id.0);
+        let old_len = block.instructions.len();
+        let mut pos_map = if track_settlement {
+            vec![0u32; old_len + 1]
+        } else {
+            Vec::new()
+        };
+        let mut out = Vec::with_capacity(old_len + 1);
+        let mut block_inserted = false;
+        for (old_index, instruction) in block.instructions.drain(..).enumerate() {
+            match classify_streaming_fence_instruction(&instruction.kind) {
+                StreamingFenceAction::SetDirty => dirty = true,
+                StreamingFenceAction::AlreadyFenced => dirty = false,
+                StreamingFenceAction::FenceBefore => {
+                    if dirty {
+                        out.push(make_sfence(&mut next_inst_id));
+                        inserted = true;
+                        block_inserted = true;
+                        dirty = false;
+                    }
+                }
+                StreamingFenceAction::Preserve => {}
+            }
+            if track_settlement {
+                pos_map[old_index] = out.len() as u32;
+            }
+            out.push(instruction);
+        }
+        if dirty && terminator_requires_streaming_fence(&block.terminator) {
+            out.push(make_sfence(&mut next_inst_id));
+            inserted = true;
+            block_inserted = true;
+        }
+        if track_settlement && block_inserted {
+            pos_map[old_len] = out.len() as u32;
+            settlement_remaps.push((block.id, pos_map));
+        }
+        block.instructions = out;
+    }
+
+    if !settlement_remaps.is_empty() {
+        for settlement in &mut function.boundary_settlements {
+            if let Some((_, pos_map)) = settlement_remaps
+                .iter()
+                .find(|(block_id, _)| *block_id == settlement.block)
+                && let Some(&new_index) = pos_map.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = new_index;
+            }
+        }
+    }
+    if inserted {
+        selected_instructions::compaction::compact_with_ranges(
+            function,
+            ranges.as_mut().map(Arc::make_mut),
+        );
+    }
+    Ok(inserted)
 }
 
 fn has_x86_form_candidate(function: &SelectedFunction) -> bool {

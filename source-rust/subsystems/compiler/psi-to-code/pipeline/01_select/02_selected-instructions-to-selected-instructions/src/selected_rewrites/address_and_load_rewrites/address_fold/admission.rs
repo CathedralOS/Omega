@@ -86,11 +86,20 @@ pub(crate) fn fold_displacement(
         .checked_add(producer_offset)
         .ok_or(AddressFoldError::UnsupportedOffset)?;
     // AArch64 `stnp d, d` encodes a 7-bit unsigned multiple of 8 bytes (0..=504).
+    // x86-64 `PackedStore128Streaming` tests `base & 0xf`, which preserves
+    // `(base + disp) & 0xf` iff `disp` is a 16-byte multiple fitting `i32`.
     if is_streaming_store {
-        if !(architecture == target::Architecture::Aarch64
-            && combined.is_multiple_of(8)
-            && combined <= 504)
-        {
+        let valid_streaming = match architecture {
+            target::Architecture::Aarch64 => combined.is_multiple_of(8) && combined <= 504,
+            target::Architecture::X86_64 => {
+                combined.is_multiple_of(16) && combined <= i32::MAX as u32
+            }
+            target::Architecture::Alpha
+            | target::Architecture::Riscv64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => false,
+        };
+        if !valid_streaming {
             return Err(AddressFoldError::UnsupportedOffset);
         }
     } else if !(admitted_offset(combined, scale, architecture)

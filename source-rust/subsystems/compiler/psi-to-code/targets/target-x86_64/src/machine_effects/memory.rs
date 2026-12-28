@@ -176,6 +176,9 @@ pub(super) fn try_declaration(
             // Vector register-memory loads, stores, and deinterleave/interleave transfers.
             Semantic::PackedLoad128 => (vec![0], vec![1], vec_load(16), range(4, Some(11))),
             Semantic::PackedStore128 => (vec![0, 1], vec![], vec_store(16), range(4, Some(11))),
+            Semantic::PackedStore128Streaming => {
+                (vec![0, 1], vec![], vec_store(16), range(16, Some(28)))
+            }
             Semantic::PackedLoad512 => (vec![0], vec![1], vec_load(64), range(6, Some(11))),
             Semantic::PackedLoad256 => (vec![0], vec![1], vec_load(32), range(4, Some(11))),
             Semantic::PackedStore512 => (vec![0, 1], vec![], vec_store(64), range(6, Some(11))),
