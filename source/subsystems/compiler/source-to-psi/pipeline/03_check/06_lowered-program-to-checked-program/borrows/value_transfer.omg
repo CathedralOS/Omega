@@ -1,3 +1,4 @@
+use borrows/value_storage.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -330,10 +331,12 @@ machine transfer_value(
                                     record_move(slot, position, inst_id, block_local, workspace, verdict);
                                 },
                                 false -> {
+                                    let was_init: bool8 = |check_workspace|::state_init_at(states, resident);
                                     |check_workspace|::set_state_init(states, resident, false);
                                     record_move(slot, position, inst_id, block_local, workspace, verdict);
                                     match field {
                                         false -> {
+                                            |check_workspace|::set_state_restorable_field(states, resident, 0u64);
                                             match position == 0 {
                                                 true -> retire_loaded_root(program, root, block_local, inst_id as u64, workspace),
                                                 false -> {}
@@ -341,6 +344,32 @@ machine transfer_value(
                                         },
                                         true -> {
                                             let root_is_param: bool8 = resident < program.locals.length && |lowered_program|::locals_at(program, resident).is_param;
+                                            let prev_mask: u64 = |check_workspace|::state_restorable_field_at(states, resident);
+                                            let root_is_restorable_struct_field: bool8 = (was_init || prev_mask != 0u64) && source.imm_u64 == 0u64
+                                                && resident < program.locals.length && |lowered_program|::locals_at(program, resident).is_mutable
+                                                && source.arg_b < 64u32 && (field_schema_for_record(
+                                                program,
+                                                facts,
+                                                |lowered_program|::locals_at(program, resident).type_id as u32,
+                                                0u64
+                                            ) in |lowered_program|::SourceRecord::Fields) && machine_writes_local_field(
+                                                program,
+                                                machine_idx,
+                                                root,
+                                                source.arg_b as u64
+                                            );
+                                            let field_bit: u64 = match source.arg_b < 64u32 {
+                                                true -> 1u64 << (source.arg_b as u64),
+                                                false -> 0u64
+                                            };
+                                            |check_workspace|::set_state_restorable_field(
+                                                states,
+                                                resident,
+                                                match root_is_restorable_struct_field {
+                                                    true -> prev_mask | field_bit,
+                                                    false -> 0u64
+                                                }
+                                            );
                                             |check_workspace|::append_partial_move(
                                                 workspace,
                                                 |check_workspace|::PartialFieldMove {
@@ -357,6 +386,10 @@ machine transfer_value(
                                             match all_affine_fields_moved(program, facts, workspace, root, resident, source.imm_u64) {
                                                 true -> {
                                                     |check_workspace|::mark_partial_moves_all_affine_moved(workspace, root);
+                                                    match !root_is_restorable_struct_field {
+                                                        true -> |check_workspace|::set_state_restorable_field(states, resident, 0u64),
+                                                        false -> {}
+                                                    };
                                                     retire_loaded_root(program, root, block_local, inst_id as u64, workspace);
                                                 },
                                                 false -> {}
@@ -433,6 +466,7 @@ machine transfer_value(
                     || |lowered_program|::record_for(program, |lowered_types|::type_data_a(@facts.pool, produced.type_id)) in |lowered_program|::SourceRecord::Fields)
                     && current < count && count <= |check_workspace|::MAX_MACHINE_BLOCKS && first +| count <= program.blocks.length && disjoint_uses(
                     program,
+                    facts,
                     workspace,
                     field,
                     slot,
@@ -455,6 +489,7 @@ machine transfer_value(
 
     machine disjoint_uses(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         field: |lowered_program|::LoweredInst,
         slot: u64,
@@ -473,10 +508,82 @@ machine transfer_value(
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start +| (block.inst_count as u64);
                 let used: bool8 = start > end || end > program.insts.length || (block.terminator_kind != |lowered_program|::TERM_CRASH && (block.term_val_a == field.arg_a
-                    || block.term_val_b == field.arg_a)) || overlaps(program, field, slot, start, end);
+                    || block.term_val_b == field.arg_a)) || overlaps(program, facts, field, slot, offset == current, first, count, start, end);
                 match used && (offset == current || |ssa|::block_reaches(workspace, current, offset) || |ssa|::block_reaches(workspace, offset, current)) {
                     true -> false,
-                    false -> disjoint_uses(program, workspace, field, slot, current, first, offset + 1, count)
+                    false -> disjoint_uses(program, facts, workspace, field, slot, current, first, offset + 1, count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prior_read_only_plain_in_block(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        read_val: u32,
+        move_slot: u64,
+        in_move_block: bool8,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end && end <= program.insts.length
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let uses: bool8 = |borrow_checks|::inst_uses_ssa_target(program, row, read_val);
+                let safe: bool8 = !uses || (in_move_block && cursor < move_slot && row.arg_a == read_val && ((row.op == |lowered_program|::OP_FIELD_READ
+                    && |value_storage|::reference_free(program, facts, row.type_id as u32)) || row.op == |lowered_program|::OP_COLLECTION_LENGTH
+                    || row.op == |lowered_program|::OP_STORAGE_ADDRESS || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT));
+                match safe {
+                    true -> prior_read_only_plain_in_block(program, facts, read_val, move_slot, in_move_block, cursor + 1u64, end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prior_read_only_plain_copies(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        read_val: u32,
+        move_slot: u64,
+        first: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count && count <= |check_workspace|::MAX_MACHINE_BLOCKS
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let blk_slot: u64 = first +| offset;
+                match blk_slot >= program.blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, blk_slot);
+                        let i_start: u64 = blk.inst_start as u64;
+                        let i_end: u64 = i_start +| (blk.inst_count as u64);
+                        let in_move_block: bool8 = move_slot >= i_start && move_slot < i_end;
+                        let term_uses: bool8 = blk.terminator_kind != |lowered_program|::TERM_CRASH && (blk.term_val_a == read_val || blk.term_val_b == read_val);
+                        match term_uses || i_start > i_end || i_end > program.insts.length || !prior_read_only_plain_in_block(
+                                program,
+                                facts,
+                                read_val,
+                                move_slot,
+                                in_move_block,
+                                i_start,
+                                i_end
+                            ) {
+                            true -> false,
+                            false -> prior_read_only_plain_copies(program, facts, read_val, move_slot, first, offset + 1u64, count)
+                        }
+                    }
                 }
             }
         };
@@ -485,12 +592,16 @@ machine transfer_value(
 
     machine overlaps(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         field: |lowered_program|::LoweredInst,
         slot: u64,
+        in_move_block: bool8,
+        first: u64,
+        count: u64,
         index: u64,
         end: u64
     ) -> bool8
-        requires index <= end
+        requires index <= end && end <= program.insts.length && count <= |check_workspace|::MAX_MACHINE_BLOCKS
         terminates by end - index
     {
         let outcome: bool8 = match index == end {
@@ -498,13 +609,52 @@ machine transfer_value(
             false -> {
                 let use_site: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
                 let sibling: bool8 = use_site.op == |lowered_program|::OP_FIELD_READ && use_site.imm_u64 == field.imm_u64 && use_site.arg_b != field.arg_b;
-                match index != slot && use_site.op != |lowered_program|::OP_CASE_TEST && !sibling && |borrow_checks|::inst_uses_ssa_target(
+                let same_prior_copy: bool8 = in_move_block && index < slot && index < 4294967295u64 && use_site.op == |lowered_program|::OP_FIELD_READ
+                    && use_site.imm_u64 == field.imm_u64 && use_site.arg_b == field.arg_b && prior_read_only_plain_copies(
+                    program,
+                    facts,
+                    (index + 1u64) as u32,
+                    slot,
+                    first,
+                    0u64,
+                    count
+                );
+                match index != slot && use_site.op != |lowered_program|::OP_CASE_TEST && !sibling && !same_prior_copy && |borrow_checks|::inst_uses_ssa_target(
                         program,
                         use_site,
                         field.arg_a
                     ) {
                     true -> true,
-                    false -> overlaps(program, field, slot, index + 1, end)
+                    false -> overlaps(program, facts, field, slot, in_move_block, first, count, index + 1, end)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine intervening_field_reads_only_plain(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        source_val: u32,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= program.insts.length
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor == limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let uses: bool8 = |borrow_checks|::inst_uses_ssa_target(program, row, source_val);
+                let plain_read_only: bool8 = !uses || (row.arg_a == source_val && ((row.op == |lowered_program|::OP_FIELD_READ && |value_storage|::reference_free(
+                    program,
+                    facts,
+                    row.type_id as u32
+                )) || row.op == |lowered_program|::OP_COLLECTION_LENGTH || row.op == |lowered_program|::OP_STORAGE_ADDRESS || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT));
+                match plain_read_only {
+                    true -> intervening_field_reads_only_plain(program, facts, source_val, cursor + 1u64, limit),
+                    false -> false
                 }
             }
         };
@@ -520,35 +670,47 @@ machine transfer_value(
         block_id: u32,
         states: @|check_workspace|::LocalStateTable
     ) -> bool8 {
-        let entry_slot: u64 = (inst_id as u64) -| 1;
+        let entry_slot: u64 = (inst_id as u64) -| 1u64;
         let block: u64 = block_id as u64;
-        let outcome: bool8 = match block != 0 && block <= program.blocks.length && source >= (|lowered_program|::blocks_at(program, block - 1).inst_start as u64)
-                && entry_slot < program.insts.length && entry_slot > 0 && source == entry_slot - 1 {
+        let outcome: bool8 = match block != 0u64 && block <= program.blocks.length && source >= (|lowered_program|::blocks_at(program, block - 1u64).inst_start as u64)
+                && entry_slot < program.insts.length && entry_slot > 0u64 {
             false -> false,
             true -> {
-                let store: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_slot);
-                let target: u64 = store.arg_a as u64;
-                // A projection has the field type. The separate ownership
-                // check proves that the parent can be consumed or restored.
-                let ty: u32 = value.type_id;
-                let local: u64 = value.arg_a as u64;
-                let source_matches: bool8 = value.op == |lowered_program|::OP_FIELD_READ || (local > 0 && local <= program.locals.length && |lowered_program|::locals_at(
-                    program,
-                    local - 1
-                ).type_id == ty);
-                match store.op == |lowered_program|::OP_STORE_LOCAL && store.arg_b as u64 == source +| 1u64 && target > 0 && target <= program.locals.length
-                        && store.type_id == ty && source_matches {
+                let position_ok: bool8 = match {
+                    source == entry_slot - 1u64 -> true,
+                    value.op == |lowered_program|::OP_FIELD_READ && source < 4294967295u64 -> {
+                        let next: u64 = source + 1u64;
+                        match next <= entry_slot {
+                            true -> intervening_field_reads_only_plain(program, facts, next as u32, next, entry_slot),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                };
+                match position_ok {
                     false -> false,
                     true -> {
-                        let first_local_type: u32 = |lowered_program|::locals_at(program, target -1).type_id as u32;
-                        let is_dereference_reference_write: bool8 = |check_workspace|::state_init_at(states, target -1) && |lowered_types|::type_kind(
-                            @facts.pool,
-                            first_local_type
-                        ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, first_local_type) && ty == |lowered_types|::type_data_a(
-                            @facts.pool,
-                            first_local_type
-                        );
-                        first_local_type == ty || is_dereference_reference_write
+                        let store: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_slot);
+                        let target: u64 = store.arg_a as u64;
+                        // A projection has the field type. The separate ownership
+                        // check proves that the parent can be consumed or restored.
+                        let ty: u32 = value.type_id;
+                        let local: u64 = value.arg_a as u64;
+                        let source_matches: bool8 = value.op == |lowered_program|::OP_FIELD_READ || (local > 0 && local <= program.locals.length
+                            && |lowered_program|::locals_at(program, local - 1).type_id == ty);
+                        match store.op == |lowered_program|::OP_STORE_LOCAL && store.arg_b as u64 == source +| 1u64 && target > 0 && target <= program.locals.length
+                                && store.type_id == ty && source_matches {
+                            false -> false,
+                            true -> {
+                                let first_local_type: u32 = |lowered_program|::locals_at(program, target -1).type_id as u32;
+                                let is_dereference_reference_write: bool8 = |check_workspace|::state_init_at(states, target -1) && |lowered_types|::type_kind(
+                                    @facts.pool,
+                                    first_local_type
+                                ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, first_local_type)
+                                    && ty == |lowered_types|::type_data_a(@facts.pool, first_local_type);
+                                first_local_type == ty || is_dereference_reference_write
+                            }
+                        }
                     }
                 }
             }
@@ -807,12 +969,195 @@ data AffineTransferKind [copy] {
 // moved all remaining affine fields before leaving via a continuing edge.
 // Parameters carrying residual ownership across branches/jumps retire their
 // preloaded roots at block end so no successor can reuse the whole value.
+machine machine_writes_local_field(
+    program: @|lowered_program|::LoweredProgram,
+    machine_idx: u32,
+    root_local: u32,
+    field_offset: u64
+) -> bool8 {
+    let mslot: u64 = (machine_idx as u64) -| 1u64;
+    let outcome: bool8 = match machine_idx == 0u32 || mslot >= program.machines.length || root_local == 0u32 {
+        true -> false,
+        false -> {
+            let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mslot);
+            scan_blocks(program, mrow.block_start as u64, 0u64, mrow.block_count as u64, root_local, field_offset)
+        }
+    };
+    outcome
+
+    machine peel_to_local(
+        program: @|lowered_program|::LoweredProgram,
+        val_id: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let vslot: u64 = (val_id as u64) -| 1u64;
+        let outcome: u32 = match depth == 0u64 || val_id == 0u32 || vslot >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, vslot);
+                match {
+                    row.op == |lowered_program|::OP_LOAD_LOCAL -> row.arg_a,
+                    row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY || row.op == |lowered_program|::OP_CAST ->
+                        peel_to_local(program, row.arg_a, depth - 1u64),
+                    _ -> 0u32
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_insts(
+        program: @|lowered_program|::LoweredProgram,
+        cursor: u64,
+        end: u64,
+        root_local: u32,
+        field_offset: u64
+    ) -> bool8
+        requires cursor <= end && end <= program.insts.length
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let hit: bool8 = row.op == |lowered_program|::OP_FIELD_WRITE && row.imm_u64 == field_offset && peel_to_local(program, row.arg_a, 4u64) == root_local;
+                match hit {
+                    true -> true,
+                    false -> scan_insts(program, cursor + 1u64, end, root_local, field_offset)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        program: @|lowered_program|::LoweredProgram,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        root_local: u32,
+        field_offset: u64
+    ) -> bool8
+        requires offset <= b_count
+        terminates by b_count - offset
+    {
+        let outcome: bool8 = match offset == b_count {
+            true -> false,
+            false -> {
+                let b_slot: u64 = b_start +| offset;
+                match b_slot >= program.blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_slot);
+                        let i_start: u64 = blk.inst_start as u64;
+                        let i_end: u64 = i_start +| (blk.inst_count as u64);
+                        let found: bool8 = i_start <= i_end && i_end <= program.insts.length && scan_insts(program, i_start, i_end, root_local, field_offset);
+                        match found {
+                            true -> true,
+                            false -> scan_blocks(program, b_start, offset + 1u64, b_count, root_local, field_offset)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine seed_restorable_partial_moves(
+    program: @|lowered_program|::LoweredProgram,
+    local_start: u64,
+    local_count: u64,
+    machine_idx: u32,
+    states: @|check_workspace|::LocalStateTable,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+)
+    reaches |vm|::OsPageMemory
+{
+    seed_step(program, local_start, 0u64, local_count, machine_idx, states, workspace);
+
+    machine seed_step(
+        program: @|lowered_program|::LoweredProgram,
+        local_start: u64,
+        offset: u64,
+        local_count: u64,
+        machine_idx: u32,
+        states: @|check_workspace|::LocalStateTable,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace
+    )
+        requires offset <= local_count
+        terminates by local_count - offset
+        reaches |vm|::OsPageMemory
+    {
+        match offset == local_count {
+            true -> {},
+            false -> {
+                let global_slot: u64 = local_start +| offset;
+                let rf: u64 = |check_workspace|::state_restorable_field_at(states, global_slot);
+                match rf != 0u64 && global_slot < 4294967295u64 {
+                    true -> {
+                        let root_id: u32 = (global_slot + 1u64) as u32;
+                        let slot_is_param: bool8 = global_slot < program.locals.length && |lowered_program|::locals_at(program, global_slot).is_param;
+                        seed_mask_bits(root_id, slot_is_param, machine_idx, rf, 0u64, workspace);
+                    },
+                    false -> {}
+                };
+                seed_step(program, local_start, offset + 1u64, local_count, machine_idx, states, workspace)
+            }
+        };
+    }
+
+    machine seed_mask_bits(
+        root_id: u32,
+        slot_is_param: bool8,
+        machine_idx: u32,
+        mask: u64,
+        bit_index: u64,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace
+    )
+        requires bit_index <= 64u64
+        terminates by 64u64 - bit_index
+        reaches |vm|::OsPageMemory
+    {
+        match bit_index >= 64u64 {
+            true -> {},
+            false -> {
+                match (mask & (1u64 << bit_index)) != 0u64 {
+                    true ->
+                        |check_workspace|::append_partial_move(
+                            workspace,
+                            |check_workspace|::PartialFieldMove {
+                                root_local: root_id,
+                                variant: 0u64,
+                                field_offset: bit_index,
+                                is_param: slot_is_param,
+                                all_affine_moved: false,
+                                machine_idx: machine_idx,
+                                inst_id: 0u32,
+                                related_id: root_id
+                            }
+                        ),
+                    false -> {}
+                };
+                seed_mask_bits(root_id, slot_is_param, machine_idx, mask, bit_index + 1u64, workspace)
+            }
+        };
+    }
+}
+
+// Any affine local whose destructuring started in this block must have
+// moved all remaining affine fields before leaving via a continuing edge.
+// Parameters carrying residual ownership across branches/jumps retire their
+// preloaded roots at block end so no successor can reuse the whole value.
 public machine finish_partial_moves(
     program: @|lowered_program|::LoweredProgram,
     terminator_kind: u8,
     block_id: u32,
     block_local: u64,
     block_inst_end: u64,
+    states: @|check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
@@ -820,7 +1165,7 @@ public machine finish_partial_moves(
 {
     let count: u64 = |check_workspace|::partial_moves_slice(workspace).length;
     match |cverdict|::is_ok(verdict) && count > 0u64 {
-        true -> check_rows(program, terminator_kind, block_id, block_local, block_inst_end, count, 0u64, workspace, verdict),
+        true -> check_rows(program, terminator_kind, block_id, block_local, block_inst_end, states, count, 0u64, workspace, verdict),
         false -> {}
     };
 
@@ -830,6 +1175,7 @@ public machine finish_partial_moves(
         block_id: u32,
         block_local: u64,
         block_inst_end: u64,
+        states: @|check_workspace|::LocalStateTable,
         count: u64,
         index: u64,
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
@@ -848,10 +1194,17 @@ public machine finish_partial_moves(
                     false -> {
                         let row: |check_workspace|::PartialFieldMove = rows[index];
                         let carried_param: bool8 = row.is_param && terminator_kind == |lowered_program|::TERM_BRANCH;
-                        match row.all_affine_moved || terminator_kind == |lowered_program|::TERM_RETURN || carried_param {
+                        let row_rf: u64 = match row.root_local != 0u32 {
+                            true -> |check_workspace|::state_restorable_field_at(states, (row.root_local - 1u32) as u64),
+                            false -> 0u64
+                        };
+                        let carried_restorable: bool8 = row.variant == 0u64 && (terminator_kind == |lowered_program|::TERM_BRANCH || terminator_kind == |lowered_program|::TERM_JUMP)
+                            && row.field_offset < 64u64 && (row_rf & (1u64 << row.field_offset)) != 0u64;
+                        let local_block_return: bool8 = terminator_kind == |lowered_program|::TERM_RETURN && row.inst_id != 0u32;
+                        match row.all_affine_moved || local_block_return || carried_param || carried_restorable {
                             true -> {
                                 retire_root_loads(program, row.root_local, block_local, block_inst_end, workspace);
-                                check_rows(program, terminator_kind, block_id, block_local, block_inst_end, count, index + 1u64, workspace, verdict)
+                                check_rows(program, terminator_kind, block_id, block_local, block_inst_end, states, count, index + 1u64, workspace, verdict)
                             },
                             false ->
                                 |cverdict|::record_refusal(

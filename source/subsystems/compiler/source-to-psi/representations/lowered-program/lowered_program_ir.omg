@@ -380,6 +380,7 @@ public data ScalarGuard [copy] {
     case NoWrap(base: GuardSubject, length: GuardSubject, strict_u64: bool8);
     case LinearRelation(left_a: GuardSubject, left_b: GuardSubject, right: GuardSubject, right_const: u64, equal: bool8);
     case SubConstUpper(value: GuardSubject, upper: GuardSubject, delta: u64);
+    case QuotientUpper(value: GuardSubject, numerator: GuardSubject, divisor: u64, strict: bool8);
 }
 
 public data EntryGuard [copy] {
@@ -641,6 +642,8 @@ public data ResultUpperBound [copy] {
     has_sentinel: bool8;
     sub_param_local: u32;
     sentinel: u64;
+    sentinel_param: u32;
+    sentinel_is_length: bool8;
 }
 
 public const MAX_RESULT_SUM_BOUNDS: u64 = 1024u64;
@@ -949,6 +952,8 @@ public data EnsuresFieldBound [copy] {
     endpoint: u64;
     guard_field: u32;
     guard_variant: u32;
+    value_sub_param: u32;
+    value_sub_param_is_length: bool8;
 }
 
 public const GUARD_RESULT_BOOL: u32 = 4294967295u32;
@@ -2015,6 +2020,16 @@ machine sparse_deref_ensure_set_in(
     stored
 }
 
+public data ResultGuardedEquality [copy] {
+    owner: u64;
+    arm_count: u8;
+    result_params: [u32; 4];
+    cmp_counts: [u8; 4];
+    cmp_lhs: [u32; 8];
+    cmp_rhs: [u32; 8];
+    cmp_rel: [u8; 8];
+}
+
 public data LoweredProgram [linear] {
     local_stores_indexed: bool8;
     types: |lowered_types|::LoweredTypes;
@@ -2139,6 +2154,8 @@ public data LoweredProgram [linear] {
     result_bool_guard_count: u64;
     result_lower_bounds: |dynamic_buffer|::DynamicBuffer<ResultLowerBound>;
     result_lower_bound_count: u64;
+    result_guarded_equalities: |dynamic_buffer|::DynamicBuffer<ResultGuardedEquality>;
+    result_guarded_equality_count: u64;
     boundary_result_ranges: |dynamic_buffer|::DynamicBuffer<BoundaryResultRange>;
     boundary_result_range_count: u64;
     boundary_result_range_index: ChainIndex;
@@ -2809,6 +2826,7 @@ data LoweredBuffersD [linear] {
     param_element_comparisons: |dynamic_buffer|::DynamicBuffer<ParamElementComparison>;
     param_bitwise_guards: |dynamic_buffer|::DynamicBuffer<ParamBitwiseGuard>;
     param_negated_conjunctions: |dynamic_buffer|::DynamicBuffer<ParamNegatedConjunction>;
+    result_guarded_equalities: |dynamic_buffer|::DynamicBuffer<ResultGuardedEquality>;
 }
 
 data LoweredBuffersDOutcome {
@@ -2829,13 +2847,13 @@ machine allocate_lowered_buffers_d(
                 release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
                 LoweredBuffersDOutcome::Failed
             },
-            BufferTripleOutcome::Ok { triple as origin_and_args } -> match allocate_buffer_triple::<ParamElementComparison, ParamBitwiseGuard, ParamNegatedConjunction>() {
-                BufferTripleOutcome::Failed -> {
+            BufferTripleOutcome::Ok { triple as origin_and_args } -> match allocate_buffer_quad::<ParamElementComparison, ParamBitwiseGuard, ParamNegatedConjunction, ResultGuardedEquality>() {
+                BufferQuadOutcome::Failed -> {
                     release_buffer_triple::<u64, u32, u32>(move origin_and_args);
                     release_buffer_quad::<LoweredLocal, LoweredBlock, LoweredInst, OperationOrigin>(move core_quad);
                     LoweredBuffersDOutcome::Failed
                 },
-                BufferTripleOutcome::Ok { triple as contract_extras } -> {
+                BufferQuadOutcome::Ok { quad as contract_extras } -> {
                     let {
                         first as locals,
                         second as blocks,
@@ -2850,7 +2868,8 @@ machine allocate_lowered_buffers_d(
                     let {
                         first as param_element_comparisons,
                         second as param_bitwise_guards,
-                        third as param_negated_conjunctions
+                        third as param_negated_conjunctions,
+                        fourth as result_guarded_equalities
                     } = move contract_extras;
                     LoweredBuffersDOutcome::Ok {
                         group: LoweredBuffersD {
@@ -2863,7 +2882,8 @@ machine allocate_lowered_buffers_d(
                             args: move args,
                             param_element_comparisons: move param_element_comparisons,
                             param_bitwise_guards: move param_bitwise_guards,
-                            param_negated_conjunctions: move param_negated_conjunctions
+                            param_negated_conjunctions: move param_negated_conjunctions,
+                            result_guarded_equalities: move result_guarded_equalities
                         }
                     }
                 }
@@ -3018,7 +3038,8 @@ public machine lowered_program_create(
                                                         args,
                                                         param_element_comparisons,
                                                         param_bitwise_guards,
-                                                        param_negated_conjunctions
+                                                        param_negated_conjunctions,
+                                                        result_guarded_equalities
                                                     } = move buffers_d;
                                                     LoweredProgramCreateOutcome::Ok {
                                                         program: LoweredProgram {
@@ -3081,6 +3102,7 @@ public machine lowered_program_create(
                                                             result_sum_bounds: move result_sum_bounds,
                                                             result_bool_guards: move result_bool_guards,
                                                             result_lower_bounds: move result_lower_bounds,
+                                                            result_guarded_equalities: move result_guarded_equalities,
                                                             boundary_result_ranges: move boundary_result_ranges,
                                                             rank_components: move rank_components,
                                                             field_prefixes: move field_prefixes,
@@ -3173,6 +3195,7 @@ public machine lowered_program_release(
         result_sum_bounds,
         result_bool_guards,
         result_lower_bounds,
+        result_guarded_equalities,
         boundary_result_ranges,
         boundary_result_range_index,
         rank_components,
@@ -3204,6 +3227,7 @@ public machine lowered_program_release(
     chain_index_release(move boundary_result_range_index);
     |dynamic_buffer|::release::<BoundaryResultRange>(move boundary_result_ranges);
     |dynamic_buffer|::release::<ResultLowerBound>(move result_lower_bounds);
+    |dynamic_buffer|::release::<ResultGuardedEquality>(move result_guarded_equalities);
     |dynamic_buffer|::release::<ResultBoolGuard>(move result_bool_guards);
     |dynamic_buffer|::release::<ResultSumBound>(move result_sum_bounds);
     |dynamic_buffer|::release::<ResultUpperBound>(move result_upper_bounds);
@@ -4462,6 +4486,32 @@ public machine append_result_lower_bound(
     written
 }
 
+public machine append_result_guarded_equality(
+    program: @mutable LoweredProgram,
+    row: ResultGuardedEquality
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.result_guarded_equality_count;
+    let written: bool8 = column_write_at_bounded::<ResultGuardedEquality>(@mutable program.result_guarded_equalities, slot, 18446744073709551615u64, row);
+    match written {
+        true -> {
+            program.result_guarded_equality_count = slot + 1u64;
+        },
+        false -> {}
+    };
+    written
+}
+
+public machine result_guarded_equalities_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> ResultGuardedEquality
+    requires slot < program.result_guarded_equalities.length
+{
+    column_get::<ResultGuardedEquality>(@program.result_guarded_equalities, slot)
+}
+
 public machine append_predicate_summary(
     program: @mutable LoweredProgram,
     row: PredicateSummary
@@ -5103,7 +5153,37 @@ public machine append_result_upper_bound_sentinel(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, true, sentinel, 0u32)
+    append_result_upper_bound_raw(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, true, sentinel, 0u32, false, 0u32)
+}
+
+public machine append_result_upper_bound_sentinel_ext(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    strict: bool8,
+    sentinel: u64,
+    sentinel_param: u32,
+    sentinel_is_length: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_result_upper_bound_raw(
+        program,
+        owner,
+        param_local,
+        is_length,
+        0u64,
+        strict,
+        false,
+        0u32,
+        0u32,
+        true,
+        sentinel,
+        sentinel_param,
+        sentinel_is_length,
+        0u32
+    )
 }
 
 public machine append_result_upper_bound_sub(
@@ -5137,6 +5217,42 @@ machine append_result_upper_bound_full(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    append_result_upper_bound_raw(
+        program,
+        owner,
+        param_local,
+        is_length,
+        offset,
+        strict,
+        equal,
+        field_offset,
+        field_offset_inner,
+        has_sentinel,
+        sentinel,
+        0u32,
+        false,
+        sub_param_local
+    )
+}
+
+machine append_result_upper_bound_raw(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    offset: u64,
+    strict: bool8,
+    equal: bool8,
+    field_offset: u32,
+    field_offset_inner: u32,
+    has_sentinel: bool8,
+    sentinel: u64,
+    sentinel_param: u32,
+    sentinel_is_length: bool8,
+    sub_param_local: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match param_local == 0u32 || (strict && equal) || program.result_upper_bound_count == 18446744073709551615u64 {
         true -> false,
         false -> {
@@ -5157,6 +5273,8 @@ machine append_result_upper_bound_full(
                 field_offset_inner,
                 has_sentinel,
                 sentinel,
+                sentinel_param,
+                sentinel_is_length,
                 sub_param_local,
                 0u64,
                 limit
@@ -5180,7 +5298,9 @@ machine append_result_upper_bound_full(
                                 field_offset_inner: field_offset_inner,
                                 has_sentinel: has_sentinel,
                                 sub_param_local: sub_param_local,
-                                sentinel: sentinel
+                                sentinel: sentinel,
+                                sentinel_param: sentinel_param,
+                                sentinel_is_length: sentinel_is_length
                             };
                             program.result_upper_bound_count = slot + 1u64;
                             match !has_sentinel && sub_param_local == 0u32 && field_offset == 0u32 && offset == 0u64 && result_upper_param_at(
@@ -5214,6 +5334,8 @@ machine append_result_upper_bound_full(
         field_offset_inner: u32,
         has_sentinel: bool8,
         sentinel: u64,
+        sentinel_param: u32,
+        sentinel_is_length: bool8,
         sub_param_local: u32,
         index: u64,
         limit: u64
@@ -5228,7 +5350,8 @@ machine append_result_upper_bound_full(
                 let row: ResultUpperBound = rows[index];
                 match row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
                         && row.equal == equal && row.field_offset == field_offset && row.field_offset_inner == field_offset_inner && row.has_sentinel == has_sentinel
-                        && (!has_sentinel || row.sentinel == sentinel) && row.sub_param_local == sub_param_local {
+                        && (!has_sentinel || (row.sentinel == sentinel && row.sentinel_param == sentinel_param && row.sentinel_is_length == sentinel_is_length))
+                        && row.sub_param_local == sub_param_local {
                     true -> true,
                     false ->
                         has_upper_bound(
@@ -5243,6 +5366,8 @@ machine append_result_upper_bound_full(
                             field_offset_inner,
                             has_sentinel,
                             sentinel,
+                            sentinel_param,
+                            sentinel_is_length,
                             sub_param_local,
                             index + 1u64,
                             limit
@@ -5544,6 +5669,8 @@ machine init_lowered_program_with_extents(
     program.result_bool_guard_count = 0u64;
     |dynamic_buffer|::clear::<ResultLowerBound>(@mutable program.result_lower_bounds);
     program.result_lower_bound_count = 0u64;
+    |dynamic_buffer|::clear::<ResultGuardedEquality>(@mutable program.result_guarded_equalities);
+    program.result_guarded_equality_count = 0u64;
     |dynamic_buffer|::clear::<BoundaryResultRange>(@mutable program.boundary_result_ranges);
     program.boundary_result_range_count = 0u64;
     chain_index_clear(@mutable program.boundary_result_range_index);

@@ -1358,6 +1358,8 @@ public machine retain_result_upper_param(
 data SentinelMatch [copy] {
     valid: bool8;
     value: u64;
+    param_local: u32;
+    is_length: bool8;
 }
 
 public machine retain_result_sentinel_or_upper(
@@ -1379,18 +1381,18 @@ public machine retain_result_sentinel_or_upper(
         (!is_unsigned && !is_signed) || left_id >= tables.expressions.nodes.length || right_id >= tables.expressions.nodes.length -> false,
         is_signed -> try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
         _ -> {
-            let left_sent: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, left_id);
+            let left_sent: SentinelMatch = match_result_eq_sentinel(tables, resolved, typed, prepared, target, carrier, generation, left_id, program);
             let right_sent: SentinelMatch = match left_sent.valid {
                 true -> SentinelMatch { .. },
-                false -> match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, right_id)
+                false -> match_result_eq_sentinel(tables, resolved, typed, prepared, target, carrier, generation, right_id, program)
             };
             match {
                 left_sent.valid ->
-                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent.value, program)
-                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent, program) || (left_sent.param_local == 0u32
+                        && try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program)),
                 right_sent.valid ->
-                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program)
-                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent, program) || (right_sent.param_local == 0u32
+                        && try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program)),
                 _ -> try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program)
             }
         }
@@ -1536,15 +1538,76 @@ public machine retain_result_sentinel_or_upper(
                             is_result_expr(resolved, typed, target, carrier, generation, expression.left) && has_nonneg_int_literal(tables, typed, prepared, carrier, generation, expression.right) ->
                                 SentinelMatch {
                                     valid: true,
-                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.right)
+                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.right),
+                                    ..
                                 },
                             is_result_expr(resolved, typed, target, carrier, generation, expression.right) && has_nonneg_int_literal(tables, typed, prepared, carrier, generation, expression.left) ->
                                 SentinelMatch {
                                     valid: true,
-                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.left)
+                                    value: nonneg_int_literal_value(tables, typed, prepared, carrier, generation, expression.left),
+                                    ..
                                 },
                             _ -> SentinelMatch { .. }
                         },
+                    _ -> SentinelMatch { .. }
+                }
+        };
+        outcome
+    }
+
+    machine match_result_eq_sentinel(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        expr_slot: u64,
+        program: @|lowered_program|::LoweredProgram
+    ) -> SentinelMatch {
+        let const_hit: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
+        let outcome: SentinelMatch = match {
+            const_hit.valid -> const_hit,
+            expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(typed, expr_slot) != 0u32 ->
+                SentinelMatch { .. },
+            _ ->
+                match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) -> {
+                        let left_is_res: bool8 = is_result_expr(resolved, typed, target, carrier, generation, expression.left);
+                        let right_is_res: bool8 = !left_is_res && is_result_expr(resolved, typed, target, carrier, generation, expression.right);
+                        match !left_is_res && !right_is_res {
+                            true -> SentinelMatch { .. },
+                            false -> {
+                                let other: |relocation|::PageHandle = match left_is_res {
+                                    true -> expression.right,
+                                    false -> expression.left
+                                };
+                                let scalar_local: u32 = find_unsigned_param_local(tables, resolved, typed, target, carrier, generation, other, program);
+                                let slice_local: u32 = match scalar_local == |lowered_program|::LOCAL_NONE && carrier == |typed_syntax_side_table|::TYPE_U64 {
+                                    true -> find_slice_len_param(tables, resolved, typed, prepared, target, generation, other, program),
+                                    false -> |lowered_program|::LOCAL_NONE
+                                };
+                                match {
+                                    scalar_local != |lowered_program|::LOCAL_NONE ->
+                                        SentinelMatch {
+                                            valid: true,
+                                            value: 0u64,
+                                            param_local: scalar_local,
+                                            is_length: false
+                                        },
+                                    slice_local != |lowered_program|::LOCAL_NONE ->
+                                        SentinelMatch {
+                                            valid: true,
+                                            value: 0u64,
+                                            param_local: slice_local,
+                                            is_length: true
+                                        },
+                                    _ -> SentinelMatch { .. }
+                                }
+                            }
+                        }
+                    },
                     _ -> SentinelMatch { .. }
                 }
         };
@@ -1561,7 +1624,7 @@ public machine retain_result_sentinel_or_upper(
         carrier: u32,
         generation: u32,
         expr_slot: u64,
-        sentinel: u64,
+        sent: SentinelMatch,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
@@ -1573,16 +1636,21 @@ public machine retain_result_sentinel_or_upper(
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
                         let direct_le: bool8 = expression.operator in |exprs|::BinaryOperator::LessOrEqual;
+                        let direct_lt: bool8 = expression.operator in |exprs|::BinaryOperator::Less;
                         let reversed_ge: bool8 = expression.operator in |exprs|::BinaryOperator::GreaterOrEqual;
-                        let result_handle: |relocation|::PageHandle = match direct_le {
+                        let reversed_gt: bool8 = expression.operator in |exprs|::BinaryOperator::Greater;
+                        let is_direct: bool8 = direct_le || direct_lt;
+                        let is_reversed: bool8 = reversed_ge || reversed_gt;
+                        let strict: bool8 = direct_lt || reversed_gt;
+                        let result_handle: |relocation|::PageHandle = match is_direct {
                             true -> expression.left,
                             false -> expression.right
                         };
-                        let parameter_handle: |relocation|::PageHandle = match direct_le {
+                        let parameter_handle: |relocation|::PageHandle = match is_direct {
                             true -> expression.right,
                             false -> expression.left
                         };
-                        match (!direct_le && !reversed_ge) || !is_result_expr(resolved, typed, target, carrier, generation, result_handle) {
+                        match (!is_direct && !is_reversed) || !is_result_expr(resolved, typed, target, carrier, generation, result_handle) {
                             true -> false,
                             false -> {
                                 let scalar_local: u32 = find_unsigned_param_local(
@@ -1601,9 +1669,27 @@ public machine retain_result_sentinel_or_upper(
                                 };
                                 match {
                                     scalar_local != |lowered_program|::LOCAL_NONE ->
-                                        |lowered_program|::append_result_upper_bound_sentinel(program, owner, scalar_local, false, sentinel),
+                                        |lowered_program|::append_result_upper_bound_sentinel_ext(
+                                            program,
+                                            owner,
+                                            scalar_local,
+                                            false,
+                                            strict,
+                                            sent.value,
+                                            sent.param_local,
+                                            sent.is_length
+                                        ),
                                     slice_local != |lowered_program|::LOCAL_NONE ->
-                                        |lowered_program|::append_result_upper_bound_sentinel(program, owner, slice_local, true, sentinel),
+                                        |lowered_program|::append_result_upper_bound_sentinel_ext(
+                                            program,
+                                            owner,
+                                            slice_local,
+                                            true,
+                                            strict,
+                                            sent.value,
+                                            sent.param_local,
+                                            sent.is_length
+                                        ),
                                     _ -> false
                                 }
                             }

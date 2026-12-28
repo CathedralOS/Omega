@@ -347,7 +347,8 @@ machine call_param_field_bound_extra(
                     |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
                     |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
-                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
                 };
                 match match_found {
                     true -> true,

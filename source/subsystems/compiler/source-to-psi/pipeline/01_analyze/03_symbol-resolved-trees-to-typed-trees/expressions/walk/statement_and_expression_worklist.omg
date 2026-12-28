@@ -910,6 +910,7 @@ machine drain_expr_worklist(
                                                         |flow|::StatementNode::Expression { expression } ->
                                                             |work|::push_result(
                                                                 @tables.expressions,
+                                                                resolved,
                                                                 expression,
                                                                 match work.kind == |work|::WORK_TAIL_STMT {
                                                                     true -> work.expected_type,
@@ -935,6 +936,7 @@ machine drain_expr_worklist(
                                                             );
                                                             |work|::push_exit(
                                                                 tables,
+                                                                resolved,
                                                                 value.guard,
                                                                 value.target,
                                                                 work.expected_type,
@@ -986,7 +988,7 @@ machine drain_expr_worklist(
                                     };
                                 },
                                 TypeWorkKind::CheckPattern -> |patterns|::check_pattern(source, tables, resolved, parameters, work, typed),
-                                TypeWorkKind::DispatchArm -> |work|::expand_dispatch_arm(tables, work, local_ctx.machine_symbol, stack, typed),
+                                TypeWorkKind::DispatchArm -> |work|::expand_dispatch_arm(tables, resolved, work, local_ctx.machine_symbol, stack, typed),
                                 TypeWorkKind::CheckErasedInput -> {
                                     let actual: u32 = |queries|::get_expr_type(typed, work.handle);
                                     match actual == 0 || actual != work.expected_type {

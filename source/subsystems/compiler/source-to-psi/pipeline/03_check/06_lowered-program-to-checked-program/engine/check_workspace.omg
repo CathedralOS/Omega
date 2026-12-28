@@ -73,7 +73,9 @@ public data LocalStateTable [linear] {
     ranges: |dynamic_buffer|::DynamicBuffer<|cverdict|::Interval>;
     kb_mask: |dynamic_buffer|::DynamicBuffer<u64>;
     kb_value: |dynamic_buffer|::DynamicBuffer<u64>;
-    kb_width: |dynamic_buffer|::DynamicBuffer<u32>;
+    kb_width: |dynamic_buffer|::DynamicBuffer<u32>; // Non-zero (`field_offset + 1`) when a mutable struct local has one moved
+    // affine field that may be restored across a branch/jump via OP_FIELD_WRITE.
+    restorable_field: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 public data LocalStateTableCreateOutcome {
@@ -98,16 +100,28 @@ machine local_state_table_create_s2(
             LocalStateTableCreateOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as kb_width } ->
-            LocalStateTableCreateOutcome::Ok {
-                states: LocalStateTable {
-                    local_base: 0u64,
-                    local_count: 0u64,
-                    initialized: move initialized,
-                    ranges: move ranges,
-                    kb_mask: move kb_mask,
-                    kb_value: move kb_value,
-                    kb_width: move kb_width
-                }
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move kb_width);
+                    |dynamic_buffer|::release::<u64>(move kb_value);
+                    |dynamic_buffer|::release::<u64>(move kb_mask);
+                    |dynamic_buffer|::release::<|cverdict|::Interval>(move ranges);
+                    |dynamic_buffer|::release::<bool8>(move initialized);
+                    LocalStateTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as restorable_field } ->
+                    LocalStateTableCreateOutcome::Ok {
+                        states: LocalStateTable {
+                            local_base: 0u64,
+                            local_count: 0u64,
+                            initialized: move initialized,
+                            ranges: move ranges,
+                            kb_mask: move kb_mask,
+                            kb_value: move kb_value,
+                            kb_width: move kb_width,
+                            restorable_field: move restorable_field
+                        }
+                    }
             }
     };
     outcome
@@ -170,8 +184,10 @@ public machine local_state_table_release(
         ranges,
         kb_mask,
         kb_value,
-        kb_width
+        kb_width,
+        restorable_field
     } = move states;
+    |dynamic_buffer|::release::<u64>(move restorable_field);
     |dynamic_buffer|::release::<u32>(move kb_width);
     |dynamic_buffer|::release::<u64>(move kb_value);
     |dynamic_buffer|::release::<u64>(move kb_mask);
@@ -191,7 +207,8 @@ public machine local_state_table_prepare(
     let known_bits_mask_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable states.kb_mask, local_count);
     let known_bits_value_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable states.kb_value, local_count);
     let known_bits_width_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable states.kb_width, local_count);
-    initialized_ready && ranges_ready && known_bits_mask_ready && known_bits_value_ready && known_bits_width_ready
+    let ok_5: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable states.restorable_field, local_count);
+    initialized_ready && ranges_ready && known_bits_mask_ready && known_bits_value_ready && known_bits_width_ready && ok_5
 }
 
 public data CrashContract [copy] {
@@ -272,6 +289,7 @@ public data MachineCheckWorkspace [linear] {
     exit_kb_mask: |dynamic_buffer|::DynamicBuffer<u64>;
     exit_kb_value: |dynamic_buffer|::DynamicBuffer<u64>;
     exit_kb_width: |dynamic_buffer|::DynamicBuffer<u32>;
+    exit_restorable_field: |dynamic_buffer|::DynamicBuffer<u64>;
     val_retired_in: |dynamic_buffer|::DynamicBuffer<u32>;
     val_moved_block: |dynamic_buffer|::DynamicBuffer<u32>;
     val_def_block: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -740,6 +758,7 @@ data WsBundleC [linear] {
     exit_kb_mask: |dynamic_buffer|::DynamicBuffer<u64>;
     exit_kb_value: |dynamic_buffer|::DynamicBuffer<u64>;
     exit_kb_width: |dynamic_buffer|::DynamicBuffer<u32>;
+    exit_restorable_field: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 data WsBundleCCreate {
     case Ok(part: WsBundleC);
@@ -771,18 +790,34 @@ machine WsBundleC_create_s4(
             WsBundleCCreate::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as exit_kb_width } ->
-            WsBundleCCreate::Ok {
-                part: WsBundleC {
-                    normal_entry: move normal_entry,
-                    normal_exit: move normal_exit,
-                    known_taken: move known_taken,
-                    branches: move branches,
-                    exit_init: move exit_init,
-                    exit_ranges: move exit_ranges,
-                    exit_kb_mask: move exit_kb_mask,
-                    exit_kb_value: move exit_kb_value,
-                    exit_kb_width: move exit_kb_width
-                }
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move exit_kb_width);
+                    |dynamic_buffer|::release::<u64>(move exit_kb_value);
+                    |dynamic_buffer|::release::<u64>(move exit_kb_mask);
+                    |dynamic_buffer|::release::<|cverdict|::Interval>(move exit_ranges);
+                    |dynamic_buffer|::release::<bool8>(move exit_init);
+                    |dynamic_buffer|::release::<|branch_bounds|::Branch>(move branches);
+                    |dynamic_buffer|::release::<u32>(move known_taken);
+                    |dynamic_buffer|::release::<bool8>(move normal_exit);
+                    |dynamic_buffer|::release::<bool8>(move normal_entry);
+                    WsBundleCCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as exit_restorable_field } ->
+                    WsBundleCCreate::Ok {
+                        part: WsBundleC {
+                            normal_entry: move normal_entry,
+                            normal_exit: move normal_exit,
+                            known_taken: move known_taken,
+                            branches: move branches,
+                            exit_init: move exit_init,
+                            exit_ranges: move exit_ranges,
+                            exit_kb_mask: move exit_kb_mask,
+                            exit_kb_value: move exit_kb_value,
+                            exit_kb_width: move exit_kb_width,
+                            exit_restorable_field: move exit_restorable_field
+                        }
+                    }
             }
     };
     outcome
@@ -928,8 +963,10 @@ machine WsBundleC_release(
         exit_ranges,
         exit_kb_mask,
         exit_kb_value,
-        exit_kb_width
+        exit_kb_width,
+        exit_restorable_field
     } = move part;
+    |dynamic_buffer|::release::<u64>(move exit_restorable_field);
     |dynamic_buffer|::release::<u32>(move exit_kb_width);
     |dynamic_buffer|::release::<u64>(move exit_kb_value);
     |dynamic_buffer|::release::<u64>(move exit_kb_mask);
@@ -2771,6 +2808,32 @@ public machine set_exit_kb_width(
     };
 }
 
+public machine exit_restorable_field_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@workspace.exit_restorable_field);
+    let outcome: u64 = match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    };
+    outcome
+}
+
+public machine set_exit_restorable_field(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.exit_restorable_field);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    };
+}
+
 public machine val_retired_in_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u32]
@@ -3879,6 +3942,50 @@ public machine partial_moves_all_affine_moved(
     }
 }
 
+public machine clear_partial_move_for_field(
+    workspace: @mutable MachineCheckWorkspace,
+    root_local: u32,
+    field_offset: u64
+)
+    reaches none
+{
+    let kept: u64 = compact(|dynamic_buffer|::as_mut_slice::<PartialFieldMove>(@mutable workspace.partial_moves), root_local, field_offset, 0u64, 0u64);
+    |dynamic_buffer|::truncate::<PartialFieldMove>(@mutable workspace.partial_moves, kept);
+
+    machine compact(
+        rows: @mutable [PartialFieldMove],
+        root_local: u32,
+        field_offset: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index <= read_index && read_index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - read_index
+    {
+        let outcome: u64 = match read_index == rows.length {
+            true -> write_index,
+            false -> {
+                let row: PartialFieldMove = rows[read_index];
+                match row.root_local == root_local && row.variant == 0u64 && row.field_offset == field_offset {
+                    true -> compact(rows, root_local, field_offset, read_index + 1u64, write_index),
+                    false -> {
+                        rows[write_index] = row;
+                        match row.root_local == root_local {
+                            true -> {
+                                rows[write_index].all_affine_moved = false;
+                            },
+                            false -> {}
+                        };
+                        compact(rows, root_local, field_offset, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine clear_partial_moves_for_local(
     workspace: @mutable MachineCheckWorkspace,
     root_local: u32
@@ -4003,7 +4110,8 @@ machine workspace_create_s4(
                 exit_ranges,
                 exit_kb_mask,
                 exit_kb_value,
-                exit_kb_width
+                exit_kb_width,
+                exit_restorable_field
             } = move part_c;
             let {
                 val_retired_in,
@@ -4092,6 +4200,7 @@ machine workspace_create_s4(
                     exit_kb_mask: move exit_kb_mask,
                     exit_kb_value: move exit_kb_value,
                     exit_kb_width: move exit_kb_width,
+                    exit_restorable_field: move exit_restorable_field,
                     val_retired_in: move val_retired_in,
                     val_moved_block: move val_moved_block,
                     val_def_block: move val_def_block,
@@ -4300,6 +4409,7 @@ public machine workspace_release(
         exit_kb_mask,
         exit_kb_value,
         exit_kb_width,
+        exit_restorable_field,
         val_retired_in,
         val_moved_block,
         val_def_block,
@@ -4361,6 +4471,7 @@ public machine workspace_release(
     |dynamic_buffer|::release::<u32>(move val_def_block);
     |dynamic_buffer|::release::<u32>(move val_moved_block);
     |dynamic_buffer|::release::<u32>(move val_retired_in);
+    |dynamic_buffer|::release::<u64>(move exit_restorable_field);
     |dynamic_buffer|::release::<u32>(move exit_kb_width);
     |dynamic_buffer|::release::<u64>(move exit_kb_value);
     |dynamic_buffer|::release::<u64>(move exit_kb_mask);
@@ -4460,7 +4571,8 @@ public machine workspace_prepare_machine(
     let exit_ranges_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|cverdict|::Interval>(@mutable workspace.exit_ranges, exit_slots);
     let exit_known_bits_mask_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.exit_kb_mask, exit_slots);
     let exit_known_bits_value_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.exit_kb_value, exit_slots);
-    let exit_known_bits_width_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.exit_kb_width, exit_slots);
+    let exit_known_bits_width_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.exit_kb_width, exit_slots)
+        && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.exit_restorable_field, exit_slots);
     let value_retired_in_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_retired_in, inst_count);
     let value_moved_block_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_moved_block, inst_count);
     let value_definition_block_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_def_block, inst_count);
@@ -4826,6 +4938,44 @@ public machine state_kb_width_at(
         }
     };
     outcome
+}
+
+public machine state_restorable_field_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> u64 {
+    let outcome: u64 = match slot >= states.local_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            let s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@states.restorable_field);
+            match local_slot < s.length {
+                true -> s[local_slot],
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+public machine set_state_restorable_field(
+    states: @mutable LocalStateTable,
+    slot: u64,
+    value: u64
+) {
+    match slot >= states.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            let s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable states.restorable_field);
+            match local_slot < s.length {
+                true -> {
+                    s[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    };
 }
 
 public machine set_state_kb(

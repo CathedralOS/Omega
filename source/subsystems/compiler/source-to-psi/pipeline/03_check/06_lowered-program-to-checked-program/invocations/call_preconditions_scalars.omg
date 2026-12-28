@@ -1720,7 +1720,8 @@ machine scalar_range_pass4_holds(
                     |lowered_program|::ScalarGuard::DifferenceBound { .. } -> 0u32,
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> 0u32,
                     |lowered_program|::ScalarGuard::NoWrap { .. } -> 0u32,
-                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> 0u32
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> 0u32,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> 0u32
                 }
         };
         outcome
@@ -1758,7 +1759,8 @@ machine scalar_range_pass4_holds(
                     |lowered_program|::ScalarGuard::DifferenceBound { .. } -> 0i128,
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> 0i128,
                     |lowered_program|::ScalarGuard::NoWrap { .. } -> 0i128,
-                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> 0i128
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> 0i128,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> 0i128
                 };
                 let need_strict_offset: bool8 = right_constant_value > maximum;
                 let offset_valid: bool8 = count_local != 0u32 && cp_off_lt_count_local(
@@ -2082,6 +2084,7 @@ machine cp_ordered_field_bound_fits(
                     |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                         upper_prefix == 0u32 && lower.field == 0u32 && !lower.is_length && lower.local == actual_loc && upper.field > 0u32 && upper.field < 65536u32
                             && !upper.is_length && upper.local > 0u32 && field_upper_fits(program, facts, midx, upper.local, upper.field - 1u32, maximum),
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false,
                     |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } ->
                         delta >= 1u64 && value.field == 0u32 && !value.is_length && value.local == actual_loc && upper.field > 0u32 && upper.field < 65536u32
                             && !upper.is_length && upper.local > 0u32 && field_upper_fits(program, facts, midx, upper.local, upper.field - 1u32, maximum),
@@ -3872,6 +3875,7 @@ machine tighten_from_caller_entry_guards(
         acc: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval {
         let outcome: |cp_shared|::CpInterval = match g.predicate {
+            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> acc,
             |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } -> {
                 let is_u64: bool8 = g.carrier == |lowered_types|::TYPE_U64;
                 let on_upper: bool8 = is_u64 && cp_subject_matches_val(program, peeled, upper);

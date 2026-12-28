@@ -95,6 +95,7 @@ machine init_local_states(
                 false -> width
             };
             |check_workspace|::set_state_init(states, slot, |lowered_program|::locals_at(program, slot).is_param);
+            |check_workspace|::set_state_restorable_field(states, slot, 0u64);
             |check_workspace|::set_state_range(states, slot, |cverdict|::Interval { .. });
             match |lowered_program|::local_entry_range_at(program, slot) {
                 |lowered_program|::EntryRange::Unrestricted -> {},
@@ -887,6 +888,7 @@ machine snapshot_block_exit_states(
                 |check_workspace|::set_exit_kb_mask(workspace, cell_slot, |check_workspace|::state_kb_mask_at(states, global_slot));
                 |check_workspace|::set_exit_kb_value(workspace, cell_slot, |check_workspace|::state_kb_value_at(states, global_slot));
                 |check_workspace|::set_exit_kb_width(workspace, cell_slot, |check_workspace|::state_kb_width_at(states, global_slot));
+                |check_workspace|::set_exit_restorable_field(workspace, cell_slot, |check_workspace|::state_restorable_field_at(states, global_slot));
                 copy_step(local_start, offset + 1u64, local_count, row_base, slots, states, workspace)
             },
             false -> {}
@@ -961,6 +963,7 @@ machine merge_predecessor_local_states(
                     0u64,
                     0u64,
                     64u32,
+                    0u64,
                     workspace,
                     global_slot,
                     states
@@ -1023,6 +1026,7 @@ machine merge_predecessor_local_states(
         acc_kb_mask: u64,
         acc_kb_value: u64,
         acc_kb_width: u32,
+        acc_restorable: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         global_slot: u64,
         states: @mutable |check_workspace|::LocalStateTable
@@ -1034,7 +1038,16 @@ machine merge_predecessor_local_states(
     {
         let outcome: bool8 = match edge_index < pred_end {
             false -> {
-                |check_workspace|::set_state_init(states, global_slot, has_seed && acc_reached.kind == |s6_reach|::REACHED_ESTABLISHED);
+                let merged_init: bool8 = has_seed && acc_reached.kind == |s6_reach|::REACHED_ESTABLISHED;
+                |check_workspace|::set_state_init(states, global_slot, merged_init);
+                |check_workspace|::set_state_restorable_field(
+                    states,
+                    global_slot,
+                    match has_seed && !merged_init {
+                        true -> acc_restorable,
+                        false -> 0u64
+                    }
+                );
                 |check_workspace|::set_state_range(states, global_slot, acc_range);
                 |check_workspace|::set_state_kb(
                     states,
@@ -1082,6 +1095,7 @@ machine merge_predecessor_local_states(
                             acc_kb_mask,
                             acc_kb_value,
                             acc_kb_width,
+                            acc_restorable,
                             workspace,
                             global_slot,
                             states
@@ -1125,6 +1139,7 @@ machine merge_predecessor_local_states(
                         let pred_mask: u64 = |check_workspace|::exit_kb_mask_at(workspace, cell_slot);
                         let predecessor_value: u64 = |check_workspace|::exit_kb_value_at(workspace, cell_slot);
                         let pred_width: u32 = |check_workspace|::exit_kb_width_at(workspace, cell_slot);
+                        let pred_restorable: u64 = |check_workspace|::exit_restorable_field_at(workspace, cell_slot);
                         match !has_seed {
                             true ->
                                 merge_one_local(
@@ -1142,6 +1157,7 @@ machine merge_predecessor_local_states(
                                     pred_mask,
                                     predecessor_value,
                                     pred_width,
+                                    pred_restorable,
                                     workspace,
                                     global_slot,
                                     states
@@ -1153,6 +1169,11 @@ machine merge_predecessor_local_states(
                                     |s6_kb|::KnownBits { mask: acc_kb_mask, value: acc_kb_value, width: acc_kb_width },
                                     |s6_kb|::KnownBits { mask: pred_mask, value: predecessor_value, width: pred_width }
                                 );
+                                let merged_restorable: u64 = match acc_restorable != 0u64 && acc_restorable == pred_restorable && acc_reached.kind != |s6_reach|::REACHED_ESTABLISHED
+                                        && pred_reached.kind != |s6_reach|::REACHED_ESTABLISHED {
+                                    true -> acc_restorable,
+                                    false -> 0u64
+                                };
                                 merge_one_local(
                                     program,
                                     facts,
@@ -1168,6 +1189,7 @@ machine merge_predecessor_local_states(
                                     shared.mask,
                                     shared.value,
                                     acc_kb_width,
+                                    merged_restorable,
                                     workspace,
                                     global_slot,
                                     states
@@ -1216,6 +1238,7 @@ machine tighten_from_linear_guards(
                                 true -> apply_sub_const_upper(states, value.local, upper.local, delta),
                                 false -> {}
                             },
+                        |lowered_program|::ScalarGuard::QuotientUpper { .. } -> {},
                         |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
                             match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
                                     && !second.is_length {

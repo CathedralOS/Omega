@@ -52,7 +52,7 @@ machine proves_record(
 ) -> bool8 {
     let parameter: u64 = goal.value_param as u64;
     let outcome: bool8 = match {
-        goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || (goal.strict && parameter == 0) || goal.lower || !goal.upper ->
+        goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || (goal.strict && parameter == 0) || goal.lower || !goal.upper || goal.value_sub_param != 0u32 ->
             false,
         goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) -> false,
         _ -> {
@@ -312,6 +312,53 @@ machine visit(
                                             };
                                             visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1)
                                         },
+                                        false -> false
+                                    }
+                                },
+                                instruction.op == |lowered_program|::OP_SUB && instruction.type_id == |types|::TYPE_U64 && instruction.imm_u64 == 0u64 && (initializer_id - 1u64) < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, initializer_id - 1u64) -> {
+                                    let sub_b_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, instruction.arg_b).range;
+                                    let sub_pos: bool8 = sub_b_iv.known && sub_b_iv.minimum >= 1i128;
+                                    let sub_a_u: u32 = |bounds|::unique_immutable_init(program, instruction.arg_a);
+                                    let sub_a_id: u64 = sub_a_u as u64;
+                                    let relaxed: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                                        owner: goal.owner,
+                                        is_length: goal.is_length,
+                                        byte_domain_mask: goal.byte_domain_mask,
+                                        param_local: goal.param_local,
+                                        result_peer: goal.result_peer,
+                                        prefix_offsets: goal.prefix_offsets,
+                                        prefix_depth: goal.prefix_depth,
+                                        has_index: goal.has_index,
+                                        index_const: goal.index_const,
+                                        suffix_offsets: goal.suffix_offsets,
+                                        suffix_depth: goal.suffix_depth,
+                                        value_param: goal.value_param,
+                                        value_param_is_length: goal.value_param_is_length,
+                                        value_param_same_path: goal.value_param_same_path,
+                                        lower: goal.lower,
+                                        upper: goal.upper,
+                                        strict: goal.strict && !sub_pos,
+                                        endpoint: goal.endpoint,
+                                        guard_field: goal.guard_field,
+                                        guard_variant: goal.guard_variant,
+                                        value_sub_param: goal.value_sub_param,
+                                        value_sub_param_is_length: goal.value_sub_param_is_length
+                                    };
+                                    let sub_ok: bool8 = (!goal.strict || sub_pos) && sub_a_id > 0u64 && sub_a_id <= program.insts.length && scalar(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        verdict,
+                                        relaxed,
+                                        item.block_idx,
+                                        item.block_local,
+                                        block - 1u64,
+                                        instruction.arg_a,
+                                        sub_a_id,
+                                        |lowered_program|::insts_at(program, sub_a_id - 1u64)
+                                    );
+                                    match sub_ok {
+                                        true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                         false -> false
                                     }
                                 },
@@ -624,11 +671,793 @@ machine ordered_fields(
         @workspace.history,
         left_field_value,
         right
-    )) || (!goal.strict && ctor_peer_call_lower_bound(program, facts, @workspace.history, left_field_value, right)));
+    )) || (!goal.strict && ctor_peer_call_lower_bound(program, facts, @workspace.history, left_field_value, right)) || (!goal.strict && ctor_phi_pivot_ordered(
+        program,
+        facts,
+        workspace,
+        verdict,
+        goal.owner,
+        left_field_value,
+        right
+    )) || (!goal.strict && ctor_same_cond_phi_ordered(program, facts, workspace, verdict, goal.owner, left_field_value, right)));
     let via_call: bool8 = !via_ctor && inst.op == |lowered_program|::OP_CALL && call_proves_result_peer(program, inst, goal);
     let via_parameter: bool8 = !via_ctor && !via_call && (inst.op == |lowered_program|::OP_PARAM || inst.op == |lowered_program|::OP_LOAD_LOCAL)
         && param_proves_result_peer(program, goal, item.id);
     via_ctor || via_call || via_parameter
+}
+
+data BoolBranchGuard [copy] {
+    subject_val: u32;
+    subject_local: u32;
+    expect_true: bool8;
+    valid: bool8;
+}
+
+data TwoArmCondPhi [copy] {
+    subject_val: u32;
+    subject_local: u32;
+    true_val: u32;
+    false_val: u32;
+    valid: bool8;
+}
+
+data TwoJumpPreds [copy] {
+    pred_a: u64;
+    val_a: u32;
+    pred_b: u64;
+    val_b: u32;
+    count: u64;
+    valid: bool8;
+}
+
+data UniquePredBlock [copy] {
+    block_local: u64;
+    found: bool8;
+    valid: bool8;
+}
+
+// Prove `left_val <= right_val` when both `u64` fields are two-arm `OP_BLOCK_PARAM`
+// joins governed by the exact same immutable boolean condition and `arm_left <= arm_right`
+// holds pairwise on both the `true` arm and the `false` arm.
+machine ctor_same_cond_phi_ordered(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner_slot: u64,
+    left_val: u32,
+    right_val: u32
+) -> bool8 {
+    let outcome: bool8 = match owner_slot >= program.machines.length || left_val == 0u32 || right_val == 0u32 {
+        true -> false,
+        false -> {
+            let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
+            let lp: TwoArmCondPhi = extract_two_arm_cond_phi(program, facts, workspace, verdict, owner_row, left_val);
+            let rp: TwoArmCondPhi = match lp.valid {
+                true -> extract_two_arm_cond_phi(program, facts, workspace, verdict, owner_row, right_val),
+                false -> TwoArmCondPhi { .. }
+            };
+            lp.valid && rp.valid && same_bool_subject(lp.subject_val, lp.subject_local, rp.subject_val, rp.subject_local) && arm_u64_le(
+                program,
+                facts,
+                verdict,
+                lp.true_val,
+                rp.true_val
+            ) && arm_u64_le(program, facts, verdict, lp.false_val, rp.false_val)
+        }
+    };
+    outcome
+
+    machine same_bool_subject(
+        val_a: u32,
+        loc_a: u32,
+        val_b: u32,
+        loc_b: u32
+    ) -> bool8 {
+        (loc_a != |lowered_program|::LOCAL_NONE && loc_a == loc_b) || (val_a != 0u32 && val_a == val_b)
+    }
+
+    machine same_u64_val(
+        program: @|lowered_program|::LoweredProgram,
+        lhs: u32,
+        rhs: u32
+    ) -> bool8 {
+        let li: u32 = |bounds|::unique_immutable_init(program, lhs);
+        let ri: u32 = |bounds|::unique_immutable_init(program, rhs);
+        let ll: u32 = |bounds|::stable_local(program, lhs);
+        let rl: u32 = |bounds|::stable_local(program, rhs);
+        lhs != 0u32 && rhs != 0u32 && (lhs == rhs || (li != 0u32 && li == ri) || (ll != |lowered_program|::LOCAL_NONE && ll == rl))
+    }
+
+    machine arm_u64_le(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        lv: u32,
+        rv: u32
+    ) -> bool8 {
+        let same_ok: bool8 = same_u64_val(program, lv, rv);
+        let l_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, lv).range;
+        let r_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, rv).range;
+        let range_ok: bool8 = !same_ok && l_iv.known && r_iv.known && l_iv.minimum >= 0i128 && r_iv.minimum >= 0i128 && l_iv.maximum <= r_iv.minimum;
+        let raw_r: u32 = |bounds|::unique_immutable_init(program, rv);
+        let rid: u64 = raw_r as u64;
+        let add_ok: bool8 = match !same_ok && !range_ok && rid > 0u64 && rid <= program.insts.length && (rid - 1u64) < |checks|::exact_arithmetic_proved_len(verdict)
+                && |checks|::exact_arithmetic_proved_at(verdict, rid - 1u64) {
+            false -> false,
+            true -> {
+                let rrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, rid - 1u64);
+                rrow.op == |lowered_program|::OP_ADD && rrow.type_id == |types|::TYPE_U64 && rrow.imm_u64 == 0u64 && (same_u64_val(program, rrow.arg_a, lv)
+                    || same_u64_val(program, rrow.arg_b, lv))
+            }
+        };
+        let raw_l: u32 = |bounds|::unique_immutable_init(program, lv);
+        let lid: u64 = raw_l as u64;
+        let sub_ok: bool8 = match !same_ok && !range_ok && !add_ok && lid > 0u64 && lid <= program.insts.length {
+            false -> false,
+            true -> {
+                let lrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, lid - 1u64);
+                let exact_sub: bool8 = lrow.imm_u64 == 0u64 && (lid - 1u64) < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
+                    verdict,
+                    lid - 1u64
+                );
+                let sat_sub: bool8 = lrow.imm_u64 == 3u64;
+                lrow.op == |lowered_program|::OP_SUB && lrow.type_id == |types|::TYPE_U64 && (exact_sub || sat_sub) && same_u64_val(program, lrow.arg_a, rv)
+            }
+        };
+        same_ok || range_ok || add_ok || sub_ok
+    }
+
+    machine is_bool_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32,
+        want: i128
+    ) -> bool8 {
+        let vid: u64 = val as u64;
+        let is_b: bool8 = vid > 0u64 && vid <= program.insts.length && |lowered_program|::insts_at(program, vid - 1u64).type_id == |types|::TYPE_BOOL;
+        let iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, val).range;
+        is_b && iv.known && iv.minimum == want && iv.maximum == want
+    }
+
+    machine normalize_bool_cond(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        cond_val: u32,
+        taken_true: bool8,
+        depth: u64
+    ) -> BoolBranchGuard
+        terminates by depth
+    {
+        let raw: u32 = |bounds|::unique_immutable_init(program, cond_val);
+        let loc: u32 = |bounds|::stable_local(program, cond_val);
+        let iid: u64 = raw as u64;
+        let outcome: BoolBranchGuard = match {
+            cond_val == 0u32 -> BoolBranchGuard { .. },
+            depth == 0u64 || iid == 0u64 || iid > program.insts.length ->
+                BoolBranchGuard {
+                    subject_val: raw,
+                    subject_local: loc,
+                    expect_true: taken_true,
+                    valid: raw != 0u32 || loc != |lowered_program|::LOCAL_NONE
+                },
+            _ -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, iid - 1u64);
+                match {
+                    row.op == |lowered_program|::OP_LOG_NOT && row.arg_a != 0u32 ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_a, !taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_EQ && is_bool_const(program, facts, verdict, row.arg_b, 1i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_a, taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_EQ && is_bool_const(program, facts, verdict, row.arg_b, 0i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_a, !taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_EQ && is_bool_const(program, facts, verdict, row.arg_a, 1i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_b, taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_EQ && is_bool_const(program, facts, verdict, row.arg_a, 0i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_b, !taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_NE && is_bool_const(program, facts, verdict, row.arg_b, 1i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_a, !taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_NE && is_bool_const(program, facts, verdict, row.arg_b, 0i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_a, taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_NE && is_bool_const(program, facts, verdict, row.arg_a, 1i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_b, !taken_true, depth - 1u64),
+                    row.op == |lowered_program|::OP_NE && is_bool_const(program, facts, verdict, row.arg_a, 0i128) ->
+                        normalize_bool_cond(program, facts, verdict, row.arg_b, taken_true, depth - 1u64),
+                    _ ->
+                        BoolBranchGuard {
+                            subject_val: raw,
+                            subject_local: loc,
+                            expect_true: taken_true,
+                            valid: raw != 0u32 || loc != |lowered_program|::LOCAL_NONE
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_unique_pred(
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        edge_idx: u64,
+        edge_end: u64,
+        acc: UniquePredBlock
+    ) -> UniquePredBlock
+        requires edge_idx <= edge_end && edge_end <= workspace.pred_sources.length
+        terminates by edge_end - edge_idx
+    {
+        let outcome: UniquePredBlock = match !acc.valid || edge_idx == edge_end {
+            true -> acc,
+            false -> {
+                let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
+                let next: UniquePredBlock = match {
+                    pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || !|flow|::block_checked_at(workspace, pred_local) ->
+                        UniquePredBlock { block_local: 0u64, found: false, valid: false },
+                    !|flow|::normal_exit_at(workspace, pred_local) -> acc,
+                    acc.found -> UniquePredBlock { block_local: 0u64, found: false, valid: false },
+                    _ -> UniquePredBlock { block_local: pred_local, found: true, valid: true }
+                };
+                find_unique_pred(workspace, owner_row, edge_idx + 1u64, edge_end, next)
+            }
+        };
+        outcome
+    }
+
+    machine extract_block_bool_guard(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner_row: |lowered_program|::LoweredMachine,
+        cur_local: u64,
+        depth: u64
+    ) -> BoolBranchGuard
+        terminates by depth
+    {
+        let outcome: BoolBranchGuard = match depth == 0u64 || cur_local >= (owner_row.block_count as u64) || (cur_local + 1u64) >= workspace.pred_offsets.length {
+            true -> BoolBranchGuard { .. },
+            false -> {
+                let estart: u64 = |flow|::pred_offsets_at(workspace, cur_local);
+                let eend: u64 = |flow|::pred_offsets_at(workspace, cur_local + 1u64);
+                match estart >= eend || eend > workspace.pred_sources.length {
+                    true -> BoolBranchGuard { .. },
+                    false -> {
+                        let up: UniquePredBlock = find_unique_pred(
+                            workspace,
+                            owner_row,
+                            estart,
+                            eend,
+                            UniquePredBlock { block_local: 0u64, found: false, valid: true }
+                        );
+                        let up_abs: u64 = (owner_row.block_start as u64) +| up.block_local;
+                        let cur_id: u64 = (owner_row.block_start as u64) +| cur_local +| 1u64;
+                        match !up.valid || !up.found || up_abs >= program.blocks.length {
+                            true -> BoolBranchGuard { .. },
+                            false -> {
+                                let up_blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, up_abs);
+                                match {
+                                    up_blk.terminator_kind == |lowered_program|::TERM_JUMP && (up_blk.term_target_true as u64) == cur_id ->
+                                        extract_block_bool_guard(program, facts, workspace, verdict, owner_row, up.block_local, depth - 1u64),
+                                    up_blk.terminator_kind == |lowered_program|::TERM_BRANCH && (up_blk.term_target_true as u64) == cur_id && (up_blk.term_target_false as u64) != cur_id ->
+                                        normalize_bool_cond(program, facts, verdict, up_blk.term_val_a, true, 4u64),
+                                    up_blk.terminator_kind == |lowered_program|::TERM_BRANCH && (up_blk.term_target_false as u64) == cur_id && (up_blk.term_target_true as u64) != cur_id ->
+                                        normalize_bool_cond(program, facts, verdict, up_blk.term_val_a, false, 4u64),
+                                    _ -> BoolBranchGuard { .. }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_two_jump_preds(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        def_blk_one: u64,
+        phi_id: u64,
+        edge_idx: u64,
+        edge_end: u64,
+        acc: TwoJumpPreds
+    ) -> TwoJumpPreds
+        requires edge_idx <= edge_end && edge_end <= workspace.pred_sources.length
+        terminates by edge_end - edge_idx
+    {
+        let outcome: TwoJumpPreds = match !acc.valid || edge_idx == edge_end {
+            true -> acc,
+            false -> {
+                let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
+                let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
+                let next: TwoJumpPreds = match {
+                    pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length || !|flow|::block_checked_at(workspace, pred_local) ->
+                        TwoJumpPreds { valid: false, .. },
+                    !|flow|::normal_exit_at(workspace, pred_local) -> acc,
+                    _ -> {
+                        let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
+                        match jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| def_blk_one
+                                || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= phi_id {
+                            true -> TwoJumpPreds { valid: false, .. },
+                            false ->
+                                match {
+                                    acc.count == 0u64 ->
+                                        TwoJumpPreds {
+                                            pred_a: pred_local,
+                                            val_a: jump.term_val_a,
+                                            pred_b: 0u64,
+                                            val_b: 0u32,
+                                            count: 1u64,
+                                            valid: true
+                                        },
+                                    acc.count == 1u64 ->
+                                        TwoJumpPreds {
+                                            pred_a: acc.pred_a,
+                                            val_a: acc.val_a,
+                                            pred_b: pred_local,
+                                            val_b: jump.term_val_a,
+                                            count: 2u64,
+                                            valid: true
+                                        },
+                                    _ -> TwoJumpPreds { valid: false, .. }
+                                }
+                        }
+                    }
+                };
+                collect_two_jump_preds(program, workspace, owner_row, def_blk_one, phi_id, edge_idx + 1u64, edge_end, next)
+            }
+        };
+        outcome
+    }
+
+    machine extract_two_arm_cond_phi(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner_row: |lowered_program|::LoweredMachine,
+        val_id: u32
+    ) -> TwoArmCondPhi {
+        let raw: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let iid: u64 = raw as u64;
+        let outcome: TwoArmCondPhi = match iid == 0u64 || iid > program.insts.length || iid > |checks|::MAX_CHECKED_VALUES || |lowered_program|::insts_at(
+                program,
+                iid - 1u64
+            ).op != |lowered_program|::OP_BLOCK_PARAM {
+            true -> TwoArmCondPhi { .. },
+            false -> {
+                let def_blk: u64 = |flow|::val_def_block_at(workspace, iid - 1u64) as u64;
+                match def_blk == 0u64 || def_blk >(owner_row.block_count as u64) || def_blk >= workspace.pred_offsets.length {
+                    true -> TwoArmCondPhi { .. },
+                    false -> {
+                        let estart: u64 = |flow|::pred_offsets_at(workspace, def_blk - 1u64);
+                        let eend: u64 = |flow|::pred_offsets_at(workspace, def_blk);
+                        match estart >= eend || eend > workspace.pred_sources.length {
+                            true -> TwoArmCondPhi { .. },
+                            false -> {
+                                let preds: TwoJumpPreds = collect_two_jump_preds(
+                                    program,
+                                    workspace,
+                                    owner_row,
+                                    def_blk,
+                                    iid,
+                                    estart,
+                                    eend,
+                                    TwoJumpPreds { valid: true, .. }
+                                );
+                                match !preds.valid || preds.count != 2u64 {
+                                    true -> TwoArmCondPhi { .. },
+                                    false -> {
+                                        let ga: BoolBranchGuard = extract_block_bool_guard(program, facts, workspace, verdict, owner_row, preds.pred_a, 4u64);
+                                        let gb: BoolBranchGuard = match ga.valid {
+                                            true -> extract_block_bool_guard(program, facts, workspace, verdict, owner_row, preds.pred_b, 4u64),
+                                            false -> BoolBranchGuard { .. }
+                                        };
+                                        match ga.valid && gb.valid && same_bool_subject(ga.subject_val, ga.subject_local, gb.subject_val, gb.subject_local)
+                                                && ga.expect_true != gb.expect_true {
+                                            false -> TwoArmCondPhi { .. },
+                                            true ->
+                                                match ga.expect_true {
+                                                    true ->
+                                                        TwoArmCondPhi {
+                                                            subject_val: ga.subject_val,
+                                                            subject_local: ga.subject_local,
+                                                            true_val: preds.val_a,
+                                                            false_val: preds.val_b,
+                                                            valid: true
+                                                        },
+                                                    false ->
+                                                        TwoArmCondPhi {
+                                                            subject_val: ga.subject_val,
+                                                            subject_local: ga.subject_local,
+                                                            true_val: preds.val_b,
+                                                            false_val: preds.val_a,
+                                                            valid: true
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Prove `left_val <= right_val` for `u64` fields constructed from conditional
+// adjustments around a shared pivot `P`: every incoming arm of `left_val` is
+// `<= P` (`P` or unsigned exact/saturating `P - d`) and every incoming arm of
+// `right_val` is `>= P` (`P` or proved exact unsigned `P + d`).
+machine ctor_phi_pivot_ordered(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner_slot: u64,
+    left_val: u32,
+    right_val: u32
+) -> bool8 {
+    let outcome: bool8 = match owner_slot >= program.machines.length || left_val == 0u32 || right_val == 0u32 {
+        true -> false,
+        false -> {
+            let owner_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
+            mutable pivots: [u32; 8];
+            let pcount: u64 = collect_left_pivots(program, workspace, owner_row, left_val, @mutable pivots, 0u64);
+            try_pivots(program, facts, workspace, verdict, owner_row, left_val, right_val, @pivots, pcount, 0u64)
+        }
+    };
+    outcome
+
+    machine same_u64_val(
+        program: @|lowered_program|::LoweredProgram,
+        lhs: u32,
+        rhs: u32
+    ) -> bool8 {
+        let li: u32 = |bounds|::unique_immutable_init(program, lhs);
+        let ri: u32 = |bounds|::unique_immutable_init(program, rhs);
+        let ll: u32 = |bounds|::stable_local(program, lhs);
+        let rl: u32 = |bounds|::stable_local(program, rhs);
+        lhs != 0u32 && rhs != 0u32 && (lhs == rhs || (li != 0u32 && li == ri) || (ll != |lowered_program|::LOCAL_NONE && ll == rl))
+    }
+
+    machine push_pivot(
+        pivots: @mutable [u32; 8],
+        count: u64,
+        candidate: u32
+    ) -> u64
+        requires count <= 8u64
+        ensures result <= 8u64
+    {
+        let outcome: u64 = match candidate != 0u32 && count < 8u64 {
+            true -> {
+                pivots[count] = candidate;
+                count + 1u64
+            },
+            false -> count
+        };
+        outcome
+    }
+
+    machine add_pivot_for_arm(
+        program: @|lowered_program|::LoweredProgram,
+        arm_val: u32,
+        pivots: @mutable [u32; 8],
+        count: u64
+    ) -> u64
+        requires count <= 8u64
+        ensures result <= 8u64
+    {
+        let raw: u32 = |bounds|::unique_immutable_init(program, arm_val);
+        let iid: u64 = raw as u64;
+        let c1: u64 = push_pivot(pivots, count, raw);
+        let outcome: u64 = match iid > 0u64 && iid <= program.insts.length {
+            false -> c1,
+            true -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, iid - 1u64);
+                match row.op == |lowered_program|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0u64 || row.imm_u64 == 3u64) {
+                    true -> push_pivot(pivots, c1, |bounds|::unique_immutable_init(program, row.arg_a)),
+                    false -> c1
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_phi_pivots(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        def_blk_one: u64,
+        phi_id: u64,
+        edge_idx: u64,
+        edge_end: u64,
+        pivots: @mutable [u32; 8],
+        count: u64
+    ) -> u64
+        requires count <= 8u64 && edge_idx <= edge_end && edge_end <= workspace.pred_sources.length
+        ensures result <= 8u64
+        terminates by edge_end - edge_idx
+    {
+        let outcome: u64 = match edge_idx == edge_end || count >= 8u64 {
+            true -> count,
+            false -> {
+                let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
+                let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
+                let next_count: u64 = match pred_local < (owner_row.block_count as u64) && pred_local < |flow|::MAX_MACHINE_BLOCKS && pred_abs < program.blocks.length
+                        && |flow|::block_checked_at(workspace, pred_local) && |flow|::normal_exit_at(workspace, pred_local) {
+                    false -> count,
+                    true -> {
+                        let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
+                        match jump.terminator_kind == |lowered_program|::TERM_JUMP && (jump.term_target_true as u64) == (owner_row.block_start as u64) +| def_blk_one
+                                && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < phi_id {
+                            true -> add_pivot_for_arm(program, jump.term_val_a, pivots, count),
+                            false -> count
+                        }
+                    }
+                };
+                collect_phi_pivots(program, workspace, owner_row, def_blk_one, phi_id, edge_idx + 1u64, edge_end, pivots, next_count)
+            }
+        };
+        outcome
+    }
+
+    machine collect_left_pivots(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        owner_row: |lowered_program|::LoweredMachine,
+        left_val: u32,
+        pivots: @mutable [u32; 8],
+        count: u64
+    ) -> u64
+        requires count <= 8u64
+        ensures result <= 8u64
+    {
+        let raw: u32 = |bounds|::unique_immutable_init(program, left_val);
+        let iid: u64 = raw as u64;
+        let outcome: u64 = match iid == 0u64 || iid > program.insts.length || iid > |checks|::MAX_CHECKED_VALUES {
+            true -> count,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, iid - 1u64);
+                match row.op == |lowered_program|::OP_BLOCK_PARAM {
+                    false -> add_pivot_for_arm(program, raw, pivots, count),
+                    true -> {
+                        let def_blk: u64 = |flow|::val_def_block_at(workspace, iid - 1u64) as u64;
+                        match def_blk == 0u64 || def_blk >(owner_row.block_count as u64) || def_blk >= workspace.pred_offsets.length {
+                            true -> count,
+                            false -> {
+                                let estart: u64 = |flow|::pred_offsets_at(workspace, def_blk - 1u64);
+                                let eend: u64 = |flow|::pred_offsets_at(workspace, def_blk);
+                                match estart < eend && eend <= workspace.pred_sources.length {
+                                    true -> collect_phi_pivots(program, workspace, owner_row, def_blk, iid, estart, eend, pivots, count),
+                                    false -> count
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine leaf_le_pivot(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val_id: u32,
+        pivot: u32
+    ) -> bool8 {
+        let raw: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let iid: u64 = raw as u64;
+        let outcome: bool8 = match same_u64_val(program, val_id, pivot) {
+            true -> true,
+            false ->
+                match iid == 0u64 || iid > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, iid - 1u64);
+                        let exact_ok: bool8 = row.imm_u64 == 0u64 && (iid - 1u64) < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
+                            verdict,
+                            iid - 1u64
+                        );
+                        let sat_ok: bool8 = row.imm_u64 == 3u64;
+                        row.op == |lowered_program|::OP_SUB && row.type_id == |types|::TYPE_U64 && (exact_ok || sat_ok) && same_u64_val(
+                            program,
+                            row.arg_a,
+                            pivot
+                        )
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine leaf_ge_pivot(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val_id: u32,
+        pivot: u32
+    ) -> bool8 {
+        let raw: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let iid: u64 = raw as u64;
+        let outcome: bool8 = match same_u64_val(program, val_id, pivot) {
+            true -> true,
+            false ->
+                match iid == 0u64 || iid > program.insts.length || (iid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+                        verdict,
+                        iid - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, iid - 1u64);
+                        row.op == |lowered_program|::OP_ADD && row.type_id == |types|::TYPE_U64 && row.imm_u64 == 0u64 && (same_u64_val(
+                            program,
+                            row.arg_a,
+                            pivot
+                        ) || same_u64_val(program, row.arg_b, pivot))
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_val_vs_pivot(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner_row: |lowered_program|::LoweredMachine,
+        root_val: u32,
+        pivot: u32,
+        want_le: bool8
+    ) -> bool8 {
+        mutable pending: [u32; 16];
+        pending[0] = root_val;
+        drain(program, workspace, verdict, owner_row, pivot, want_le, @mutable pending, 1u64, 32u64)
+
+        machine push_edges(
+            program: @|lowered_program|::LoweredProgram,
+            workspace: @|flow|::MachineCheckWorkspace,
+            owner_row: |lowered_program|::LoweredMachine,
+            def_blk_one: u64,
+            phi_id: u64,
+            pending: @mutable [u32; 16],
+            count: u64,
+            edge_idx: u64,
+            edge_end: u64,
+            saw: bool8
+        ) -> u64
+            requires count <= 16u64 && edge_idx <= edge_end && edge_end <= workspace.pred_sources.length
+            ensures result <= 16u64
+            terminates by edge_end - edge_idx
+        {
+            let outcome: u64 = match edge_idx == edge_end {
+                true ->
+                    match saw {
+                        true -> count,
+                        false -> 0u64
+                    },
+                false -> {
+                    let pred_local: u64 = |flow|::pred_sources_at(workspace, edge_idx);
+                    let pred_abs: u64 = (owner_row.block_start as u64) +| pred_local;
+                    match pred_local >= (owner_row.block_count as u64) || pred_local >= |flow|::MAX_MACHINE_BLOCKS || pred_abs >= program.blocks.length
+                            || !|flow|::block_checked_at(workspace, pred_local) {
+                        true -> 0u64,
+                        false -> {
+                            let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_abs);
+                            match {
+                                !|flow|::normal_exit_at(workspace, pred_local) ->
+                                    push_edges(program, workspace, owner_row, def_blk_one, phi_id, pending, count, edge_idx + 1u64, edge_end, saw),
+                                jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| def_blk_one || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= phi_id || count >= 16u64 ->
+                                    0u64,
+                                _ -> {
+                                    pending[count] = jump.term_val_a;
+                                    push_edges(program, workspace, owner_row, def_blk_one, phi_id, pending, count + 1u64, edge_idx + 1u64, edge_end, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine drain(
+            program: @|lowered_program|::LoweredProgram,
+            workspace: @|flow|::MachineCheckWorkspace,
+            verdict: @|checks|::CheckedProgramVerdict,
+            owner_row: |lowered_program|::LoweredMachine,
+            pivot: u32,
+            want_le: bool8,
+            pending: @mutable [u32; 16],
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel
+        {
+            let outcome: bool8 = match {
+                count == 0u64 -> true,
+                fuel == 0u64 -> false,
+                _ -> {
+                    let next_count: u64 = count - 1u64;
+                    let cur: u32 = pending[next_count];
+                    let raw: u32 = |bounds|::unique_immutable_init(program, cur);
+                    let iid: u64 = raw as u64;
+                    let direct_ok: bool8 = match want_le {
+                        true -> leaf_le_pivot(program, verdict, cur, pivot),
+                        false -> leaf_ge_pivot(program, verdict, cur, pivot)
+                    };
+                    match {
+                        direct_ok -> drain(program, workspace, verdict, owner_row, pivot, want_le, pending, next_count, fuel - 1u64),
+                        iid == 0u64 || iid > program.insts.length || iid > |checks|::MAX_CHECKED_VALUES || |lowered_program|::insts_at(program, iid - 1u64).op != |lowered_program|::OP_BLOCK_PARAM ->
+                            false,
+                        _ -> {
+                            let def_blk: u64 = |flow|::val_def_block_at(workspace, iid - 1u64) as u64;
+                            match def_blk == 0u64 || def_blk >(owner_row.block_count as u64) || def_blk >= workspace.pred_offsets.length {
+                                true -> false,
+                                false -> {
+                                    let estart: u64 = |flow|::pred_offsets_at(workspace, def_blk - 1u64);
+                                    let eend: u64 = |flow|::pred_offsets_at(workspace, def_blk);
+                                    match estart >= eend || eend > workspace.pred_sources.length {
+                                        true -> false,
+                                        false -> {
+                                            let pushed: u64 = push_edges(program, workspace, owner_row, def_blk, iid, pending, next_count, estart, eend, false);
+                                            match pushed > next_count {
+                                                true -> drain(program, workspace, verdict, owner_row, pivot, want_le, pending, pushed, fuel - 1u64),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine try_pivots(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner_row: |lowered_program|::LoweredMachine,
+        left_val: u32,
+        right_val: u32,
+        pivots: @[u32; 8],
+        pcount: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= pcount && pcount <= 8u64
+        terminates by pcount - idx
+    {
+        let outcome: bool8 = match idx == pcount {
+            true -> false,
+            false -> {
+                let p: u32 = pivots[idx];
+                match check_val_vs_pivot(program, workspace, verdict, owner_row, left_val, p, true) && check_val_vs_pivot(
+                        program,
+                        workspace,
+                        verdict,
+                        owner_row,
+                        right_val,
+                        p,
+                        false
+                    ) {
+                    true -> true,
+                    false -> try_pivots(program, facts, workspace, verdict, owner_row, left_val, right_val, pivots, pcount, idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine peer_exprs_match(
@@ -1844,7 +2673,7 @@ machine inputs(
                     match {
                         jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| block -> 0,
                         !|flow|::normal_exit_at(workspace, source) -> inputs(program, workspace, owner, block, id, record, field, pending, count, incoming + 1),
-                        count >= pending.length || jump.term_val_a == 0 || (jump.term_val_a as u64) >= id -> 0,
+                        count >= pending.length || jump.term_val_a == 0 || (jump.term_val_a as u64) == id -> 0,
                         _ -> {
                             pending[count] = Value {
                                 effect: 0,
@@ -2376,6 +3205,22 @@ public machine proves_lower(
                                 false,
                                 verdict
                             );
+                            let direct_cmp_len: bool8 = !direct_comparison && parameter_instruction != 0u32 && instruction.op == |lowered_program|::OP_COLLECTION_LENGTH
+                                && |preconditions|::comparison_holds(
+                                program,
+                                facts,
+                                workspace,
+                                owner_id,
+                                eval_block_id,
+                                block_local,
+                                |types|::TYPE_U64,
+                                relation,
+                                parameter_instruction,
+                                false,
+                                instruction.arg_a,
+                                true,
+                                verdict
+                            );
                             let incoming_dominators: |flow|::Dominators = |flow|::dominators_at(workspace, block_local);
                             let branch_ok: bool8 = scalar_branch_lower(
                                 program,
@@ -2386,8 +3231,24 @@ public machine proves_lower(
                                 item.strict,
                                 0u64
                             );
+                            let transitive_branch_ok: bool8 = !direct_parameter && !direct_comparison && !direct_cmp_len && !branch_ok && parameter_instruction != 0u32
+                                && scalar_branch_lower_via_param_cmp(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                owner_id,
+                                eval_block_id,
+                                block_local,
+                                parameter_instruction,
+                                |flow|::branches_slice(workspace),
+                                @incoming_dominators,
+                                raw_id,
+                                item.strict,
+                                0u64
+                            );
                             match {
-                                direct_parameter || direct_comparison || branch_ok ->
+                                direct_parameter || direct_comparison || direct_cmp_len || branch_ok || transitive_branch_ok ->
                                     drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, slot, fuel - 1u64),
                                 instruction.op == |lowered_program|::OP_BLOCK_PARAM -> {
                                     let def_block: u64 = |flow|::val_def_block_at(workspace, first_wide_raw_id - 1u64) as u64;
@@ -2479,6 +3340,24 @@ public machine proves_lower(
                                         false -> false
                                     }
                                 },
+                                instruction.op == |lowered_program|::OP_CALL && !item.strict -> {
+                                    let resolved_callee: u32 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a);
+                                    let ensures_field_bound_limit: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
+                                        true -> program.result_lower_bound_count,
+                                        false -> program.result_lower_bounds.length
+                                    };
+                                    let forwarded: u32 = match resolved_callee != |lowered_program|::MACHINE_NONE && (resolved_callee as u64) <= program.machines.length {
+                                        true -> find_callee_lower_arg(program, (resolved_callee as u64) - 1u64, instruction, 0u64, ensures_field_bound_limit),
+                                        false -> 0u32
+                                    };
+                                    match forwarded != 0u32 {
+                                        true -> {
+                                            work[slot] = LowerScalarWork { id: forwarded, block: block_local, strict: false };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        false -> false
+                                    }
+                                },
                                 _ -> false
                             }
                         }
@@ -2550,7 +3429,7 @@ public machine proves_lower(
                                     0u64,
                                 !|flow|::normal_exit_at(workspace, source) ->
                                     push_scalar_inputs(program, workspace, owner, block, id, strict, work, count, incoming + 1u64),
-                                count >= 64u64 || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                                count >= 64u64 || jump.term_val_a == 0u32 || (jump.term_val_a as u64) == id -> 0u64,
                                 _ -> {
                                     work[count] = LowerScalarWork { id: jump.term_val_a, block: source, strict: strict };
                                     push_scalar_inputs(program, workspace, owner, block, id, strict, work, count + 1u64, incoming + 1u64)
@@ -2561,6 +3440,296 @@ public machine proves_lower(
                 }
             };
             outcome
+        }
+
+        // Transitive dominating lower bound: if a dominating branch establishes
+        // `mid <= val_id` (or `mid < val_id`) and `param_inst < mid` (or `<= mid`
+        // when the branch is strict), then `param_inst < val_id` (or `<= val_id`).
+        machine scalar_branch_lower_via_param_cmp(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            workspace: @|flow|::MachineCheckWorkspace,
+            verdict: @|checks|::CheckedProgramVerdict,
+            owner_id: u32,
+            eval_block_id: u32,
+            block_local: u64,
+            param_inst: u32,
+            branches: @[|bounds|::Branch],
+            path: @|flow|::Dominators,
+            val_id: u32,
+            strict: bool8,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot
+        {
+            let outcome: bool8 = match slot >= branches.length || (slot >= path.positive.limit && slot >= path.negative.limit) {
+                true -> false,
+                false -> {
+                    let branch: |bounds|::Branch = branches[slot];
+                    let yes: bool8 = |bounds|::has_block(@path.positive, slot);
+                    let no: bool8 = |bounds|::has_block(@path.negative, slot);
+                    let direct: bool8 = cmp_transitive(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        owner_id,
+                        eval_block_id,
+                        block_local,
+                        param_inst,
+                        val_id,
+                        strict,
+                        branch.op,
+                        branch.left_value,
+                        branch.right_value,
+                        yes,
+                        no
+                    );
+                    let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lowered_program|::OP_LOG_AND) || (no && branch.op == |lowered_program|::OP_LOG_OR)) {
+                        true -> {
+                            mutable work_ids: [u32; 16];
+                            work_ids[0] = branch.left_value;
+                            work_ids[1] = branch.right_value;
+                            drain_transitive(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                owner_id,
+                                eval_block_id,
+                                block_local,
+                                param_inst,
+                                val_id,
+                                strict,
+                                @mutable work_ids,
+                                yes,
+                                2u64,
+                                32u64
+                            )
+                        },
+                        false -> false
+                    };
+                    match direct || unpacked {
+                        true -> true,
+                        false ->
+                            scalar_branch_lower_via_param_cmp(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                owner_id,
+                                eval_block_id,
+                                block_local,
+                                param_inst,
+                                branches,
+                                path,
+                                val_id,
+                                strict,
+                                slot + 1u64
+                            )
+                    }
+                }
+            };
+            outcome
+
+            machine param_rel_mid(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|types|::LoweredTypes,
+                workspace: @|flow|::MachineCheckWorkspace,
+                verdict: @|checks|::CheckedProgramVerdict,
+                owner_id: u32,
+                eval_block_id: u32,
+                block_local: u64,
+                param_inst: u32,
+                mid_val: u32,
+                need_strict: bool8
+            ) -> bool8 {
+                let mid_init: u32 = |bounds|::unique_immutable_init(program, mid_val);
+                let mid_inst: |lowered_program|::LoweredInst = |records|::instruction(program, mid_init);
+                let rel: |lowered_program|::ParameterRelation = match need_strict {
+                    true -> |lowered_program|::ParameterRelation::Less,
+                    false -> |lowered_program|::ParameterRelation::LessOrEqual
+                };
+                let direct_ok: bool8 = mid_val != 0u32 && |preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    owner_id,
+                    eval_block_id,
+                    block_local,
+                    |types|::TYPE_U64,
+                    rel,
+                    param_inst,
+                    false,
+                    mid_val,
+                    false,
+                    verdict
+                );
+                let len_ok: bool8 = !direct_ok && mid_init != 0u32 && mid_inst.op == |lowered_program|::OP_COLLECTION_LENGTH && mid_inst.arg_a != 0u32
+                    && |preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    owner_id,
+                    eval_block_id,
+                    block_local,
+                    |types|::TYPE_U64,
+                    rel,
+                    param_inst,
+                    false,
+                    mid_inst.arg_a,
+                    true,
+                    verdict
+                );
+                direct_ok || len_ok
+            }
+
+            machine cmp_transitive(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|types|::LoweredTypes,
+                workspace: @|flow|::MachineCheckWorkspace,
+                verdict: @|checks|::CheckedProgramVerdict,
+                owner_id: u32,
+                eval_block_id: u32,
+                block_local: u64,
+                param_inst: u32,
+                val_id: u32,
+                strict: bool8,
+                op: u8,
+                lhs: u32,
+                rhs: u32,
+                yes: bool8,
+                no: bool8
+            ) -> bool8 {
+                let ord_fwd: |bounds|::Order = |bounds|::order(op, yes, true);
+                let ord_rev: |bounds|::Order = |bounds|::order(op, yes, false);
+                let fwd_match: bool8 = yes != no && !ord_fwd.greater && (ord_fwd.less || ord_fwd.equal) && |bounds|::unique_immutable_init(program, rhs) == val_id;
+                let fwd_strict_needed: bool8 = strict && ord_fwd.equal;
+                let fwd_ok: bool8 = fwd_match && param_rel_mid(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    owner_id,
+                    eval_block_id,
+                    block_local,
+                    param_inst,
+                    lhs,
+                    fwd_strict_needed
+                );
+                let rev_match: bool8 = !fwd_ok && yes != no && !ord_rev.greater && (ord_rev.less || ord_rev.equal) && |bounds|::unique_immutable_init(
+                    program,
+                    lhs
+                ) == val_id;
+                let rev_strict_needed: bool8 = strict && ord_rev.equal;
+                let rev_ok: bool8 = rev_match && param_rel_mid(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    owner_id,
+                    eval_block_id,
+                    block_local,
+                    param_inst,
+                    rhs,
+                    rev_strict_needed
+                );
+                fwd_ok || rev_ok
+            }
+
+            machine drain_transitive(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|types|::LoweredTypes,
+                workspace: @|flow|::MachineCheckWorkspace,
+                verdict: @|checks|::CheckedProgramVerdict,
+                owner_id: u32,
+                eval_block_id: u32,
+                block_local: u64,
+                param_inst: u32,
+                val_id: u32,
+                strict: bool8,
+                work_ids: @mutable [u32; 16],
+                yes: bool8,
+                count: u64,
+                fuel: u64
+            ) -> bool8
+                requires count <= 16u64
+                terminates by fuel
+            {
+                let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
+                    true -> false,
+                    false -> {
+                        let next_count: u64 = count - 1u64;
+                        let raw: u32 = |bounds|::unique_immutable_init(program, work_ids[next_count]);
+                        let rid: u64 = raw as u64;
+                        match rid == 0u64 || rid > program.insts.length {
+                            true ->
+                                drain_transitive(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    owner_id,
+                                    eval_block_id,
+                                    block_local,
+                                    param_inst,
+                                    val_id,
+                                    strict,
+                                    work_ids,
+                                    yes,
+                                    next_count,
+                                    fuel - 1u64
+                                ),
+                            false -> {
+                                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, rid - 1u64);
+                                match {
+                                    cmp_transitive(program, facts, workspace, verdict, owner_id, eval_block_id, block_local, param_inst, val_id, strict, row.op, row.arg_a, row.arg_b, yes, !yes) ->
+                                        true,
+                                    ((yes && row.op == |lowered_program|::OP_LOG_AND) || (!yes && row.op == |lowered_program|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                        work_ids[next_count] = row.arg_a;
+                                        work_ids[next_count + 1u64] = row.arg_b;
+                                        drain_transitive(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            owner_id,
+                                            eval_block_id,
+                                            block_local,
+                                            param_inst,
+                                            val_id,
+                                            strict,
+                                            work_ids,
+                                            yes,
+                                            next_count + 2u64,
+                                            fuel - 1u64
+                                        )
+                                    },
+                                    _ ->
+                                        drain_transitive(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            owner_id,
+                                            eval_block_id,
+                                            block_local,
+                                            param_inst,
+                                            val_id,
+                                            strict,
+                                            work_ids,
+                                            yes,
+                                            next_count,
+                                            fuel - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+                outcome
+            }
         }
 
         machine scalar_branch_lower(
@@ -2702,7 +3871,7 @@ public machine proves_lower(
                             jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| block ->
                                 0u64,
                             !|flow|::normal_exit_at(workspace, source) -> lower_inputs(program, workspace, owner, block, id, pending, count, incoming + 1u64),
-                            count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                            count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) == id -> 0u64,
                             _ -> {
                                 pending[count] = LowerWork { id: jump.term_val_a, block: source };
                                 lower_inputs(program, workspace, owner, block, id, pending, count + 1u64, incoming + 1u64)

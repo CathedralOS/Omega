@@ -1022,14 +1022,33 @@ public machine compound(
         false -> test.left
     };
     let ordered: bool8 = comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_GE;
+    let strict_cmp: bool8 = comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GT;
+    let strict_upper: u64 = match comparison == |lowered_program|::OP_GT {
+        true -> test.left,
+        false -> test.right
+    };
+    let strict_lower: u64 = match comparison == |lowered_program|::OP_GT {
+        true -> test.right,
+        false -> test.left
+    };
+    let is_post: bool8 = match target {
+        |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
+        _ -> false
+    };
     let outcome: bool8 = match {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in |pb_root|::Target::Machine) ->
             false,
-        (comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_GT || comparison == |lowered_program|::OP_GE) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && retain_policy_length_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) ->
+        (comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_GT || comparison == |lowered_program|::OP_GE) && !is_post && retain_policy_length_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) ->
             true,
+        // Strict `ensures` bounds between a `result` field and a parameter or slice length
+        // (e.g. `ensures offset < result.next` or `ensures result.index < bytes.length`).
+        strict_cmp && is_post && |typed_syntax_side_table|::expr_types_get(typed, strict_lower) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, strict_upper) == |typed_syntax_side_table|::TYPE_U64 && strict_lower < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, strict_lower) != 0 && strict_upper < tables.expressions.nodes.length && ((|exprs|::expr_nodes_get(@tables.expressions, strict_upper) in |exprs|::ExpressionNode::Name) || (|exprs|::expr_nodes_get(@tables.expressions, strict_upper) in |exprs|::ExpressionNode::Member)) ->
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, strict_lower, strict_upper, false, true, true, program),
+        strict_cmp && is_post && |typed_syntax_side_table|::expr_types_get(typed, strict_lower) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, strict_upper) == |typed_syntax_side_table|::TYPE_U64 && strict_upper < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, strict_upper) != 0 && strict_lower < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, strict_lower) in |exprs|::ExpressionNode::Name) ->
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, strict_upper, strict_lower, true, false, true, program),
         // A field below a scalar parameter is an assumption only in requires.
         // The same shape on result must be proved at every normal exit.
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && (match target { |pb_root|::Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
+        ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && is_post ->
             retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
         !ordered && (comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GT) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, |typed_syntax_side_table|::expr_types_get(typed, test.left), comparison, test.left, test.right, program) ->
             true,
@@ -1187,6 +1206,42 @@ public machine compound(
                     }
                 }
             }
+        },
+        (comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_LT) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Divide -> {
+            let div_pair: Pair = binary_pair(tables, typed, test.right);
+            let q_val: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.left);
+            let q_num: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, div_pair.left);
+            let q_div: i128 = fixed_or_natural(tables, typed, prepared, div_pair.right);
+            div_pair.suffix == 0u64 && q_val.local != 0u32 && q_val.field == 0u32 && q_num.local != 0u32 && q_num.field == 0u32 && q_div >= 1i128
+                && q_div <= 18446744073709551615i128 && retain_guard(
+                program,
+                target,
+                |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                |lowered_program|::ScalarGuard::QuotientUpper {
+                    value: q_val,
+                    numerator: q_num,
+                    divisor: q_div as u64,
+                    strict: comparison == |lowered_program|::OP_LT
+                }
+            )
+        },
+        (comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.left).valid && binary_pair(tables, typed, test.left).operator in |exprs|::BinaryOperator::Divide -> {
+            let div_pair: Pair = binary_pair(tables, typed, test.left);
+            let q_val: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.right);
+            let q_num: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, div_pair.left);
+            let q_div: i128 = fixed_or_natural(tables, typed, prepared, div_pair.right);
+            div_pair.suffix == 0u64 && q_val.local != 0u32 && q_val.field == 0u32 && q_num.local != 0u32 && q_num.field == 0u32 && q_div >= 1i128
+                && q_div <= 18446744073709551615i128 && retain_guard(
+                program,
+                target,
+                |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                |lowered_program|::ScalarGuard::QuotientUpper {
+                    value: q_val,
+                    numerator: q_num,
+                    divisor: q_div as u64,
+                    strict: comparison == |lowered_program|::OP_GT
+                }
+            )
         },
         comparison == |lowered_program|::OP_LE && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Subtract -> {
             let difference: Pair = binary_pair(tables, typed, test.right);
@@ -2327,6 +2382,32 @@ machine extract_ensures_field_path_mode(
                                     out
                                 )
                             }
+                        }
+                    },
+                    |exprs|::ExpressionNode::SavedSubject { value } -> {
+                        let captured: |relocation|::PageHandle = |exprs|::captured_subject(
+                            @tables.expressions,
+                            value.capture,
+                            tables.text.sources[0].generation
+                        );
+                        let cap_idx: u64 = captured.arena_index as u64;
+                        match cap_idx > 0u64 && cap_idx <= slot && cap_idx <= tables.expressions.nodes.length {
+                            true ->
+                                walk(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    cap_idx - 1u64,
+                                    machine_row,
+                                    program,
+                                    reversed,
+                                    depth,
+                                    allow_index,
+                                    allow_shared_or_value,
+                                    out
+                                ),
+                            false -> false
                         }
                     },
                     _ -> false
@@ -5147,6 +5228,734 @@ public machine retain_result_case_disjunction(
     }
 }
 
+// Lower `(bound_param - result.field) >= sub_param`, `sub_param <= (bound_param - result.field)`,
+// `(result.field + sub_param) <= bound_param`, or `bound_param >= (result.field + sub_param)`
+// into an `EnsuresFieldBound` with `value_sub_param` set.
+data ParamOrLen [copy] {
+    local: u32;
+    is_length: bool8;
+}
+
+data MatchArmState [copy] {
+    covered: [u32; 16];
+    covered_count: u64;
+    has_wildcard_true: bool8;
+}
+
+machine retain_ensures_field_sub_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    row: |lowered_program|::LoweredMachine,
+    owner: u64,
+    pair: Pair,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_le: bool8 = pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_ge: bool8 = pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let outcome: bool8 = match !pair.valid || (!is_le && !is_ge) || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length
+            || |typed_syntax_side_table|::expr_types_get(typed, pair.left) != |typed_syntax_side_table|::TYPE_U64 || |typed_syntax_side_table|::expr_types_get(
+            typed,
+            pair.right
+        ) != |typed_syntax_side_table|::TYPE_U64 {
+        true -> false,
+        false -> {
+            let small_slot: u64 = match is_le {
+                true -> pair.left,
+                false -> pair.right
+            };
+            let large_slot: u64 = match is_le {
+                true -> pair.right,
+                false -> pair.left
+            };
+            let large_sub: Pair = binary_pair(tables, typed, large_slot);
+            let small_add: Pair = binary_pair(tables, typed, small_slot);
+            match {
+                large_sub.valid && (large_sub.operator in |exprs|::BinaryOperator::Subtract) ->
+                    emit_sub_bound(tables, resolved, typed, prepared, row, owner, large_sub.right, large_sub.left, small_slot, program),
+                small_add.valid && (small_add.operator in |exprs|::BinaryOperator::Add) ->
+                    emit_sub_bound(tables, resolved, typed, prepared, row, owner, small_add.left, large_slot, small_add.right, program) || emit_sub_bound(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        row,
+                        owner,
+                        small_add.right,
+                        large_slot,
+                        small_add.left,
+                        program
+                    ),
+                _ -> false
+            }
+        }
+    };
+    outcome
+
+    machine resolve_u64_param_or_len(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        row: |lowered_program|::LoweredMachine,
+        slot: u64,
+        program: @|lowered_program|::LoweredProgram
+    ) -> ParamOrLen {
+        let outcome: ParamOrLen = match slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length
+                || slot >= typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, slot) != |typed_syntax_side_table|::TYPE_U64 {
+            true -> ParamOrLen { .. },
+            false -> {
+                let is_name: bool8 = |resolved_syntax_side_table|::result_owner_get(resolved, slot) == 0u32 && (|exprs|::expr_nodes_get(
+                    @tables.expressions,
+                    slot
+                ) in |exprs|::ExpressionNode::Name);
+                let recv: u64 = match !is_name {
+                    true -> |pb_bool|::length_receiver(tables, typed, slot, false),
+                    false -> 0u64
+                };
+                let is_len: bool8 = !is_name && recv > 0u64 && recv <= resolved.expr_syms.length && recv <= typed.expr_types.length;
+                let local_id: u32 = match {
+                    is_name ->
+                        |lowered_program|::find_local_by_sym(
+                            program,
+                            row.param_start,
+                            row.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
+                        ),
+                    is_len ->
+                        |lowered_program|::find_local_by_sym(
+                            program,
+                            row.param_start,
+                            row.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, recv - 1u64)
+                        ),
+                    _ -> |lowered_program|::LOCAL_NONE
+                };
+                let lid: u64 = local_id as u64;
+                let ok: bool8 = lid > 0u64 && lid <= program.locals.length && lid <= (program.local_count as u64) && |lowered_program|::locals_at(
+                    program,
+                    lid - 1u64
+                ).is_param && match is_len {
+                    true ->
+                        recv > 0u64 && |lowered_program|::locals_at(program, lid - 1u64).type_id == |pb_root|::substituted_expr_type(
+                            resolved,
+                            typed,
+                            prepared,
+                            row,
+                            |typed_syntax_side_table|::expr_types_get(typed, recv - 1u64)
+                        ),
+                    false ->
+                        !|lowered_program|::locals_at(program, lid - 1u64).is_mutable && |lowered_program|::locals_at(program, lid - 1u64).type_id == |typed_syntax_side_table|::TYPE_U64
+                };
+                match ok {
+                    true -> ParamOrLen { local: local_id, is_length: is_len },
+                    false -> ParamOrLen { .. }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_sub_bound(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        row: |lowered_program|::LoweredMachine,
+        owner: u64,
+        field_slot: u64,
+        upper_slot: u64,
+        sub_slot: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable entry: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: owner, .. };
+        let path_ok: bool8 = extract_ensures_field_path(tables, resolved, typed, prepared, field_slot, row, program, false, @mutable entry) && entry.param_local == 0u32
+            && entry.prefix_depth == 1u64 && !entry.has_index && entry.suffix_depth == 0u64;
+        let bound_target: ParamOrLen = match path_ok {
+            true -> resolve_u64_param_or_len(tables, resolved, typed, prepared, row, upper_slot, program),
+            false -> ParamOrLen { .. }
+        };
+        let sub_target: ParamOrLen = match bound_target.local != 0u32 {
+            true -> resolve_u64_param_or_len(tables, resolved, typed, prepared, row, sub_slot, program),
+            false -> ParamOrLen { .. }
+        };
+        let outcome: bool8 = match sub_target.local != 0u32 {
+            false -> false,
+            true -> {
+                entry.value_param = bound_target.local;
+                entry.value_param_is_length = bound_target.is_length;
+                entry.value_sub_param = sub_target.local;
+                entry.value_sub_param_is_length = sub_target.is_length;
+                entry.lower = false;
+                entry.upper = true;
+                entry.strict = false;
+                |lowered_program|::append_ensures_field_bound(program, entry, row.sym_id)
+            }
+        };
+        outcome
+    }
+}
+
+// Lower exhaustive `ensures (match result { VariantA { } -> true/false, VariantB { x } -> <bounds> })`
+// into variant-guarded `EnsuresFieldBound` / `ResultExcludedVariant` rows. Fails closed and rolls back
+// partial rows if the subject is not `result`, any arm has guards/value patterns/unsupported conjuncts,
+// or any variant of the return sum type is uncovered.
+public machine retain_result_match(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    match_expr: |exprs|::TableMatchExpression,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let subj_idx: u64 = (match_expr.subjects.start.arena_index as u64) -| 1u64;
+    let arm_start: u64 = (match_expr.arms.start.arena_index as u64) -| 1u64;
+    let arm_count: u64 = match_expr.arms.count as u64;
+    let outcome: bool8 = match machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || match_expr.subjects.count != 1u32
+            || match_expr.subjects.start.arena_index == 0u32 || match_expr.subjects.start.generation != generation || subj_idx >= (tables.expressions.subject_count as u64)
+            || subj_idx >= tables.expressions.subjects.length || arm_count == 0u64 || match_expr.arms.start.arena_index == 0u32 || match_expr.arms.start.generation != generation
+            || arm_start > tables.expressions.arms.length || arm_count > tables.expressions.arms.length - arm_start {
+        true -> false,
+        false -> {
+            let target_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+            let cap: |exprs|::MatchSubjectCapture = |exprs|::expr_subjects_get(@tables.expressions, subj_idx);
+            let subj_slot: u64 = (cap.subject.arena_index as u64) -| 1u64;
+            let subj_ok: bool8 = (cap.purpose in |exprs|::SubjectCapturePurpose::Match) && cap.subject.generation == generation && cap.subject.arena_index > 0u32
+                && subj_slot < resolved.result_owner.length && subj_slot < typed.expr_types.length && target_row.sym_id != 0u32 && |resolved_syntax_side_table|::result_owner_get(
+                resolved,
+                subj_slot
+            ) == target_row.sym_id;
+            let ret_ty: u32 = match subj_ok {
+                true -> |typed_syntax_side_table|::expr_types_get(typed, subj_slot),
+                false -> |typed_syntax_side_table|::TYPE_NONE
+            };
+            let ret_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, ret_ty);
+            let sum_sym: u32 = match ret_kind == |typed_syntax_side_table|::TY_KIND_DATA || ret_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                true -> |typed_syntax_side_table|::type_data_a(@typed.pool, ret_ty),
+                false -> 0u32
+            };
+            match !subj_ok || sum_sym == 0u32 {
+                true -> false,
+                false -> {
+                    let saved_bounds: u64 = program.ensures_field_bound_count;
+                    let saved_excl: u64 = program.result_excluded_variant_count;
+                    mutable arm_state: MatchArmState = MatchArmState { .. };
+                    let arms_ok: bool8 = walk_arms(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target_row,
+                        machine_index,
+                        generation,
+                        sum_sym,
+                        arm_start,
+                        0u64,
+                        arm_count,
+                        @mutable arm_state,
+                        program
+                    );
+                    let exhaustive: bool8 = arms_ok && (arm_state.has_wildcard_true || (arm_state.covered_count <= 16u64 && all_sum_variants_covered(
+                        resolved,
+                        typed,
+                        sum_sym,
+                        @arm_state.covered[..],
+                        arm_state.covered_count,
+                        0u64,
+                        resolved.symbol_count as u64
+                    )));
+                    match exhaustive {
+                        true -> {
+                            match machine_index < |lowered_program|::MAX_ROW_COUNT {
+                                true -> {
+                                    _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        false -> {
+                            program.ensures_field_bound_count = saved_bounds;
+                            program.result_excluded_variant_count = saved_excl;
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine contains_variant(
+        covered: @[u32],
+        count: u64,
+        variant_sym: u32,
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= covered.length
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
+            true -> false,
+            false ->
+                match covered[index] == variant_sym {
+                    true -> true,
+                    false -> contains_variant(covered, count, variant_sym, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine all_sum_variants_covered(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        sum_sym: u32,
+        covered: @[u32],
+        covered_count: u64,
+        sym_slot: u64,
+        limit: u64
+    ) -> bool8
+        requires covered_count <= covered.length && sym_slot <= limit
+        terminates by limit - sym_slot
+    {
+        let outcome: bool8 = match sym_slot >= limit || sym_slot >= resolved.symbol_parent.length || sym_slot >= 4294967294u64 {
+            true -> covered_count > 0u64,
+            false -> {
+                let sym_id: u32 = (sym_slot + 1u64) as u32;
+                let is_child_variant: bool8 = |typed_syntax_side_table|::is_variant(typed, sym_id) && |resolved_syntax_side_table|::symbol_parent_get(
+                    resolved,
+                    sym_slot
+                ) == sum_sym;
+                match is_child_variant && !contains_variant(covered, covered_count, sym_id, 0u64) {
+                    true -> false,
+                    false -> all_sum_variants_covered(resolved, typed, sum_sym, covered, covered_count, sym_slot + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fields_binding_only(
+        tables: @|trees|::SyntaxTreeTables,
+        fields: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset >= count {
+            true -> true,
+            false -> {
+                let at: u64 = ((fields.start.arena_index as u64) -| 1u64) +| offset;
+                match fields.start.arena_index == 0u32 || fields.start.generation != generation || at >= (tables.expressions.match_field_count as u64)
+                        || at >= tables.expressions.match_fields.length {
+                    true -> false,
+                    false -> {
+                        let entry: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(@tables.expressions, at);
+                        match entry.action in |exprs|::MatchFieldAction::Equal {
+                            true -> false,
+                            false -> fields_binding_only(tables, fields, generation, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine flatten_arm_and(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        work: @mutable [u64],
+        work_count: u64,
+        out_items: @mutable [u64],
+        out_count: u64,
+        fuel: u64
+    ) -> u64
+        requires work_count <= work.length && out_count <= out_items.length
+        terminates by fuel
+    {
+        let outcome: u64 = match {
+            work_count == 0u64 -> out_count,
+            fuel == 0u64 -> 0u64,
+            _ -> {
+                let top: u64 = work_count - 1u64;
+                let slot: u64 = work[top];
+                match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> 0u64,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                match expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && work.length >= 2u64 && top <= work.length - 2u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        work[top] = right_idx - 1u64;
+                                        work[top + 1u64] = left_idx - 1u64;
+                                        flatten_arm_and(tables, generation, work, top + 2u64, out_items, out_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            _ ->
+                                match out_count < out_items.length {
+                                    false -> 0u64,
+                                    true -> {
+                                        out_items[out_count] = slot;
+                                        flatten_arm_and(tables, generation, work, top, out_items, out_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine stamp_variant(
+        program: @mutable |lowered_program|::LoweredProgram,
+        index: u64,
+        limit: u64,
+        variant_sym: u32
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index >= limit {
+            true -> {},
+            false -> {
+                mutable efb_row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                efb_row.guard_variant = variant_sym;
+                _ = |lowered_program|::set_ensures_field_bounds_at(program, index, efb_row);
+                stamp_variant(program, index + 1u64, limit, variant_sym)
+            }
+        };
+    }
+
+    machine lower_arm_conjuncts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target_row: |lowered_program|::LoweredMachine,
+        owner: u64,
+        items: @[u64],
+        index: u64,
+        count: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires index <= count && count <= items.length
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match index >= count {
+            true -> true,
+            false -> {
+                let slot: u64 = items[index];
+                let pair: Pair = binary_pair(tables, typed, slot);
+                let target: |pb_root|::Target = |pb_root|::Target::Machine { machine_index: owner, postcondition: true };
+                let ok: bool8 = match !pair.valid || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+                    true -> false,
+                    false -> {
+                        let is_eq: bool8 = pair.operator in |exprs|::BinaryOperator::Equal;
+                        let is_lt: bool8 = pair.operator in |exprs|::BinaryOperator::Less;
+                        let is_le: bool8 = pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+                        let is_gt: bool8 = pair.operator in |exprs|::BinaryOperator::Greater;
+                        let is_ge: bool8 = pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+                        match {
+                            !(is_eq || is_lt || is_le || is_gt || is_ge) -> false,
+                            is_eq ->
+                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, pair.left, pair.right, false, false, false, program)
+                                    || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    pair.right,
+                                    pair.left,
+                                    false,
+                                    false,
+                                    false,
+                                    program
+                                ),
+                            _ -> {
+                                let flipped: bool8 = is_gt || is_ge;
+                                let strict: bool8 = is_lt || is_gt;
+                                let lo_slot: u64 = match flipped {
+                                    true -> pair.right,
+                                    false -> pair.left
+                                };
+                                let hi_slot: u64 = match flipped {
+                                    true -> pair.left,
+                                    false -> pair.right
+                                };
+                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lo_slot, hi_slot, false, true, strict, program)
+                                    || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    hi_slot,
+                                    lo_slot,
+                                    true,
+                                    false,
+                                    strict,
+                                    program
+                                ) || (!strict && retain_ensures_field_sub_bound(tables, resolved, typed, prepared, target_row, owner, pair, program))
+                            }
+                        }
+                    }
+                };
+                match ok {
+                    true -> lower_arm_conjuncts(tables, resolved, typed, prepared, target_row, owner, items, index + 1u64, count, program),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target_row: |lowered_program|::LoweredMachine,
+        owner: u64,
+        generation: u32,
+        sum_sym: u32,
+        arm_start: u64,
+        offset: u64,
+        arm_count: u64,
+        arm_state: @mutable MatchArmState,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires offset <= arm_count && arm_start <= tables.expressions.arms.length && arm_count <= tables.expressions.arms.length - arm_start
+        terminates by arm_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match offset >= arm_count {
+            true -> true,
+            false -> {
+                let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, arm_start + offset);
+                let val_idx: u64 = arm.value.arena_index as u64;
+                let pat_idx: u64 = (arm.patterns.start.arena_index as u64) -| 1u64;
+                let arm_shape_ok: bool8 = arm.guard.arena_index == 0u32 && arm.value.generation == generation && val_idx > 0u64 && val_idx <= tables.expressions.nodes.length
+                    && val_idx <= tables.expressions.count;
+                let val_slot: u64 = val_idx -| 1u64;
+                match !arm_shape_ok {
+                    true -> false,
+                    false ->
+                        match arm.patterns.count == 0u32 {
+                            true -> {
+                                // Whole-row wildcard `_ -> true` (must be final arm)
+                                let is_true_lit: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, val_slot) {
+                                    |exprs|::ExpressionNode::Boolean { value } -> value,
+                                    _ -> false
+                                };
+                                match is_true_lit && offset + 1u64 == arm_count {
+                                    true -> {
+                                        arm_state.has_wildcard_true = true;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match arm.patterns.count != 1u32 || arm.patterns.start.arena_index == 0u32 || arm.patterns.start.generation != generation
+                                        || pat_idx >= (tables.expressions.pattern_count as u64) || pat_idx >= tables.expressions.patterns.length {
+                                    true -> false,
+                                    false ->
+                                        match |exprs|::expr_patterns_get(@tables.expressions, pat_idx) {
+                                            |exprs|::MatchPattern::Wildcard -> {
+                                                let is_true_lit: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, val_slot) {
+                                                    |exprs|::ExpressionNode::Boolean { value } -> value,
+                                                    _ -> false
+                                                };
+                                                match is_true_lit && offset + 1u64 == arm_count {
+                                                    true -> {
+                                                        arm_state.has_wildcard_true = true;
+                                                        true
+                                                    },
+                                                    false -> false
+                                                }
+                                            },
+                                            |exprs|::MatchPattern::Value { value as pat_val } -> {
+                                                let pat_val_idx: u64 = pat_val.arena_index as u64;
+                                                let pat_val_ok: bool8 = pat_val.generation == generation && pat_val_idx > 0u64 && pat_val_idx <= resolved.expr_syms.length;
+                                                let variant_sym: u32 = match pat_val_ok {
+                                                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, pat_val_idx - 1u64),
+                                                    false -> 0u32
+                                                };
+                                                let vslot: u64 = (variant_sym as u64) -| 1u64;
+                                                let ccount: u64 = arm_state.covered_count;
+                                                let variant_ok: bool8 = variant_sym != 0u32 && |typed_syntax_side_table|::is_variant(typed, variant_sym)
+                                                    && vslot < resolved.symbol_parent.length && |resolved_syntax_side_table|::symbol_parent_get(resolved, vslot) == sum_sym
+                                                    && ccount < 16u64 && !contains_variant(@arm_state.covered[..], ccount, variant_sym, 0u64);
+                                                match !variant_ok {
+                                                    true -> false,
+                                                    false -> {
+                                                        arm_state.covered[ccount] = variant_sym;
+                                                        arm_state.covered_count = ccount + 1u64;
+                                                        let body_ok: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, val_slot) {
+                                                            |exprs|::ExpressionNode::Boolean { value } ->
+                                                                match value {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        |lowered_program|::append_result_excluded_variant(
+                                                                            program,
+                                                                            |lowered_program|::ResultExcludedVariant {
+                                                                                owner: owner,
+                                                                                variant_symbol: variant_sym
+                                                                            },
+                                                                            target_row.sym_id
+                                                                        )
+                                                                },
+                                                            _ -> false
+                                                        };
+                                                        match body_ok {
+                                                            false -> false,
+                                                            true ->
+                                                                walk_arms(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    target_row,
+                                                                    owner,
+                                                                    generation,
+                                                                    sum_sym,
+                                                                    arm_start,
+                                                                    offset + 1u64,
+                                                                    arm_count,
+                                                                    arm_state,
+                                                                    program
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            |exprs|::MatchPattern::Destructure { pattern } -> {
+                                                let head_idx: u64 = pattern.head.arena_index as u64;
+                                                let head_ok: bool8 = pattern.guard.arena_index == 0u32 && pattern.condition.arena_index == 0u32
+                                                    && pattern.proof_selectors.count == 0u32 && pattern.subject_binding.arena_index == 0u32 && pattern.head.generation == generation
+                                                    && head_idx > 0u64 && head_idx <= resolved.expr_syms.length && fields_binding_only(
+                                                    tables,
+                                                    pattern.fields,
+                                                    generation,
+                                                    0u64,
+                                                    pattern.fields.count as u64
+                                                );
+                                                let variant_sym: u32 = match head_ok {
+                                                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, head_idx - 1u64),
+                                                    false -> 0u32
+                                                };
+                                                let vslot: u64 = (variant_sym as u64) -| 1u64;
+                                                let ccount: u64 = arm_state.covered_count;
+                                                let variant_ok: bool8 = variant_sym != 0u32 && |typed_syntax_side_table|::is_variant(typed, variant_sym)
+                                                    && vslot < resolved.symbol_parent.length && |resolved_syntax_side_table|::symbol_parent_get(resolved, vslot) == sum_sym
+                                                    && ccount < 16u64 && !contains_variant(@arm_state.covered[..], ccount, variant_sym, 0u64);
+                                                match !variant_ok {
+                                                    true -> false,
+                                                    false -> {
+                                                        arm_state.covered[ccount] = variant_sym;
+                                                        arm_state.covered_count = ccount + 1u64;
+                                                        let body_ok: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, val_slot) {
+                                                            |exprs|::ExpressionNode::Boolean { value } ->
+                                                                match value {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        |lowered_program|::append_result_excluded_variant(
+                                                                            program,
+                                                                            |lowered_program|::ResultExcludedVariant {
+                                                                                owner: owner,
+                                                                                variant_symbol: variant_sym
+                                                                            },
+                                                                            target_row.sym_id
+                                                                        )
+                                                                },
+                                                            _ -> {
+                                                                mutable conj_work: [u64; 16];
+                                                                mutable conj_items: [u64; 16];
+                                                                conj_work[0] = val_slot;
+                                                                let item_count: u64 = flatten_arm_and(
+                                                                    tables,
+                                                                    generation,
+                                                                    @mutable conj_work[..],
+                                                                    1u64,
+                                                                    @mutable conj_items[..],
+                                                                    0u64,
+                                                                    32u64
+                                                                );
+                                                                let before_bounds: u64 = program.ensures_field_bound_count;
+                                                                let conj_ok: bool8 = item_count > 0u64 && item_count <= 16u64 && lower_arm_conjuncts(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    target_row,
+                                                                    owner,
+                                                                    @conj_items[..],
+                                                                    0u64,
+                                                                    item_count,
+                                                                    program
+                                                                );
+                                                                let after_bounds: u64 = program.ensures_field_bound_count;
+                                                                match conj_ok && before_bounds <= after_bounds && after_bounds <= program.ensures_field_bounds.length {
+                                                                    true -> {
+                                                                        stamp_variant(program, before_bounds, after_bounds, variant_sym);
+                                                                        true
+                                                                    },
+                                                                    false -> false
+                                                                }
+                                                            }
+                                                        };
+                                                        match body_ok {
+                                                            true ->
+                                                                walk_arms(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    target_row,
+                                                                    owner,
+                                                                    generation,
+                                                                    sum_sym,
+                                                                    arm_start,
+                                                                    offset + 1u64,
+                                                                    arm_count,
+                                                                    arm_state,
+                                                                    program
+                                                                ),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Lower unsigned `requires x < K || x - K <= M` (and `<= K` / `< M` / symmetric arm order)
 // into a tightened `EntryRange::Bounded { minimum: 0, maximum: upper }` on `x`.
 public machine retain_sub_upper_disjunction(
@@ -5898,6 +6707,342 @@ machine retain_policy_length_bound(
         }
     };
     outcome
+}
+
+// Retain a piecewise postcondition disjunction whose every arm is a conjunction
+// of 1..2 parameter-to-parameter comparisons and `result == param_k`
+// (for example `clamp_u64`: `(value < lower && result == lower) || ...`).
+// Fails closed (`false`) if any arm has an unsupported shape or overflows bounds.
+public machine retain_result_guarded_equality_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    machine_index: u64,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable arm_slots: [u64; 4];
+    mutable work: [u64; 8];
+    work[0] = right_slot;
+    work[1] = left_slot;
+    let arm_count: u64 = flatten_or(tables, generation, @mutable work, 2u64, @mutable arm_slots, 0u64, 32u64);
+    let outcome: bool8 = match arm_count == 0u64 || arm_count > 4u64 {
+        true -> false,
+        false -> {
+            mutable row: |lowered_program|::ResultGuardedEquality = |lowered_program|::ResultGuardedEquality {
+                owner: machine_index,
+                arm_count: arm_count as u8,
+                ..
+            };
+            match parse_arms(tables, resolved, typed, prepared, target, generation, @arm_slots, 0u64, arm_count, @mutable row, program) {
+                true -> |lowered_program|::append_result_guarded_equality(program, row),
+                false -> false
+            }
+        }
+    };
+    outcome
+
+    machine rel_tag(
+        op: |exprs|::BinaryOperator
+    ) -> u8 {
+        let outcome: u8 = match op {
+            |exprs|::BinaryOperator::Less -> 0u8,
+            |exprs|::BinaryOperator::LessOrEqual -> 1u8,
+            |exprs|::BinaryOperator::Greater -> 2u8,
+            |exprs|::BinaryOperator::GreaterOrEqual -> 3u8,
+            |exprs|::BinaryOperator::Equal -> 4u8,
+            _ -> 255u8
+        };
+        outcome
+    }
+
+    machine flatten_or(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        work: @mutable [u64; 8],
+        w_count: u64,
+        arms: @mutable [u64; 4],
+        a_count: u64,
+        fuel: u64
+    ) -> u64
+        requires w_count <= 8u64 && a_count <= 4u64
+        ensures result <= 4u64
+        terminates by fuel
+    {
+        let outcome: u64 = match {
+            w_count == 0u64 -> a_count,
+            fuel == 0u64 -> 0u64,
+            _ -> {
+                let top: u64 = w_count - 1u64;
+                let slot: u64 = work[top];
+                match slot >= tables.expressions.nodes.length {
+                    true -> 0u64,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Or -> {
+                                let la: u64 = expression.left.arena_index as u64;
+                                let rb: u64 = expression.right.arena_index as u64;
+                                match la > 0u64 && rb > 0u64 && expression.left.generation == generation && expression.right.generation == generation
+                                        && top + 2u64 <= 8u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        work[top] = rb - 1u64;
+                                        work[top + 1u64] = la - 1u64;
+                                        flatten_or(tables, generation, work, top + 2u64, arms, a_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            _ ->
+                                match a_count < 4u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        arms[a_count] = slot;
+                                        flatten_or(tables, generation, work, top, arms, a_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine flatten_and(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        work: @mutable [u64; 8],
+        w_count: u64,
+        parts: @mutable [u64; 3],
+        p_count: u64,
+        fuel: u64
+    ) -> u64
+        requires w_count <= 8u64 && p_count <= 3u64
+        ensures result <= 3u64
+        terminates by fuel
+    {
+        let outcome: u64 = match {
+            w_count == 0u64 -> p_count,
+            fuel == 0u64 -> 0u64,
+            _ -> {
+                let top: u64 = w_count - 1u64;
+                let slot: u64 = work[top];
+                match slot >= tables.expressions.nodes.length {
+                    true -> 0u64,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::And -> {
+                                let la: u64 = expression.left.arena_index as u64;
+                                let rb: u64 = expression.right.arena_index as u64;
+                                match la > 0u64 && rb > 0u64 && expression.left.generation == generation && expression.right.generation == generation
+                                        && top + 2u64 <= 8u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        work[top] = rb - 1u64;
+                                        work[top + 1u64] = la - 1u64;
+                                        flatten_and(tables, generation, work, top + 2u64, parts, p_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            _ ->
+                                match p_count < 3u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        parts[p_count] = slot;
+                                        flatten_and(tables, generation, work, top, parts, p_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_result_expr(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        slot: u64
+    ) -> bool8 {
+        slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
+            && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE
+    }
+
+    machine parse_arm_parts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        generation: u32,
+        parts: @[u64; 3],
+        p_idx: u64,
+        p_count: u64,
+        arm_idx: u64,
+        row: @mutable |lowered_program|::ResultGuardedEquality,
+        program: @|lowered_program|::LoweredProgram
+    ) -> bool8
+        requires p_idx <= p_count && p_count <= 3u64 && arm_idx < 4u64
+        terminates by p_count - p_idx
+    {
+        let outcome: bool8 = match p_idx == p_count {
+            true -> row.result_params[arm_idx] != 0u32 && row.cmp_counts[arm_idx] > 0u8,
+            false -> {
+                let slot: u64 = parts[p_idx];
+                match slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let la: u64 = expression.left.arena_index as u64;
+                                let rb: u64 = expression.right.arena_index as u64;
+                                let tag: u8 = rel_tag(expression.operator);
+                                match la == 0u64 || rb == 0u64 || expression.left.generation != generation || expression.right.generation != generation
+                                        || tag == 255u8 {
+                                    true -> false,
+                                    false -> {
+                                        let l_slot: u64 = la - 1u64;
+                                        let r_slot: u64 = rb - 1u64;
+                                        let l_is_res: bool8 = is_result_expr(tables, resolved, l_slot);
+                                        let r_is_res: bool8 = is_result_expr(tables, resolved, r_slot);
+                                        match {
+                                            tag == 4u8 && l_is_res && !r_is_res && row.result_params[arm_idx] == 0u32 -> {
+                                                let rs: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, r_slot);
+                                                match rs.local != 0u32 && rs.field == 0u32 && !rs.is_length {
+                                                    false -> false,
+                                                    true -> {
+                                                        row.result_params[arm_idx] = rs.local;
+                                                        parse_arm_parts(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            target,
+                                                            generation,
+                                                            parts,
+                                                            p_idx + 1u64,
+                                                            p_count,
+                                                            arm_idx,
+                                                            row,
+                                                            program
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            tag == 4u8 && r_is_res && !l_is_res && row.result_params[arm_idx] == 0u32 -> {
+                                                let ls: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, l_slot);
+                                                match ls.local != 0u32 && ls.field == 0u32 && !ls.is_length {
+                                                    false -> false,
+                                                    true -> {
+                                                        row.result_params[arm_idx] = ls.local;
+                                                        parse_arm_parts(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            target,
+                                                            generation,
+                                                            parts,
+                                                            p_idx + 1u64,
+                                                            p_count,
+                                                            arm_idx,
+                                                            row,
+                                                            program
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            !l_is_res && !r_is_res && row.cmp_counts[arm_idx] < 2u8 -> {
+                                                let ls: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, l_slot);
+                                                let rs: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, r_slot);
+                                                let c_idx: u64 = (arm_idx * 2u64) + (row.cmp_counts[arm_idx] as u64);
+                                                match ls.local != 0u32 && ls.field == 0u32 && !ls.is_length && rs.local != 0u32 && rs.field == 0u32
+                                                        && !rs.is_length && c_idx < 8u64 {
+                                                    false -> false,
+                                                    true -> {
+                                                        row.cmp_lhs[c_idx] = ls.local;
+                                                        row.cmp_rhs[c_idx] = rs.local;
+                                                        row.cmp_rel[c_idx] = tag;
+                                                        row.cmp_counts[arm_idx] = row.cmp_counts[arm_idx] + 1u8;
+                                                        parse_arm_parts(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            target,
+                                                            generation,
+                                                            parts,
+                                                            p_idx + 1u64,
+                                                            p_count,
+                                                            arm_idx,
+                                                            row,
+                                                            program
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine parse_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        generation: u32,
+        arms: @[u64; 4],
+        arm_idx: u64,
+        arm_count: u64,
+        row: @mutable |lowered_program|::ResultGuardedEquality,
+        program: @|lowered_program|::LoweredProgram
+    ) -> bool8
+        requires arm_idx <= arm_count && arm_count <= 4u64
+        terminates by arm_count - arm_idx
+    {
+        let outcome: bool8 = match arm_idx == arm_count {
+            true -> true,
+            false -> {
+                mutable parts: [u64; 3];
+                mutable and_work: [u64; 8];
+                and_work[0] = arms[arm_idx];
+                let p_count: u64 = flatten_and(tables, generation, @mutable and_work, 1u64, @mutable parts, 0u64, 32u64);
+                match p_count >= 2u64 && p_count <= 3u64 && parse_arm_parts(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        generation,
+                        @parts,
+                        0u64,
+                        p_count,
+                        arm_idx,
+                        row,
+                        program
+                    ) {
+                    false -> false,
+                    true -> parse_arms(tables, resolved, typed, prepared, target, generation, arms, arm_idx + 1u64, arm_count, row, program)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Lower indexed parameter element comparisons in machine `requires` clauses:

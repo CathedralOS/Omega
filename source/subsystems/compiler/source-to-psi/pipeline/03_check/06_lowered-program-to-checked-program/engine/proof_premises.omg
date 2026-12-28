@@ -211,7 +211,8 @@ machine guard_fact(
         |lowered_program|::ScalarGuard::NotEqual { .. } -> |graph|::INVALID,
         |lowered_program|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
         |lowered_program|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
-        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID
+        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::QuotientUpper { .. } -> |graph|::INVALID
     };
     outcome
 }

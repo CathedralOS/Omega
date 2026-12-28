@@ -660,7 +660,207 @@ machine direct_upper_any(
     bound: |lowered_program|::EnsuresFieldBound
 ) -> bool8 {
     !bound.is_length && bound.byte_domain_mask == 0u8 && bound.owner == owner && bound.param_local == 0 && bound.result_peer == 0 && bound.prefix_depth == 1
-        && bound.prefix_offsets[0] == field && !bound.has_index && bound.suffix_depth == 0 && bound.upper
+        && bound.prefix_offsets[0] == field && !bound.has_index && bound.suffix_depth == 0 && bound.upper && bound.guard_variant == 0u32 && bound.value_sub_param == 0u32
+}
+
+public machine result_bound_argument_for_variant(
+    program: @|lowered_program|::LoweredProgram,
+    call: |lowered_program|::LoweredInst,
+    owner: u64,
+    field: u32,
+    variant: u32,
+    allow_strict: bool8,
+    bound: |lowered_program|::EnsuresFieldBound
+) -> u32 {
+    let shape_ok: bool8 = !bound.is_length && bound.byte_domain_mask == 0u8 && bound.owner == owner && bound.param_local == 0u32 && bound.result_peer == 0u32
+        && bound.prefix_depth == 1u64 && bound.prefix_offsets[0] == field && !bound.has_index && bound.suffix_depth == 0u64 && bound.upper && !bound.lower
+        && (!bound.strict || allow_strict) && bound.guard_field == 0u32 && bound.guard_variant == variant && bound.value_sub_param == 0u32;
+    let outcome: u32 = match {
+        !shape_ok -> 0u32,
+        owner >= program.machines.length || owner >= (program.machine_count as u64) || |lowered_program|::residual_ensures_at(program, owner) -> 0u32,
+        _ -> {
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            let param: u64 = bound.value_param as u64;
+            let start: u64 = callee.param_start as u64;
+            let offset: u64 = param -| (start + 1u64);
+            let slot: u64 = (call.arg_b as u64) +| offset;
+            match call.op == |lowered_program|::OP_CALL && call.type_id == callee.return_type && param > start && offset < (callee.param_count as u64)
+                    && slot < program.arg_count && slot < program.args.length {
+                true -> |lowered_program|::args_at(program, slot),
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+public data FieldSumBoundTarget [copy] {
+    matched: bool8;
+    arg_val: u32;
+    is_length: bool8;
+}
+
+// Prove `lhs_val + rhs_val <= bound` from a proved `EnsuresFieldBound` with `value_sub_param != 0`
+// (`(bound - result.field) >= sub`, equivalently `result.field + sub <= bound`), verifying `payload_case`
+// when `lhs_val` is a sum payload projection (`OP_FIELD_READ` with `imm_u64 != 0`).
+public machine field_plus_val_le_bound(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    lhs_val: u32,
+    rhs_val: u32
+) -> FieldSumBoundTarget {
+    let lhs_init: u32 = |bounds|::unique_immutable_init(program, lhs_val);
+    let lhs_slot: u64 = (lhs_init as u64) -| 1u64;
+    let read: |lowered_program|::LoweredInst = instruction(program, lhs_init);
+    let producer: u32 = match read.op == |lowered_program|::OP_FIELD_READ && read.type_id == |types|::TYPE_U64 && read.arg_b < 4294967295u32 && read.imm_u64 <= 4294967295u64 {
+        true -> result_call(program, read.arg_a),
+        false -> 0u32
+    };
+    let variant: u32 = match read.imm_u64 <= 4294967295u64 {
+        true -> read.imm_u64 as u32,
+        false -> 0u32
+    };
+    let variant_ok: bool8 = variant == 0u32 || (lhs_init != 0u32 && lhs_slot < |checks|::MAX_CHECKED_VALUES && |checks|::payload_case_at(verdict, lhs_slot) == variant);
+    let outcome: FieldSumBoundTarget = match producer == 0u32 || rhs_val == 0u32 || !variant_ok {
+        true -> FieldSumBoundTarget { .. },
+        false -> {
+            let call: |lowered_program|::LoweredInst = instruction(program, producer);
+            let cid: u64 = |lowered_program|::find_machine_by_spec(program, call.arg_a) as u64;
+            let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                true -> program.ensures_field_bound_count,
+                false -> program.ensures_field_bounds.length
+            };
+            match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length || |lowered_program|::residual_ensures_at(
+                    program,
+                    cid - 1u64
+                ) || |lowered_program|::machines_at(program, cid - 1u64).return_type != call.type_id || limit == 0u64 {
+                true -> FieldSumBoundTarget { .. },
+                false ->
+                    scan_sub_bounds(
+                        program,
+                        facts,
+                        verdict,
+                        cid - 1u64,
+                        |lowered_program|::machines_at(program, cid - 1u64),
+                        call,
+                        read.arg_b,
+                        variant,
+                        rhs_val,
+                        0u64,
+                        limit
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine actual_for_param(
+        program: @|lowered_program|::LoweredProgram,
+        callee: |lowered_program|::LoweredMachine,
+        call: |lowered_program|::LoweredInst,
+        param_local: u32
+    ) -> u32 {
+        let p_id: u64 = param_local as u64;
+        let pstart: u64 = callee.param_start as u64;
+        let off: u64 = (p_id -| pstart) -| 1u64;
+        let pos: u64 = (call.arg_b as u64) +| off;
+        transition p_id > pstart && off < (callee.param_count as u64) && off < call.imm_u64 && pos < (program.arg_count as u64) && pos < program.args.length {
+            true -> |lowered_program|::args_at(program, pos),
+            false -> 0u32
+        }
+    }
+
+    machine rhs_fits_sub(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        rhs_val: u32,
+        sub_arg: u32,
+        sub_is_length: bool8
+    ) -> bool8 {
+        let rhs_slot: u64 = (rhs_val as u64) -| 1u64;
+        let rhs_known: bool8 = rhs_val != 0u32 && rhs_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, rhs_slot);
+        let rhs_iv: |checks|::Interval = match rhs_known {
+            true -> |checks|::value_range_at(verdict, rhs_slot),
+            false -> |checks|::Interval { .. }
+        };
+        let sub_init: u32 = |bounds|::unique_immutable_init(program, sub_arg);
+        let sub_inst: |lowered_program|::LoweredInst = instruction(program, sub_init);
+        let rhs_init: u32 = |bounds|::unique_immutable_init(program, rhs_val);
+        let rhs_inst: |lowered_program|::LoweredInst = instruction(program, rhs_init);
+        let outcome: bool8 = match sub_is_length {
+            true -> {
+                let const_len_ok: bool8 = rhs_known && rhs_iv.minimum >= 0i128 && (sub_inst.op == |lowered_program|::OP_CONST_BYTES || sub_inst.op == |lowered_program|::OP_ARRAY_INIT)
+                    && rhs_iv.maximum <= (sub_inst.arg_b as i128);
+                let sub_carrier: u32 = |types|::reference_carrier(@facts.pool, sub_inst.type_id as u32);
+                let fixed_arr_ok: bool8 = !const_len_ok && rhs_known && rhs_iv.minimum >= 0i128 && |types|::type_kind(@facts.pool, sub_carrier) == |types|::TY_KIND_ARRAY
+                    && rhs_iv.maximum <= (|types|::type_data_b(@facts.pool, sub_carrier) as i128);
+                let sub_col: u32 = |bounds|::stable_collection_local(program, facts, sub_arg);
+                let same_len_ok: bool8 = !const_len_ok && !fixed_arr_ok && rhs_inst.op == |lowered_program|::OP_COLLECTION_LENGTH && sub_col != 0u32
+                    && |bounds|::stable_collection_local(program, facts, rhs_inst.arg_a) == sub_col;
+                const_len_ok || fixed_arr_ok || same_len_ok
+            },
+            false -> {
+                let sub_slot: u64 = (sub_arg as u64) -| 1u64;
+                let sub_known: bool8 = sub_arg != 0u32 && sub_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, sub_slot);
+                let sub_iv: |checks|::Interval = match sub_known {
+                    true -> |checks|::value_range_at(verdict, sub_slot),
+                    false -> |checks|::Interval { .. }
+                };
+                let same_val: bool8 = rhs_val == sub_arg || (|bounds|::stable_local(program, rhs_val) != |lowered_program|::LOCAL_NONE && |bounds|::stable_local(
+                    program,
+                    rhs_val
+                ) == |bounds|::stable_local(program, sub_arg));
+                same_val || (rhs_known && sub_known && rhs_iv.minimum >= 0i128 && rhs_iv.maximum <= sub_iv.minimum)
+            }
+        };
+        outcome
+    }
+
+    machine scan_sub_bounds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: u64,
+        callee: |lowered_program|::LoweredMachine,
+        call: |lowered_program|::LoweredInst,
+        field_off: u32,
+        variant: u32,
+        rhs_val: u32,
+        index: u64,
+        limit: u64
+    ) -> FieldSumBoundTarget
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: FieldSumBoundTarget = match index >= limit {
+            true -> FieldSumBoundTarget { .. },
+            false -> {
+                let row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                let shape_ok: bool8 = row.owner == owner && row.param_local == 0u32 && row.result_peer == 0u32 && row.guard_field == 0u32 && row.guard_variant == variant
+                    && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_off && !row.has_index && row.suffix_depth == 0u64 && !row.is_length
+                    && row.byte_domain_mask == 0u8 && row.upper && !row.lower && !row.strict && row.value_param != 0u32 && row.value_sub_param != 0u32;
+                let bound_arg: u32 = match shape_ok {
+                    true -> actual_for_param(program, callee, call, row.value_param),
+                    false -> 0u32
+                };
+                let sub_arg: u32 = match bound_arg != 0u32 {
+                    true -> actual_for_param(program, callee, call, row.value_sub_param),
+                    false -> 0u32
+                };
+                match sub_arg != 0u32 && rhs_fits_sub(program, facts, verdict, rhs_val, sub_arg, row.value_sub_param_is_length) {
+                    true -> FieldSumBoundTarget {
+                            matched: true,
+                            arg_val: bound_arg,
+                            is_length: row.value_param_is_length
+                        },
+                    false -> scan_sub_bounds(program, facts, verdict, owner, callee, call, field_off, variant, rhs_val, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine constant_field_upper_any(
@@ -937,6 +1137,28 @@ public machine result_projection(
     transition {
         read.op != |lowered_program|::OP_FIELD_READ || read.imm_u64 != 0 || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295 -> 0,
         _ -> result_call(program, read.arg_a)
+    }
+}
+
+public machine result_projection_any(
+    program: @|lowered_program|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let read: |lowered_program|::LoweredInst = instruction(program, id);
+    transition {
+        read.op != |lowered_program|::OP_FIELD_READ || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295 || read.imm_u64 > 4294967295u64 -> 0,
+        _ -> result_call(program, read.arg_a)
+    }
+}
+
+public machine result_projection_variant(
+    program: @|lowered_program|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let read: |lowered_program|::LoweredInst = instruction(program, id);
+    transition read.op == |lowered_program|::OP_FIELD_READ && read.imm_u64 <= 4294967295u64 {
+        true -> read.imm_u64 as u32,
+        false -> 0u32
     }
 }
 

@@ -1823,7 +1823,7 @@ machine guarded_index_below_length(
                 width == 1u64 && guarded_mutable_local_below_length(program, facts, workspace, verdict, block, index, receiver) -> true,
                 width == 1u64 && bitwise_and_below_length(program, facts, workspace, verdict, machine_idx, block, index, receiver) -> true,
                 width == 1u64 && branch_ne_param_le_length_implies_pos(program, facts, workspace, verdict, machine_idx, block, index, receiver) -> true,
-                width == 1u64 && (shard2_guarded_index_rules(program, facts, workspace, verdict, machine_idx, block, index, receiver) || shard2_ssa_transitive_below_len(program, facts, workspace, verdict, machine_idx, block, collection, index, receiver) || shard2_nested_sub_below_slice(program, facts, workspace, verdict, machine_idx, block, index, receiver)) ->
+                width == 1u64 && (shard2_guarded_index_rules(program, facts, workspace, verdict, machine_idx, block, index, receiver) || shard2_ssa_transitive_below_len(program, facts, workspace, verdict, machine_idx, block, collection, index, receiver) || shard2_nested_sub_below_slice(program, facts, workspace, verdict, machine_idx, block, index, receiver) || linear_relation_index_below_slice(program, facts, workspace, verdict, machine_idx, block, index, receiver)) ->
                     true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ -> {
@@ -7905,6 +7905,7 @@ machine shard2_guarded_index_rules(
                     false -> false,
                     true ->
                         match group.predicate {
+                            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false,
                             |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta as capacity } -> {
                                 let mode: u8 = match delta == capacity {
                                     true -> 3u8,
@@ -8690,6 +8691,400 @@ machine shard2_entry_lt_add_one_below_len(
                 match match_found {
                     true -> true,
                     false -> scan_lt_peer(program, facts, workspace, block, owner, base_loc, receiver, slot + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Peel an unclipped full-collection window `@buf[..]` (`arg_b == 0 && imm_u64 == 0`)
+// back to its underlying stable collection local so `pos <= buf.length - K`
+// guards apply to `@buf[..]` accesses (e.g. `copy_self_bytes` `load_u64_le`).
+// Prove `index < receiver.length` from a `ScalarGuard::LinearRelation`
+// `left_a + left_b <= receiver.length` (or `== receiver.length`, from
+// `index == digits.length - remaining`) when the peer local satisfies `peer >= 1`
+// (or for `base + off`, `off < peer`).
+machine linear_relation_index_below_slice(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block: u64,
+    index: u32,
+    receiver: u32
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index == 0u32 || program.guard_count == 0u64 {
+        true -> false,
+        false -> {
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            scan_slice_linear(program, facts, workspace, verdict, machine_idx, block, index, receiver, 0u64, glim)
+        }
+    };
+    outcome
+
+    machine peer_positive(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        peer_local: u32
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
+        let pslot: u64 = (peer_local as u64) -| 1u64;
+        let from_entry: bool8 = match peer_local != 0u32 && pslot < program.locals.length {
+            false -> false,
+            true ->
+                match |lowered_program|::local_entry_range_at(program, pslot) {
+                    |lowered_program|::EntryRange::Bounded { minimum,.. } -> minimum >= 1i128,
+                    _ -> false
+                }
+        };
+        let from_branch: bool8 = match !from_entry && peer_local != 0u32 && block < workspace.dominators.length {
+            false -> false,
+            true -> {
+                let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+                scan_pos_branch(program, facts, |check_workspace|::branches_slice(workspace), @dom, verdict, peer_local, 0u64)
+            }
+        };
+        from_entry || from_branch
+    }
+
+    machine is_zero_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32
+    ) -> bool8 {
+        let iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, val).range;
+        iv.known && iv.minimum == 0i128 && iv.maximum == 0i128
+    }
+
+    machine is_one_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32
+    ) -> bool8 {
+        let iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, val).range;
+        iv.known && iv.minimum >= 1i128
+    }
+
+    machine scan_pos_branch(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        branches: @[|branch_bounds|::Branch],
+        dom: @|check_workspace|::Dominators,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        peer_local: u32,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        let outcome: bool8 = match slot >= branches.length || (slot >= dom.positive.limit && slot >= dom.negative.limit) {
+            true -> false,
+            false -> {
+                let br: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dom.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dom.negative, slot);
+                let l_peer: bool8 = |branch_bounds|::stable_local(program, br.left_value) == peer_local;
+                let r_peer: bool8 = |branch_bounds|::stable_local(program, br.right_value) == peer_local;
+                let pos_l: bool8 = l_peer && ((((yes && !no && (br.op == |lowered_program|::OP_GT || br.op == |lowered_program|::OP_NE)) || (no
+                    && !yes && (br.op == |lowered_program|::OP_LE || br.op == |lowered_program|::OP_EQ))) && is_zero_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.right_value
+                )) || (((yes && !no && br.op == |lowered_program|::OP_GE) || (no && !yes && br.op == |lowered_program|::OP_LT)) && is_one_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.right_value
+                )));
+                let pos_r: bool8 = !pos_l && r_peer && ((((yes && !no && (br.op == |lowered_program|::OP_LT || br.op == |lowered_program|::OP_NE))
+                    || (no && !yes && (br.op == |lowered_program|::OP_GE || br.op == |lowered_program|::OP_EQ))) && is_zero_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.left_value
+                )) || (((yes && !no && br.op == |lowered_program|::OP_LE) || (no && !yes && br.op == |lowered_program|::OP_GT)) && is_one_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.left_value
+                )));
+                match pos_l || pos_r {
+                    true -> true,
+                    false -> scan_pos_branch(program, facts, branches, dom, verdict, peer_local, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_slice_linear(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        index: u32,
+        receiver: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot >= limit {
+            true -> false,
+            false -> {
+                let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
+                let idx_loc: u32 = |branch_bounds|::stable_local(program, index);
+                let hit: bool8 = match group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && idx_loc != 0u32 {
+                    false -> false,
+                    true ->
+                        match group.predicate {
+                            |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                                let peer: u32 = match right.local == receiver && right.is_length && right.field == 0u32 && right_const == 0u64
+                                        && left_a.field == 0u32 && !left_a.is_length && left_b.field == 0u32 && !left_b.is_length && left_a.local != 0u32
+                                        && left_b.local != 0u32 {
+                                    false -> 0u32,
+                                    true ->
+                                        match {
+                                            left_a.local == idx_loc -> left_b.local,
+                                            left_b.local == idx_loc -> left_a.local,
+                                            _ -> 0u32
+                                        }
+                                };
+                                peer != 0u32 && peer_positive(program, facts, workspace, verdict, block, peer)
+                            },
+                            _ -> false
+                        }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_slice_linear(program, facts, workspace, verdict, machine_idx, block, index, receiver, slot + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Prove exact `u64` addition `add_a + add_b <= u64::MAX` from a machine entry
+// `ScalarGuard::LinearRelation` `left_a + left_b <= right` (`right_const == 0`,
+// immutable `u64` locals) when one operand is `left_a` (or `left_b`) and the
+// other is proved `<= peer` (`== peer`, `0`, `<= 1` with `peer >= 1`, or
+// `<= peer`'s entry lower bound).
+public machine linear_relation_u64_add_fits(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block: u64,
+    add_a: u32,
+    add_b: u32
+) -> bool8 {
+    let outcome: bool8 = match machine_idx == 0u32 || add_a == 0u32 || add_b == 0u32 || block >= |check_workspace|::MAX_MACHINE_BLOCKS || program.guard_count == 0u64 {
+        true -> false,
+        false -> {
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            scan_add_linear(program, facts, workspace, verdict, machine_idx, block, add_a, add_b, 0u64, glim)
+        }
+    };
+    outcome
+
+    machine is_zero_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32
+    ) -> bool8 {
+        let iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, val).range;
+        iv.known && iv.minimum == 0i128 && iv.maximum == 0i128
+    }
+
+    machine is_one_const(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32
+    ) -> bool8 {
+        let iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, val).range;
+        iv.known && iv.minimum >= 1i128
+    }
+
+    machine scan_pos_branch(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        branches: @[|branch_bounds|::Branch],
+        dom: @|check_workspace|::Dominators,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        peer_local: u32,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        let outcome: bool8 = match slot >= branches.length || (slot >= dom.positive.limit && slot >= dom.negative.limit) {
+            true -> false,
+            false -> {
+                let br: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dom.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dom.negative, slot);
+                let l_peer: bool8 = |branch_bounds|::stable_local(program, br.left_value) == peer_local;
+                let r_peer: bool8 = |branch_bounds|::stable_local(program, br.right_value) == peer_local;
+                let pos_l: bool8 = l_peer && ((((yes && !no && (br.op == |lowered_program|::OP_GT || br.op == |lowered_program|::OP_NE)) || (no
+                    && !yes && (br.op == |lowered_program|::OP_LE || br.op == |lowered_program|::OP_EQ))) && is_zero_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.right_value
+                )) || (((yes && !no && br.op == |lowered_program|::OP_GE) || (no && !yes && br.op == |lowered_program|::OP_LT)) && is_one_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.right_value
+                )));
+                let pos_r: bool8 = !pos_l && r_peer && ((((yes && !no && (br.op == |lowered_program|::OP_LT || br.op == |lowered_program|::OP_NE))
+                    || (no && !yes && (br.op == |lowered_program|::OP_GE || br.op == |lowered_program|::OP_EQ))) && is_zero_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.left_value
+                )) || (((yes && !no && br.op == |lowered_program|::OP_LE) || (no && !yes && br.op == |lowered_program|::OP_GT)) && is_one_const(
+                    program,
+                    facts,
+                    verdict,
+                    br.left_value
+                )));
+                match pos_l || pos_r {
+                    true -> true,
+                    false -> scan_pos_branch(program, facts, branches, dom, verdict, peer_local, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine delta_fits_peer(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        delta_val: u32,
+        peer_local: u32
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+    {
+        let pslot: u64 = (peer_local as u64) -| 1u64;
+        let peer_immut: bool8 = peer_local != 0u32 && pslot < program.locals.length && !|lowered_program|::locals_at(program, pslot).is_mutable;
+        let outcome: bool8 = match !peer_immut {
+            true -> false,
+            false -> {
+                let d_loc: u32 = |branch_bounds|::stable_local(program, delta_val);
+                let same_peer: bool8 = d_loc == peer_local;
+                let d_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, delta_val).range;
+                let zero_delta: bool8 = !same_peer && d_iv.known && d_iv.minimum >= 0i128 && d_iv.maximum == 0i128;
+                let entry_ok: bool8 = !same_peer && !zero_delta && d_iv.known && d_iv.minimum >= 0i128 && match |lowered_program|::local_entry_range_at(
+                        program,
+                        pslot
+                    ) {
+                    |lowered_program|::EntryRange::Bounded { minimum,.. } -> minimum >= d_iv.maximum,
+                    _ -> false
+                };
+                let branch_one_ok: bool8 = match !same_peer && !zero_delta && !entry_ok && d_iv.known && d_iv.minimum >= 0i128 && d_iv.maximum <= 1i128
+                        && block < workspace.dominators.length {
+                    false -> false,
+                    true -> {
+                        let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+                        scan_pos_branch(program, facts, |check_workspace|::branches_slice(workspace), @dom, verdict, peer_local, 0u64)
+                    }
+                };
+                same_peer || zero_delta || entry_ok || branch_one_ok
+            }
+        };
+        outcome
+    }
+
+    machine scan_add_linear(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        add_a: u32,
+        add_b: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= limit && limit <= program.guards.length
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot >= limit {
+            true -> false,
+            false -> {
+                let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
+                let a_loc: u32 = |branch_bounds|::stable_local(program, add_a);
+                let b_loc: u32 = |branch_bounds|::stable_local(program, add_b);
+                let hit: bool8 = match group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && (a_loc != 0u32 || b_loc != 0u32) {
+                    false -> false,
+                    true ->
+                        match group.predicate {
+                            |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                                let form_ok: bool8 = right_const == 0u64 && right.field == 0u32 && left_a.field == 0u32 && !left_a.is_length && left_b.field == 0u32
+                                    && !left_b.is_length && left_a.local != 0u32 && left_b.local != 0u32;
+                                match form_ok {
+                                    false -> false,
+                                    true -> {
+                                        let peer_for_a: u32 = match {
+                                            a_loc != 0u32 && left_a.local == a_loc -> left_b.local,
+                                            a_loc != 0u32 && left_b.local == a_loc -> left_a.local,
+                                            _ -> 0u32
+                                        };
+                                        let ok_a: bool8 = peer_for_a != 0u32 && delta_fits_peer(program, facts, workspace, verdict, block, add_b, peer_for_a);
+                                        let peer_for_b: u32 = match {
+                                            ok_a -> 0u32,
+                                            b_loc != 0u32 && left_a.local == b_loc -> left_b.local,
+                                            b_loc != 0u32 && left_b.local == b_loc -> left_a.local,
+                                            _ -> 0u32
+                                        };
+                                        let ok_b: bool8 = !ok_a && peer_for_b != 0u32 && delta_fits_peer(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            block,
+                                            add_a,
+                                            peer_for_b
+                                        );
+                                        ok_a || ok_b
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_add_linear(program, facts, workspace, verdict, machine_idx, block, add_a, add_b, slot + 1u64, limit)
                 }
             }
         };

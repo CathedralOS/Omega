@@ -62,6 +62,7 @@ machine order(
                     let returned: bool8 = edge.less && ((inst.type_id == |types|::TYPE_U64 && |collection_bounds|::result_order(
                         program,
                         facts,
+                        verdict,
                         machine_idx,
                         first_initializer_id,
                         second_initializer_id,
@@ -100,6 +101,7 @@ machine order(
                     let sub_minuend_ok: bool8 = edge.less && right_operand_subtraction_minuend != 0u32 && (|collection_bounds|::result_order(
                         program,
                         facts,
+                        verdict,
                         machine_idx,
                         right_operand_subtraction_minuend,
                         second_initializer_id,

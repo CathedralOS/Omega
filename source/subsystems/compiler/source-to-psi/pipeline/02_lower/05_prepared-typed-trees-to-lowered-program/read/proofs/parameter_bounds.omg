@@ -871,6 +871,17 @@ public machine collect(
                                         left_expression_index - 1,
                                         right_expression_index - 1,
                                         program
+                                    ) || |ensures_and_linear|::retain_result_guarded_equality_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        machine_index,
+                                        generation,
+                                        left_expression_index - 1,
+                                        right_expression_index - 1,
+                                        program
                                     ) || |ensures_and_linear|::retain_result_case_disjunction(
                                         tables,
                                         resolved,
@@ -1065,6 +1076,12 @@ public machine collect(
                     |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program) || match target {
                         Target::Machine { machine_index, postcondition } if !postcondition ->
                             |ensures_and_linear|::retain_param_negated_conjunction(tables, resolved, typed, prepared, target, machine_index, id - 1, program),
+                        _ -> false
+                    },
+                |exprs|::ExpressionNode::Match { value } ->
+                    match target {
+                        Target::Machine { machine_index, postcondition } if postcondition ->
+                            |ensures_and_linear|::retain_result_match(tables, resolved, typed, prepared, machine_index, generation, value, program),
                         _ -> false
                     },
                 _ -> false

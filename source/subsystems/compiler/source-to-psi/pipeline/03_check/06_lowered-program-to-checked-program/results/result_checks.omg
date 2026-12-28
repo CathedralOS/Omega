@@ -1288,6 +1288,332 @@ machine proves_result_lower_bound(
     }
 }
 
+machine proves_all_result_guarded_equalities(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    block_local_slot: u64,
+    owner_slot: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let limit: u64 = match program.result_guarded_equality_count <= program.result_guarded_equalities.length {
+        true -> program.result_guarded_equality_count,
+        false -> program.result_guarded_equalities.length
+    };
+    let outcome: bool8 = match owner_slot >= program.machines.length {
+        true -> false,
+        false ->
+            scan_rows(
+                program,
+                facts,
+                workspace,
+                machine_id,
+                block_id,
+                block_local_slot,
+                owner_slot,
+                |lowered_program|::machines_at(program, owner_slot).return_type,
+                value_id,
+                verdict,
+                0u64,
+                limit
+            )
+    };
+    outcome
+
+    machine cmp_tag_holds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        ret_ty: u32,
+        tag: u8,
+        lhs_inst: u32,
+        rhs_inst: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let outcome: bool8 = match tag {
+            0u8 ->
+                |call_preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    |lowered_program|::ParameterRelation::Less,
+                    lhs_inst,
+                    false,
+                    rhs_inst,
+                    false,
+                    verdict
+                ),
+            1u8 ->
+                |call_preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    |lowered_program|::ParameterRelation::LessOrEqual,
+                    lhs_inst,
+                    false,
+                    rhs_inst,
+                    false,
+                    verdict
+                ),
+            2u8 ->
+                |call_preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    |lowered_program|::ParameterRelation::Less,
+                    rhs_inst,
+                    false,
+                    lhs_inst,
+                    false,
+                    verdict
+                ),
+            3u8 ->
+                |call_preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    |lowered_program|::ParameterRelation::LessOrEqual,
+                    rhs_inst,
+                    false,
+                    lhs_inst,
+                    false,
+                    verdict
+                ),
+            4u8 ->
+                |call_preconditions|::comparison_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    |lowered_program|::ParameterRelation::Equal,
+                    lhs_inst,
+                    false,
+                    rhs_inst,
+                    false,
+                    verdict
+                ),
+            _ -> false
+        };
+        outcome
+    }
+
+    machine arm_cmps_hold(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        ret_ty: u32,
+        row: |lowered_program|::ResultGuardedEquality,
+        arm_idx: u64,
+        cmp_idx: u64,
+        cmp_count: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires arm_idx < 4u64 && cmp_idx <= cmp_count && cmp_count <= 2u64
+        terminates by cmp_count - cmp_idx
+    {
+        let outcome: bool8 = match cmp_idx == cmp_count {
+            true -> true,
+            false -> {
+                let slot: u64 = (arm_idx * 2u64) + cmp_idx;
+                let lhs_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, row.cmp_lhs[slot]);
+                let rhs_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, row.cmp_rhs[slot]);
+                let tag: u8 = row.cmp_rel[slot];
+                let holds: bool8 = tag <= 4u8 && lhs_inst != 0u32 && rhs_inst != 0u32 && cmp_tag_holds(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    tag,
+                    lhs_inst,
+                    rhs_inst,
+                    verdict
+                );
+                match holds {
+                    false -> false,
+                    true ->
+                        arm_cmps_hold(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            block_id,
+                            block_local_slot,
+                            ret_ty,
+                            row,
+                            arm_idx,
+                            cmp_idx + 1u64,
+                            cmp_count,
+                            verdict
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine any_arm_holds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        ret_ty: u32,
+        row: |lowered_program|::ResultGuardedEquality,
+        value_id: u32,
+        arm_idx: u64,
+        arm_count: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires arm_idx <= arm_count && arm_count <= 4u64
+        terminates by arm_count - arm_idx
+    {
+        let outcome: bool8 = match arm_idx == arm_count {
+            true -> false,
+            false -> {
+                let target_param: u32 = row.result_params[arm_idx];
+                let val_matches: bool8 = target_param != 0u32 && (stable_or_param_local(program, value_id) == target_param || (|branch_bounds|::unique_immutable_init(
+                    program,
+                    value_id
+                ) == |call_preconditions|::find_entry_param_inst(program, machine_id, target_param) && |call_preconditions|::find_entry_param_inst(
+                    program,
+                    machine_id,
+                    target_param
+                ) != 0u32));
+                let c_count: u64 = row.cmp_counts[arm_idx] as u64;
+                let arm_ok: bool8 = val_matches && c_count > 0u64 && c_count <= 2u64 && arm_cmps_hold(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    ret_ty,
+                    row,
+                    arm_idx,
+                    0u64,
+                    c_count,
+                    verdict
+                );
+                match arm_ok {
+                    true -> true,
+                    false ->
+                        any_arm_holds(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            block_id,
+                            block_local_slot,
+                            ret_ty,
+                            row,
+                            value_id,
+                            arm_idx + 1u64,
+                            arm_count,
+                            verdict
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_rows(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        owner_slot: u64,
+        ret_ty: u32,
+        value_id: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_guarded_equalities.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::ResultGuardedEquality = |lowered_program|::result_guarded_equalities_at(program, index);
+                match row.owner != owner_slot {
+                    true ->
+                        scan_rows(program, facts, workspace, machine_id, block_id, block_local_slot, owner_slot, ret_ty, value_id, verdict, index + 1u64, limit),
+                    false -> {
+                        let a_count: u64 = row.arm_count as u64;
+                        match a_count > 0u64 && a_count <= 4u64 && any_arm_holds(
+                                program,
+                                facts,
+                                workspace,
+                                machine_id,
+                                block_id,
+                                block_local_slot,
+                                ret_ty,
+                                row,
+                                value_id,
+                                0u64,
+                                a_count,
+                                verdict
+                            ) {
+                            false -> false,
+                            true ->
+                                scan_rows(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    owner_slot,
+                                    ret_ty,
+                                    value_id,
+                                    verdict,
+                                    index + 1u64,
+                                    limit
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine proves_result(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1365,8 +1691,30 @@ machine proves_result(
             let bool_guards_ok: bool8 = proves_all_result_bool_guards(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
             let excluded_ok: bool8 = proves_all_result_excluded_variants(program, owner - 1u64, value_id, workspace);
             let case_disj_ok: bool8 = proves_all_result_case_disjunctions(program, owner - 1u64, value_id, workspace);
+            let guarded_eq_ok: bool8 = proves_all_result_guarded_equalities(
+                program,
+                facts,
+                workspace,
+                machine_id,
+                block_id,
+                block_local_slot,
+                owner - 1u64,
+                value_id,
+                verdict
+            );
             range_ok && upper_parameter_valid && upper_list_ok && sum_list_ok && const_set_ok && bool_guards_ok && excluded_ok && case_disj_ok
-                && proves_result_lower_bound(program, facts, states, workspace, machine_id, block_id, block_local_slot, owner - 1u64, value_id, verdict)
+                && guarded_eq_ok && proves_result_lower_bound(
+                program,
+                facts,
+                states,
+                workspace,
+                machine_id,
+                block_id,
+                block_local_slot,
+                owner - 1u64,
+                value_id,
+                verdict
+            )
         }
     };
     outcome
@@ -2317,7 +2665,7 @@ machine proves_all_result_upper_bounds(
                                     verdict
                                 ),
                             row.has_sentinel ->
-                                !row.equal && !row.strict && row.offset == 0u64 && row.field_offset == 0u32 && proves_upper_param_sentinel_bound(
+                                !row.equal && row.offset == 0u64 && row.field_offset == 0u32 && proves_upper_param_sentinel_bound(
                                     program,
                                     facts,
                                     workspace,
@@ -2327,7 +2675,10 @@ machine proves_all_result_upper_bounds(
                                     value_id,
                                     row.param_local,
                                     row.is_length,
+                                    row.strict,
                                     row.sentinel,
+                                    row.sentinel_param,
+                                    row.sentinel_is_length,
                                     verdict
                                 ),
                             row.field_offset != 0u32 ->
@@ -3155,7 +3506,10 @@ machine proves_upper_param_sentinel_bound(
     value_id: u32,
     param_local: u32,
     is_length: bool8,
+    strict: bool8,
     sentinel: u64,
+    sentinel_param: u32,
+    sentinel_is_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner_index: u64 = (machine_id as u64) -| 1u64;
@@ -3175,7 +3529,10 @@ machine proves_upper_param_sentinel_bound(
                 owner_row,
                 param_local,
                 is_length,
+                strict,
                 sentinel,
+                sentinel_param,
+                sentinel_is_length,
                 verdict,
                 @mutable stack,
                 1u64,
@@ -3231,13 +3588,61 @@ machine proves_upper_param_sentinel_bound(
         outcome
     }
 
+    machine exact_sub_pos_of_param(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val_id: u32,
+        param_local: u32,
+        is_length: bool8
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
+        let effective_value: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> val_id
+        };
+        let effective_id: u64 = effective_value as u64;
+        let outcome: bool8 = match effective_id == 0u64 || effective_id > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effective_id - 1u64);
+                let rhs: u64 = row.arg_b as u64;
+                let exact_ok: bool8 = row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && (effective_id - 1u64) < |cverdict|::exact_arithmetic_proved_len(verdict)
+                    && |cverdict|::exact_arithmetic_proved_at(verdict, effective_id - 1u64);
+                let pos_rhs: bool8 = rhs > 0u64 && rhs <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, rhs - 1u64) && |cverdict|::value_range_at(
+                    verdict,
+                    rhs - 1u64
+                ).minimum >= 1i128;
+                let lhs_matches: bool8 = match is_length {
+                    false -> stable_or_param_local(program, row.arg_a) == param_local,
+                    true -> {
+                        let lhs_init: u32 = |branch_bounds|::unique_immutable_init(program, row.arg_a);
+                        let lhs_eff: u32 = match lhs_init != 0u32 {
+                            true -> lhs_init,
+                            false -> row.arg_a
+                        };
+                        let lhs_id: u64 = lhs_eff as u64;
+                        lhs_id > 0u64 && lhs_id <= program.insts.length && |lowered_program|::insts_at(program, lhs_id - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH
+                            && |branch_bounds|::stable_collection_local(program, facts, |lowered_program|::insts_at(program, lhs_id - 1u64).arg_a) == param_local
+                    }
+                };
+                exact_ok && pos_rhs && lhs_matches
+            }
+        };
+        outcome
+    }
+
     machine call_proves_sentinel_upper(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         call_inst: |lowered_program|::LoweredInst,
         param_local: u32,
         is_length: bool8,
-        sentinel: u64
+        strict: bool8,
+        sentinel: u64,
+        sentinel_param: u32,
+        sentinel_is_length: bool8
     ) -> bool8 {
         let resolved: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
         let result_upper_bound_limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
@@ -3250,12 +3655,16 @@ machine proves_upper_param_sentinel_bound(
                 scan_rub(
                     program,
                     facts,
+                    verdict,
                     (resolved as u64) - 1u64,
                     |lowered_program|::machines_at(program, (resolved as u64) - 1u64),
                     call_inst,
                     param_local,
                     is_length,
+                    strict,
                     sentinel,
+                    sentinel_param,
+                    sentinel_is_length,
                     0u64,
                     result_upper_bound_limit
                 )
@@ -3265,12 +3674,16 @@ machine proves_upper_param_sentinel_bound(
         machine scan_rub(
             program: @|lowered_program|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
             callee_slot: u64,
             callee: |lowered_program|::LoweredMachine,
             call_inst: |lowered_program|::LoweredInst,
             param_local: u32,
             is_length: bool8,
+            strict: bool8,
             sentinel: u64,
+            sentinel_param: u32,
+            sentinel_is_length: bool8,
             index: u64,
             limit: u64
         ) -> bool8
@@ -3289,16 +3702,67 @@ machine proves_upper_param_sentinel_bound(
                             parameter_offset < (callee.param_count as u64) && argument_position < (program.arg_count as u64) && argument_position < program.args.length
                                 && match is_length {
                                 true ->
-                                    |branch_bounds|::stable_collection_local(program, facts, |lowered_program|::args_at(program, argument_position)) == param_local,
-                                false -> stable_or_param_local(program, |lowered_program|::args_at(program, argument_position)) == param_local
+                                    (!strict || row.strict) && |branch_bounds|::stable_collection_local(
+                                        program,
+                                        facts,
+                                        |lowered_program|::args_at(program, argument_position)
+                                    ) == param_local,
+                                false -> {
+                                    let actual: u32 = |lowered_program|::args_at(program, argument_position);
+                                    ((!strict || row.strict) && stable_or_param_local(program, actual) == param_local) || exact_sub_pos_of_param(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        actual,
+                                        param_local,
+                                        is_length
+                                    )
+                                }
                             }
                         }
                     };
-                    let owner_matches: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && !row.strict && !row.equal
-                        && row.is_length == is_length && (!row.has_sentinel || row.sentinel == sentinel) && argument_valid;
+                    let sent_ok: bool8 = match !row.has_sentinel {
+                        true -> true,
+                        false ->
+                            match sentinel_param == 0u32 {
+                                true -> row.sentinel_param == 0u32 && row.sentinel == sentinel,
+                                false ->
+                                    match row.sentinel_param > callee.param_start && row.sentinel_is_length == sentinel_is_length {
+                                        false -> false,
+                                        true -> {
+                                            let spoff: u64 = ((row.sentinel_param as u64) -| (callee.param_start as u64)) -| 1u64;
+                                            let sapos: u64 = (call_inst.arg_b as u64) +| spoff;
+                                            spoff < (callee.param_count as u64) && sapos < (program.arg_count as u64) && sapos < program.args.length
+                                                && match sentinel_is_length {
+                                                true ->
+                                                    |branch_bounds|::stable_collection_local(program, facts, |lowered_program|::args_at(program, sapos)) == sentinel_param,
+                                                false -> stable_or_param_local(program, |lowered_program|::args_at(program, sapos)) == sentinel_param
+                                            }
+                                        }
+                                    }
+                            }
+                    };
+                    let owner_matches: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && !row.equal && row.is_length == is_length
+                        && sent_ok && argument_valid;
                     match owner_matches {
                         true -> true,
-                        false -> scan_rub(program, facts, callee_slot, callee, call_inst, param_local, is_length, sentinel, index + 1u64, limit)
+                        false ->
+                            scan_rub(
+                                program,
+                                facts,
+                                verdict,
+                                callee_slot,
+                                callee,
+                                call_inst,
+                                param_local,
+                                is_length,
+                                strict,
+                                sentinel,
+                                sentinel_param,
+                                sentinel_is_length,
+                                index + 1u64,
+                                limit
+                            )
                     }
                 }
             };
@@ -3316,7 +3780,10 @@ machine proves_upper_param_sentinel_bound(
         owner_row: |lowered_program|::LoweredMachine,
         param_local: u32,
         is_length: bool8,
+        strict: bool8,
         sentinel: u64,
+        sentinel_param: u32,
+        sentinel_is_length: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict,
         stack: @mutable [u32; 16],
         count: u64,
@@ -3336,36 +3803,58 @@ machine proves_upper_param_sentinel_bound(
                     true -> false,
                     false -> {
                         let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, current_id - 1u64);
-                        let is_sentinel: bool8 = interval.known && interval.minimum == (sentinel as i128) && interval.maximum == (sentinel as i128);
                         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, current);
                         let effective_value: u32 = match unwrapped != 0u32 {
                             true -> unwrapped,
                             false -> current
                         };
                         let effective_id: u64 = effective_value as u64;
+                        let is_sentinel: bool8 = match sentinel_param == 0u32 {
+                            true -> interval.known && interval.minimum == (sentinel as i128) && interval.maximum == (sentinel as i128),
+                            false ->
+                                match sentinel_is_length {
+                                    true ->
+                                        effective_id > 0u64 && effective_id <= program.insts.length && |lowered_program|::insts_at(program, effective_id - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH
+                                            && |branch_bounds|::stable_collection_local(
+                                            program,
+                                            facts,
+                                            |lowered_program|::insts_at(program, effective_id - 1u64).arg_a
+                                        ) == sentinel_param,
+                                    false -> stable_or_param_local(program, current) == sentinel_param
+                                }
+                        };
                         let call_ok: bool8 = !is_sentinel && effective_id > 0u64 && effective_id <= program.insts.length && |lowered_program|::insts_at(
                             program,
                             effective_id - 1u64
                         ).op == |lowered_program|::OP_CALL && call_proves_sentinel_upper(
                             program,
                             facts,
+                            verdict,
                             |lowered_program|::insts_at(program, effective_id - 1u64),
                             param_local,
                             is_length,
-                            sentinel
+                            strict,
+                            sentinel,
+                            sentinel_param,
+                            sentinel_is_length
                         );
-                        let direct_ok: bool8 = is_sentinel || call_ok || proves_upper_param_bound(
-                            program,
-                            facts,
-                            workspace,
-                            machine_id,
-                            block_id,
-                            block_local_slot,
-                            current,
-                            param_local,
-                            is_length,
-                            verdict
-                        );
+                        let leaf_upper_ok: bool8 = match strict {
+                            false ->
+                                proves_upper_param_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    current,
+                                    param_local,
+                                    is_length,
+                                    verdict
+                                ),
+                            true -> exact_sub_pos_of_param(program, facts, verdict, current, param_local, is_length)
+                        };
+                        let direct_ok: bool8 = is_sentinel || call_ok || leaf_upper_ok;
                         match direct_ok {
                             true ->
                                 drain(
@@ -3378,7 +3867,10 @@ machine proves_upper_param_sentinel_bound(
                                     owner_row,
                                     param_local,
                                     is_length,
+                                    strict,
                                     sentinel,
+                                    sentinel_param,
+                                    sentinel_is_length,
                                     verdict,
                                     stack,
                                     top,
@@ -3424,7 +3916,10 @@ machine proves_upper_param_sentinel_bound(
                                                             owner_row,
                                                             param_local,
                                                             is_length,
+                                                            strict,
                                                             sentinel,
+                                                            sentinel_param,
+                                                            sentinel_is_length,
                                                             verdict,
                                                             stack,
                                                             next_count,
@@ -4752,7 +5247,8 @@ machine proves_all_result_bool_guards(
                             |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
                             |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
                             |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
-                            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false
+                            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
                         }
                 };
                 match owner_matches {
@@ -4919,7 +5415,8 @@ machine proves_ensures_guards(
             |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
             |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
             |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
-            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false
+            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
         }
     }
 
@@ -5271,7 +5768,8 @@ machine proves_ensures_guards(
                     |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
                     |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
-                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
                 };
                 match discharged {
                     true -> true,
@@ -10632,7 +11130,9 @@ machine proves_variant_guarded(
     machine callee_proves_variant_bound(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
+        block_local: u64,
         callee_slot: u64,
         call_inst: |lowered_program|::LoweredInst,
         goal: |lowered_program|::EnsuresFieldBound,
@@ -10646,9 +11146,12 @@ machine proves_variant_guarded(
             true -> false,
             false -> {
                 let row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                let sub_shape_ok: bool8 = (row.value_sub_param != 0u32) == (goal.value_sub_param != 0u32) && (goal.value_sub_param == 0u32 || row.value_sub_param_is_length == goal.value_sub_param_is_length);
+                let len_shape_ok: bool8 = row.value_param_is_length == goal.value_param_is_length || (goal.upper && !goal.lower && goal.value_param_is_length
+                    && !row.value_param_is_length && goal.value_sub_param == 0u32);
                 let base_shape: bool8 = !row.is_length && row.owner == callee_slot && row.param_local == 0u32 && row.guard_variant == goal.guard_variant
                     && row.guard_field == 0u32 && row.result_peer == goal.result_peer && row.prefix_depth == goal.prefix_depth && row.prefix_depth <= 8u64
-                    && !row.has_index && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && row.value_param_is_length == goal.value_param_is_length
+                    && !row.has_index && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && len_shape_ok && sub_shape_ok
                     && !row.value_param_same_path && same_prefix_offsets(@row.prefix_offsets, @goal.prefix_offsets, goal.prefix_depth, 0u64);
                 let exact_rel: bool8 = row.lower == goal.lower && row.upper == goal.upper && (!goal.strict || row.strict);
                 let matched: bool8 = match base_shape {
@@ -10666,15 +11169,30 @@ machine proves_variant_guarded(
                                 let pstart: u64 = callee.param_start as u64;
                                 let parameter_offset: u64 = (cparam -| pstart) -| 1u64;
                                 let argument_position: u64 = (call_inst.arg_b as u64) +| parameter_offset;
-                                match exact_rel && row.value_param != 0u32 && cparam > pstart && parameter_offset < (callee.param_count as u64)
+                                let sub_ok: bool8 = match goal.value_sub_param == 0u32 {
+                                    true -> true,
+                                    false -> {
+                                        let sparam: u64 = row.value_sub_param as u64;
+                                        let soff: u64 = (sparam -| pstart) -| 1u64;
+                                        let spos: u64 = (call_inst.arg_b as u64) +| soff;
+                                        match sparam > pstart && soff < (callee.param_count as u64) && spos < (program.arg_count as u64) && spos < program.args.length {
+                                            false -> false,
+                                            true -> {
+                                                let sarg: u32 = |lowered_program|::args_at(program, spos);
+                                                match goal.value_sub_param_is_length {
+                                                    true -> param_local_of_slice_arg(program, facts, sarg) == goal.value_sub_param,
+                                                    false -> stable_or_param_local(program, sarg) == goal.value_sub_param
+                                                }
+                                            }
+                                        }
+                                    }
+                                };
+                                match exact_rel && sub_ok && row.value_param != 0u32 && cparam > pstart && parameter_offset < (callee.param_count as u64)
                                         && argument_position < (program.arg_count as u64) && argument_position < program.args.length {
                                     false -> false,
                                     true -> {
                                         let argument_value: u32 = |lowered_program|::args_at(program, argument_position);
-                                        match goal.value_param_is_length {
-                                            true -> param_local_of_slice_arg(program, facts, argument_value) == goal.value_param,
-                                            false -> stable_or_param_local(program, argument_value) == goal.value_param
-                                        }
+                                        variant_arg_implies_goal(program, facts, workspace, verdict, block_local, argument_value, row, goal)
                                     }
                                 }
                             }
@@ -10682,11 +11200,163 @@ machine proves_variant_guarded(
                 };
                 match matched {
                     true -> true,
-                    false -> callee_proves_variant_bound(program, facts, verdict, callee_slot, call_inst, goal, index + 1u64, limit)
+                    false -> callee_proves_variant_bound(program, facts, workspace, verdict, block_local, callee_slot, call_inst, goal, index + 1u64, limit)
                 }
             }
         };
         outcome
+
+        machine arg_add_le_col_len_branch(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            branches: @[|branch_bounds|::Branch],
+            dom: @|check_workspace|::Dominators,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            add_a: u32,
+            add_b: u32,
+            col_param: u32,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot
+        {
+            let outcome: bool8 = match slot >= branches.length || (slot >= dom.positive.limit && slot >= dom.negative.limit) {
+                true -> false,
+                false -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dom.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dom.negative, slot);
+                    let le_lr: bool8 = (yes && !no && (br.op == |lowered_program|::OP_LE || br.op == |lowered_program|::OP_LT)) || (no && !yes
+                        && (br.op == |lowered_program|::OP_GT || br.op == |lowered_program|::OP_GE));
+                    let le_rl: bool8 = (yes && !no && (br.op == |lowered_program|::OP_GE || br.op == |lowered_program|::OP_GT)) || (no && !yes
+                        && (br.op == |lowered_program|::OP_LT || br.op == |lowered_program|::OP_LE));
+                    let lo_side: u32 = match {
+                        le_lr -> br.left_value,
+                        le_rl -> br.right_value,
+                        _ -> 0u32
+                    };
+                    let hi_side: u32 = match {
+                        le_lr -> br.right_value,
+                        le_rl -> br.left_value,
+                        _ -> 0u32
+                    };
+                    let hi_u: u32 = |branch_bounds|::unique_immutable_init(program, hi_side);
+                    let hi_slot: u64 = (hi_u as u64) -| 1u64;
+                    let hit: bool8 = match lo_side != 0u32 && hi_u != 0u32 && hi_slot < program.insts.length {
+                        false -> false,
+                        true -> {
+                            let hi_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, hi_slot);
+                            let sub_a_u: u32 = match hi_inst.op == |lowered_program|::OP_SUB && hi_inst.imm_u64 == 0u64 {
+                                true -> |branch_bounds|::unique_immutable_init(program, hi_inst.arg_a),
+                                false -> 0u32
+                            };
+                            let sub_a_slot: u64 = (sub_a_u as u64) -| 1u64;
+                            let is_col_len: bool8 = sub_a_u != 0u32 && sub_a_slot < program.insts.length && |lowered_program|::insts_at(program, sub_a_slot).op == |lowered_program|::OP_COLLECTION_LENGTH
+                                && param_local_of_slice_arg(program, facts, |lowered_program|::insts_at(program, sub_a_slot).arg_a) == col_param;
+                            let a_loc: u32 = stable_or_param_local(program, add_a);
+                            let lo_loc: u32 = stable_or_param_local(program, lo_side);
+                            let same_base: bool8 = lo_side == add_a || (a_loc != 0u32 && a_loc == lo_loc);
+                            let b_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, add_b).range;
+                            let k_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, hi_inst.arg_b).range;
+                            let same_k: bool8 = hi_inst.arg_b == add_b || (b_iv.known && k_iv.known && b_iv.minimum >= 0i128 && b_iv.maximum <= k_iv.minimum);
+                            is_col_len && same_base && same_k
+                        }
+                    };
+                    match hit {
+                        true -> true,
+                        false -> arg_add_le_col_len_branch(program, facts, branches, dom, verdict, add_a, add_b, col_param, slot + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine variant_arg_implies_goal(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            block_local: u64,
+            arg_val: u32,
+            row: |lowered_program|::EnsuresFieldBound,
+            goal: |lowered_program|::EnsuresFieldBound
+        ) -> bool8 {
+            let arg_u: u32 = |branch_bounds|::unique_immutable_init(program, arg_val);
+            let arg_slot: u64 = (arg_u as u64) -| 1u64;
+            let arg_valid: bool8 = arg_u != 0u32 && arg_slot < program.insts.length;
+            let exact_ok: bool8 = arg_valid && arg_slot < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
+                verdict,
+                arg_slot
+            );
+            let outcome: bool8 = match goal.value_param_is_length {
+                true ->
+                    match row.value_param_is_length {
+                        true -> param_local_of_slice_arg(program, facts, arg_val) == goal.value_param,
+                        false ->
+                            match arg_valid {
+                                false -> false,
+                                true -> {
+                                    let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
+                                    let direct_len: bool8 = arg_inst.op == |lowered_program|::OP_COLLECTION_LENGTH && param_local_of_slice_arg(
+                                        program,
+                                        facts,
+                                        arg_inst.arg_a
+                                    ) == goal.value_param;
+                                    let dom_add: bool8 = match !direct_len && goal.upper && !goal.lower && exact_ok && arg_inst.op == |lowered_program|::OP_ADD
+                                            && arg_inst.imm_u64 == 0u64 && arg_inst.type_id == |lowered_types|::TYPE_U64 && block_local < workspace.dominators.length {
+                                        false -> false,
+                                        true -> {
+                                            let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local);
+                                            arg_add_le_col_len_branch(
+                                                program,
+                                                facts,
+                                                |check_workspace|::branches_slice(workspace),
+                                                @dom,
+                                                verdict,
+                                                arg_inst.arg_a,
+                                                arg_inst.arg_b,
+                                                goal.value_param,
+                                                0u64
+                                            ) || arg_add_le_col_len_branch(
+                                                program,
+                                                facts,
+                                                |check_workspace|::branches_slice(workspace),
+                                                @dom,
+                                                verdict,
+                                                arg_inst.arg_b,
+                                                arg_inst.arg_a,
+                                                goal.value_param,
+                                                0u64
+                                            )
+                                        }
+                                    };
+                                    direct_len || dom_add
+                                }
+                            }
+                    },
+                false -> {
+                    let direct: bool8 = stable_or_param_local(program, arg_val) == goal.value_param;
+                    let add_ge: bool8 = match !direct && goal.lower && !goal.upper && exact_ok && arg_valid {
+                        false -> false,
+                        true -> {
+                            let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
+                            arg_inst.op == |lowered_program|::OP_ADD && arg_inst.imm_u64 == 0u64 && arg_inst.type_id == |lowered_types|::TYPE_U64
+                                && (stable_or_param_local(program, arg_inst.arg_a) == goal.value_param || stable_or_param_local(program, arg_inst.arg_b) == goal.value_param)
+                        }
+                    };
+                    let sub_le: bool8 = match !direct && !add_ge && goal.upper && !goal.lower && exact_ok && arg_valid {
+                        false -> false,
+                        true -> {
+                            let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
+                            arg_inst.op == |lowered_program|::OP_SUB && arg_inst.imm_u64 == 0u64 && arg_inst.type_id == |lowered_types|::TYPE_U64
+                                && stable_or_param_local(program, arg_inst.arg_a) == goal.value_param
+                        }
+                    };
+                    direct || add_ge || sub_le
+                }
+            };
+            outcome
+        }
 
         machine callee_param_row_implies_const(
             program: @|lowered_program|::LoweredProgram,
@@ -10971,6 +11641,233 @@ machine proves_variant_guarded(
         }
     }
 
+    machine proves_case_sub_bound(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_idx: u32,
+        block_local: u64,
+        val: u32,
+        bound: |lowered_program|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let case_slot: u64 = (val as u64) -| 1u64;
+        let outcome: bool8 = match val == 0u32 || case_slot >= program.insts.length || block_local >= workspace.dominators.length || bound.param_local != 0u32
+                || bound.result_peer != 0u32 || bound.prefix_depth != 1u64 || bound.has_index || bound.suffix_depth != 0u64 || !bound.upper || bound.lower
+                || bound.strict || bound.value_param == 0u32 || bound.value_sub_param == 0u32 {
+            true -> false,
+            false -> {
+                let case_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, case_slot);
+                let f0: u64 = bound.prefix_offsets[0] as u64;
+                let argument_position: u64 = (case_inst.arg_a as u64) +| f0;
+                match case_inst.op != |lowered_program|::OP_CASE_INIT || f0 >= (case_inst.arg_b as u64) || argument_position >= (program.arg_count as u64)
+                        || argument_position >= program.args.length {
+                    true -> false,
+                    false -> {
+                        let leaf: u32 = |lowered_program|::args_at(program, argument_position);
+                        let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local);
+                        let branches: @[|branch_bounds|::Branch] = |check_workspace|::branches_slice(workspace);
+                        let direct_branch: bool8 = scan_sub_branch(program, facts, branches, @dom, leaf, bound, 0u64);
+                        let zero_sub_ok: bool8 = match !direct_branch && scan_zero_sub_branch(program, facts, branches, @dom, verdict, bound, 0u64) {
+                            false -> false,
+                            true -> {
+                                let relaxed: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                                    owner: bound.owner,
+                                    is_length: bound.is_length,
+                                    byte_domain_mask: bound.byte_domain_mask,
+                                    param_local: bound.param_local,
+                                    result_peer: bound.result_peer,
+                                    prefix_offsets: bound.prefix_offsets,
+                                    prefix_depth: bound.prefix_depth,
+                                    has_index: bound.has_index,
+                                    index_const: bound.index_const,
+                                    suffix_offsets: bound.suffix_offsets,
+                                    suffix_depth: bound.suffix_depth,
+                                    value_param: bound.value_param,
+                                    value_param_is_length: bound.value_param_is_length,
+                                    value_param_same_path: bound.value_param_same_path,
+                                    lower: false,
+                                    upper: true,
+                                    strict: false,
+                                    endpoint: bound.endpoint,
+                                    guard_field: bound.guard_field,
+                                    guard_variant: bound.guard_variant,
+                                    value_sub_param: 0u32,
+                                    value_sub_param_is_length: false
+                                };
+                                |result_field_limit|::proves(program, facts, workspace, verdict, relaxed, block_idx, block_local, val)
+                            }
+                        };
+                        direct_branch || zero_sub_ok
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine matches_param_expr(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            expr_val: u32,
+            param_local: u32,
+            is_length: bool8
+        ) -> bool8 {
+            let eu: u32 = |branch_bounds|::unique_immutable_init(program, expr_val);
+            let eslot: u64 = (eu as u64) -| 1u64;
+            let outcome: bool8 = match is_length {
+                true ->
+                    eu != 0u32 && eslot < program.insts.length && |lowered_program|::insts_at(program, eslot).op == |lowered_program|::OP_COLLECTION_LENGTH
+                        && param_local_of_slice_arg(program, facts, |lowered_program|::insts_at(program, eslot).arg_a) == param_local,
+                false -> stable_or_param_local(program, expr_val) == param_local
+            };
+            outcome
+        }
+
+        machine same_leaf_val(
+            program: @|lowered_program|::LoweredProgram,
+            a: u32,
+            b: u32
+        ) -> bool8 {
+            let la: u32 = stable_or_param_local(program, a);
+            let lb: u32 = stable_or_param_local(program, b);
+            a == b || (la != 0u32 && la == lb)
+        }
+
+        machine is_zero_val(
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            val: u32
+        ) -> bool8 {
+            let vslot: u64 = (val as u64) -| 1u64;
+            val != 0u32 && vslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, vslot) && |cverdict|::value_range_at(verdict, vslot).minimum == 0i128
+                && |cverdict|::value_range_at(verdict, vslot).maximum == 0i128
+        }
+
+        machine scan_zero_sub_branch(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            branches: @[|branch_bounds|::Branch],
+            dom: @|check_workspace|::Dominators,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            bound: |lowered_program|::EnsuresFieldBound,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot
+        {
+            let outcome: bool8 = match slot >= branches.length || (slot >= dom.positive.limit && slot >= dom.negative.limit) {
+                true -> false,
+                false -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dom.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dom.negative, slot);
+                    let eq_holds: bool8 = (yes && !no && br.op == |lowered_program|::OP_EQ) || (no && !yes && br.op == |lowered_program|::OP_NE);
+                    let hit: bool8 = eq_holds && ((matches_param_expr(program, facts, br.left_value, bound.value_sub_param, bound.value_sub_param_is_length)
+                        && is_zero_val(verdict, br.right_value)) || (matches_param_expr(
+                        program,
+                        facts,
+                        br.right_value,
+                        bound.value_sub_param,
+                        bound.value_sub_param_is_length
+                    ) && is_zero_val(verdict, br.left_value)));
+                    match hit {
+                        true -> true,
+                        false -> scan_zero_sub_branch(program, facts, branches, dom, verdict, bound, slot + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_sub_branch(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            branches: @[|branch_bounds|::Branch],
+            dom: @|check_workspace|::Dominators,
+            leaf: u32,
+            bound: |lowered_program|::EnsuresFieldBound,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot
+        {
+            let outcome: bool8 = match slot >= branches.length || (slot >= dom.positive.limit && slot >= dom.negative.limit) {
+                true -> false,
+                false -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dom.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dom.negative, slot);
+                    let le_lr: bool8 = (yes && !no && (br.op == |lowered_program|::OP_LE || br.op == |lowered_program|::OP_LT)) || (no && !yes
+                        && (br.op == |lowered_program|::OP_GT || br.op == |lowered_program|::OP_GE));
+                    let le_rl: bool8 = (yes && !no && (br.op == |lowered_program|::OP_GE || br.op == |lowered_program|::OP_GT)) || (no && !yes
+                        && (br.op == |lowered_program|::OP_LT || br.op == |lowered_program|::OP_LE));
+                    let small_val: u32 = match {
+                        le_lr -> br.left_value,
+                        le_rl -> br.right_value,
+                        _ -> 0u32
+                    };
+                    let large_val: u32 = match {
+                        le_lr -> br.right_value,
+                        le_rl -> br.left_value,
+                        _ -> 0u32
+                    };
+                    let large_u: u32 = |branch_bounds|::unique_immutable_init(program, large_val);
+                    let large_slot: u64 = (large_u as u64) -| 1u64;
+                    let sub_hit: bool8 = match small_val != 0u32 && large_u != 0u32 && large_slot < program.insts.length {
+                        false -> false,
+                        true -> {
+                            let linst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, large_slot);
+                            linst.op == |lowered_program|::OP_SUB && linst.imm_u64 == 0u64 && matches_param_expr(
+                                program,
+                                facts,
+                                linst.arg_a,
+                                bound.value_param,
+                                bound.value_param_is_length
+                            ) && same_leaf_val(program, linst.arg_b, leaf) && matches_param_expr(
+                                program,
+                                facts,
+                                small_val,
+                                bound.value_sub_param,
+                                bound.value_sub_param_is_length
+                            )
+                        }
+                    };
+                    let small_u: u32 = |branch_bounds|::unique_immutable_init(program, small_val);
+                    let small_slot: u64 = (small_u as u64) -| 1u64;
+                    let add_hit: bool8 = match !sub_hit && small_u != 0u32 && small_slot < program.insts.length && large_val != 0u32 {
+                        false -> false,
+                        true -> {
+                            let sinst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, small_slot);
+                            sinst.op == |lowered_program|::OP_ADD && sinst.imm_u64 == 0u64 && matches_param_expr(
+                                program,
+                                facts,
+                                large_val,
+                                bound.value_param,
+                                bound.value_param_is_length
+                            ) && ((same_leaf_val(program, sinst.arg_a, leaf) && matches_param_expr(
+                                program,
+                                facts,
+                                sinst.arg_b,
+                                bound.value_sub_param,
+                                bound.value_sub_param_is_length
+                            )) || (same_leaf_val(program, sinst.arg_b, leaf) && matches_param_expr(
+                                program,
+                                facts,
+                                sinst.arg_a,
+                                bound.value_sub_param,
+                                bound.value_sub_param_is_length
+                            )))
+                        }
+                    };
+                    match sub_hit || add_hit {
+                        true -> true,
+                        false -> scan_sub_branch(program, facts, branches, dom, leaf, bound, slot + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine proves_case_leaf(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -10982,6 +11879,7 @@ machine proves_variant_guarded(
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool8 {
         let outcome: bool8 = match {
+            bound.value_sub_param != 0u32 -> proves_case_sub_bound(program, facts, block_idx, block_local, val, bound, workspace, verdict),
             proves_case_init_direct(program, block_idx, block_local, val, bound, workspace, verdict) -> true,
             bound.result_peer != 0u32 || (bound.value_param != 0u32 && bound.upper) ->
                 |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local, val),
@@ -11065,7 +11963,9 @@ machine proves_variant_guarded(
                                     && (callee_excludes_variant(program, callee_id - 1u64, bound.guard_variant) || callee_proves_variant_bound(
                                     program,
                                     facts,
+                                    workspace,
                                     verdict,
+                                    item.block_local,
                                     callee_id - 1u64,
                                     instruction,
                                     bound,

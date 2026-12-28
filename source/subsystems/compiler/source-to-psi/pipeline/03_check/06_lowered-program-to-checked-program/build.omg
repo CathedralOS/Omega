@@ -128,4 +128,5 @@ machine build(
     _ = builder.tests.group::<|transitive_field_order_tests|::TransitiveFieldOrderTests::run>();
     _ = builder.tests.group::<|transitive_field_order_tests|::SubtractedFieldIndexTests::run>();
     _ = builder.tests.group::<|transitive_field_order_tests|::BoundaryPreconditionExtTests::run>();
+    _ = builder.tests.group::<|transitive_field_order_tests|::QuotientSentinelAndRestoreTests::run>();
 }
