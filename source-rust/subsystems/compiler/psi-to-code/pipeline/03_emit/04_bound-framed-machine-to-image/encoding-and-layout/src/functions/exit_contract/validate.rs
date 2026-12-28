@@ -277,6 +277,13 @@ pub(super) fn check_ordinary_exit_roster(
                     row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
                 })
             });
+        let write_policy = PreservationWritePolicy::new(
+            &callee_saved,
+            &context.link_units,
+            &context.stack_units,
+            &allowed,
+            link_write,
+        );
         let mut modified = UnitSet::default();
         let mut returns = claimed.returns.iter();
         let mut process_exits = claimed.process_exits.iter();
@@ -394,21 +401,12 @@ pub(super) fn check_ordinary_exit_roster(
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
                 if !exact_control_privileged_exit {
-                    let write_policy = PreservationWritePolicy {
-                        callee_saved: &callee_saved,
-                        link_units: &context.link_units,
-                        stack_units: None,
-                        allowed_callee_saved: &allowed,
-                        allow_link_write: link_write,
-                        fast_restricted_low: None,
-                    };
                     write_policy.check_writes(
                         instruction.id,
                         inputs.exits.units(actual.unit_defs),
                         inputs.exits.units(actual.unit_clobbers),
                         encoded.footprint(encoding_row.footprint),
                         &mut modified,
-                        &mut [],
                     )?;
                 }
                 if matches!(

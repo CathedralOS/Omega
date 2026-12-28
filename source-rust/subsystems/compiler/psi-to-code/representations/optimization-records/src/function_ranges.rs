@@ -46,7 +46,8 @@ pub fn map_chunks_mut<Workers: FunctionRanges, T: Send, R: Send>(
     ordered::<Workers, _, _>(rows.chunks_mut(width), run)
 }
 
-fn ordered<Workers: FunctionRanges, T: Send, R: Send>(
+/// Run disjoint jobs in parallel and require every result in input order.
+pub fn ordered<Workers: FunctionRanges, T: Send, R: Send>(
     jobs: impl Iterator<Item = T>,
     run: impl Fn(T) -> R + Sync + Send,
 ) -> Vec<R> {

@@ -129,7 +129,7 @@ pub(crate) fn emit(
     crate::instruction_selection::selection::construction::scalar_graph::call_arguments::emit_call(
         builder,
         owner,
-        call,
+        std::sync::Arc::new(call.clone()),
         row.effect,
         Vec::new(),
         kind,

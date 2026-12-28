@@ -36,7 +36,8 @@ pub struct TargetUnitScalarHomeRequirement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetStructuralHomeLayout {
     Aggregate(ValueShape),
-    Sum(ConventionalSumLayout),
+    /// Case and field tables are shared by all homes and instructions of this type.
+    Sum(std::sync::Arc<ConventionalSumLayout>),
 }
 
 impl TargetStructuralHomeLayout {
@@ -55,7 +56,7 @@ impl TargetStructuralHomeLayout {
         match (self, is_sum) {
             (Self::Sum(layout), true) => {
                 let expected = geometry.sum_layout(type_id).ok()?;
-                (layout == &expected).then_some(expected.shape)
+                (layout.as_ref() == &expected).then_some(expected.shape)
             }
             (Self::Aggregate(shape), false) => {
                 let expected = geometry.shape(type_id).ok()?;
@@ -65,14 +66,14 @@ impl TargetStructuralHomeLayout {
         }
     }
 
-    pub const fn shape(&self) -> ValueShape {
+    pub fn shape(&self) -> ValueShape {
         match self {
             Self::Aggregate(shape) => *shape,
             Self::Sum(layout) => layout.shape,
         }
     }
 
-    pub const fn sum(&self) -> Option<&ConventionalSumLayout> {
+    pub const fn sum(&self) -> Option<&std::sync::Arc<ConventionalSumLayout>> {
         match self {
             Self::Aggregate(_) => None,
             Self::Sum(layout) => Some(layout),

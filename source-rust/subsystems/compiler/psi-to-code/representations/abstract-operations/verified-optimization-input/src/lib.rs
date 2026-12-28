@@ -598,8 +598,7 @@ impl VerifiedPsiOptimizationInput {
             Some(seed) => seed
                 .functions
                 .iter()
-                .flat_map(|function| &function.blocks)
-                .map(|block| block.nodes.len() as u64)
+                .map(|function| function.operation_count() as u64)
                 .sum(),
             None => self.plan.operation_count(),
         }

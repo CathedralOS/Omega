@@ -923,7 +923,7 @@ pub(crate) fn validated_call_key(
 pub(crate) fn emit_call(
     builder: &mut Builder<'_>,
     owner: target_vocabulary::CallSiteOwner,
-    call: &LegalizedScalarCall,
+    call: std::sync::Arc<LegalizedScalarCall>,
     effect: operation_evidence::provenance::EffectLink,
     ownership: Vec<operation_evidence::provenance::OwnershipEvent>,
     kind: SelectedInstructionKind,
@@ -935,7 +935,7 @@ pub(crate) fn emit_call(
     builder.transport.calls.push(SelectedCallContract {
         instruction,
         owner,
-        call: std::sync::Arc::new(call.clone()),
+        call,
         effect,
         ownership: ownership.into(),
         inline_path: Default::default(),

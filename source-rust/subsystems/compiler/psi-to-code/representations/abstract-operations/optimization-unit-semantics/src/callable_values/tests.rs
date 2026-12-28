@@ -335,7 +335,7 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
             [],
             &[],
             &catalog,
-            |_, node| Some(std::borrow::Cow::Borrowed(&node.operation)),
+            |_, node| Some(std::borrow::Cow::Borrowed(node.operation)),
             |_, _| false,
             None,
         )
@@ -354,7 +354,7 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
 #[test]
 fn unrelated_scalar_definitions_still_require_unique_ssa_identities() {
     let mut caller = seed(function(1, Vec::new(), vec![boolean(1), boolean(2)]));
-    caller.blocks[0].nodes[1].definitions = caller.blocks[0].nodes[0].definitions.clone();
+    caller.blocks[0].metadata[1].definitions = caller.blocks[0].metadata[0].definitions.clone();
     assert_eq!(
         project::<SingleRange>(
             &TerminalCallableCatalog::default(),

@@ -133,7 +133,7 @@ pub enum TargetUnitOperation {
     AccessorScalarAccess {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,
-        realization: crate::AccessorScalarAccessRealization,
+        realization: std::sync::Arc<crate::AccessorScalarAccessRealization>,
         location: StructuralArgument,
         indices: std::sync::Arc<[TargetStructuralRuntimeIndex]>,
         transfer: crate::storage::AccessorTransfer<
@@ -570,7 +570,7 @@ pub enum TargetUnitOperation {
         suspension_crossing: Option<semantic_vocabulary::SuspensionCrossingId>,
         boundary: BoundaryMachineId,
         provider_execution: ExternalExecutionBinding,
-        binding: NormalizedForeignCallBinding,
+        binding: std::sync::Arc<NormalizedForeignCallBinding>,
         scalar_arguments: std::sync::Arc<[NormalizedForeignScalarArgument]>,
         structural_arguments: std::sync::Arc<[NormalizedForeignStructuralArgument]>,
         result: TargetBoundaryResult,
@@ -660,6 +660,15 @@ pub enum TargetUnitOperation {
     },
 }
 
+#[cfg(all(test, target_pointer_width = "64"))]
+#[test]
+fn target_instructions_keep_structural_calls_and_foreign_bindings_out_of_line() {
+    // A target instruction should fit in less than a KiB even with its
+    // evidence. A scalar call result never reserves a structural contract.
+    assert!(size_of::<TargetInstruction>() < 1024);
+    assert!(size_of::<crate::TargetCallResult>() < size_of::<crate::TargetStructuralCallResult>());
+}
+
 impl TargetUnitOperation {
     pub const fn installation_operation(&self) -> Option<OperationId> {
         if let Self::InstallStaticInterrupt { psi_operation, .. } = self {
@@ -707,12 +716,12 @@ impl TargetUnitOperation {
                 psi_operation,
                 result,
                 ..
-            }
-            | Self::Call {
-                psi_operation,
-                result: crate::TargetCallResult::Structural { result, .. },
-                ..
             } => Some((*psi_operation, result)),
+            Self::Call {
+                psi_operation,
+                result: crate::TargetCallResult::Structural(contract),
+                ..
+            } => Some((*psi_operation, &contract.result)),
             Self::InstallStaticInterrupt { .. }
             | Self::StaticInterrupt { .. }
             | Self::AccessLifecycle { .. }
@@ -961,16 +970,15 @@ impl TargetUnitOperation {
                 psi_operation,
                 result_home,
                 ..
-            }
-            | Self::Call {
-                psi_operation,
-                result:
-                    crate::TargetCallResult::Structural {
-                        result_home: Some(result_home),
-                        ..
-                    },
-                ..
             } => Some((*psi_operation, result_home)),
+            Self::Call {
+                psi_operation,
+                result: crate::TargetCallResult::Structural(contract),
+                ..
+            } => contract
+                .result_home
+                .as_ref()
+                .map(|home| (*psi_operation, home)),
             Self::BoundarySettlement {
                 psi_operation,
                 result,

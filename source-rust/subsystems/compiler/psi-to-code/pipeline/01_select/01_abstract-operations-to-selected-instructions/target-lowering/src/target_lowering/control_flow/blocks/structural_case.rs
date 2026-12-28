@@ -19,6 +19,18 @@ use target_operations::{
 use terminal_psi::StructuralPathSegment;
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
+fn case_layout(
+    structural_type: StructuralTypeId,
+    types: &StructuralTypeLookup<'_>,
+) -> Result<std::sync::Arc<calling_conventions::ConventionalSumLayout>, LoweringError> {
+    let target_operations::TargetStructuralHomeLayout::Sum(layout) =
+        lookup_home_layout(structural_type, types)?
+    else {
+        return Err(LoweringError::UnsupportedStructuralSum(structural_type));
+    };
+    Ok(layout)
+}
+
 pub(crate) fn observe(
     operation: &AbstractOperation,
     site: &mut RowSite<'_, '_>,
@@ -42,7 +54,7 @@ pub(crate) fn observe(
     let invalid = || LoweringError::UnknownStructuralType(identity);
     let declaration = types.get(identity).ok_or_else(invalid)?;
     let cases = declaration.shape.sum_cases().ok_or_else(invalid)?;
-    let layout = crate::target_lowering::structural_layout::structural_sum_layout(identity, types)?;
+    let layout = case_layout(identity, types)?;
     let tag_byte_size = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
     let tag_byte_offset = projection
         .byte_offset
@@ -268,10 +280,7 @@ pub(crate) fn lower(
     let Some(declared_cases) = declaration.shape.sum_cases() else {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
-    let layout = crate::target_lowering::structural_layout::structural_sum_layout(
-        selected_type,
-        structural_types,
-    )?;
+    let layout = case_layout(selected_type, structural_types)?;
     // Bound the sum by its enclosing storage. After crossing a slice,
     // that is the selected element, even if the descriptor is smaller.
     let region_byte_size = if let Some(end) = region_element_end {

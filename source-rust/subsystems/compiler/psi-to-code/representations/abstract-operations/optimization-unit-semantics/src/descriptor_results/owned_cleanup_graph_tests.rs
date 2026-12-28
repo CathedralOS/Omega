@@ -564,7 +564,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         std::iter::once(&resident_slice_boundary),
         &catalog,
         &Default::default(),
-        |_, node| Some(Cow::Borrowed(&node.operation)),
+        |_, node| Some(Cow::Borrowed(node.operation)),
         None,
     )
     .expect("resident-slice catalog graph");
@@ -587,7 +587,7 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             std::iter::once(&provider_boundary),
             &catalog,
             &Default::default(),
-            |_, node| Some(Cow::Borrowed(&node.operation)),
+            |_, node| Some(Cow::Borrowed(node.operation)),
             None,
         )
         .and_then(|provider_graphs| {
@@ -770,7 +770,7 @@ fn indexed_module_call_with_complete_contents_preserves_sibling_stored_reference
         std::iter::empty(),
         &catalog,
         &Default::default(),
-        |_, node| Some(Cow::Borrowed(&node.operation)),
+        |_, node| Some(Cow::Borrowed(node.operation)),
     )
     .expect("indexed call reference catalog graph");
     let caller_graph = graphs

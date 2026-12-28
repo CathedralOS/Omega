@@ -66,8 +66,20 @@ pub(super) fn collect_vreg_uses(
     counts: &mut StampMap<usize>,
     origins: Option<&mut selected_instructions::compaction::OriginInstructionIndex>,
 ) {
-    use selected_instructions::compaction::RegisterReference;
+    collect_spill_uses(function, counts);
+    let count_use = |register: VirtualRegisterId, reference| {
+        if counts_as_use(reference) {
+            *counts.get_or_insert_with(register.0, || 0) += 1;
+        }
+    };
+    if let Some(index) = origins {
+        index.rebuild_with(function, count_use);
+    } else {
+        selected_instructions::compaction::register_references(function, count_use);
+    }
+}
 
+fn collect_spill_uses(function: &SelectedFunction, counts: &mut StampMap<usize>) {
     counts.clear();
     counts.prepare_len(function.virtual_registers.len());
     for reg in &function.virtual_registers {
@@ -85,22 +97,17 @@ pub(super) fn collect_vreg_uses(
             *counts.get_or_insert_with(register.0, || 0) += 1;
         }
     }
-    let count_use = |register: VirtualRegisterId, reference| {
-        let counted = match reference {
-            RegisterReference::Instruction(access) => access.reads(),
-            RegisterReference::Terminator(_) => true,
-            RegisterReference::Edge(role) => {
-                !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-            }
-        };
-        if counted {
-            *counts.get_or_insert_with(register.0, || 0) += 1;
+}
+
+#[inline]
+fn counts_as_use(reference: selected_instructions::compaction::RegisterReference) -> bool {
+    use selected_instructions::compaction::RegisterReference;
+    match reference {
+        RegisterReference::Instruction(access) => access.reads(),
+        RegisterReference::Terminator(_) => true,
+        RegisterReference::Edge(role) => {
+            !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
         }
-    };
-    if let Some(index) = origins {
-        index.rebuild_with(function, count_use);
-    } else {
-        selected_instructions::compaction::register_references(function, count_use);
     }
 }
 

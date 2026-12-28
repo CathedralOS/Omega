@@ -253,7 +253,7 @@ fn make_structural_call(
     LegalizedScalarInstruction {
         operation,
         result: None,
-        kind: Kind::Call(LegalizedScalarCall {
+        kind: Kind::Call(std::sync::Arc::new(LegalizedScalarCall {
             suspension_crossing: None,
             descriptor_origins: descriptor_origins.into(),
             access_bindings: std::sync::Arc::from([]),
@@ -290,7 +290,7 @@ fn make_structural_call(
             claim_transfers: std::sync::Arc::from([]),
             requirement_obligations: std::sync::Arc::from([]),
             crash_continuations: std::sync::Arc::from([]),
-        }),
+        })),
         work: Vec::new().into(),
         effect: effect(),
         ownership: Vec::new().into(),
@@ -2299,7 +2299,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         arguments: Vec::new().into(),
         binding: target_vocabulary::ExternalCompletionBinding::Checked {
             callee: id(2),
-            origin: NativeCallOrigin::Authored,
+            origin: NativeCallOrigin::Authored.into(),
             call_plan: call_plan.clone(),
         },
         structural_arguments: vec![StructuralArgument {

@@ -79,7 +79,7 @@ pub(crate) fn emit(
     super::super::call_arguments::emit_call(
         builder,
         owner,
-        call,
+        std::sync::Arc::new(call.clone()),
         effect,
         ownership,
         SelectedInstructionKind::CallUnit {

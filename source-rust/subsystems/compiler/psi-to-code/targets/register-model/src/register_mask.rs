@@ -117,7 +117,7 @@ impl Not for RegisterMask {
     type Output = Self;
     #[inline]
     fn not(self) -> Self {
-        Self(self.0.map(|word| !word))
+        Self(std::array::from_fn(|index| !self.0[index]))
     }
 }
 
@@ -234,6 +234,19 @@ impl UnitBitSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complement_preserves_all_four_view_words() {
+        let mut used = RegisterMask::EMPTY;
+        for index in [0, 63, 64, 127, 128, 191, 192, 255] {
+            used.set(index);
+        }
+        let available = !used;
+        assert_eq!(available.count_ones(), 248);
+        assert_eq!(used & available, RegisterMask::EMPTY);
+        assert_eq!(used | available, RegisterMask::ALL);
+        assert_eq!(!available, used);
+    }
 
     #[test]
     fn boundary_permutations_allocate_only_for_overflow() {

@@ -1005,15 +1005,7 @@ impl PureCseScratch {
                                     PureCseVregSlot::default(),
                                 );
                             }
-                            let max_inst_id = ctx
-                                .function
-                                .blocks
-                                .iter()
-                                .flat_map(|b| b.instructions.iter())
-                                .map(|i| i.id.0 as usize + 1)
-                                .max()
-                                .unwrap_or(0);
-                            ctx.work.deleted.resize(max_inst_id, false);
+                            ctx.work.deleted.resize(ctx.usage.instruction_bound, false);
                         }
                         if term_accepts_prov
                             && !try_stage_merged_provenance(
@@ -1086,10 +1078,7 @@ impl PureCseScratch {
             foreign_call_ops,
             inst_accesses: &indexes.inst_accesses,
             usage: &indexes.usage,
-            origin_index: indexes
-                .origin_index
-                .as_ref()
-                .expect("origin index initialized above"),
+            origin_index: &indexes.origin_index,
             cfg,
             any_block_has_call,
             max_cross_call_fp_consts,

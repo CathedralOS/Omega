@@ -45,7 +45,8 @@ pub struct TargetControlGraph {
     pub scalar_parameters: std::sync::Arc<[ScalarAbiValue]>, // Entry ABI scalars bound before block-local values.
     pub parameters: std::sync::Arc<[TargetStructuralParameter]>, // Entry structural parameters matching `call_plan` placements.
     pub entry: BlockId, // Must match one block in `blocks`.
-    pub blocks: std::sync::Arc<[TargetControlBlock]>,
+    /// A worker publishes this whole graph once. Explicit auditors retain the plan.
+    pub blocks: Box<[TargetControlBlock]>,
 }
 
 impl TargetControlGraph {
@@ -59,7 +60,7 @@ pub struct TargetControlBlock {
     pub block: BlockId,
     pub parameters: std::sync::Arc<[TargetScalarBlockParameter]>,
     pub structural_parameters: std::sync::Arc<[terminal_psi::StructuralParameterDeclaration]>,
-    pub operations: std::sync::Arc<[crate::TargetInstruction]>, // Nonterminal operations only; control is owned by `terminator`.
+    pub operations: Box<[crate::TargetInstruction]>, // Nonterminal operations only; control is owned by `terminator`.
     pub terminator: TargetControlTerminator,
     pub terminator_metadata: TargetOperationMetadata,
 }
@@ -163,7 +164,7 @@ pub enum TargetControlTerminator {
         path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         indices: std::sync::Arc<[crate::TargetStructuralRuntimeIndex]>,
         byte_offset: u32,
-        layout: calling_conventions::ConventionalSumLayout,
+        layout: std::sync::Arc<calling_conventions::ConventionalSumLayout>,
         /// Pointer words crossed to reach the sum, in chase order.
         ///
         /// Stage 02 records this chase while projecting the sum. Selection
@@ -324,7 +325,7 @@ mod tests {
                 parameter(20, 1),
                 parameter(10, 2),
             ]),
-            operations: std::sync::Arc::from([]),
+            operations: Box::new([]),
             terminator: TargetControlTerminator::Return {
                 psi_edge: edge,
                 cleanup_actions: std::sync::Arc::from([]),

@@ -170,7 +170,7 @@ pub(crate) fn lower_boundary_call(
                     suspension_crossing: *suspension_crossing,
                     boundary: *boundary,
                     provider_execution,
-                    binding: foreign.clone(),
+                    binding: std::sync::Arc::new(foreign.clone()),
                     scalar_arguments: scalar_arguments.into(),
                     structural_arguments: structural_arguments.into(),
                     result: target_result,

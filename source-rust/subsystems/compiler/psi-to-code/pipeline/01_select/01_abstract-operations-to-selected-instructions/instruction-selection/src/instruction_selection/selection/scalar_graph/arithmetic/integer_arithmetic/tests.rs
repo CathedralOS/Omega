@@ -3954,7 +3954,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             ],
             LegalizedScalarTerminator::InvokeNoNormal {
                 psi_edge: EdgeId::new(1).unwrap(),
-                call: legalized_operations::LegalizedScalarCall {
+                call: std::sync::Arc::new(legalized_operations::LegalizedScalarCall {
                     suspension_crossing: None,
                     descriptor_origins: std::sync::Arc::from([]),
                     access_bindings: std::sync::Arc::from([]),
@@ -3977,7 +3977,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
                     claim_transfers: std::sync::Arc::from([]),
                     requirement_obligations: std::sync::Arc::from([]),
                     crash_continuations: std::sync::Arc::from([]),
-                },
+                }),
                 declared_result: operation_operands::values::AbstractFunctionResult::Unit,
                 work: Vec::new().into(),
                 effect: effect(),

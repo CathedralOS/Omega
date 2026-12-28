@@ -136,7 +136,7 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let (mut unit, index_orders) = build_unit(&mut input, target)?;
+    let (mut unit, index_orders) = build_unit::<Workers>(&mut input, target)?;
     let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
     plan.proved_value_ranges
         .set_sealed_index_orders(index_orders);
@@ -429,7 +429,7 @@ fn retain_obligation_origins(
     Ok(())
 }
 
-fn build_unit(
+fn build_unit<Workers: optimization_core::function_ranges::FunctionRanges>(
     input: &mut VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
 ) -> Result<(PsiOptimizationUnit, Vec<SealedIndexOrder>), AbstractInputError> {
@@ -450,7 +450,14 @@ fn build_unit(
     let CheckedObligations {
         facts,
         index_orders,
-    } = source_checked_obligation_facts(&seed, module, seals, machine_scope, target, validator)?;
+    } = source_checked_obligation_facts::<Workers>(
+        &seed,
+        module,
+        seals,
+        machine_scope,
+        target,
+        validator,
+    )?;
     if std::env::var_os("OMEGA_PROOF_MEASUREMENTS").is_some() {
         let scoped_seal_count = match machine_scope {
             Some(scope) => seals
@@ -548,12 +555,13 @@ fn product_obligation_census(
     census
 }
 
+#[derive(Default)]
 struct CheckedObligations {
     facts: Vec<AcceptedObligationFact>,
     index_orders: Vec<SealedIndexOrder>,
 }
 
-fn source_checked_obligation_facts(
+fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::FunctionRanges>(
     unit: &PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
@@ -565,7 +573,9 @@ fn source_checked_obligation_facts(
 
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
-    let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<CheckedObligations, AbstractInputError> {
+    let process_function = |function: &optimization_unit::PsiOptimizationFunction,
+                            output: &mut CheckedObligations|
+     -> Result<(), AbstractInputError> {
         // Index operation kinds once per function so fact building runs in
         // O(F log N) instead of rescanning blocks.
         let mut whole_reps: Vec<(
@@ -588,19 +598,21 @@ fn source_checked_obligation_facts(
         )> = Vec::new();
         let mut native_geometry = None;
         for block in &function.blocks {
-            for node in &block.nodes {
+            for operation in block.operations() {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 100+ variant operation catalog"
                 )]
-                match &node.operation {
+                match operation {
                     abstract_operations::AbstractOperation::EstablishReference {
                         psi_operation,
                         source,
                         result,
-                        storage: Some(terminal_psi::ReferenceStorageView {
-                            window_end: Some((_, obligation)), ..
-                        }),
+                        storage:
+                            Some(terminal_psi::ReferenceStorageView {
+                                window_end: Some((_, obligation)),
+                                ..
+                            }),
                     } => {
                         let missing = || AbstractInputError::MissingReconstructedObligation {
                             machine: function.machine,
@@ -608,7 +620,9 @@ fn source_checked_obligation_facts(
                             obligation: *obligation,
                         };
                         let machine = module.machine(function.machine).ok_or_else(missing)?;
-                        let root = machine.structural_place_type(source.place).ok_or_else(missing)?;
+                        let root = machine
+                            .structural_place_type(source.place)
+                            .ok_or_else(missing)?;
                         if machine.operation(*psi_operation).is_none() {
                             return Err(missing());
                         }
@@ -625,8 +639,12 @@ fn source_checked_obligation_facts(
                         // Native code uses the captured start directly. At least one
                         // layout proved for these bytes must cover this target.
                         let layouts = terminal_semantics::reference_byte_window_layouts(
-                            module, root, &source.path, result.structural_type,
-                        ).map_err(|_| missing())?;
+                            module,
+                            root,
+                            &source.path,
+                            result.structural_type,
+                        )
+                        .map_err(|_| missing())?;
                         if !layouts.iter().any(|proved| target_window.covers(proved)) {
                             return Err(missing());
                         }
@@ -641,7 +659,7 @@ fn source_checked_obligation_facts(
                             },
                         ..
                     } => {
-                        whole_reps.push(((*psi_operation, *count_obligation), &node.operation));
+                        whole_reps.push(((*psi_operation, *count_obligation), operation));
                     }
                     abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
                         psi_operation,
@@ -658,7 +676,7 @@ fn source_checked_obligation_facts(
                         resident_obligation: Some(obligation),
                         ..
                     } => {
-                        receiving_nodes.push(((*psi_operation, *obligation), &node.operation));
+                        receiving_nodes.push(((*psi_operation, *obligation), operation));
                     }
                     _ => {}
                 }
@@ -675,8 +693,10 @@ fn source_checked_obligation_facts(
         }
 
         let mut coordinates = ObligationCoordinateSet::default();
-        let mut facts = Vec::new();
-        let mut index_orders = Vec::new();
+        let CheckedObligations {
+            facts,
+            index_orders,
+        } = output;
         for fact in &function.facts {
             let optimization_unit::OptimizationFact::OperationObligationReference {
                 obligation,
@@ -744,11 +764,13 @@ fn source_checked_obligation_facts(
                             &source.path,
                         )
                         .ok_or_else(missing)?;
-                        let Some(terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
-                            source: source_layout,
-                            target: target_layout,
-                            ..
-                        }) = terminal_semantics::element_view_shape_region_geometry(
+                        let Some(
+                            terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
+                                source: source_layout,
+                                target: target_layout,
+                                ..
+                            },
+                        ) = terminal_semantics::element_view_shape_region_geometry(
                             unit.structural_types.iter(),
                             &collection.shape,
                             *element,
@@ -873,12 +895,12 @@ fn source_checked_obligation_facts(
         // block; edge arguments belong to each edge (sharing the block's seal).
         // Cleanup lists are not terminator storage uses and carry no seal.
         for block in &function.blocks {
-            for node in &block.nodes {
+            for node in block.nodes() {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 100+ variant operation catalog"
                 )]
-                let checked_block = match &node.operation {
+                let checked_block = match node.operation {
                     abstract_operations::AbstractOperation::StructuralCase {
                         psi_block, ..
                     } => *psi_block,
@@ -945,23 +967,29 @@ fn source_checked_obligation_facts(
                 }
             }
         }
-        Ok(CheckedObligations {
-            facts,
-            index_orders,
-        })
+        Ok(())
     };
 
-    let per_function: Vec<CheckedObligations> = unit
-        .functions
-        .iter()
-        .map(process_function)
-        .collect::<Result<Vec<_>, _>>()?;
-    let total_fact_len: usize = per_function.iter().map(|part| part.facts.len()).sum();
-    let mut index_orders = Vec::new();
-    let mut facts = Vec::with_capacity(total_fact_len);
-    for mut chunk in per_function {
-        facts.append(&mut chunk.facts);
-        index_orders.append(&mut chunk.index_orders);
+    // Each range appends in source order. Join before checking unattached seals
+    // so all marks are visible and the first refusal remains deterministic.
+    let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(
+        crate::operation_ranges::<Workers>(unit).into_iter(),
+        |range| {
+            let mut output = CheckedObligations::default();
+            for function in &unit.functions[range] {
+                process_function(function, &mut output)?;
+            }
+            Ok::<_, AbstractInputError>(output)
+        },
+    )
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let mut index_orders =
+        Vec::with_capacity(parts.iter().map(|part| part.index_orders.len()).sum());
+    let mut facts = Vec::with_capacity(parts.iter().map(|part| part.facts.len()).sum());
+    for mut part in parts {
+        facts.append(&mut part.facts);
+        index_orders.append(&mut part.index_orders);
     }
     if let Some(position) = attached.iter().enumerate().find_map(|(position, used)| {
         if used.load(Ordering::Relaxed) {
@@ -1201,7 +1229,14 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     .unwrap();
     let admit = |seals: &[terminal_codec::ObligationEvidenceSeal]| {
         let validator = terminal_codec::EvidenceSealValidator::new(&module, seals);
-        source_checked_obligation_facts(&unit, &module, seals, None, HOST(), validator)
+        source_checked_obligation_facts::<optimization_core::function_ranges::SingleRange>(
+            &unit,
+            &module,
+            seals,
+            None,
+            HOST(),
+            validator,
+        )
     };
     let companion = terminal_codec::EvidenceSeals {
         module: plan.psi,
@@ -1234,7 +1269,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     let scoped_seals = vec![seal.clone(), dormant_seal];
     let scoped_validator = terminal_codec::EvidenceSealValidator::new(&module, &scoped_seals);
     assert!(
-        source_checked_obligation_facts(
+        source_checked_obligation_facts::<optimization_core::function_ranges::SingleRange>(
             &unit,
             &module,
             &scoped_seals,
@@ -1247,7 +1282,7 @@ fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
     let unattached_in_scope_validator =
         terminal_codec::EvidenceSealValidator::new(&module, &scoped_seals);
     assert!(matches!(
-        source_checked_obligation_facts(
+        source_checked_obligation_facts::<optimization_core::function_ranges::SingleRange>(
             &unit,
             &module,
             &scoped_seals,

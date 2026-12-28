@@ -595,10 +595,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     let _ = indexes.origin_index(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let origin_index = indexes
-        .origin_index
-        .as_ref()
-        .expect("origin index initialized above");
+    let origin_index = &indexes.origin_index;
     if has_narrow_load {
         compute_known_zero_extended_bytes_into(
             function,
@@ -1083,15 +1080,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         if ctx.substitutions.is_empty() {
                             ctx.substitutions
                                 .resize(ctx.function.virtual_registers.len(), None);
-                            let max_inst_id = ctx
-                                .function
-                                .blocks
-                                .iter()
-                                .flat_map(|b| b.instructions.iter())
-                                .map(|i| i.id.0 as usize + 1)
-                                .max()
-                                .unwrap_or(0);
-                            ctx.deleted.resize(max_inst_id, false);
+                            ctx.deleted.resize(ctx.usage.instruction_bound, false);
                             ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
                         }
                         if !term_accepts_prov

@@ -735,7 +735,8 @@ fn verify_target_source_correspondence(
             if target_block.block != unit_block.id {
                 return Err(LegalizationError::custody().attributed(machine, None));
             }
-            let Some((source_terminal, body)) = unit_block.nodes.split_last() else {
+            let mut body = unit_block.nodes();
+            let Some(source_terminal) = body.next_back() else {
                 return Err(LegalizationError::custody().attributed(machine, None));
             };
             if target_block.terminator_metadata.work.as_ref() != source_terminal.work.as_slice()
@@ -757,7 +758,7 @@ fn verify_target_source_correspondence(
             let terminator_ok = match &target_block.terminator {
                 TargetControlTerminator::Jump { successor } => matches!(
                     (
-                        &source_terminal.operation,
+                        source_terminal.operation,
                         source_terminal.successors.as_ref(),
                     ),
                     (
@@ -783,7 +784,7 @@ fn verify_target_source_correspondence(
                     ..
                 } => matches!(
                     (
-                        &source_terminal.operation,
+                        source_terminal.operation,
                         source_terminal.successors.as_ref(),
                     ),
                     (
@@ -810,7 +811,7 @@ fn verify_target_source_correspondence(
                     psi_block, cases, ..
                 } => {
                     matches!(
-                        &source_terminal.operation,
+                        source_terminal.operation,
                         AbstractOperation::StructuralCase { psi_block: source_block, .. }
                             if source_block == psi_block
                     ) && cases.len() == source_terminal.successors.len()
@@ -821,7 +822,7 @@ fn verify_target_source_correspondence(
                         )
                 }
                 TargetControlTerminator::Return { psi_edge, .. } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::ReturnUnit { psi_edge: source_edge, .. }
                         if source_edge == psi_edge
                 ),
@@ -830,7 +831,7 @@ fn verify_target_source_correspondence(
                     source_value,
                     ..
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::Return {
                         psi_edge: source_edge,
                         value: abstract_value,
@@ -838,7 +839,7 @@ fn verify_target_source_correspondence(
                     } if source_edge == psi_edge && abstract_value == source_value
                 ),
                 TargetControlTerminator::ReturnStructural { psi_edge, .. } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::ReturnStructural { psi_edge: source_edge, .. }
                         if source_edge == psi_edge
                 ),
@@ -848,7 +849,7 @@ fn verify_target_source_correspondence(
                     site_guard,
                     frontier_lower_bound,
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::Crash {
                         psi_edge: source_edge,
                         cause: source_cause,
@@ -866,7 +867,7 @@ fn verify_target_source_correspondence(
                     kind,
                     ..
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::PrivilegeExit {
                         psi_edge: source_edge,
                         machine_control: source_machine_control,
@@ -883,7 +884,7 @@ fn verify_target_source_correspondence(
                     source,
                     path,
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::EliminateEmpty {
                         psi_edge: source_edge,
                         source: source_place,
@@ -895,7 +896,7 @@ fn verify_target_source_correspondence(
                 TargetControlTerminator::InvokeNoNormal {
                     psi_edge, callee, ..
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::InvokeNoNormal {
                         psi_edge: source_edge,
                         callee: source_callee,
@@ -908,7 +909,7 @@ fn verify_target_source_correspondence(
                     kind,
                     ..
                 } => matches!(
-                    &source_terminal.operation,
+                    source_terminal.operation,
                     AbstractOperation::ExternalCompletion {
                         psi_edge: source_edge,
                         boundary: source_boundary,
@@ -970,7 +971,7 @@ fn verify_target_source_correspondence(
                         scalar_type,
                         value,
                     } => !matches!(
-                        &node.operation,
+                        node.operation,
                         AbstractOperation::IntegerConstant {
                             psi_operation: source_op,
                             result: source_result,
@@ -988,7 +989,7 @@ fn verify_target_source_correspondence(
                         result,
                         value,
                     } => !matches!(
-                        &node.operation,
+                        node.operation,
                         AbstractOperation::BooleanConstant {
                             result_type: source_type,
                             psi_operation: source_op,
@@ -1003,7 +1004,7 @@ fn verify_target_source_correspondence(
                         result,
                         value,
                     } => !matches!(
-                        &node.operation,
+                        node.operation,
                         AbstractOperation::IeeeFloatConstant {
                             psi_operation: source_op,
                             result: source_result,

@@ -115,7 +115,7 @@ pub fn abstract_reference_catalog_graph<'function, 'boundary>(
         boundaries,
         types,
         callables,
-        |_, node| Some(Cow::Borrowed(&node.operation)),
+        |_, node| Some(Cow::Borrowed(node.operation)),
         |_, _| false,
         CohortAdaptation::references(),
     )?;
@@ -280,8 +280,8 @@ impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'ty
             Some(known) => known,
             None => functions.iter().any(|function| {
                 function
-                    .block_nodes()
-                    .any(|node| matches!(node.operation, O::BorrowAt { .. }))
+                    .operations()
+                    .any(|operation| matches!(operation, O::BorrowAt { .. }))
             }),
         };
         let type_index = StructuralTypeIndex::new(types);
@@ -297,20 +297,50 @@ impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'ty
     }
 }
 
-fn function_ranges<Workers: optimization_unit::function_ranges::FunctionRanges>(
+fn function_ranges(
     functions: &[&PsiOptimizationFunction],
+    partition_count: usize,
 ) -> Vec<(std::ops::Range<usize>, usize)> {
     optimization_unit::function_ranges::instruction_ranges(
-        functions.iter().map(|function| {
-            function
-                .blocks
-                .iter()
-                .map(|block| block.nodes.len())
-                .sum::<usize>()
-                .max(1)
-        }),
-        Workers::workers(),
+        functions
+            .iter()
+            .map(|function| function.operation_count().max(1)),
+        partition_count,
     )
+}
+
+// Neighboring functions can have similar operation counts but very different
+// storage and projection costs. Spread contiguous ranges over the fixed worker
+// lanes and restore their order when publishing the graph.
+fn striped_ranges(
+    mut ranges: Vec<(std::ops::Range<usize>, usize)>,
+    workers: usize,
+) -> Vec<std::ops::Range<usize>> {
+    for (ordinal, (_, lane)) in ranges.iter_mut().enumerate() {
+        *lane = ordinal % workers;
+    }
+    ranges.sort_unstable_by_key(|(range, lane)| (*lane, range.start));
+    ranges.into_iter().map(|(range, _)| range).collect()
+}
+
+#[test]
+fn stripe_descriptor_ranges_across_uneven_worker_lanes() {
+    let ranges = [
+        (0..5, 50),
+        (5..6, 50),
+        (6..9, 50),
+        (9..10, 48),
+        (10..11, 47),
+    ];
+    assert_eq!(
+        striped_ranges(ranges.to_vec(), 3),
+        [0..5, 9..10, 5..6, 10..11, 6..9]
+    );
+    assert_eq!(
+        striped_ranges(ranges.to_vec(), 1),
+        ranges.map(|(range, _)| range)
+    );
+    assert!(striped_ranges(Vec::new(), 1).is_empty());
 }
 
 fn adapt_catalog_cohort<
@@ -338,8 +368,10 @@ fn adapt_catalog_cohort<
     } = adaptation;
     let prepared =
         PreparedCohortIndex::build(functions, boundaries, types, known_native_address_effects)?;
-    let ranges = function_ranges::<Workers>(&prepared.functions);
-    let parts = Workers::map(ranges, |(range, _)| {
+    let workers = Workers::workers().max(1);
+    let ranges = function_ranges(&prepared.functions, workers.saturating_mul(workers));
+    let jobs = striped_ranges(ranges, workers);
+    let adapt_range = |range: std::ops::Range<usize>| {
         let mut local_machines = Vec::with_capacity(range.len());
         let mut local_adjusted = Vec::with_capacity(range.len());
         for &function in &prepared.functions[range] {
@@ -364,10 +396,16 @@ fn adapt_catalog_cohort<
             local_adjusted.push(boundary_adjusted);
         }
         Some((local_machines, local_adjusted))
-    });
+    };
+    let mut parts =
+        optimization_unit::function_ranges::ordered::<Workers, _, _>(jobs.into_iter(), |range| {
+            (range.start, adapt_range(range))
+        });
+    parts.sort_unstable_by_key(|(start, _)| *start);
     let mut machines = Vec::with_capacity(prepared.functions.len());
     let mut adjusted = Vec::with_capacity(prepared.functions.len());
-    for part in parts {
+    for (start, part) in parts {
+        assert_eq!(start, machines.len(), "missing descriptor machine range");
         let (local_machines, local_adjusted) = part?;
         machines.extend(local_machines);
         adjusted.extend(local_adjusted);
@@ -399,7 +437,7 @@ impl<'a> CallableReferenceFlows<'a> {
         callables: &'a terminal_psi::TerminalCallableCatalog,
     ) -> Option<Self> {
         let prepared = PreparedCohortIndex::build(functions, boundaries, types, None)?;
-        let ranges = function_ranges::<Workers>(&prepared.functions);
+        let ranges = function_ranges(&prepared.functions, Workers::workers());
         let full_required = compute_callable_full_flow_requirements::<Workers>(
             &prepared, types, callables, &ranges,
         );
@@ -498,7 +536,7 @@ impl<'a> CallableReferenceFlows<'a> {
                 &prepared.functions,
                 &prepared.sorted_functions,
                 function,
-                &|_, node| Some(Cow::Borrowed(&node.operation)),
+                &|_, node| Some(Cow::Borrowed(node.operation)),
                 kernel::DescriptorSlotKind::References,
                 true,
                 false,
@@ -746,15 +784,15 @@ fn compute_callable_full_flow_requirements<
             }
         };
         for block in &caller.blocks {
-            for node in &block.nodes {
+            for node in block.nodes() {
                 if let O::CallStructural {
                     callee: abstract_operations::AbstractCallTarget::Machine(callee),
                     ..
-                } = &node.operation
+                } = node.operation
                 {
                     mark_callee(*callee);
                 } else if track_native_address_effects
-                    && let O::Call { callee, .. } = &node.operation
+                    && let O::Call { callee, .. } = node.operation
                 {
                     mark_callee(*callee);
                 }
@@ -854,7 +892,7 @@ fn classify_callable_flow_requirement(
         {
             return CallableFlowRequirement::TransitiveFull;
         }
-        for node in &block.nodes {
+        for node in block.nodes() {
             if node
                 .definitions
                 .iter()
@@ -862,7 +900,7 @@ fn classify_callable_flow_requirement(
             {
                 return CallableFlowRequirement::TransitiveFull;
             }
-            match &node.operation {
+            match node.operation {
                 O::Conditional { .. } => has_conditional = true,
                 O::BooleanConstant { .. } => has_bool_const = true,
                 O::SelectMachine { .. }
@@ -1019,15 +1057,15 @@ fn classify_callable_flow_requirement(
         // Fall back to full adapt only when a constant boolean may prune a dead call edge.
         let mut const_bools = Vec::new();
         for def_block in &function.blocks {
-            for def_node in &def_block.nodes {
-                if let O::BooleanConstant { result, .. } = &def_node.operation {
+            for def_node in def_block.nodes() {
+                if let O::BooleanConstant { result, .. } = def_node.operation {
                     const_bools.push(*result);
                 }
             }
         }
         for check_block in &function.blocks {
-            for check_node in &check_block.nodes {
-                if let O::Conditional { condition, .. } = &check_node.operation
+            for check_node in check_block.nodes() {
+                if let O::Conditional { condition, .. } = check_node.operation
                     && const_bools.contains(condition)
                 {
                     return CallableFlowRequirement::LocalFull;
@@ -1083,7 +1121,7 @@ fn callable_actual_places(function: &PsiOptimizationFunction) -> DescriptorMachi
     let mut graph = empty_descriptor_machine(function.machine, (function.entry, 0), 0);
     if !function
         .block_nodes()
-        .any(|node| matches!(&node.operation, O::CallStructural { structural_arguments, .. } if !structural_arguments.is_empty()))
+        .any(|node| matches!(node.operation, O::CallStructural { structural_arguments, .. } if !structural_arguments.is_empty()))
     {
         return graph;
     }
@@ -1098,12 +1136,12 @@ fn callable_actual_places(function: &PsiOptimizationFunction) -> DescriptorMachi
                 .place_types
                 .insert(parameter.place, parameter.structural_type);
         }
-        for node in &block.nodes {
+        for node in block.nodes() {
             if let abstract_operations::byte_literal_establish_pair_pattern!(
                 place,
                 structural_type,
                 ..
-            ) = &node.operation
+            ) = node.operation
             {
                 graph.place_types.insert(place.id, structural_type.id);
             } else if let Some((_, result)) = node.operation.structural_result() {
@@ -1148,7 +1186,7 @@ pub(super) fn invocation_control_flow(
     }
     for block in &function.blocks {
         let mut start = (block.id, 0);
-        for (index, node) in block.nodes.iter().enumerate() {
+        for (index, node) in block.metadata.iter().enumerate() {
             let position = (block.id, u32::try_from(index).ok()?);
             if start != position
                 && (sites.binary_search(&position).is_ok()
@@ -1166,7 +1204,7 @@ pub(super) fn invocation_control_flow(
                 );
                 start = position;
             }
-            if !node.successors.is_empty() || index + 1 == block.nodes.len() {
+            if !node.successors.is_empty() || index + 1 == block.operations().len() {
                 graph.flow.insert(
                     start,
                     DescriptorFlowStep {
@@ -1178,7 +1216,7 @@ pub(super) fn invocation_control_flow(
                         ..Default::default()
                     },
                 );
-                if index + 1 < block.nodes.len() {
+                if index + 1 < block.operations().len() {
                     start = (block.id, position.1.checked_add(1)?);
                 }
             }
@@ -1289,6 +1327,8 @@ struct UnitFlowAdapter<'a, F, P> {
     preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
     boundary_adjusted: bool, // True if `operation_projection` returned `Cow::Owned` or `preserves_boundary` returned `true`.
     track_native_address_effects: bool, // Enabled only when at least one function in the cohort contains `BorrowAt`.
+    // All native descriptor edges in one function carry the same empty roster.
+    empty_header_ends: std::sync::Arc<[PlaceId]>,
     has_case_membership: bool,
     has_conditional: bool,
     flow_rows: Vec<((BlockId, u32), DescriptorFlowStep)>,
@@ -1445,7 +1485,7 @@ fn adapt<'a>(
         });
     }
     for block in &function.blocks {
-        total_nodes += block.nodes.len();
+        total_nodes += block.operations().len();
         if retain_scalar_reachability && !block.parameters.is_empty() {
             graph.payload_scalar_parameters.insert(
                 block.id,
@@ -1470,12 +1510,12 @@ fn adapt<'a>(
                 },
             });
         }
-        for node in &block.nodes {
+        for node in block.nodes() {
             if let abstract_operations::byte_literal_establish_pair_pattern!(
                 place,
                 structural_type,
                 ..
-            ) = &node.operation
+            ) = node.operation
             {
                 if declaration(place.id)? != place {
                     return None;
@@ -1574,6 +1614,7 @@ fn adapt<'a>(
         preserves_boundary,
         boundary_adjusted: false,
         track_native_address_effects,
+        empty_header_ends: std::sync::Arc::from([]),
         has_case_membership: false,
         has_conditional: false,
         flow_rows: Vec::with_capacity(if compact_flow {
@@ -1585,8 +1626,8 @@ fn adapt<'a>(
         graph,
     };
     for block in &function.blocks {
-        for (index, node) in block.nodes.iter().enumerate() {
-            adapter.adapt_node(block, index, node)?;
+        for (index, node) in block.nodes().enumerate() {
+            adapter.adapt_node(block, index, &node)?;
         }
     }
     if !blocks_strictly_sorted && adapter.flow_rows.len() > 1 {

@@ -1208,6 +1208,7 @@ impl DeclarationLookupIndex {
 pub struct PreparedMachineEffectCatalog {
     catalog: MachineEffectCatalog,
     identity: MachineEffectCatalogIdentity,
+    invoke_matches_calls: bool,
     declaration_index: std::sync::Arc<std::sync::OnceLock<DeclarationLookupIndex>>,
 }
 
@@ -1221,11 +1222,23 @@ impl PartialEq for PreparedMachineEffectCatalog {
 
 impl PreparedMachineEffectCatalog {
     fn new(catalog: MachineEffectCatalog, identity: MachineEffectCatalogIdentity) -> Self {
+        // The roster belongs to this immutable catalog. Every function will
+        // check the same declaration bank against its own environment.
+        let keys = &catalog.selected_keys;
+        let invoke_matches_calls = keys.invoke_no_normal == keys.ordinary_call_constraints();
         Self {
             catalog,
             identity,
+            invoke_matches_calls,
             declaration_index: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
+    }
+
+    pub fn matches_constraint_keys(
+        &self,
+        keys: &register_model::TargetRegisterEnvironmentConstraintKeys,
+    ) -> bool {
+        self.invoke_matches_calls && self.catalog.selected_keys.rows == *keys
     }
 
     pub const fn catalog(&self) -> &MachineEffectCatalog {

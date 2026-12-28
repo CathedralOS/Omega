@@ -214,22 +214,26 @@ pub enum TargetDescriptorOrigin {
 pub enum TargetCallResult {
     Unit,
     Scalar(TargetUnitScalarHomeRequirement),
-    Structural {
-        result: StructuralOperationResult,
-        callee_result: TargetStructuralResultContract,
-        result_home: Option<TargetStructuralHomeRequirement>,
-        reference_results: Vec<TargetReferenceResult>,
-        /// View-descriptor backing alternatives established by target lowering, not
-        /// reconstructed from earlier executable bodies during selection.
-        descriptor_origins: Vec<TargetDescriptorOrigin>,
-    },
+    Structural(std::sync::Arc<TargetStructuralCallResult>),
+}
+
+/// Keep the complete result contract together without reserving its nested
+/// home and reference tables on each ordinary target instruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetStructuralCallResult {
+    pub result: StructuralOperationResult,
+    pub callee_result: TargetStructuralResultContract,
+    pub result_home: Option<TargetStructuralHomeRequirement>,
+    pub reference_results: Box<[TargetReferenceResult]>,
+    /// View-descriptor backing alternatives established by target lowering.
+    pub descriptor_origins: Box<[TargetDescriptorOrigin]>,
 }
 
 impl TargetCallResult {
     pub const fn scalar_home(&self) -> Option<&TargetUnitScalarHomeRequirement> {
         match self {
             Self::Scalar(home) => Some(home),
-            Self::Unit | Self::Structural { .. } => None,
+            Self::Unit | Self::Structural(_) => None,
         }
     }
 }

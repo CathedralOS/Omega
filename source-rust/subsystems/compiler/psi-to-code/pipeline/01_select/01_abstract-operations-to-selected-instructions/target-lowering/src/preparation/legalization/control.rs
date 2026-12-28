@@ -308,7 +308,7 @@ pub(crate) fn project<'facts>(
                 .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
             LegalizedScalarTerminator::InvokeNoNormal {
                 psi_edge: *psi_edge,
-                call,
+                call: std::sync::Arc::new(call),
                 declared_result: declared_result.clone(),
                 work: std::sync::Arc::clone(&metadata.work),
                 effect: metadata.effect,
@@ -428,7 +428,7 @@ pub(crate) fn project<'facts>(
                 indices: indices.into(),
                 root_shape: source.layout().shape(),
                 byte_offset: *byte_offset,
-                layout: layout.clone(),
+                layout: std::sync::Arc::clone(layout),
                 pointer_slots: std::sync::Arc::clone(pointer_slots),
                 region_byte_size: *region_byte_size,
                 cases: cases.into(),

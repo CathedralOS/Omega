@@ -3,7 +3,7 @@
 use super::{
     AbstractFunction, AbstractOperation, AbstractOperationPlan, Arc, BlockId, EffectLink,
     InlineList, MachineId, ObligationId, OperationId, OptimizationBlock, OptimizationEdge,
-    OptimizationFact, OptimizationNode, OptimizationUnitIdentity, OwnershipEvent, PlaceId,
+    OptimizationFact, OptimizationNodeMetadata, OptimizationUnitIdentity, OwnershipEvent, PlaceId,
     PsiOptimizationFunction, PsiOptimizationUnit, PsiProvenance, ScalarType,
     StructuralPlaceDeclaration, StructuralPlaceKind, TerminalRootServiceReach, ValueDefinition,
     ValueDefinitionSite, ValueId, ValueUse, WorkScheduleIdentity, WorkSettlement,
@@ -106,20 +106,7 @@ pub fn reconstruct_psi_optimization_unit_in<Workers: crate::function_ranges::Fun
     Ok(unit)
 }
 
-/// Rebuilds `plan.functions[i].blocks` from `unit.functions[i].blocks` for
-/// functions whose blocks were moved into the unit. Only needed when an
-/// optional consumer (such as acyclic inlining or audit retention) requires
-/// populated `AbstractBlock` sequences on `plan`.
-#[inline]
-fn placeholder_operation() -> AbstractOperation {
-    AbstractOperation::BooleanConstant {
-        psi_operation: OperationId::new(1).expect("nonzero sentinel OperationId"),
-        result: ValueId::new(1).expect("nonzero sentinel ValueId"),
-        result_type: semantic_vocabulary::ScalarType::Boolean,
-        value: false,
-    }
-}
-
+// The plan and the optimization unit attach different sites to block parameters.
 fn map_block_parameters(
     parameters: &[ValueDefinition],
 ) -> Vec<abstract_operations::AbstractParameter> {
@@ -162,11 +149,7 @@ fn map_inlining_ranges<Workers: crate::function_ranges::FunctionRanges, Output: 
             .zip(&unit.functions)
             .map(|(function, row)| {
                 if function.blocks.is_empty() {
-                    row.blocks
-                        .iter()
-                        .map(|block| block.nodes.len())
-                        .sum::<usize>()
-                        .max(1)
+                    row.operation_count().max(1)
                 } else {
                     function
                         .blocks
@@ -196,11 +179,8 @@ fn map_inlining_ranges<Workers: crate::function_ranges::FunctionRanges, Output: 
     })
 }
 
-/// Moves every `OptimizationNode::operation` out of `unit` into `plan` so
-/// target-neutral abstract inlining mutates operations without cloning the
-/// whole program. The caller MUST pair this with
-/// [`refresh_functions_after_abstract_inlining_taking`] to restore unmodified
-/// operations and move modified functions back into `unit`.
+/// Transfer operation buffers to the inliner while retaining the metadata of
+/// unchanged functions. The unit is unreadable until the matching refresh.
 pub fn take_plan_blocks_for_inlining<Workers: crate::function_ranges::FunctionRanges>(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
@@ -221,11 +201,7 @@ pub fn take_plan_blocks_for_inlining<Workers: crate::function_ranges::FunctionRa
                     block: block.id,
                     structural_parameters: std::mem::take(&mut block.structural_parameters),
                     parameters: map_block_parameters(&block.parameters),
-                    operations: block
-                        .nodes
-                        .iter_mut()
-                        .map(|node| std::mem::replace(&mut node.operation, placeholder_operation()))
-                        .collect(),
+                    operations: std::mem::take(&mut block.operations),
                 })
                 .collect();
         }
@@ -244,11 +220,7 @@ pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizat
                 block: block.id,
                 structural_parameters: block.structural_parameters.clone(),
                 parameters: map_block_parameters(&block.parameters),
-                operations: block
-                    .nodes
-                    .iter()
-                    .map(|node| node.operation.clone())
-                    .collect(),
+                operations: block.operations.clone(),
             })
             .collect();
     }
@@ -418,7 +390,6 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
 }
 
 trait AbstractBlockSource {
-    type OperationsIter: ExactSizeIterator<Item = AbstractOperation>;
     type ParametersRef: AsRef<[abstract_operations::AbstractParameter]>;
 
     fn as_slice(&self) -> &[abstract_operations::AbstractBlock];
@@ -430,13 +401,12 @@ trait AbstractBlockSource {
             BlockId,
             Self::ParametersRef,
             Vec<terminal_psi::StructuralParameterDeclaration>,
-            Self::OperationsIter,
+            Vec<AbstractOperation>,
         ),
     >;
 }
 
 impl<'blocks> AbstractBlockSource for &'blocks [abstract_operations::AbstractBlock] {
-    type OperationsIter = std::iter::Cloned<std::slice::Iter<'blocks, AbstractOperation>>;
     type ParametersRef = &'blocks [abstract_operations::AbstractParameter];
 
     fn as_slice(&self) -> &[abstract_operations::AbstractBlock] {
@@ -450,7 +420,7 @@ impl<'blocks> AbstractBlockSource for &'blocks [abstract_operations::AbstractBlo
             BlockId,
             Self::ParametersRef,
             Vec<terminal_psi::StructuralParameterDeclaration>,
-            Self::OperationsIter,
+            Vec<AbstractOperation>,
         ),
     > {
         self.iter().map(|entry| {
@@ -458,14 +428,13 @@ impl<'blocks> AbstractBlockSource for &'blocks [abstract_operations::AbstractBlo
                 entry.block,
                 entry.parameters.as_slice(),
                 entry.structural_parameters.clone(),
-                entry.operations.iter().cloned(),
+                entry.operations.clone(),
             )
         })
     }
 }
 
 impl AbstractBlockSource for Vec<abstract_operations::AbstractBlock> {
-    type OperationsIter = std::vec::IntoIter<AbstractOperation>;
     type ParametersRef = Vec<abstract_operations::AbstractParameter>;
 
     fn as_slice(&self) -> &[abstract_operations::AbstractBlock] {
@@ -479,7 +448,7 @@ impl AbstractBlockSource for Vec<abstract_operations::AbstractBlock> {
             BlockId,
             Self::ParametersRef,
             Vec<terminal_psi::StructuralParameterDeclaration>,
-            Self::OperationsIter,
+            Vec<AbstractOperation>,
         ),
     > {
         self.into_iter().map(|entry| {
@@ -487,7 +456,7 @@ impl AbstractBlockSource for Vec<abstract_operations::AbstractBlock> {
                 entry.block,
                 entry.parameters,
                 entry.structural_parameters,
-                entry.operations.into_iter(),
+                entry.operations,
             )
         })
     }
@@ -641,13 +610,13 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut nodes = Vec::with_capacity(operations.len());
-        for (local_index, operation) in operations.enumerate() {
+        let mut metadata = Vec::with_capacity(operations.len());
+        for (local_index, operation) in operations.iter().enumerate() {
             let node = u32::try_from(local_index)
                 .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
-            let provenance = operation_node_provenance(&operation);
+            let provenance = operation_node_provenance(operation);
             let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
-            let definitions = InlineList::from_option(operation_definition(&operation).map(
+            let definitions = InlineList::from_option(operation_definition(operation).map(
                 |(value, scalar_type)| ValueDefinition {
                     value,
                     scalar_type,
@@ -658,7 +627,7 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
                 },
             ));
             scratch_uses.clear();
-            for_each_operation_use(&operation, |value| {
+            for_each_operation_use(operation, |value| {
                 scratch_uses.push(ValueUse {
                     value,
                     block: block_id,
@@ -666,15 +635,14 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
                 });
             });
             let uses = InlineList::from_slice_cloned(scratch_uses);
-            collect_places(&operation, &mut declared_places);
+            collect_places(operation, &mut declared_places);
             if include_structural_places {
-                collect_operation_structural_places(&operation, &mut structural_places);
+                collect_operation_structural_places(operation, &mut structural_places);
             }
-            collect_fact(&operation, &mut facts);
-            let ownership = operation_ownership(&operation);
-            let successors = operation_edges(&operation);
-            nodes.push(OptimizationNode {
-                operation,
+            collect_fact(operation, &mut facts);
+            let ownership = operation_ownership(operation);
+            let successors = operation_edges(operation);
+            metadata.push(OptimizationNodeMetadata {
                 provenance,
                 work,
                 effect: EffectLink {
@@ -688,12 +656,13 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
             });
             effect_token += 1;
         }
-        blocks.push(OptimizationBlock {
+        blocks.push(OptimizationBlock::new(
+            block_id,
             structural_parameters,
-            id: block_id,
-            parameters: block_parameter_rows,
-            nodes,
-        });
+            block_parameter_rows,
+            operations,
+            metadata.into_boxed_slice(),
+        ));
     }
 
     super::structural_places::sort_and_dedup_strict(&mut declared_places);
@@ -2194,9 +2163,7 @@ pub fn refresh_functions_after_abstract_inlining_taking<
             );
             let index = start + offset;
             if modified[index] {
-                // The unit's old nodes contain only operation placeholders.
-                // Free them before constructing the replacement so we never
-                // queue a second graph of every modified function at the join.
+                // Release the stale metadata before deriving it for this graph.
                 row.blocks = Vec::new();
                 row.facts = Vec::new();
                 // Digest the intact, rewritten graph before moving its operations.
@@ -2214,13 +2181,11 @@ pub fn refresh_functions_after_abstract_inlining_taking<
                 for (block, original) in blocks.into_iter().zip(&mut row.blocks) {
                     assert_eq!(
                         block.operations.len(),
-                        original.nodes.len(),
+                        original.metadata.len(),
                         "unmodified operation roster"
                     );
                     original.structural_parameters = block.structural_parameters;
-                    for (operation, node) in block.operations.into_iter().zip(&mut original.nodes) {
-                        node.operation = operation;
-                    }
+                    original.operations = block.operations;
                 }
             }
         }

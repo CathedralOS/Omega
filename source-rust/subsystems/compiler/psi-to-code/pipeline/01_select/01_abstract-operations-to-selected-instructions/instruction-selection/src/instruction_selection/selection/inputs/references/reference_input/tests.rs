@@ -915,7 +915,7 @@ fn read_product_checks_the_joined_reference_against_its_source_and_call_plan() {
         let key = unit_key_indexed(&call, &environment, &key_index).unwrap();
         std::sync::Arc::make_mut(&mut function.blocks[1].structural_parameters)[0].access = access;
         function.blocks[1].instructions[0].kind =
-            LegalizedScalarInstructionKind::Call(call.clone());
+            LegalizedScalarInstructionKind::Call(call.clone().into());
         let source = NativeFunction::new(&function, &geometry);
         validate_with_resolved_key(
             0,

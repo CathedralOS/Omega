@@ -672,7 +672,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
                     },
                 ),
                 read_row,
-                test_instruction(4, Kind::Call(borrow_call)),
+                test_instruction(4, Kind::Call(borrow_call.into())),
             ],
             terminator: ret_unit(1),
         }],
@@ -902,7 +902,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
             instructions: vec![
-                test_instruction(1, Kind::Call(source_call)),
+                test_instruction(1, Kind::Call(source_call.into())),
                 test_instruction(
                     2,
                     Kind::EstablishStructuralLocal {
@@ -927,7 +927,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                     },
                 ),
                 // Intervening read/borrow before the overwrite must keep zero-fill.
-                test_instruction(5, Kind::Call(borrow_call)),
+                test_instruction(5, Kind::Call(borrow_call.into())),
                 full_store(6, 4, bad_dest),
             ],
             terminator: ret_unit(1),
@@ -1748,7 +1748,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let mut positive_insts = base_prefix();
     positive_insts.push(test_instruction(
         3,
-        Kind::Call(make_call(StructuralAccess::Owned)),
+        Kind::Call(make_call(StructuralAccess::Owned).into()),
     ));
     positive_insts.push(store_to_src(4));
     let facts = analyze_blocks(
@@ -1769,7 +1769,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     intervening_insts.push(store_to_src(3));
     intervening_insts.push(test_instruction(
         4,
-        Kind::Call(make_call(StructuralAccess::Owned)),
+        Kind::Call(make_call(StructuralAccess::Owned).into()),
     ));
     let facts = analyze_blocks(
         element_type,
@@ -1788,7 +1788,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let mut borrow_insts = base_prefix();
     borrow_insts.push(test_instruction(
         3,
-        Kind::Call(make_call(StructuralAccess::SharedBorrow)),
+        Kind::Call(make_call(StructuralAccess::SharedBorrow).into()),
     ));
     let facts = analyze_blocks(
         element_type,
@@ -1807,7 +1807,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
     let mut escape_insts = base_prefix();
     escape_insts.push(test_instruction(
         3,
-        Kind::Call(make_call(StructuralAccess::Owned)),
+        Kind::Call(make_call(StructuralAccess::Owned).into()),
     ));
     let facts = analyze_blocks(
         element_type,
@@ -1840,7 +1840,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                 structural_parameters: Arc::from([]),
                 instructions: vec![test_instruction(
                     5,
-                    Kind::Call(make_call(StructuralAccess::Owned)),
+                    Kind::Call(make_call(StructuralAccess::Owned).into()),
                 )],
                 terminator: ret_unit(2),
             },
@@ -2229,7 +2229,8 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
                 payload_byte_offset: 4,
                 cases: Vec::new(),
                 discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
-            },
+            }
+            .into(),
         },
     );
     let zero_op = OperationId::new(3).unwrap();

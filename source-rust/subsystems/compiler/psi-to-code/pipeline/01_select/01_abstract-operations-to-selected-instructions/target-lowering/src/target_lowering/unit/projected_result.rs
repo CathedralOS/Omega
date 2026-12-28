@@ -36,18 +36,15 @@ pub(crate) fn source(
     let mut sources = operations.iter().filter_map(|operation| {
         let TargetUnitOperation::Call {
             psi_operation,
-            result:
-                target_operations::TargetCallResult::Structural {
-                    result,
-                    result_home: Some(home),
-                    ..
-                },
+            result: target_operations::TargetCallResult::Structural(contract),
             call_plan,
             ..
         } = operation
         else {
             return None;
         };
+        let result = &contract.result;
+        let home = contract.result_home.as_ref()?;
         let TargetStructuralHomeLayout::Aggregate(shape) = home.layout else {
             return None;
         };

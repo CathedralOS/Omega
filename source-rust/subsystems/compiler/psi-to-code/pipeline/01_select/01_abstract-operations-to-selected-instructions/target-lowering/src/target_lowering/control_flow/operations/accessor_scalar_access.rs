@@ -166,7 +166,7 @@ pub(crate) fn lower<'a>(
     operations.push(TargetUnitOperation::AccessorScalarAccess {
         psi_operation: *psi_operation,
         boundary: *boundary,
-        realization,
+        realization: realization.into(),
         indices: indices.into(),
         location: argument.clone(),
         transfer,

@@ -603,7 +603,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                 completion_claim_sources,
                 completion_receipts,
                 ..
-            } = &node.operation
+            } = node.operation
             else {
                 return false;
             };
@@ -641,17 +641,17 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                     psi_operation,
                     boundary,
                     ..
-                } = &node.operation
+                } = node.operation
                     && let Some(callee) =
                         calls.checked_body(function.machine, *psi_operation, *boundary)
                 {
                     return crate::checked_call(
-                        &node.operation,
+                        node.operation,
                         find_plan_function(plan_functions, plan_sorted, callee)?,
                     )
                     .map(Cow::Owned);
                 }
-                Some(Cow::Borrowed(&node.operation))
+                Some(Cow::Borrowed(node.operation))
             },
             preserves_boundary,
             known_native_address_effects,
@@ -666,17 +666,17 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                     psi_operation,
                     boundary,
                     ..
-                } = &node.operation
+                } = node.operation
                     && let Some(callee) =
                         calls.checked_body(function.machine, *psi_operation, *boundary)
                 {
                     return crate::checked_call(
-                        &node.operation,
+                        node.operation,
                         find_plan_function(plan_functions, plan_sorted, callee)?,
                     )
                     .map(Cow::Owned);
                 }
-                Some(Cow::Borrowed(&node.operation))
+                Some(Cow::Borrowed(node.operation))
             },
             preserves_boundary,
             known_native_address_effects,
@@ -700,12 +700,12 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
             && let Some(unit_function) = find_unit_function(unit_functions, unit_sorted, machine.id)
         {
             for block in &unit_function.blocks {
-                for (index, node) in block.nodes.iter().enumerate() {
+                for (index, operation) in block.operations().iter().enumerate() {
                     let AbstractOperation::BorrowAt {
                         psi_operation,
                         result,
                         ..
-                    } = &node.operation
+                    } = operation
                     else {
                         continue;
                     };

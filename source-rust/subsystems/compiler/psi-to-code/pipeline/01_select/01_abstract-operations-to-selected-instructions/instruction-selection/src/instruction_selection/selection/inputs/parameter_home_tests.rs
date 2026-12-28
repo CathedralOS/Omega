@@ -180,13 +180,13 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     instructions.push(membership(5100, vec![].into()));
     instructions.push(instruction(
         100,
-        LegalizedScalarInstructionKind::Call(call(
+        LegalizedScalarInstructionKind::Call(std::sync::Arc::new(call(
             vec![
                 call_argument(61, SharedBorrow, 0),
                 call_argument(55, Owned, 1),
             ]
             .into(),
-        )),
+        ))),
     ));
     let geometry = NativeGeometry::new(&types, HOST()).unwrap();
     let dispatch = LegalizedScalarTerminator::StructuralCase {
@@ -198,7 +198,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         indices: vec![].into(),
         root_shape: shape,
         byte_offset: 0,
-        layout: geometry.sum_layout(ty(1)).unwrap(),
+        layout: geometry.sum_layout(ty(1)).unwrap().into(),
         pointer_slots: vec![].into(),
         region_byte_size: 8,
         cases: vec![].into(),
@@ -242,7 +242,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     };
     let terminal_call = LegalizedScalarTerminator::InvokeNoNormal {
         psi_edge: edge(3),
-        call: call(vec![call_argument(88, SharedBorrow, 0)].into()),
+        call: std::sync::Arc::new(call(vec![call_argument(88, SharedBorrow, 0)].into())),
         declared_result: operation_operands::values::AbstractFunctionResult::Unit,
         work: vec![].into(),
         effect,

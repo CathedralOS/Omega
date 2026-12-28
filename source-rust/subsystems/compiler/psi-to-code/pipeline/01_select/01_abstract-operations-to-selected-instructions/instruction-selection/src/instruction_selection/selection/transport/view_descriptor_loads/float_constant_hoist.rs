@@ -162,14 +162,7 @@ pub(super) fn delete_dead_pure_materializations(
                         None
                     };
                 if deleted.is_empty() {
-                    let max_inst_id = function
-                        .blocks
-                        .iter()
-                        .flat_map(|b| b.instructions.iter())
-                        .map(|i| i.id.0 as usize + 1)
-                        .max()
-                        .unwrap_or(0);
-                    deleted.resize(max_inst_id, false);
+                    deleted.resize(usage.instruction_bound, false);
                     merged_term_prov.resize(function.blocks.len(), None);
                 }
                 deleted[inst.id.0 as usize] = true;

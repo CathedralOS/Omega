@@ -77,13 +77,13 @@ fn structural_call_result_lookup_preserves_absence_and_presence() {
         crash_continuations: vec![].into(),
     };
     assert!(
-        LegalizedScalarInstructionKind::Call(call.clone())
+        LegalizedScalarInstructionKind::Call(call.clone().into())
             .get_structural_result()
             .is_none()
     );
     call.structural_result = Some(expected.clone());
     assert_eq!(
-        LegalizedScalarInstructionKind::Call(call).get_structural_result(),
+        LegalizedScalarInstructionKind::Call(call.into()).get_structural_result(),
         Some(&expected)
     );
 }

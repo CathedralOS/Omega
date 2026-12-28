@@ -200,9 +200,12 @@ where
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         if node.successors.is_empty() {
-            if index + 1 < block.nodes.len() {
+            if index + 1 < block.operations().len() {
+                // A fallthrough has exactly one edge. The default growth
+                // policy would retain four large edge records per instruction.
+                step.successors.reserve_exact(1);
                 step.successors.push(DescriptorFlowEdge {
-                    borrowed_header_ends: std::sync::Arc::from([]),
+                    borrowed_header_ends: std::sync::Arc::clone(&self.empty_header_ends),
                     edge: None,
                     effects: Vec::new(),
                     definitions: Vec::new(),
@@ -213,6 +216,7 @@ where
             }
             return Some(());
         }
+        step.successors.reserve_exact(node.successors.len());
         for edge in &node.successors {
             let target = self.find_unique_block(edge.target)?;
             if target.structural_parameters.len() != edge.structural_bindings.len() {
@@ -366,7 +370,7 @@ where
                 definitions.push(self.location(action.place(), action.path(), None)?);
             }
             step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: std::sync::Arc::from([]),
+                borrowed_header_ends: std::sync::Arc::clone(&self.empty_header_ends),
                 edge: Some(edge.psi_edge),
                 effects: Vec::new(),
                 definitions,

@@ -222,7 +222,7 @@ pub(crate) fn project<'a>(
             ..
         } => Kind::AccessorScalarAccess {
             boundary: *boundary,
-            realization: *realization,
+            realization: std::sync::Arc::clone(realization),
             location: location.clone(),
             indices: indices(selectors)?,
             transfer: match transfer {
@@ -900,7 +900,7 @@ fn argument_indices<'facts, const COUNT: usize>(
 
 fn sum(
     home: &target_operations::TargetStructuralHomeRequirement,
-) -> Result<calling_conventions::ConventionalSumLayout, Error> {
+) -> Result<std::sync::Arc<calling_conventions::ConventionalSumLayout>, Error> {
     home.layout.sum().cloned().ok_or_else(Error::custody)
 }
 

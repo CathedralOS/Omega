@@ -50,8 +50,8 @@ pub use calls::{
     MixedStructuralScalarFunctionAbi, NativeCallTarget, ScalarAbiValue, ScalarFunctionAbi,
     TargetAccessCallAssociation, TargetAccessCallBinding, TargetAccessInterpretation,
     TargetAccessViewInput, TargetBoundaryResult, TargetCallResult, TargetDescriptorOrigin,
-    TargetNativeCallbackArgument, TargetStructuralResultContract, TargetUnitScalarArgumentSource,
-    TargetUnitScalarCallArgument, selector_carrier_type,
+    TargetNativeCallbackArgument, TargetStructuralCallResult, TargetStructuralResultContract,
+    TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument, selector_carrier_type,
 };
 pub use case_slots::TargetCasePointerSlot;
 pub use operation_records::{

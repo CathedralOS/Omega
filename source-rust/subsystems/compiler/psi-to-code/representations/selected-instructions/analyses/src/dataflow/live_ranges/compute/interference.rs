@@ -319,7 +319,7 @@ impl InterferenceScratch {
                 scratch.partial_bits.clear();
                 scratch.partial_bits.resize(total_partial_words, 0u64);
                 let partial_bits = &mut scratch.partial_bits;
-                scratch.intervals.clear();
+                // Each active interval is overwritten by the scatter below.
                 scratch.intervals.resize(
                     total_partials,
                     Interval {
@@ -549,7 +549,6 @@ impl InterferenceScratch {
                 offset += count;
             }
             let total_intervals = offset as usize;
-            scratch.intervals.clear();
             scratch.intervals.resize(
                 total_intervals,
                 Interval {
@@ -714,7 +713,7 @@ impl InterferenceScratch {
     /// their overlap and may safely share one physical register.
     pub(super) fn filter_copy_equivalent(
         &mut self,
-        interference: VirtualInterferences,
+        mut interference: VirtualInterferences,
         inputs: CopyEquivalenceInputs<'_>,
     ) -> VirtualInterferences {
         let scratch = self;
@@ -1042,17 +1041,8 @@ impl InterferenceScratch {
             virtual_rows[lower_row].class != virtual_rows[higher_row].class
         };
 
-        let Some(first_removed) = interference.iter().position(|edge| !should_keep(edge)) else {
-            return interference;
-        };
-
-        let mut filtered = VirtualInterferences::new();
-        for (edge_index, edge) in interference.iter().enumerate() {
-            if edge_index < first_removed || (edge_index > first_removed && should_keep(edge)) {
-                filtered.push(edge);
-            }
-        }
-        filtered
+        interference.retain(should_keep);
+        interference
     }
 }
 

@@ -54,10 +54,10 @@ pub struct BoundarySettlementBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExternalCompletionBinding {
-    Boundary(BoundarySettlementBinding),
+    Boundary(std::sync::Arc<BoundarySettlementBinding>),
     Checked {
         callee: semantic_vocabulary::MachineId,
-        origin: crate::NativeCallOrigin,
+        origin: std::sync::Arc<crate::NativeCallOrigin>,
         call_plan: calling_conventions::CallPlan,
     },
 }

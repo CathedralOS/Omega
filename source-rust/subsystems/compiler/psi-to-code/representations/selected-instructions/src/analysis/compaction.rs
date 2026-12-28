@@ -75,14 +75,38 @@ impl OriginInstructionIndex {
         function: &SelectedFunction,
         mut visit: impl FnMut(VirtualRegisterId, RegisterReference),
     ) {
-        self.heads.clear();
-        self.additional.clear();
-        let (limit, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
-        self.referenced.reset(limit);
+        let has_spill_address = self.reset(function);
         register_references(function, |register, reference| {
             self.referenced.insert(register.0);
             visit(register, reference);
         });
+        self.index_references(function, has_spill_address);
+    }
+
+    /// Build from registers already observed by a code walk. The input includes
+    /// definitions, terminators and edge transports. Spill targets are added here,
+    /// exactly as for a walk through `register_references`.
+    pub fn rebuild_from_references(
+        &mut self,
+        function: &SelectedFunction,
+        references: impl Iterator<Item = VirtualRegisterId>,
+    ) {
+        let has_spill_address = self.reset(function);
+        for register in references {
+            self.referenced.insert(register.0);
+        }
+        self.index_references(function, has_spill_address);
+    }
+
+    fn reset(&mut self, function: &SelectedFunction) -> bool {
+        self.heads.clear();
+        self.additional.clear();
+        let (limit, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
+        self.referenced.reset(limit);
+        has_spill_address
+    }
+
+    fn index_references(&mut self, function: &SelectedFunction, has_spill_address: bool) {
         if has_spill_address {
             include_spill_address_targets(
                 &function.virtual_registers,

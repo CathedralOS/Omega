@@ -204,7 +204,7 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
         [],
         &types,
         &Default::default(),
-        |_, node| Some(Cow::Borrowed(&node.operation)),
+        |_, node| Some(Cow::Borrowed(node.operation)),
     )
     .unwrap()
     .remove(0)
@@ -307,7 +307,7 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         [],
         &types,
         &Default::default(),
-        |_, node| Some(Cow::Borrowed(&node.operation)),
+        |_, node| Some(Cow::Borrowed(node.operation)),
     )
     .unwrap();
     let predicates = graph[0].case_successors.get(&(source.entry, 0)).unwrap();

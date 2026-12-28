@@ -57,16 +57,22 @@ fn a_returned_sum_keeps_its_tag_and_payload_locations() {
     let shape = layout.shape;
     let accepts = |home: TargetStructuralHomeLayout| home.checked_shape(ty(1), &geometry);
     assert_eq!(
-        accepts(TargetStructuralHomeLayout::Sum(layout.clone())),
+        accepts(TargetStructuralHomeLayout::Sum(layout.clone().into())),
         Some(shape)
     );
     assert_eq!(accepts(TargetStructuralHomeLayout::Aggregate(shape)), None);
     let mut moved_tag = layout.clone();
     moved_tag.tag_byte_offset += 1;
-    assert_eq!(accepts(TargetStructuralHomeLayout::Sum(moved_tag)), None);
+    assert_eq!(
+        accepts(TargetStructuralHomeLayout::Sum(moved_tag.into())),
+        None
+    );
     let mut moved_field = layout;
     moved_field.cases[0].fields[0].byte_offset += 1;
-    assert_eq!(accepts(TargetStructuralHomeLayout::Sum(moved_field)), None);
+    assert_eq!(
+        accepts(TargetStructuralHomeLayout::Sum(moved_field.into())),
+        None
+    );
 }
 
 #[test]
@@ -515,7 +521,7 @@ fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration
             ],
         ),
     );
-    let layout = sum_layout(&plan, ty(1));
+    let layout = std::sync::Arc::new(sum_layout(&plan, ty(1)));
     let result_home = home(
         operation,
         &result,
@@ -609,7 +615,11 @@ fn activation_claim() -> String {
     let layout = sum_layout(&plan, ty(1));
     let claim = TargetUnitOperation::EstablishActivationClaim {
         psi_operation: op(2),
-        result_home: home(op(2), &result, TargetStructuralHomeLayout::Sum(layout)),
+        result_home: home(
+            op(2),
+            &result,
+            TargetStructuralHomeLayout::Sum(layout.into()),
+        ),
         bound: 8,
         committed: TargetUnitScalarArgumentSource::IntegerImmediate {
             defining_operation: op(1),
@@ -705,7 +715,8 @@ fn dispatch(
         TargetStructuralHomeLayout::Sum(
             layouts
                 .sum_layout(root)
-                .unwrap_or_else(|error| panic!("{name}: root sum layout {error:?}")),
+                .unwrap_or_else(|error| panic!("{name}: root sum layout {error:?}"))
+                .into(),
         )
     } else {
         TargetStructuralHomeLayout::Aggregate(
@@ -723,7 +734,7 @@ fn dispatch(
         source,
         path: path.clone().into(),
         byte_offset: geometry.byte_offset,
-        layout: selected.clone(),
+        layout: selected.clone().into(),
         pointer_slots: carried_slots(&geometry).into(),
         region_byte_size: carried_region_size(&plan, &geometry, selected.shape.byte_size),
         cases: arms

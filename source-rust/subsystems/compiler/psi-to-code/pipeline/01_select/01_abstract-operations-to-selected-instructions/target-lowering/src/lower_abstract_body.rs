@@ -132,6 +132,22 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
     .map_err(NativeBodyPlanningError::Target)
 }
 
+/// Partition the current graph once per roster. Inlining can change both the
+/// machine set and the cost of each surviving machine.
+fn operation_ranges<Workers: optimization_core::function_ranges::FunctionRanges>(
+    unit: &optimization_unit::PsiOptimizationUnit,
+) -> Vec<std::ops::Range<usize>> {
+    optimization_core::function_ranges::instruction_ranges(
+        unit.functions
+            .iter()
+            .map(|function| function.operation_count().max(1)),
+        Workers::workers(),
+    )
+    .into_iter()
+    .map(|(range, _)| range)
+    .collect()
+}
+
 pub mod replay {
     pub use crate::preparation::{TargetOperationAuditError, verify_execution_plan};
     pub use crate::target_lowering::require_lowering_context;

@@ -443,7 +443,7 @@ fn reject_substituted_provider_record(
             else {
                 return None;
             };
-            Some(call)
+            Some(std::sync::Arc::make_mut(call))
         })
         .expect("prepared entry contains the legalized provider call");
     let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = &mut call.source

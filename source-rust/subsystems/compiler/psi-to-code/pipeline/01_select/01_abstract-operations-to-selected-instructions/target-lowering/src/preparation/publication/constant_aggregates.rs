@@ -40,8 +40,11 @@ pub(super) fn scalar_constant_definitions(
     Some(definitions)
 }
 
-pub(super) fn analyze_shared_borrow_escapes(
+pub(super) fn analyze_shared_borrow_escapes<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     sources: &[(&AbstractFunction, FunctionOperations<'_>)],
+    ranges: &[std::ops::Range<usize>],
 ) -> SharedBorrowEscapeFacts {
     let function_count = sources.len();
     let mut escaping_machines = DenseIdSet::new();
@@ -94,14 +97,23 @@ pub(super) fn analyze_shared_borrow_escapes(
         }
         (directly_escapes, forward, reverse)
     };
-    let scanned: Vec<(bool, Vec<MachineId>, Vec<u32>)> =
-        sources.iter().map(|&(_, ops)| scan_function(ops)).collect();
+    let scanned = optimization_core::function_ranges::ordered::<Workers, _, _>(
+        ranges.iter().cloned(),
+        |range| {
+            sources[range]
+                .iter()
+                .map(|&(_, ops)| scan_function(ops))
+                .collect::<Vec<_>>()
+        },
+    );
     let mut escape_worklist: Vec<MachineId> = Vec::new();
     let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
     let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
     let mut forward_targets: Vec<MachineId> = Vec::new();
     forward_offsets.push(0u32);
-    for (&(_, ops), (directly_escapes, forward, reverse)) in sources.iter().zip(scanned) {
+    for (&(_, ops), (directly_escapes, forward, reverse)) in
+        sources.iter().zip(scanned.into_iter().flatten())
+    {
         let machine = ops.machine();
         forward_targets.extend(forward);
         forward_offsets.push(forward_targets.len() as u32);
@@ -112,6 +124,11 @@ pub(super) fn analyze_shared_borrow_escapes(
             escape_worklist.push(machine);
         }
     }
+    assert_eq!(
+        forward_offsets.len(),
+        function_count + 1,
+        "escape analysis omitted functions"
+    );
     if escape_worklist.is_empty() {
         return SharedBorrowEscapeFacts {
             escaping_machines,
