@@ -7538,13 +7538,26 @@ machine same_length(
     first: FixedArrayLength,
     second: FixedArrayLength
 ) -> bool8 {
-    transition (first, second) {
-        (FixedArrayLength::Literal { value as a }, FixedArrayLength::Literal { value as b }) -> a == b,
-        (FixedArrayLength::ConstParameter { symbol as a }, FixedArrayLength::ConstParameter { symbol as b }) -> a == b,
-        (FixedArrayLength::Expression { module as a, type_reference as x }, FixedArrayLength::Expression { module as b, type_reference as y }) ->
-            a == b && x.arena_index == y.arena_index && x.generation == y.generation,
+    let outcome: bool8 = match first {
+        FixedArrayLength::Literal { value as first_value } ->
+            match second {
+                FixedArrayLength::Literal { value as second_value } -> first_value == second_value,
+                _ -> false
+            },
+        FixedArrayLength::ConstParameter { symbol as first_symbol } ->
+            match second {
+                FixedArrayLength::ConstParameter { symbol as second_symbol } -> first_symbol == second_symbol,
+                _ -> false
+            },
+        FixedArrayLength::Expression { module as first_module, type_reference as first_ref } ->
+            match second {
+                FixedArrayLength::Expression { module as second_module, type_reference as second_ref } ->
+                    first_module == second_module && first_ref.arena_index == second_ref.arena_index && first_ref.generation == second_ref.generation,
+                _ -> false
+            },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine mix_type_hash(

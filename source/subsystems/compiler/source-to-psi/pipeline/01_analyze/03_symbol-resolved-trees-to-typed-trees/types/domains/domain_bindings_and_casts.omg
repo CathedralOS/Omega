@@ -602,9 +602,12 @@ machine resident_result(
                     let inner: u64 = resident_type(@tables.type_references, resolved, reference);
                     let expected: |typed_syntax_side_table|::IndexValue = indexed_domain(source, tables, resolved, local, wanted, carrier, typed);
                     let actual: |typed_syntax_side_table|::IndexValue = indexed_domain(source, tables, resolved, inner, wanted, carrier, typed);
-                    match (expected, actual) {
-                        (|typed_syntax_side_table|::IndexValue::Literal { value as required }, |typed_syntax_side_table|::IndexValue::Literal { value as resident }) ->
-                            required == resident,
+                    match expected {
+                        |typed_syntax_side_table|::IndexValue::Literal { value as required } ->
+                            match actual {
+                                |typed_syntax_side_table|::IndexValue::Literal { value as resident } -> required == resident,
+                                _ -> false
+                            },
                         _ -> false
                     }
                 }

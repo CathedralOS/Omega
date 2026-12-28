@@ -796,11 +796,18 @@ public machine matches_extent(
     declared: |references|::FixedArrayLength,
     resolved: |types|::FixedArrayLength
 ) -> bool8 {
-    transition (declared, resolved) {
-        (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
-        (_, |types|::FixedArrayLength::Literal { .. }) -> true,
-        _ -> false
-    }
+    let outcome: bool8 = match resolved {
+        |types|::FixedArrayLength::Literal { value as extent } ->
+            match declared {
+                |references|::FixedArrayLength::Literal { value } -> value == extent,
+                |references|::FixedArrayLength::ConstParameter { .. } -> true,
+                |references|::FixedArrayLength::Expression { .. } -> true
+            },
+        |types|::FixedArrayLength::Missing -> false,
+        |types|::FixedArrayLength::ConstParameter { .. } -> false,
+        |types|::FixedArrayLength::Expression { .. } -> false
+    };
+    outcome
 }
 
 // A type application can share its interned carrier with a qualified spelling.
@@ -1097,10 +1104,15 @@ machine direct_field(
         declared: |references|::FixedArrayLength,
         resolved: |types|::FixedArrayLength
     ) -> bool8 {
-        transition (declared, resolved) {
-            (|references|::FixedArrayLength::ConstParameter { .. }, |types|::FixedArrayLength::ConstParameter { symbol }) -> symbol != 0u32,
+        let outcome: bool8 = match resolved {
+            |types|::FixedArrayLength::ConstParameter { symbol } ->
+                match declared {
+                    |references|::FixedArrayLength::ConstParameter { .. } -> symbol != 0u32,
+                    _ -> matches_extent(declared, resolved)
+                },
             _ -> matches_extent(declared, resolved)
-        }
+        };
+        outcome
     }
 
     machine generic_data_field(
