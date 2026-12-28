@@ -1,0 +1,967 @@
+// Shared test-only fixtures, lowered-IR builders, mutation helpers, and verdict
+// assertions for `result_proofs_test.omg` and `check_lowered_test.omg`.
+
+use check_lowered.omg as checker;
+use engine/check_workspace.omg;
+use fixture_types.omg;
+use machine_fixture.omg as fixture;
+use proofs/bounds/structural/projection_bounds.omg as projections;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine create_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    outcome
+}
+
+public machine create_seeded_program(
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = create_program();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    move program
+}
+
+public machine create_verdict(
+) -> |checked_verdict|::CheckedProgramVerdict
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |checked_verdict|::CheckedProgramVerdict = match |checked_verdict|::verdict_create() {
+        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checked_verdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
+    };
+    outcome
+}
+
+public machine create_workspace(
+) -> |check_workspace|::MachineCheckWorkspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |check_workspace|::MachineCheckWorkspace = match |check_workspace|::workspace_create() {
+        |check_workspace|::WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |check_workspace|::WorkspaceCreateOutcome::Ok { workspace } -> {
+            mutable prepared_workspace: |check_workspace|::MachineCheckWorkspace = move workspace;
+            _ = |check_workspace|::workspace_prepare_program(@mutable prepared_workspace, 16u64, 64u64, 256u64, 64u64);
+            _ = |check_workspace|::workspace_prepare_machine(@mutable prepared_workspace, 64u64, 256u64, 64u64);
+            move prepared_workspace
+        }
+    };
+    outcome
+}
+
+public machine create_history(
+) -> |projections|::History
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |projections|::History = match |projections|::history_create() {
+        |projections|::HistoryCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |projections|::HistoryCreateOutcome::Ok { history } -> {
+            mutable prepared_history: |projections|::History = move history;
+            _ = |projections|::history_prepare(@mutable prepared_history, 256u64, 64u64);
+            move prepared_history
+        }
+    };
+    outcome
+}
+
+public machine create_scratch(
+) -> |checker|::MachineCheckScratch
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
+        |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checker|::MachineCheckScratchCreateOutcome::Ok { scratch } -> move scratch
+    };
+    outcome
+}
+
+public machine check_admitted(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @mutable |checked_verdict|::CheckedProgramVerdict
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |checker|::check_lowered_program(program, verdict);
+    require_ok(|checker|::is_admitted(verdict));
+}
+
+public machine check_refused(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @mutable |checked_verdict|::CheckedProgramVerdict,
+    expected_refusal_kind: u8
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    |checker|::check_lowered_program(program, verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == expected_refusal_kind);
+}
+
+public machine expect_admitted(
+    program: @|lowered_program|::LoweredProgram
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict = create_verdict();
+    check_admitted(program, @mutable verdict);
+    |checked_verdict|::verdict_release(move verdict);
+}
+
+public machine expect_refused(
+    program: @|lowered_program|::LoweredProgram,
+    expected_refusal_kind: u8
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict = create_verdict();
+    check_refused(program, @mutable verdict, expected_refusal_kind);
+    |checked_verdict|::verdict_release(move verdict);
+}
+
+public machine intern_slice_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    element_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, element_type, 0u32, 0u32)
+}
+
+public machine intern_shared_ref(
+    program: @mutable |lowered_program|::LoweredProgram,
+    referent_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |fixture_types|::intern_shared_reference(@mutable program.types.pool, referent_type)
+}
+
+public machine intern_mutable_ref(
+    program: @mutable |lowered_program|::LoweredProgram,
+    referent_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |fixture_types|::intern_mutable_reference(@mutable program.types.pool, referent_type)
+}
+
+public machine intern_shared_slice(
+    program: @mutable |lowered_program|::LoweredProgram,
+    element_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_type: u32 = intern_slice_type(program, element_type);
+    intern_shared_ref(program, slice_type)
+}
+
+public machine intern_mutable_slice(
+    program: @mutable |lowered_program|::LoweredProgram,
+    element_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_type: u32 = intern_slice_type(program, element_type);
+    intern_mutable_ref(program, slice_type)
+}
+
+public machine intern_data_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, symbol_id, 0u32, 0u32)
+}
+
+public machine intern_fixed_array(
+    program: @mutable |lowered_program|::LoweredProgram,
+    element_type: u32,
+    length: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |fixture_types|::intern_array(@mutable program.types.pool, element_type, |lowered_types|::FixedArrayLength::Literal { value: length })
+}
+
+public machine append_param(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_id: u32,
+    value_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_local(program, symbol_id, value_type, true, false)
+}
+
+public machine append_mut_param(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_id: u32,
+    value_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_local(program, symbol_id, value_type, true, true)
+}
+
+public machine append_var(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_id: u32,
+    value_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_local(program, symbol_id, value_type, false, false)
+}
+
+public machine append_mut_var(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_id: u32,
+    value_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_local(program, symbol_id, value_type, false, true)
+}
+
+public machine declare_param(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    local_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_PARAM, value_type, local_id, 0u32, 0u64);
+}
+
+public machine emit_param(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    local_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_PARAM, value_type, local_id, 0u32, 0u64)
+}
+
+public machine load_local(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    local_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_LOAD_LOCAL, value_type, local_id, 0u32, 0u64)
+}
+
+public machine store_local(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    local_id: u32,
+    value_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_STORE_LOCAL, value_type, local_id, value_id, 0u64);
+}
+
+public machine const_uint(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_UINT, value_type, 0u32, 0u32, value)
+}
+
+public machine const_u64(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, value)
+}
+
+public machine const_int(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value_type: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_INT, value_type, 0u32, 0u32, value)
+}
+
+public machine const_bool(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0u32, 0u32, value)
+}
+
+public machine field_read(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    field_type: u32,
+    record_value: u32,
+    field_index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_FIELD_READ, field_type, record_value, field_index, 0u64)
+}
+
+public machine field_write(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    field_type: u32,
+    receiver_value: u32,
+    written_value: u32,
+    field_index: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_FIELD_WRITE, field_type, receiver_value, written_value, field_index);
+}
+
+public machine collection_length(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    collection_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, collection_value, 0u32, 0u64)
+}
+
+public machine index_read(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    element_type: u32,
+    collection_value: u32,
+    index_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_INDEX_READ, element_type, collection_value, index_value, 0u64)
+}
+
+public machine collection_window(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    slice_type: u32,
+    collection_value: u32,
+    start_value: u32,
+    stop_value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_COLLECTION_WINDOW, slice_type, collection_value, start_value, stop_value)
+}
+
+public machine binary_op(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    opcode: u8,
+    result_type: u32,
+    left_value: u32,
+    right_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, opcode, result_type, left_value, right_value, 0u64)
+}
+
+public machine binary_u64(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    opcode: u8,
+    left_value: u32,
+    right_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, opcode, |lowered_types|::TYPE_U64, left_value, right_value, 0u64)
+}
+
+public machine compare_op(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    opcode: u8,
+    left_value: u32,
+    right_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, opcode, |lowered_types|::TYPE_BOOL, left_value, right_value, 0u64)
+}
+
+public machine emit_cast(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    target_type: u32,
+    source_value: u32,
+    domain_immediate: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CAST, target_type, source_value, 0u32, domain_immediate)
+}
+
+public machine emit_borrow(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    ref_type: u32,
+    local_id: u32,
+    access_kind: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_BORROW, ref_type, local_id, access_kind, 0u64)
+}
+
+public machine emit_call(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    return_type: u32,
+    callee_spec: u32,
+    arg_start: u32,
+    arg_count: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CALL, return_type, callee_spec, arg_start, arg_count)
+}
+
+public machine emit_struct_init(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    record_type: u32,
+    arg_start: u32,
+    field_count: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_STRUCT_INIT, record_type, arg_start, field_count, 0u64)
+}
+
+public machine emit_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    opcode: u8,
+    result_type: u32,
+    arg_a: u32,
+    arg_b: u32,
+    imm_value: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::append_inst(program, block_id, opcode, result_type, arg_a, arg_b, imm_value)
+}
+
+public machine push_arg(
+    program: @mutable |lowered_program|::LoweredProgram,
+    value_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(|lowered_program|::append_arg(program, value_id));
+}
+
+public machine push_args2(
+    program: @mutable |lowered_program|::LoweredProgram,
+    first_value: u32,
+    second_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let base: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(program, first_value) && |lowered_program|::append_arg(program, second_value));
+    base
+}
+
+public machine push_args3(
+    program: @mutable |lowered_program|::LoweredProgram,
+    first_value: u32,
+    second_value: u32,
+    third_value: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let base: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(program, first_value) && |lowered_program|::append_arg(program, second_value) && |lowered_program|::append_arg(
+        program,
+        third_value
+    ));
+    base
+}
+
+public machine return_block(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    return_value: u32
+)
+    reaches none
+{
+    |lowered_program|::set_block_terminator(program, block_id, |lowered_program|::TERM_RETURN, return_value, 0u32, 0u32, 0u32);
+}
+
+public machine jump_block(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    target_block: u32
+)
+    reaches none
+{
+    |lowered_program|::set_block_terminator(program, block_id, |lowered_program|::TERM_JUMP, 0u32, 0u32, target_block, 0u32);
+}
+
+public machine branch_block(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    condition_value: u32,
+    true_block: u32,
+    false_block: u32
+)
+    reaches none
+{
+    |lowered_program|::set_block_terminator(program, block_id, |lowered_program|::TERM_BRANCH, condition_value, 0u32, true_block, false_block);
+}
+
+public machine crash_block(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    crash_kind: u32
+)
+    reaches none
+{
+    |lowered_program|::set_block_terminator(program, block_id, |lowered_program|::TERM_CRASH, crash_kind, 0u32, 0u32, 0u32);
+}
+
+public machine set_machine(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot_index: u64,
+    symbol_and_spec: u32,
+    return_type: u32,
+    local_start: u32,
+    parameter_count: u32,
+    local_count: u32,
+    block_start: u32,
+    entry_block: u32,
+    block_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_machines_at(
+        program,
+        slot_index,
+        |fixture|::row(
+            symbol_and_spec,
+            return_type,
+            |fixture|::frame(local_start, parameter_count, local_count),
+            |fixture|::block_range(block_start, entry_block, block_count)
+        )
+    );
+}
+
+public machine set_single_machine(
+    program: @mutable |lowered_program|::LoweredProgram,
+    symbol_and_spec: u32,
+    return_type: u32,
+    parameter_count: u32,
+    local_count: u32,
+    entry_block: u32,
+    block_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    set_machine(program, 0u64, symbol_and_spec, return_type, 0u32, parameter_count, local_count, 0u32, entry_block, block_count);
+    program.machine_count = 1u32;
+}
+
+public machine set_machine_with_spec(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot_index: u64,
+    sym_id: u32,
+    spec_id: u32,
+    return_type: u32,
+    param_start: u32,
+    param_count: u32,
+    local_start: u32,
+    local_count: u32,
+    block_start: u32,
+    entry_block: u32,
+    block_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_machines_at(
+        program,
+        slot_index,
+        |lowered_program|::LoweredMachine {
+            sym_id: sym_id,
+            spec_id: spec_id,
+            param_start: param_start,
+            param_count: param_count,
+            local_start: local_start,
+            local_count: local_count,
+            return_type: return_type,
+            block_start: block_start,
+            entry_block: entry_block,
+            block_count: block_count,
+            assembly_verbatim: false
+        }
+    );
+}
+
+public machine set_record_fields(
+    program: @mutable |lowered_program|::LoweredProgram,
+    record_slot: u64,
+    first_field: u32,
+    field_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::set_record_at(program, record_slot, |lowered_program|::SourceRecord::Fields { first: first_field, count: field_count });
+}
+
+public machine set_field(
+    program: @mutable |lowered_program|::LoweredProgram,
+    field_slot: u64,
+    symbol_id: u32,
+    field_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_fields_at(program, field_slot, |lowered_program|::SourceField { symbol: symbol_id, type_id: field_type,.. });
+}
+
+public machine guard_none(
+) -> |lowered_program|::GuardSubject
+    reaches none
+{
+    |lowered_program|::GuardSubject { .. }
+}
+
+public machine guard_local(
+    local_id: u32
+) -> |lowered_program|::GuardSubject
+    reaches none
+{
+    |lowered_program|::GuardSubject { local: local_id, .. }
+}
+
+public machine guard_field(
+    local_id: u32,
+    field_index: u32
+) -> |lowered_program|::GuardSubject
+    reaches none
+{
+    |lowered_program|::GuardSubject { local: local_id, field: field_index, .. }
+}
+
+public machine guard_length(
+    local_id: u32
+) -> |lowered_program|::GuardSubject
+    reaches none
+{
+    |lowered_program|::GuardSubject { local: local_id, is_length: true, .. }
+}
+
+public machine guard_field_length(
+    local_id: u32,
+    field_index: u32
+) -> |lowered_program|::GuardSubject
+    reaches none
+{
+    |lowered_program|::GuardSubject { local: local_id, field: field_index, is_length: true }
+}
+
+public machine set_guard(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot_index: u64,
+    machine_id: u32,
+    carrier: u32,
+    predicate: |lowered_program|::ScalarGuard
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_guards_at(program, slot_index, |lowered_program|::EntryGuard { machine_id: machine_id, carrier: carrier, predicate: predicate });
+}
+
+public machine set_comparison(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot_index: u64,
+    owner: u64,
+    carrier: u32,
+    left_local: u32,
+    left_is_length: bool8,
+    right_local: u32,
+    right_is_length: bool8,
+    relation: |lowered_program|::ParameterRelation
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |lowered_program|::set_comparisons_at(
+        program,
+        slot_index,
+        |lowered_program|::ParameterComparison {
+            owner: owner,
+            carrier: carrier,
+            left: left_local,
+            left_length: left_is_length,
+            right: right_local,
+            right_length: right_is_length,
+            relation: relation
+        }
+    );
+}
+
+public machine set_inst_imm(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_index: u64,
+    imm_value: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+    updated.imm_u64 = imm_value;
+    _ = |lowered_program|::set_insts_at(program, inst_index, updated);
+}
+
+public machine set_inst_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_index: u64,
+    type_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+    updated.type_id = type_id;
+    _ = |lowered_program|::set_insts_at(program, inst_index, updated);
+}
+
+public machine set_inst_arg_a(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_index: u64,
+    arg_a: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+    updated.arg_a = arg_a;
+    _ = |lowered_program|::set_insts_at(program, inst_index, updated);
+}
+
+public machine set_inst_arg_b(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_index: u64,
+    arg_b: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+    updated.arg_b = arg_b;
+    _ = |lowered_program|::set_insts_at(program, inst_index, updated);
+}
+
+public machine set_inst_op(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_index: u64,
+    opcode: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+    updated.op = opcode;
+    _ = |lowered_program|::set_insts_at(program, inst_index, updated);
+}
+
+public machine set_local_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    local_index: u64,
+    type_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_index);
+    updated.type_id = type_id;
+    _ = |lowered_program|::set_locals_at(program, local_index, updated);
+}
+
+public machine set_local_mutable(
+    program: @mutable |lowered_program|::LoweredProgram,
+    local_index: u64,
+    is_mutable: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_index);
+    updated.is_mutable = is_mutable;
+    _ = |lowered_program|::set_locals_at(program, local_index, updated);
+}
+
+public machine set_local_param(
+    program: @mutable |lowered_program|::LoweredProgram,
+    local_index: u64,
+    is_param: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_index);
+    updated.is_param = is_param;
+    _ = |lowered_program|::set_locals_at(program, local_index, updated);
+}
+
+public machine set_block_inst_count(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_index: u64,
+    inst_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+    updated.inst_count = inst_count;
+    _ = |lowered_program|::set_blocks_at(program, block_index, updated);
+}
+
+public machine set_block_inst_start(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_index: u64,
+    inst_start: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+    updated.inst_start = inst_start;
+    _ = |lowered_program|::set_blocks_at(program, block_index, updated);
+}
+
+public machine set_block_term_val_a(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_index: u64,
+    term_val_a: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+    updated.term_val_a = term_val_a;
+    _ = |lowered_program|::set_blocks_at(program, block_index, updated);
+}
+
+public machine set_machine_return_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_index: u64,
+    return_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+    updated.return_type = return_type;
+    _ = |lowered_program|::set_machines_at(program, machine_index, updated);
+}
+
+public machine set_machine_block_count(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_index: u64,
+    block_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+    updated.block_count = block_count;
+    _ = |lowered_program|::set_machines_at(program, machine_index, updated);
+}
+
+public machine set_machine_param_count(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_index: u64,
+    parameter_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+    updated.param_count = parameter_count;
+    _ = |lowered_program|::set_machines_at(program, machine_index, updated);
+}
+
+public machine set_machine_local_count(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_index: u64,
+    local_count: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+    updated.local_count = local_count;
+    _ = |lowered_program|::set_machines_at(program, machine_index, updated);
+}
+
+public machine set_machine_entry_block(
+    program: @mutable |lowered_program|::LoweredProgram,
+    machine_index: u64,
+    entry_block: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable updated: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+    updated.entry_block = entry_block;
+    _ = |lowered_program|::set_machines_at(program, machine_index, updated);
+}
