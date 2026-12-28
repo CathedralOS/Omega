@@ -31,7 +31,7 @@
 // prove another goal. Any operation not accounted for here that produces
 // storage or lacks scalar semantics fails closed as `ForeignIdentity`.
 
-use arena::IdTable;
+use arena::{IdTable, NumericId};
 use semantic_vocabulary::{
     BlockId, MachineId, OperationId, PlaceId, ScalarType, StructuralCaseId, ValueId,
 };
@@ -143,13 +143,19 @@ pub(super) fn places_are_interned(machine: MachineId, tables: &MachineTables) ->
             ));
         }
     }
-    let mut indexed = arena::IdSet::new();
+    let place_count = tables.places.len();
+    let mut indexed = vec![0u64; place_count.div_ceil(64)];
     for (place, row) in tables.places.iter() {
         let concerns = Construct::Place(place);
         let listed = match row.origin {
             PlaceOrigin::Root(root) => tables.roots.get(root) == Some(&place),
             // A parent precedes its children, so its index was already checked.
-            PlaceOrigin::Projection { parent, .. } => parent < place && indexed.contains(place),
+            PlaceOrigin::Projection { parent, .. } => {
+                let place_slot = (place.get() - 1) as usize;
+                parent < place
+                    && place_slot < place_count
+                    && (indexed[place_slot >> 6] & (1u64 << (place_slot & 63))) != 0
+            }
         };
         if !listed {
             return Err(foreign(
@@ -177,7 +183,15 @@ pub(super) fn places_are_interned(machine: MachineId, tables: &MachineTables) ->
                     "a place's projections are not sorted, one per segment",
                 ));
             }
-            indexed.insert(child);
+            let child_slot = (child.get() - 1) as usize;
+            if child_slot >= place_count {
+                return Err(foreign(
+                    machine,
+                    concerns,
+                    "a place row is not the projection its parent lists",
+                ));
+            }
+            indexed[child_slot >> 6] |= 1u64 << (child_slot & 63);
             previous = Some(segment);
         }
     }
@@ -238,12 +252,14 @@ impl<'a> Storage<'a> {
         value_types: &IdTable<ValueId, ScalarType>,
     ) -> Checked<Vec<Logged>> {
         let mut log = Vec::new();
+        let mut writes = Vec::new();
         let package_sites = std::cell::OnceCell::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
-                let mut writes = self.stored_by(references, tables, operation, value_types)?;
+                writes.clear();
+                self.stored_by_into(references, tables, operation, value_types, &mut writes)?;
                 self.package_field_moves(operation, &package_sites, &mut writes)?;
-                for (lineage, stored) in writes {
+                for (lineage, stored) in writes.drain(..) {
                     log.push(Logged {
                         destination: lineage.clone(),
                         backing: Backing::direct(lineage),
@@ -321,13 +337,14 @@ impl<'a> Storage<'a> {
     }
 
     /// The stores an operation makes, with each whole store before its fields.
-    fn stored_by(
+    fn stored_by_into(
         &self,
         references: &mut super::DescriptorAnalysis<'a>,
         tables: &MachineTables,
         operation: &Operation,
         value_types: &IdTable<ValueId, ScalarType>,
-    ) -> Checked<Vec<(Lineage, Stored)>> {
+        rows: &mut Vec<(Lineage, Stored)>,
+    ) -> Checked<()> {
         let concerns = Construct::Operation(operation.id);
         let produced = operation.result.as_structural();
         let fresh = || {
@@ -374,11 +391,10 @@ impl<'a> Storage<'a> {
                 }
             })
         };
-        let mut rows = Vec::new();
         if let Some(source) = self.moved_source(operation)? {
             rows.push((fresh()?, Stored::Moved(source.clone())));
             rows.push((source, Stored::Vacated));
-            return Ok(rows);
+            return Ok(());
         }
         match &operation.kind {
             OperationKind::AtomicAccess {
@@ -487,7 +503,7 @@ impl<'a> Storage<'a> {
                         ..
                     }
                 ) {
-                    return Ok(rows);
+                    return Ok(());
                 }
                 for (index, value) in elements.iter().enumerate() {
                     let index = u64::try_from(index)
@@ -514,7 +530,7 @@ impl<'a> Storage<'a> {
                     // The operation's actual element arguments are required
                     // established by operation_uses. Its result is a descriptor,
                     // not inline storage with fixed-index child places.
-                    return Ok(rows);
+                    return Ok(());
                 }
                 if matches!(
                     shape,
@@ -524,7 +540,7 @@ impl<'a> Storage<'a> {
                         ..
                     }
                 ) {
-                    return Ok(rows);
+                    return Ok(());
                 }
                 for (index, value) in elements.iter().enumerate() {
                     let index = u64::try_from(index)
@@ -1241,7 +1257,7 @@ impl<'a> Storage<'a> {
                         };
                         rows.push((self.stored_at(root, &path, concerns)?, stored));
                     }
-                    return Ok(rows);
+                    return Ok(());
                 }
                 let (upgrade, address) = self.native_write_ceiling(operation, concerns)?;
                 if address {
@@ -1400,14 +1416,18 @@ impl<'a> Storage<'a> {
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. } => {
                 if produced.is_some()
-                    || crate::result_equation(self.module, self.lowered, operation, value_types)?
-                        .is_none()
+                    || !crate::validates_scalar_result_equation(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        value_types,
+                    )?
                 {
                     return Err(self.foreign(concerns, "an operation whose stores are not derived"));
                 }
             }
         }
-        Ok(rows)
+        Ok(())
     }
 
     /// A retained exclusive/mutable loan (for example, a foreign registration
@@ -1420,12 +1440,13 @@ impl<'a> Storage<'a> {
         &mut self,
         references: &mut super::DescriptorAnalysis<'a>,
     ) -> Checked<()> {
-        let may_retain_mutable = self.lowered.blocks.iter().any(|block| {
-            block.operations.iter().any(|operation| {
+        let mut candidates: Vec<(usize, usize)> = Vec::new();
+        for (block_idx, block) in self.lowered.blocks.iter().enumerate() {
+            for (reg_pos, operation) in block.operations.iter().enumerate() {
                 if operation.kind.declared_invocation().is_none()
                     && operation.kind.callable_invocation().is_none()
                 {
-                    return false;
+                    continue;
                 }
                 let arguments = operation.kind.structural_arguments();
                 let has_mutable_argument = arguments.iter().any(|argument| {
@@ -1438,7 +1459,7 @@ impl<'a> Storage<'a> {
                             .is_ok_and(|(upgrade, _)| upgrade))
                 });
                 if !has_mutable_argument {
-                    return false;
+                    continue;
                 }
                 let result_borrows =
                     operation
@@ -1448,17 +1469,18 @@ impl<'a> Storage<'a> {
                             self.type_index
                                 .has_borrowed_storage(structural_result.structural_type)
                         });
-                if result_borrows {
-                    return true;
+                let qualifies = result_borrows
+                    || (arguments.len() >= 2
+                        && arguments.iter().any(|argument| {
+                            self.root_type(argument.place, Construct::Operation(operation.id))
+                                .is_ok_and(|ty| self.type_index.has_borrowed_storage(ty))
+                        }));
+                if qualifies {
+                    candidates.push((block_idx, reg_pos));
                 }
-                arguments.len() >= 2
-                    && arguments.iter().any(|argument| {
-                        self.root_type(argument.place, Construct::Operation(operation.id))
-                            .is_ok_and(|ty| self.type_index.has_borrowed_storage(ty))
-                    })
-            })
-        });
-        if !may_retain_mutable {
+            }
+        }
+        if candidates.is_empty() {
             return Ok(());
         }
         let flow = references.flow_arc(self.machine).ok();
@@ -1479,203 +1501,194 @@ impl<'a> Storage<'a> {
         let log_by_pos: std::cell::OnceCell<Vec<(BlockId, usize, usize)>> =
             std::cell::OnceCell::new();
         let mut writes = Vec::new();
-        for block in &self.lowered.blocks {
-            for (register_position, operation) in block.operations.iter().enumerate() {
-                if operation.kind.declared_invocation().is_none()
-                    && operation.kind.callable_invocation().is_none()
+        for (block_idx, register_position) in candidates {
+            let block = &self.lowered.blocks[block_idx];
+            let operation = &block.operations[register_position];
+            let arguments = operation.kind.structural_arguments();
+            if arguments.is_empty() {
+                continue;
+            }
+            // A call that returns a transparent reference or view
+            // (`@mutable T`, `@mutable [T]`, `@mutable [u8]`) has no hidden
+            // completion hook: non-invocation uses (reads, case checks,
+            // copies) cannot mutate the referent, and stores/calls through
+            // the reference already record their own writes in `self.log`.
+            let transparent_reference = operation
+                .result
+                .as_structural()
+                .and_then(|result| self.type_index.find(result.structural_type))
+                .is_some_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        StructuralTypeShape::Reference { .. }
+                            | StructuralTypeShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            )
+                            | StructuralTypeShape::ElementView { .. }
+                    )
+                });
+            let concerns = Construct::Operation(operation.id);
+            let reg_pos_u32 = crate::position(register_position, self.machine)?;
+            let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
+                terminal_semantics::reference_call_lifetimes_indexed(
+                    self.module,
+                    self.lowered,
+                    operation,
+                    references,
+                    terminal_semantics::CallLifetimeIndex {
+                        predecessors,
+                        cutoff: tail_cutoff.as_ref(),
+                        at: (block.id, reg_pos_u32),
+                        include_surviving: false,
+                    },
+                )
+            } else {
+                terminal_semantics::reference_call_lifetimes(
+                    self.module,
+                    self.lowered,
+                    operation,
+                    references,
+                )
+            }
+            .map_err(|error| {
+                refusal(
+                    crate::storage::owned_cleanup::descriptor_graph_refusal_reason(&error),
+                    self.machine,
+                    concerns,
+                    &error.in_module(self.module),
+                )
+            })?;
+            for loan in retained {
+                let Some(argument) = arguments.get(loan.position) else {
+                    continue;
+                };
+                if !loan.upgraded_mutability
+                    && !matches!(
+                        argument.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    )
                 {
                     continue;
                 }
-                let arguments = operation.kind.structural_arguments();
-                if arguments.is_empty() {
+                let destination = self.stored_at(argument.place, &loan.path, concerns)?;
+                let Some(backing) = self.optional_backing(
+                    references,
+                    &destination,
+                    block.id,
+                    register_position,
+                    concerns,
+                    true,
+                )?
+                else {
+                    continue;
+                };
+                if self.operation_preserves_borrowed_extent_descriptor(
+                    operation,
+                    (0..backing.address_count())
+                        .map(|address_index| backing.address(address_index).root),
+                ) || self.result_preserves_borrowed_extent_descriptor(
+                    operation,
+                    (0..backing.address_count())
+                        .map(|address_index| backing.address(address_index).root),
+                ) {
                     continue;
                 }
-                // A call that returns a transparent reference or view
-                // (`@mutable T`, `@mutable [T]`, `@mutable [u8]`) has no hidden
-                // completion hook: non-invocation uses (reads, case checks,
-                // copies) cannot mutate the referent, and stores/calls through
-                // the reference already record their own writes in `self.log`.
-                let transparent_reference = operation
-                    .result
-                    .as_structural()
-                    .and_then(|result| self.type_index.find(result.structural_type))
-                    .is_some_and(|decl| {
-                        matches!(
-                            decl.shape,
-                            StructuralTypeShape::Reference { .. }
-                                | StructuralTypeShape::ByteSequence(
-                                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                                )
-                                | StructuralTypeShape::ElementView { .. }
-                        )
+                let already_written_at = |block: BlockId, position: usize| {
+                    if self.log.is_empty() || backing.address_count() == 0 {
+                        return false;
+                    }
+                    let ordered = log_by_pos.get_or_init(|| {
+                        let mut rows: Vec<(BlockId, usize, usize)> = self
+                            .log
+                            .iter()
+                            .enumerate()
+                            .map(|(row_index, row)| (row.block, row.position, row_index))
+                            .collect();
+                        if rows.len() > 1
+                            && !rows.is_sorted_by_key(|&(block, position, _)| (block, position))
+                        {
+                            rows.sort_unstable_by_key(|&(block, position, _)| (block, position));
+                        }
+                        rows
                     });
-                let concerns = Construct::Operation(operation.id);
-                let reg_pos_u32 = crate::position(register_position, self.machine)?;
-                let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
-                    terminal_semantics::reference_call_lifetimes_indexed(
-                        self.module,
-                        self.lowered,
-                        operation,
-                        references,
-                        terminal_semantics::CallLifetimeIndex {
-                            predecessors,
-                            cutoff: tail_cutoff.as_ref(),
-                            at: (block.id, reg_pos_u32),
-                            include_surviving: false,
-                        },
-                    )
-                } else {
-                    terminal_semantics::reference_call_lifetimes(
-                        self.module,
-                        self.lowered,
-                        operation,
-                        references,
-                    )
-                }
-                .map_err(|error| {
-                    refusal(
-                        crate::storage::owned_cleanup::descriptor_graph_refusal_reason(&error),
-                        self.machine,
-                        concerns,
-                        &error.in_module(self.module),
-                    )
-                })?;
-                for loan in retained {
-                    let Some(argument) = arguments.get(loan.position) else {
-                        continue;
-                    };
-                    if !loan.upgraded_mutability
-                        && !matches!(
-                            argument.access,
-                            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                        )
+                    let start = ordered.partition_point(|&(row_block, row_position, _)| {
+                        (row_block, row_position) < (block, position)
+                    });
+                    if !ordered
+                        .get(start)
+                        .is_some_and(|&(row_block, row_position, _)| {
+                            (row_block, row_position) == (block, position)
+                        })
                     {
+                        return false;
+                    }
+                    let end = start
+                        + 1
+                        + ordered[start + 1..].partition_point(|&(row_block, row_position, _)| {
+                            (row_block, row_position) == (block, position)
+                        });
+                    ordered[start..end].iter().any(|&(_, _, row_idx)| {
+                        let row = &self.log[row_idx];
+                        (0..backing.address_count()).all(|bi| {
+                            let target = backing.address(bi);
+                            (0..row.backing.address_count()).any(|wi| {
+                                let written = row.backing.address(wi);
+                                written.root == target.root
+                                    && target.segments.starts_with(&written.segments)
+                            })
+                        })
+                    })
+                };
+                for &(live_block, live_pos) in &loan.lifetime.live {
+                    if (live_block, live_pos) == (block.id, reg_pos_u32) {
                         continue;
                     }
-                    let destination = self.stored_at(argument.place, &loan.path, concerns)?;
-                    let Some(backing) = self.optional_backing(
-                        references,
-                        &destination,
-                        block.id,
-                        register_position,
-                        concerns,
-                        true,
-                    )?
+                    let Some(target_block) = self.lowered.blocks.get(index(live_block.get()))
                     else {
                         continue;
                     };
-                    if self.operation_preserves_borrowed_extent_descriptor(
-                        operation,
-                        (0..backing.address_count())
-                            .map(|address_index| backing.address(address_index).root),
-                    ) || self.result_preserves_borrowed_extent_descriptor(
-                        operation,
-                        (0..backing.address_count())
-                            .map(|address_index| backing.address(address_index).root),
-                    ) {
-                        continue;
-                    }
-                    let already_written_at = |block: BlockId, position: usize| {
-                        if self.log.is_empty() || backing.address_count() == 0 {
-                            return false;
-                        }
-                        let ordered = log_by_pos.get_or_init(|| {
-                            let mut rows: Vec<(BlockId, usize, usize)> = self
-                                .log
-                                .iter()
-                                .enumerate()
-                                .map(|(row_index, row)| (row.block, row.position, row_index))
-                                .collect();
-                            if rows.len() > 1
-                                && !rows.is_sorted_by_key(|&(block, position, _)| (block, position))
-                            {
-                                rows.sort_unstable_by_key(|&(block, position, _)| {
-                                    (block, position)
-                                });
-                            }
-                            rows
-                        });
-                        let start = ordered.partition_point(|&(row_block, row_position, _)| {
-                            (row_block, row_position) < (block, position)
-                        });
-                        if !ordered
-                            .get(start)
-                            .is_some_and(|&(row_block, row_position, _)| {
-                                (row_block, row_position) == (block, position)
-                            })
+                    let live_index = live_pos as usize;
+                    if live_index < target_block.operations.len() {
+                        if !loan.lifetime.live.contains(&(live_block, live_pos + 1))
+                            && !already_written_at(live_block, live_index + 1)
                         {
-                            return false;
-                        }
-                        let end = start
-                            + 1
-                            + ordered[start + 1..].partition_point(
-                                |&(row_block, row_position, _)| {
-                                    (row_block, row_position) == (block, position)
-                                },
-                            );
-                        ordered[start..end].iter().any(|&(_, _, row_idx)| {
-                            let row = &self.log[row_idx];
-                            (0..backing.address_count()).all(|bi| {
-                                let target = backing.address(bi);
-                                (0..row.backing.address_count()).any(|wi| {
-                                    let written = row.backing.address(wi);
-                                    written.root == target.root
-                                        && target.segments.starts_with(&written.segments)
-                                })
-                            })
-                        })
-                    };
-                    for &(live_block, live_pos) in &loan.lifetime.live {
-                        if (live_block, live_pos) == (block.id, reg_pos_u32) {
-                            continue;
-                        }
-                        let Some(target_block) = self.lowered.blocks.get(index(live_block.get()))
-                        else {
-                            continue;
-                        };
-                        let live_index = live_pos as usize;
-                        if live_index < target_block.operations.len() {
-                            if !loan.lifetime.live.contains(&(live_block, live_pos + 1))
-                                && !already_written_at(live_block, live_index + 1)
+                            let op_at = &target_block.operations[live_index];
+                            if transparent_reference
+                                && op_at.kind.declared_invocation().is_none()
+                                && op_at.kind.callable_invocation().is_none()
                             {
-                                let op_at = &target_block.operations[live_index];
-                                if transparent_reference
-                                    && op_at.kind.declared_invocation().is_none()
-                                    && op_at.kind.callable_invocation().is_none()
-                                {
-                                    continue;
-                                }
-                                writes.push(Logged {
-                                    destination: destination.clone(),
-                                    backing: backing.clone(),
-                                    block: live_block,
-                                    position: live_index + 1,
-                                    operation: op_at.id,
-                                    stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
-                                });
+                                continue;
                             }
-                        } else if !transparent_reference
-                            && live_index == target_block.operations.len()
-                            && !already_written_at(live_block, target_block.operations.len())
-                            && flow
-                                .as_ref()
-                                .and_then(|flow| flow.get(&(live_block, live_pos)))
-                                .is_some_and(|step| {
-                                    step.successors
-                                        .iter()
-                                        .any(|edge| !loan.lifetime.live.contains(&edge.target))
-                                })
-                            && let Some(op_last) = target_block.operations.last()
-                        {
                             writes.push(Logged {
                                 destination: destination.clone(),
                                 backing: backing.clone(),
                                 block: live_block,
-                                position: target_block.operations.len(),
-                                operation: op_last.id,
+                                position: live_index + 1,
+                                operation: op_at.id,
                                 stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
                             });
                         }
+                    } else if !transparent_reference
+                        && live_index == target_block.operations.len()
+                        && !already_written_at(live_block, target_block.operations.len())
+                        && flow
+                            .as_ref()
+                            .and_then(|flow| flow.get(&(live_block, live_pos)))
+                            .is_some_and(|step| {
+                                step.successors
+                                    .iter()
+                                    .any(|edge| !loan.lifetime.live.contains(&edge.target))
+                            })
+                        && let Some(op_last) = target_block.operations.last()
+                    {
+                        writes.push(Logged {
+                            destination: destination.clone(),
+                            backing: backing.clone(),
+                            block: live_block,
+                            position: target_block.operations.len(),
+                            operation: op_last.id,
+                            stored: Stored::MayChange(MutationSource::RetainedMutableLoan),
+                        });
                     }
                 }
             }

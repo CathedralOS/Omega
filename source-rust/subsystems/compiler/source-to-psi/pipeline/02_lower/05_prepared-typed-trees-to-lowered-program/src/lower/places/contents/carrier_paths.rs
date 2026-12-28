@@ -64,6 +64,15 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                         continue;
                     }
                     let children_start = children_pool.len();
+                    let mut out_of_bounds = false;
+                    let mut push_child = |nested: semantic_vocabulary::StructuralTypeId| {
+                        let child_slot = usize::try_from(nested.get() - 1).unwrap_or(usize::MAX);
+                        if child_slot < count {
+                            children_pool.push(child_slot);
+                        } else {
+                            out_of_bounds = true;
+                        }
+                    };
                     match &declaration.shape {
                         StructuralTypeShape::Record { fields, .. } => {
                             for field in fields {
@@ -71,29 +80,30 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                                     && let StructuralFieldType::Structural(nested) =
                                         field.field_type
                                 {
-                                    let child_slot = (nested.get() - 1) as usize;
-                                    if child_slot < count {
-                                        children_pool.push(child_slot);
-                                    }
+                                    push_child(nested);
                                 }
                             }
                         }
-                        StructuralTypeShape::Sum { cases }
-                        | StructuralTypeShape::Mixed { cases, .. }
-                        | StructuralTypeShape::TargetSum { cases, .. } => {
-                            if let StructuralTypeShape::Mixed { fields, .. }
-                            | StructuralTypeShape::TargetSum { fields, .. } = &declaration.shape
-                            {
-                                for field in fields {
+                        StructuralTypeShape::Sum { cases } => {
+                            for case in cases {
+                                for field in &case.fields {
                                     if !field.relevance.is_erased()
                                         && let StructuralFieldType::Structural(nested) =
                                             field.field_type
                                     {
-                                        let child_slot = (nested.get() - 1) as usize;
-                                        if child_slot < count {
-                                            children_pool.push(child_slot);
-                                        }
+                                        push_child(nested);
                                     }
+                                }
+                            }
+                        }
+                        StructuralTypeShape::Mixed { fields, cases }
+                        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                            for field in fields {
+                                if !field.relevance.is_erased()
+                                    && let StructuralFieldType::Structural(nested) =
+                                        field.field_type
+                                {
+                                    push_child(nested);
                                 }
                             }
                             for case in cases {
@@ -102,25 +112,31 @@ pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]
                                         && let StructuralFieldType::Structural(nested) =
                                             field.field_type
                                     {
-                                        let child_slot = (nested.get() - 1) as usize;
-                                        if child_slot < count {
-                                            children_pool.push(child_slot);
-                                        }
+                                        push_child(nested);
                                     }
                                 }
                             }
                         }
                         StructuralTypeShape::FixedArray { element, .. }
                         | StructuralTypeShape::ElementView { element, .. } => {
-                            let child_slot = (element.get() - 1) as usize;
-                            if child_slot < count {
-                                children_pool.push(child_slot);
-                            }
+                            push_child(*element);
                         }
-                        _ => {}
+                        StructuralTypeShape::Reference { referent, .. } => {
+                            push_child(*referent);
+                        }
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {}
                     }
                     let children_end = children_pool.len();
-                    if children_start == children_end {
+                    if out_of_bounds {
+                        children_pool.truncate(children_start);
+                        has_requires[slot] = true;
+                        visit_state[slot] = 2;
+                    } else if children_start == children_end {
                         visit_state[slot] = 2;
                     } else {
                         visit_state[slot] = 1;

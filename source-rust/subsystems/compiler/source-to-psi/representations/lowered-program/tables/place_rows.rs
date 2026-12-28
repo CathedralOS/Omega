@@ -639,6 +639,37 @@ impl PlaceRows {
         self.edit().push(row)
     }
 
+    pub fn truncate(&mut self, orig_len: usize) {
+        if self.len() <= orig_len {
+            return;
+        }
+        let table = self.edit();
+        while table.len() > orig_len {
+            let _ = table.pop();
+        }
+        let limit = orig_len as u64;
+        for (_, row) in table.iter_mut() {
+            match &mut row.children {
+                Children::Empty => {}
+                Children::One(child) => {
+                    if child.get() > limit {
+                        row.children = Children::Empty;
+                    }
+                }
+                Children::Many(children) => {
+                    let list = Arc::make_mut(children);
+                    list.retain(|child| child.get() <= limit);
+                    if list.is_empty() {
+                        row.children = Children::Empty;
+                    } else if list.len() == 1 {
+                        let single = list[0];
+                        row.children = Children::One(single);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn compact(&mut self) {
         let PlaceRowsRepr::Open(table_arc) = &mut self.0 else {
             return;

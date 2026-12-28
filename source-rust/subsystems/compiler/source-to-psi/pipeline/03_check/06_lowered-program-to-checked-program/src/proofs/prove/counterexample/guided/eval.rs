@@ -108,13 +108,20 @@ fn atomic_from_term(term: &ScalarTerm) -> Option<AtomicScalar> {
     }
 }
 
+#[inline]
+pub(in super::super) fn scalar_types_compatible(actual: ScalarType, expected: ScalarType) -> bool {
+    actual == expected
+        || (matches!(actual, ScalarType::BooleanBits(_))
+            && matches!(expected, ScalarType::BooleanBits(_)))
+}
+
 pub(in super::super) trait ScalarLookup {
     fn get_owned(&self, id: ValueId) -> Option<ScalarTerm>;
 
     #[inline]
     fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
         let literal = self.get_owned(id)?;
-        if literal.scalar_type() != expected {
+        if !scalar_types_compatible(literal.scalar_type(), expected) {
             return None;
         }
         atomic_from_term(&literal)
@@ -123,6 +130,20 @@ pub(in super::super) trait ScalarLookup {
     #[inline]
     fn is_assigned(&self, id: ValueId) -> bool {
         self.get_owned(id).is_some()
+    }
+
+    #[inline]
+    fn structural_case_holds(
+        &self,
+        _subject: &semantic_vocabulary::StructuralCaseSubject,
+        _case: semantic_vocabulary::StructuralCaseId,
+    ) -> Option<bool> {
+        None
+    }
+
+    #[inline]
+    fn inert_opaque_holds(&self) -> bool {
+        false
     }
 }
 
@@ -141,6 +162,13 @@ where
 pub(in super::super) struct RowsFallbackLookup<'a, F> {
     pub(in super::super) rows: &'a ValueRows<Option<ScalarTerm>>,
     pub(in super::super) fallback: F,
+    pub(in super::super) known_cases: Option<
+        &'a [(
+            semantic_vocabulary::StructuralCaseSubject,
+            semantic_vocabulary::StructuralCaseId,
+        )],
+    >,
+    pub(in super::super) allow_inert_opaque: bool,
 }
 
 impl<F> ScalarLookup for RowsFallbackLookup<'_, F>
@@ -158,12 +186,12 @@ where
     #[inline]
     fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
         match self.rows.get(id)? {
-            Some(term) => (term.scalar_type() == expected)
+            Some(term) => scalar_types_compatible(term.scalar_type(), expected)
                 .then(|| atomic_from_term(term))
                 .flatten(),
             None => {
                 let term = (self.fallback)(id)?;
-                (term.scalar_type() == expected)
+                scalar_types_compatible(term.scalar_type(), expected)
                     .then(|| atomic_from_term(&term))
                     .flatten()
             }
@@ -178,12 +206,35 @@ where
             None => false,
         }
     }
+
+    #[inline]
+    fn structural_case_holds(
+        &self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+        case: semantic_vocabulary::StructuralCaseId,
+    ) -> Option<bool> {
+        self.known_cases?
+            .iter()
+            .find(|(known_subject, _)| known_subject == subject)
+            .map(|(_, known_case)| *known_case == case)
+    }
+
+    #[inline]
+    fn inert_opaque_holds(&self) -> bool {
+        self.allow_inert_opaque
+    }
 }
 
 /// Zero-clone lookup matching `rows.get(id).and_then(Option::as_ref).cloned().or_else(fallback)`.
 pub(super) struct RowsAnyFallbackLookup<'a, F> {
     pub(super) rows: &'a ValueRows<Option<ScalarTerm>>,
     pub(super) fallback: F,
+    pub(super) known_cases: Option<
+        &'a [(
+            semantic_vocabulary::StructuralCaseSubject,
+            semantic_vocabulary::StructuralCaseId,
+        )],
+    >,
 }
 
 impl<F> ScalarLookup for RowsAnyFallbackLookup<'_, F>
@@ -201,12 +252,12 @@ where
     #[inline]
     fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
         if let Some(Some(term)) = self.rows.get(id) {
-            return (term.scalar_type() == expected)
+            return scalar_types_compatible(term.scalar_type(), expected)
                 .then(|| atomic_from_term(term))
                 .flatten();
         }
         let term = (self.fallback)(id)?;
-        (term.scalar_type() == expected)
+        scalar_types_compatible(term.scalar_type(), expected)
             .then(|| atomic_from_term(&term))
             .flatten()
     }
@@ -214,6 +265,18 @@ where
     #[inline]
     fn is_assigned(&self, id: ValueId) -> bool {
         self.rows.get(id).and_then(Option::as_ref).is_some() || (self.fallback)(id).is_some()
+    }
+
+    #[inline]
+    fn structural_case_holds(
+        &self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+        case: semantic_vocabulary::StructuralCaseId,
+    ) -> Option<bool> {
+        self.known_cases?
+            .iter()
+            .find(|(known_subject, _)| known_subject == subject)
+            .map(|(_, known_case)| *known_case == case)
     }
 }
 
@@ -915,22 +978,41 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
                     .ok()?;
             known_predicate_with_literals(&closed, |_| None)
         }
+        Proposition::StructuralCaseMembership { subject, case } => {
+            values.structural_case_holds(subject, *case)
+        }
         Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
         | Proposition::ContentConservation(_)
-        | Proposition::FloatIntegerConversion(_)
-        | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. }
         | Proposition::DeclarationIdentity(_)
         | Proposition::IsMere(_)
         | Proposition::Squash(_)
         | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => {
+            if values.inert_opaque_holds() {
+                return Some(true);
+            }
+            let lookup_owned = |id: ValueId| values.get_owned(id);
+            if !has_structural_reads || !proposition_has_structural_read(prop) {
+                return known_predicate_with_literals(prop, lookup_owned);
+            }
+            let mut bindings = ReadAwareBindings {
+                values: &lookup_owned,
+                reads,
+                default_read_upper,
+            };
+            let closed =
+                terminal_semantics::substitution::clauses::substitute_clause(prop, &mut bindings)
+                    .ok()?;
+            known_predicate_with_literals(&closed, |_| None)
+        }
+        Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::Universal { .. } => {
             let lookup_owned = |id: ValueId| values.get_owned(id);
             if !has_structural_reads || !proposition_has_structural_read(prop) {
                 return known_predicate_with_literals(prop, lookup_owned);

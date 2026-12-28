@@ -34,6 +34,22 @@ use terminal_check_tables::{
     UnprovedCause,
 };
 
+#[derive(Clone, Copy)]
+pub(in crate::discharge) enum DirectMatchKind {
+    Exact,
+    Symmetric,
+    Weakened,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::discharge) struct DirectDominatingMatch {
+    pub(in crate::discharge) row_idx: u32,
+    pub(in crate::discharge) is_axiom: bool,
+    pub(in crate::discharge) kind: DirectMatchKind,
+    pub(in crate::discharge) path_len: u8,
+    pub(in crate::discharge) path: [u16; 6],
+}
+
 fn filter_invalidated_cpu_supports(
     shared: &SharedKnowledgeIndex,
     graph: &Graph,
@@ -115,9 +131,9 @@ pub(super) fn definition(
     }
 }
 
-pub(crate) enum NarrowedKnowledge<Assumption = Proposition> {
-    Narrowed(Hypotheses<Assumption>),
-    All(Hypotheses<Assumption>),
+pub(crate) enum NarrowedKnowledge<Assumption = Proposition, Axiom = Proposition> {
+    Narrowed(Hypotheses<Assumption, Axiom>),
+    All(Hypotheses<Assumption, Axiom>),
 }
 
 #[derive(Clone, Copy)]
@@ -188,8 +204,9 @@ struct IndexedValue {
     cone_rows: (u32, u32),
 }
 
-/// Assumptions point into the current wave's immutable knowledge index.
-pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition>;
+/// Assumptions and axioms point into the current wave's immutable knowledge index.
+pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition, &'a Proposition>;
+pub(crate) type BorrowedNarrowedKnowledge<'a> = NarrowedKnowledge<&'a Proposition, &'a Proposition>;
 
 // Reserve only a page directory for the PropId domain. Proof search may
 // never inspect a given subformula, or even any predicate in this machine.
@@ -454,8 +471,10 @@ use direct_proof::try_direct_proof;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use narrowing::connected;
 pub(crate) use search_evidence::{
-    formed_observation_axioms, search_proof_evidence, search_proof_evidence_compact_fast_path,
-    search_proof_evidence_full_budget, search_proof_evidence_with_witnesses, unproved,
+    SearchFailureStatus, extra_observation_axioms, formed_observation_axioms,
+    search_proof_evidence, search_proof_evidence_compact_fast_path_status,
+    search_proof_evidence_full_budget, search_proof_evidence_full_budget_status,
+    search_proof_evidence_speculative_status, search_proof_evidence_with_witnesses, unproved,
 };
 
 /// Searches with the full goal budget while omitting diagnostic refusal
@@ -624,7 +643,7 @@ fn direct_premise_index_proves_wide_conjunction_sharing_parent_arc_and_matching_
         &context,
         &goal,
         PropositionSlice::Contiguous(&assumptions),
-        &axioms,
+        PropositionSlice::Contiguous(&axioms),
         0,
     )
     .expect("wide conjunction goal must prove via DirectPremiseIndex");
@@ -664,7 +683,7 @@ fn direct_premise_index_proves_wide_conjunction_sharing_parent_arc_and_matching_
             &context,
             &unprovable_goal,
             PropositionSlice::Contiguous(&assumptions),
-            &axioms,
+            PropositionSlice::Contiguous(&axioms),
             0,
         )
         .is_none(),

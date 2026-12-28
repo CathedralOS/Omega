@@ -4,10 +4,24 @@ use super::*;
 
 /// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
 /// destination predicate (or `Truth` if none).
-pub(super) fn is_pure_scalar_term(term: &ScalarTerm) -> bool {
+pub(super) fn is_pure_scalar_term_for_join(
+    term: &ScalarTerm,
+    join_structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+) -> bool {
+    let is_join_formal = |root: semantic_vocabulary::PlaceId| {
+        join_structural_parameters
+            .iter()
+            .any(|formal| formal.place == root)
+    };
     match term {
-        ScalarTerm::Value { .. } | ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => true,
-        ScalarTerm::BooleanNot { operand } => is_pure_scalar_term(operand),
+        ScalarTerm::Value { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::WideInteger { .. } => true,
+        ScalarTerm::BooleanNot { operand } => {
+            is_pure_scalar_term_for_join(operand, join_structural_parameters)
+        }
         ScalarTerm::BooleanEqual { left, right }
         | ScalarTerm::IntegerEqual { left, right, .. }
         | ScalarTerm::IntegerLessThan { left, right, .. }
@@ -15,13 +29,15 @@ pub(super) fn is_pure_scalar_term(term: &ScalarTerm) -> bool {
         | ScalarTerm::IntegerBitwiseAnd { left, right, .. }
         | ScalarTerm::IntegerBitwiseOr { left, right, .. }
         | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
-            is_pure_scalar_term(left) && is_pure_scalar_term(right)
+            is_pure_scalar_term_for_join(left, join_structural_parameters)
+                && is_pure_scalar_term_for_join(right, join_structural_parameters)
         }
         ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
         | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
         | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
         | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
-            is_pure_scalar_term(value) && is_pure_scalar_term(count)
+            is_pure_scalar_term_for_join(value, join_structural_parameters)
+                && is_pure_scalar_term_for_join(count, join_structural_parameters)
         }
         ScalarTerm::ExactIntegerAdd { left, right, .. }
         | ScalarTerm::ExactIntegerSubtract { left, right, .. }
@@ -38,93 +54,117 @@ pub(super) fn is_pure_scalar_term(term: &ScalarTerm) -> bool {
         | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
         | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
         | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
-            is_pure_scalar_term(left) && is_pure_scalar_term(right)
+            is_pure_scalar_term_for_join(left, join_structural_parameters)
+                && is_pure_scalar_term_for_join(right, join_structural_parameters)
         }
         ScalarTerm::IntegerBitwiseNot { operand, .. }
         | ScalarTerm::IntegerWiden { operand, .. }
-        | ScalarTerm::IntegerExactCast { operand, .. } => is_pure_scalar_term(operand),
+        | ScalarTerm::IntegerExactCast { operand, .. } => {
+            is_pure_scalar_term_for_join(operand, join_structural_parameters)
+        }
+        ScalarTerm::BooleanField { root, .. }
+        | ScalarTerm::IntegerField { root, .. }
+        | ScalarTerm::IeeeFloatField { root, .. }
+        | ScalarTerm::ViewExtent { root, .. }
+        | ScalarTerm::ByteSequencePredicate { root, .. } => !is_join_formal(*root),
         ScalarTerm::DeclarationApplication { .. }
         | ScalarTerm::Application { .. }
         | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::IeeeFloatBits { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. } => false,
+        | ScalarTerm::IeeeFloatBits { .. } => false,
     }
 }
 
-pub(super) fn is_pure_scalar_renameable(proposition: &Proposition, tables: &MachineTables) -> bool {
+pub(super) fn is_pure_scalar_renameable(
+    proposition: &Proposition,
+    join_structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+    tables: &MachineTables,
+) -> bool {
     let mut ok = true;
-    fn check_prop(proposition: &Proposition, ok: &mut bool) {
+    fn check_prop(
+        proposition: &Proposition,
+        join_structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+        ok: &mut bool,
+    ) {
         if !*ok {
             return;
         }
         match proposition {
-            Proposition::Truth | Proposition::Falsehood | Proposition::CpuSupports(_) => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::CpuSupports(_)
+            | Proposition::Atom(_) => {}
             Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
                 for part in parts {
-                    check_prop(part, ok);
+                    check_prop(part, join_structural_parameters, ok);
                 }
             }
-            Proposition::Equal(left, right) => {
-                if matches!(left, ScalarTerm::Boolean(_))
-                    || matches!(right, ScalarTerm::Boolean(_))
-                    || !is_pure_scalar_term(left)
-                    || !is_pure_scalar_term(right)
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                check_prop(premise, join_structural_parameters, ok);
+                check_prop(conclusion, join_structural_parameters, ok);
+            }
+            Proposition::IsMere(inner) | Proposition::Squash(inner) | Proposition::Boxed(inner) => {
+                check_prop(inner, join_structural_parameters, ok);
+            }
+            Proposition::Equal(left, right)
+            | Proposition::LessThan(left, right)
+            | Proposition::LessOrEqual(left, right) => {
+                if !is_pure_scalar_term_for_join(left, join_structural_parameters)
+                    || !is_pure_scalar_term_for_join(right, join_structural_parameters)
                 {
                     *ok = false;
                 }
             }
-            Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
-                if !is_pure_scalar_term(left) || !is_pure_scalar_term(right) {
-                    *ok = false;
-                }
-            }
-            Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..) => {
+            Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..) => {
                 proposition.visit_scalar_terms(|term| {
-                    if *ok && !is_pure_scalar_term(term) {
+                    if *ok && !is_pure_scalar_term_for_join(term, join_structural_parameters) {
                         *ok = false;
                     }
                 });
             }
-            Proposition::Atom(_)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
+            Proposition::StructuralCaseMembership { subject, .. } => {
+                let root = subject.root();
+                if join_structural_parameters
+                    .iter()
+                    .any(|formal| formal.place == root)
+                {
+                    *ok = false;
+                }
+            }
+            Proposition::IeeeFloatComparison { .. }
             | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Implication { .. }
             | Proposition::ContentConservation(_)
             | Proposition::FloatIntegerConversion(_)
             | Proposition::IeeeFloatIntegerExact { .. }
             | Proposition::IntegerIeeeFloatExact { .. }
             | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
             | Proposition::Universal { .. }
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => *ok = false,
         }
     }
-    check_prop(proposition, &mut ok);
+    check_prop(proposition, join_structural_parameters, &mut ok);
     if !ok {
         return false;
     }
+    let has_join_structural_params = !join_structural_parameters.is_empty();
     proposition.visit_value_ids(|value| {
-        if ok
-            && matches!(
-                tables.values.get(value).map(|row| row.origin),
-                Some(terminal_check_tables::values::ValueOrigin::StorageContent {
-                    after: None,
-                    ..
-                }) | None
-            )
-        {
-            ok = false;
+        if !ok {
+            return;
+        }
+        match tables.values.get(value).map(|row| row.origin) {
+            None => ok = false,
+            Some(
+                terminal_check_tables::values::ValueOrigin::StorageContent { after: None, .. }
+                | terminal_check_tables::values::ValueOrigin::StorageCase { after: None, .. },
+            ) if has_join_structural_params => {
+                ok = false;
+            }
+            Some(_) => {}
         }
     });
     ok
@@ -141,6 +181,7 @@ pub(in crate::control_flow::joins) fn arrival_goal_reusing<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     predicates: Option<&BlockPredicates<'_>>,
     prepared_targets: &mut [Option<PreparedTargetPredicate>],
+    reaching_pool: &mut crate::places::ReachingPool,
 ) -> Checked<Proposition> {
     arrival_goal_inner(
         lowered,
@@ -153,6 +194,7 @@ pub(in crate::control_flow::joins) fn arrival_goal_reusing<'a>(
         references,
         predicates,
         Some(prepared_targets),
+        Some(reaching_pool),
     )
 }
 
@@ -169,9 +211,11 @@ pub(crate) fn arrival_goal<'a>(
 ) -> Checked<Proposition> {
     arrival_goal_inner(
         lowered, id, obligation, edge, tables, storage, invariants, references, predicates, None,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn arrival_goal_inner<'a>(
     lowered: &TerminalMachine,
     id: MachineId,
@@ -183,6 +227,7 @@ fn arrival_goal_inner<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     predicates: Option<&BlockPredicates<'_>>,
     prepared_targets: Option<&mut [Option<PreparedTargetPredicate>]>,
+    reaching_pool: Option<&mut crate::places::ReachingPool>,
 ) -> Checked<Proposition> {
     let concerns = Construct::Obligation(obligation);
     let (target, arguments, structural) = storage.arrival(edge, concerns)?;
@@ -230,7 +275,8 @@ fn arrival_goal_inner<'a>(
             })?;
             let mut has_structural_term = false;
             let mut entry_reads = Vec::new();
-            let pure_scalar_renameable = is_pure_scalar_renameable(&predicate, tables);
+            let pure_scalar_renameable =
+                is_pure_scalar_renameable(&predicate, &join.structural_parameters, tables);
             if !matches!(predicate, Proposition::Truth) {
                 predicate.visit_scalar_terms(|term| {
                     if matches!(term, ScalarTerm::StructuralRead { .. }) {
@@ -263,7 +309,8 @@ fn arrival_goal_inner<'a>(
         })?;
         let mut has_structural_term = false;
         let mut entry_reads = Vec::new();
-        let pure_scalar_renameable = is_pure_scalar_renameable(&predicate, tables);
+        let pure_scalar_renameable =
+            is_pure_scalar_renameable(&predicate, &join.structural_parameters, tables);
         if !matches!(predicate, Proposition::Truth) {
             predicate.visit_scalar_terms(|term| {
                 if matches!(term, ScalarTerm::StructuralRead { .. }) {
@@ -346,26 +393,30 @@ fn arrival_goal_inner<'a>(
         && erased_bindings.is_empty()
         && entry_reads.is_empty()
         && !prepared.has_structural_term
-        && ((join.structural_parameters.is_empty() && structural.is_empty())
-            || (prepared.pure_scalar_renameable
-                && join
-                    .parameters
-                    .iter()
-                    .zip(arguments)
-                    .all(|(formal, &actual)| {
-                        formal.id == actual
-                            || tables.values.get(actual).is_some_and(|row| {
-                                row.scalar_type == formal.scalar_type
-                                    && !matches!(
-                                        row.origin,
-                                        terminal_check_tables::values::ValueOrigin::StorageContent {
-                                            after: None,
-                                            ..
-                                        }
-                                    )
-                            })
-                    })))
+        && join.structural_parameters.len() == structural.len()
+        && prepared.pure_scalar_renameable
+        && join
+            .parameters
+            .iter()
+            .zip(arguments)
+            .all(|(formal, &actual)| {
+                formal.id == actual
+                    || tables.values.get(actual).is_some_and(|row| {
+                        row.scalar_type == formal.scalar_type
+                            && (join.structural_parameters.is_empty()
+                                || !matches!(
+                                    row.origin,
+                                    terminal_check_tables::values::ValueOrigin::StorageContent {
+                                        after: None,
+                                        ..
+                                    }
+                                ))
+                    })
+            })
     {
+        if parameters().all(|(formal, target)| formal == target) {
+            return Ok(predicate.clone());
+        }
         return rename(predicate.clone(), actual)
             .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail));
     }
@@ -382,6 +433,9 @@ fn arrival_goal_inner<'a>(
             concerns,
         )?
         .reading(entry_reads, observable);
+    if let Some(pool) = reaching_pool {
+        bindings = bindings.with_reaching_pool(pool);
+    }
     let explain = |error: crate::Unbound| {
         let mut refused = error.refusal(id, concerns);
         refused.detail = format!(

@@ -80,16 +80,37 @@ impl Prover<'_> {
                 }
             }
         }
-        if !equal_pairs.is_empty() && !vals.is_empty() {
+        if !vals.is_empty() {
             let mut cursor = 0usize;
-            while cursor < vals.len() && vals.len() < 32 {
-                let id = vals[cursor];
-                cursor += 1;
-                for &(first_value, second_value) in equal_pairs {
-                    if first_value == id && !vals.contains(&second_value) {
-                        vals.push(second_value);
-                    } else if second_value == id && !vals.contains(&first_value) {
-                        vals.push(first_value);
+            for _hop in 0..2 {
+                let hop_end = vals.len();
+                while cursor < hop_end && vals.len() < 48 {
+                    let id = vals[cursor];
+                    cursor += 1;
+                    if let Some(rhs) = self.definition_rhs(id) {
+                        rhs.visit_value_ids(|operand| {
+                            if vals.len() >= 48 {
+                                return false;
+                            }
+                            let unwrapped = self.unwrap_value_alias(operand);
+                            if !vals.contains(&unwrapped) {
+                                vals.push(unwrapped);
+                            }
+                            if unwrapped != operand && !vals.contains(&operand) && vals.len() < 48 {
+                                vals.push(operand);
+                            }
+                            vals.len() < 48
+                        });
+                    }
+                    for &(first_value, second_value) in equal_pairs {
+                        if first_value == id && !vals.contains(&second_value) && vals.len() < 48 {
+                            vals.push(second_value);
+                        } else if second_value == id
+                            && !vals.contains(&first_value)
+                            && vals.len() < 48
+                        {
+                            vals.push(first_value);
+                        }
                     }
                 }
             }
@@ -120,6 +141,11 @@ impl Prover<'_> {
         if !needs_low && !needs_high {
             return;
         }
+        let has_structural_reads = self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(proposition_has_structural_read);
         let mut has_disjunction = false;
         for assumption in self.assumptions.iter().chain(self.axioms) {
             for_each_conjunctive_disjunction(assumption, 6, &mut |_, _| {
@@ -129,14 +155,9 @@ impl Prover<'_> {
                 break;
             }
         }
-        if !has_disjunction {
+        if !has_disjunction && !has_structural_reads {
             return;
         }
-        let has_structural_reads = self
-            .assumptions
-            .iter()
-            .chain(self.axioms)
-            .any(proposition_has_structural_read);
         let mut base_hints = GuidedHints::new(&self.definitions);
         for assumption in self.assumptions.iter().chain(self.axioms) {
             for_each_conjunctive_disjunction(assumption, 6, &mut |_, arms| {
@@ -265,8 +286,8 @@ impl Prover<'_> {
                 continue;
             };
             let mut tried = 0usize;
-            for arm in seed_arms {
-                if tried >= 2 {
+            'arms: for arm in seed_arms {
+                if tried >= 4 {
                     break;
                 }
                 if eval_prop_fast(
@@ -284,8 +305,70 @@ impl Prover<'_> {
                     continue;
                 }
                 tried += 1;
-                if matches!(try_with_hints(&hints, upper, models), Ok(true)) {
-                    break;
+                let mut committed = vec![seed_index];
+                for _repair in 0..4 {
+                    match try_with_hints(&hints, upper, models) {
+                        Ok(true) => break 'arms,
+                        Ok(false) => break,
+                        Err(repair_fail) => {
+                            let next_idx = match repair_fail {
+                                GuidedFail::Assumption(assumption_index)
+                                    if assumption_at(assumption_index).is_some_and(|prop| {
+                                        first_conjunctive_disjunction(prop, 6).is_some()
+                                    }) =>
+                                {
+                                    Some(assumption_index)
+                                }
+                                other @ GuidedFail::Goal
+                                | other @ GuidedFail::Assumption(_)
+                                | other @ GuidedFail::Axiom(_) => self
+                                    .find_disjunction_for_failure(
+                                        other,
+                                        &Proposition::Falsehood,
+                                        hints.equal_pairs.as_slice(),
+                                        &committed,
+                                    ),
+                            };
+                            let Some(next_idx) = next_idx else {
+                                break;
+                            };
+                            let Some(next_arms) = assumption_at(next_idx)
+                                .and_then(|prop| first_conjunctive_disjunction(prop, 6))
+                            else {
+                                break;
+                            };
+                            let mut merged = false;
+                            for next_arm in next_arms {
+                                if eval_prop_fast(
+                                    next_arm,
+                                    &|value_id| hints.forced.get(value_id)?.clone(),
+                                    &[],
+                                    None,
+                                    false,
+                                ) == Some(false)
+                                {
+                                    continue;
+                                }
+                                let mut candidate = hints.clone();
+                                if self.collect_proposition_hints(
+                                    next_arm,
+                                    &mut candidate,
+                                    true,
+                                    16,
+                                ) {
+                                    if !committed.contains(&next_idx) {
+                                        committed.push(next_idx);
+                                    }
+                                    hints = candidate;
+                                    merged = true;
+                                    break;
+                                }
+                            }
+                            if !merged {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }

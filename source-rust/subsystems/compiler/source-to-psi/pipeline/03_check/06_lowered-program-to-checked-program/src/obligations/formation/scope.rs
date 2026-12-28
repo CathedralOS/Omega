@@ -487,7 +487,7 @@ impl Scope<'_, '_> {
             probe,
             goal,
             crate::prove::PropositionSlice::Contiguous(&self.facts.premises),
-            &self.facts.equations,
+            crate::prove::PropositionSlice::Contiguous(&self.facts.equations),
             &[],
             self.activity,
             None,

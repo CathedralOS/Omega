@@ -330,7 +330,37 @@ fn discover_type_arg_call_demands(
     use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
     let mut demands = Vec::new();
-    let mut seen_slots = Vec::new();
+    let mut seen_slots = arena::EpochMarks::new(dense_index.expressions.len());
+    let mut data_items_by_symbol: Option<Vec<(u32, syntax_trees::item::ItemHandle)>> = None;
+    let mut lookup_owner_info = |type_ref: TypeReferenceHandle| {
+        let sym = resolved.type_symbol(dense_index, type_ref)?.raw();
+        let table = data_items_by_symbol.get_or_insert_with(|| {
+            let mut rows: Vec<(u32, syntax_trees::item::ItemHandle)> = syntax
+                .roots
+                .items
+                .iter()
+                .copied()
+                .filter_map(|item_handle| {
+                    if !matches!(syntax.items.item(item_handle), Item::Data(_)) {
+                        return None;
+                    }
+                    let item_sym = resolved.item_symbol(dense_index, item_handle)?;
+                    Some((item_sym.raw(), item_handle))
+                })
+                .collect();
+            rows.sort_unstable_by_key(|row| row.0);
+            rows
+        });
+        let position = table.binary_search_by_key(&sym, |row| row.0).ok()?;
+        let item_handle = table[position].1;
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            return None;
+        };
+        Some((
+            data.name.as_str(syntax).to_owned(),
+            syntax.items.type_parameters(data.type_parameters),
+        ))
+    };
 
     let mut collect_type_ref = |enclosing_name: &str,
                                 enclosing_symbol: u32,
@@ -371,9 +401,9 @@ fn discover_type_arg_call_demands(
                             .or_else(|| resolved.expression_symbol(dense_index, expr))
                         && let Some(expr_slot) = dense_index.expression_slot(expr)
                         && prepared.expression_const_value(expr_slot).is_none()
-                        && !seen_slots.contains(&expr_slot)
+                        && !seen_slots.is_marked(expr_slot)
                     {
-                        seen_slots.push(expr_slot);
+                        seen_slots.mark(expr_slot);
                         demands.push(CompileTimeDemand {
                             kind: CompileTimeDemandKind::TypeArgCall {
                                 expression_handle: expr,
@@ -390,21 +420,9 @@ fn discover_type_arg_call_demands(
                 TypeReferenceNode::Generic { arguments, .. } => {
                     let argument_handles =
                         syntax.type_references.type_reference_handles(*arguments);
-                    let owner_info = resolved
-                        .type_symbol(dense_index, type_ref)
-                        .and_then(|sym| {
-                            syntax.roots.items.iter().find_map(|&item_handle| {
-                                (resolved.item_symbol(dense_index, item_handle) == Some(sym))
-                                    .then_some(item_handle)
-                            })
-                        })
-                        .and_then(|item_handle| match syntax.items.item(item_handle) {
-                            Item::Data(data) => Some((
-                                data.name.as_str(syntax).to_owned(),
-                                syntax.items.type_parameters(data.type_parameters),
-                            )),
-                            _ => None,
-                        });
+                    let mut owner_info: Option<
+                        Option<(String, &[syntax_trees::item::TypeParameter])>,
+                    > = None;
                     for (arg_index, &arg_ref) in argument_handles.iter().enumerate() {
                         stack.push(arg_ref);
                         if let &TypeReferenceNode::ConstExpression(expr) =
@@ -429,10 +447,12 @@ fn discover_type_arg_call_demands(
                                 .or_else(|| resolved.expression_symbol(dense_index, expr))
                             && let Some(expr_slot) = dense_index.expression_slot(expr)
                             && prepared.expression_const_value(expr_slot).is_none()
-                            && !seen_slots.contains(&expr_slot)
+                            && !seen_slots.is_marked(expr_slot)
                         {
-                            seen_slots.push(expr_slot);
-                            let description = if let Some((ref owner_name, params)) = owner_info
+                            seen_slots.mark(expr_slot);
+                            let resolved_owner =
+                                owner_info.get_or_insert_with(|| lookup_owner_info(type_ref));
+                            let description = if let Some((owner_name, params)) = resolved_owner
                                 && let Some(param) = params.get(arg_index)
                             {
                                 format!(

@@ -383,7 +383,8 @@ impl Prover<'_> {
             | ScalarTerm::IeeeFloatBits { .. } => return None,
         };
         let witness = self.step_witness(left, right, target, definition)?;
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let equal = self.reflexive(Proposition::Equal(root.clone(), root.clone()))?;
         let base = node(
             Proposition::LessOrEqual(root.clone(), root.clone()),
@@ -483,8 +484,10 @@ impl Prover<'_> {
             return None;
         }
         if self.axioms.len() <= LITERAL_LANDING_LINEAR_LIMIT {
-            return self.axioms[..before]
+            return self
+                .axioms
                 .iter()
+                .take(before)
                 .position(is_literal_landing_for(term));
         }
         let landings = self
@@ -510,7 +513,9 @@ impl Prover<'_> {
             let Some(witness) = self.step_witness(root, sibling, subject, axiom) else {
                 continue;
             };
-            let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness) else {
+            let Ok(form) =
+                check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness)
+            else {
                 continue;
             };
             for root_direction in [Direction::Upper, Direction::Lower] {
@@ -590,7 +595,8 @@ impl Prover<'_> {
             definition_axioms: axiom.into_iter().collect(),
             literal_axioms: axiom.map(|_| None).into_iter().collect(),
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let root_bound = match integer.sign() {
             IntegerSign::Unsigned => self.positive(integer, divisor)?,
             IntegerSign::Signed => {
@@ -741,7 +747,8 @@ impl Prover<'_> {
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         self.bitwise_within_prefix(&form, &witness, root, term, direction)
     }
 
@@ -895,7 +902,8 @@ impl Prover<'_> {
             definition_axioms: vec![axiom],
             literal_axioms: vec![None],
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let dividend_bound = self.evidence(dividend, direction).ok()?;
         let nonzero = match self.positive(*scalar_type, divisor) {
             Some(positive) => positive,
@@ -1445,7 +1453,8 @@ impl Prover<'_> {
             definition_axioms: vec![axiom],
             literal_axioms: vec![None],
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let (numerator, denominator) = if strict {
             let one = ScalarTerm::integer(*scalar_type, scalar_type.one()).ok()?;
             let denominator = self
@@ -1578,7 +1587,7 @@ impl Prover<'_> {
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness)
+        let form = check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness)
             .map_err(|_| "the kernel refuses the shift's witness")?;
         let root_bound = if parts.len() == 1 {
             parts.pop().expect("the shift has a value bound")
@@ -1640,7 +1649,9 @@ impl Prover<'_> {
             target: subject.clone(),
             definition_axioms: vec![axiom],
         };
-        let chain = check_integer_cast_chain_witness(self.context, self.axioms, &witness).ok()?;
+        let chain =
+            check_integer_cast_chain_witness(self.context, self.contiguous_axioms(), &witness)
+                .ok()?;
         check_integer_cast_bound_conversion(&chain, &root.proof.conclusion, &conclusion).ok()?;
         Some(Bound {
             literal: literal.into(),
@@ -1762,7 +1773,8 @@ impl Prover<'_> {
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let equation = Arc::new(node(
             self.axioms.get(axiom)?.clone(),
             ProofRule::SemanticAxiom { index: axiom },
@@ -2184,7 +2196,7 @@ impl Prover<'_> {
         };
         let form = check_integer_affine_witness_with_premise(
             self.context,
-            self.axioms,
+            self.contiguous_axioms(),
             &witness,
             math_premise.as_ref(),
         )
@@ -2814,8 +2826,9 @@ impl Prover<'_> {
             return Some(index);
         }
         let end = upper.min(self.axioms.len());
-        self.axioms[..end]
+        self.axioms
             .iter()
+            .take(end)
             .enumerate()
             .rev()
             .find_map(|(index, axiom)| match axiom {
@@ -2866,7 +2879,9 @@ fn is_literal_landing_for(term: &ScalarTerm) -> impl Fn(&Proposition) -> bool + 
     }
 }
 
-fn build_literal_landing_table(axioms: &[Proposition]) -> CandidateMap<&ScalarTerm, usize> {
+fn build_literal_landing_table<'a>(
+    axioms: crate::prove::PropositionSlice<'a>,
+) -> CandidateMap<&'a ScalarTerm, usize> {
     let mut table = CandidateMap::default();
     for (axiom_index, axiom) in axioms.iter().enumerate() {
         if let Proposition::Equal(subject, literal) = axiom
@@ -2916,7 +2931,9 @@ mod landing_index_tests {
             Proposition::Equal(val(4), lit(40)), // landing for v4 at 4
             Proposition::Equal(val(3), val(8)),  // non-literal equation at 5
         ];
-        let table = build_literal_landing_table(&axioms);
+        let table = build_literal_landing_table(
+            crate::proofs::prove::PropositionSlice::Contiguous(&axioms),
+        );
 
         assert_eq!(
             lookup_literal_landing(&table, axioms.len(), &val(1), 0),

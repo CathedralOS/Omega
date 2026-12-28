@@ -269,10 +269,10 @@ pub(crate) use discharge::{
     VerifiedAffine, VerifiedArrivalEvidence, at_call_actuals, decide_identity,
     decide_indexed_with_arrivals, derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts,
     erased_actuals, finish_discharge_with_reuse, hypotheses, operation_result, position,
-    prepare_discharge_collecting, publish_rankings, push_knowledge, refusal, result_equation,
-    scalar_actual, scalar_actuals, search_proof_evidence, semantics_refusal, storage_conjuncts,
-    substitute, substitute_goal, substitute_observed_premise, terminal_machine, unproved,
-    unproved_conservation, verify, verify_proof_evidence,
+    prepare_discharge_collecting, publish_rankings, push_knowledge, refusal, scalar_actual,
+    scalar_actuals, search_proof_evidence, semantics_refusal, storage_conjuncts, substitute,
+    substitute_goal, substitute_observed_premise, terminal_machine, unproved,
+    unproved_conservation, validates_scalar_result_equation, verify, verify_proof_evidence,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use discharge::{NarrowedKnowledge, connected, prepare};
@@ -352,6 +352,7 @@ impl FactAccountingMode {
 pub use publication::{
     AcceptedAdvisories, AdvisoryRequest, CheckedPublication, PublicationJudgmentRequest,
     PublicationRejection, VerifiedBuildPreludes, VerifiedPreludeRequest, judge_publication,
+    judge_publication_with_analyses,
 };
 pub use reports::slow_check::with_slow_check_timings;
 

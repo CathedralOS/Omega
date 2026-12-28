@@ -1,8 +1,8 @@
 // Checks one prepared machine end to end: populates body and contract facts, discharges obligations, and tracks storage uses and invariant windows.
 
 use super::goals::{
-    EvidenceMode, decide_case_goal, decide_identity, decide_indexed, decide_indexed_discharged,
-    goal, unproved_conservation,
+    BatchedObligationOutcome, EvidenceMode, decide_case_goal, decide_identity, decide_indexed,
+    decide_indexed_discharged, decide_indexed_discharged_batched, goal, unproved_conservation,
 };
 use super::knowledge_index::KnowledgeIndex;
 use super::preparation::{ModuleCheckContext, PreparedMachine, with_prepared_machine};
@@ -11,8 +11,8 @@ use super::substitution::{
     result_equation, returned_guarantee, semantics_refusal, substitute,
 };
 use super::{
-    DischargeRetention, Discharged, MachineDischarge, TargetCondition, WindowUse, refusal,
-    terminal_machine,
+    DischargeRetention, Discharged, Evidence, MachineDischarge, TargetCondition, WindowUse,
+    refusal, terminal_machine,
 };
 use crate::calls::call_contracts;
 use crate::control_flow::rankings;
@@ -31,7 +31,7 @@ use terminal_check_tables::edges::Callee;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
-    Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
 use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 
@@ -49,7 +49,7 @@ struct DeferredObligation {
     mode: EvidenceMode,
 }
 
-type DeferredVerdict = (usize, Checked<Discharged>);
+type DeferredVerdict = (usize, Checked<BatchedObligationOutcome>);
 
 /// Run a bounded window of independent searches with the same initial budget.
 /// Publish only the serially valid prefix, including the batch that first
@@ -108,6 +108,20 @@ fn check_operation_batches<Operation: Sync, Output: Send>(
     committed
 }
 
+pub(super) type PassOneLoansClean = (
+    Box<[ObligationId]>,
+    Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
+);
+
+struct PreparedMachineOutcome {
+    discharge: MachineDischarge,
+    captured_joins: Option<super::PassOneJoinWitness>,
+    captured_loans_clean: Option<PassOneLoansClean>,
+    captured_storage_clean: bool,
+    needs_non_deferred_join_retry: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn machine(
     proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     formed: formation::FormedModule<'_>,
@@ -127,9 +141,17 @@ pub(super) fn machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
+    pass_one_joins: Option<&super::PassOneJoinWitness>,
+    pass_one_prepared: Option<super::preparation::PassOnePreparedReuse>,
+    pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
+    capture_join_witness: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
-) -> Checked<MachineDischarge> {
+) -> Checked<(
+    MachineDischarge,
+    Option<super::PassOneJoinWitness>,
+    Option<super::preparation::PassOnePreparedReuse>,
+)> {
     let module = formed.source();
     terminal_machine(&module.machines, id, id)?;
     if !tables.knowledge.is_empty() {
@@ -140,11 +162,20 @@ pub(super) fn machine(
             "knowledge rows already present",
         ));
     }
+    let reused_pass_one_prepared = pass_one_prepared.is_some();
+    let pass_one_loans_clean = pass_one_prepared
+        .as_ref()
+        .and_then(|reused| reused.loans_clean.clone());
+    let pass_one_storage_clean = pass_one_prepared
+        .as_ref()
+        .is_some_and(|reused| reused.storage_clean);
     monitor.set_subphase("prepare_machine", 0);
-    let (prepared, mut discharge) = with_prepared_machine(
+    let (prepared, outcome, mut captured_prepared) = with_prepared_machine(
         formed,
         owned_formed,
+        pass_one_prepared,
         None,
+        capture_join_witness,
         id,
         tables,
         inhabitation,
@@ -158,7 +189,7 @@ pub(super) fn machine(
         },
         |prepared, tables| {
             check_prepared_machine(
-                proofs,
+                proofs.clone(),
                 prepared,
                 summaries.analyses,
                 inhabitation,
@@ -173,11 +204,100 @@ pub(super) fn machine(
                 borrow_ends,
                 retention,
                 allow_nested_parallel,
+                pass_one_joins,
+                reused_pass_one_prepared,
+                pass_one_context,
+                pass_one_loans_clean.as_ref(),
+                pass_one_storage_clean,
+                capture_join_witness,
+                true,
                 activity,
                 monitor,
             )
         },
     )?;
+    let PreparedMachineOutcome {
+        mut discharge,
+        captured_joins,
+        captured_loans_clean,
+        captured_storage_clean,
+        needs_non_deferred_join_retry,
+    } = outcome;
+    if needs_non_deferred_join_retry {
+        tables.knowledge = Default::default();
+        tables.propositions = Default::default();
+        let (retry_prepared, retry_outcome, mut retry_captured_prepared) = with_prepared_machine(
+            formed,
+            None,
+            None,
+            None,
+            capture_join_witness,
+            id,
+            tables,
+            inhabitation,
+            match claims_source {
+                minted::MachineClaims::Streamed(claims) => minted::ClaimRows::Streamed {
+                    module_checks: summaries,
+                    claims,
+                },
+                minted::MachineClaims::PassOneVerified => {
+                    minted::ClaimRows::PassOneVerified(summaries)
+                }
+                minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
+            },
+            |prepared, tables| {
+                check_prepared_machine(
+                    proofs,
+                    prepared,
+                    summaries.analyses,
+                    inhabitation,
+                    tables,
+                    unreached,
+                    call_witnesses,
+                    carried,
+                    branches,
+                    law_instances,
+                    proved,
+                    empty_contracts,
+                    borrow_ends,
+                    retention,
+                    allow_nested_parallel,
+                    None,
+                    false,
+                    None,
+                    None,
+                    false,
+                    capture_join_witness,
+                    false,
+                    activity,
+                    monitor,
+                )
+            },
+        )?;
+        let PreparedMachineOutcome {
+            discharge: mut retry_discharge,
+            captured_joins: retry_joins,
+            captured_loans_clean: retry_loans_clean,
+            captured_storage_clean: retry_storage_clean,
+            ..
+        } = retry_outcome;
+        if let Some(ref mut prep) = retry_captured_prepared {
+            prep.loans_clean = retry_loans_clean;
+            prep.storage_clean = retry_storage_clean;
+        }
+        if !branches.is_empty()
+            && retention.retains_branch_warnings()
+            && !retry_discharge.branch_warnings.is_materialized()
+        {
+            retry_discharge.branch_warnings =
+                branch_warnings::Deferred::new(retry_prepared.structure.branch_inputs.clone());
+        }
+        return Ok((retry_discharge, retry_joins, retry_captured_prepared));
+    }
+    if let Some(ref mut prep) = captured_prepared {
+        prep.loans_clean = captured_loans_clean;
+        prep.storage_clean = captured_storage_clean;
+    }
     if !branches.is_empty()
         && retention.retains_branch_warnings()
         && !discharge.branch_warnings.is_materialized()
@@ -185,11 +305,12 @@ pub(super) fn machine(
         discharge.branch_warnings =
             branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
-    Ok(discharge)
+    Ok((discharge, captured_joins, captured_prepared))
 }
 
 /// `analyses` belongs to `prepared`'s module (`finish_discharge` verifies this),
 /// so checks below reuse the module's shared descriptor analyses.
+#[allow(clippy::too_many_arguments)]
 fn check_prepared_machine(
     proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     mut prepared: PreparedMachine<'_, '_>,
@@ -206,9 +327,16 @@ fn check_prepared_machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
+    pass_one_joins: Option<&super::PassOneJoinWitness>,
+    reused_pass_one_prepared: bool,
+    pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
+    pass_one_loans_clean: Option<&PassOneLoansClean>,
+    pass_one_storage_clean: bool,
+    capture_join_witness: bool,
+    defer_join_batch: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
-) -> Checked<MachineDischarge> {
+) -> Checked<PreparedMachineOutcome> {
     fn evidence_mode(
         retention: DischargeRetention,
         tables: &MachineTables,
@@ -267,7 +395,10 @@ fn check_prepared_machine(
 
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
-    let verified_goals = super::goals::VerifiedGoalTable::new(proofs);
+    let pass_one_context_identical = reused_pass_one_prepared
+        || pass_one_context.is_some_and(|p1_ctx| p1_ctx == prepared.context);
+    let verified_goals =
+        super::goals::VerifiedGoalTable::new(proofs.clone(), pass_one_context_identical);
     let (module, id) = (prepared.module, prepared.id);
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
@@ -284,19 +415,24 @@ fn check_prepared_machine(
             ..
         }
     );
-    let (_weakened_joins, reusable_knowledge) = prepared.check_joins(
-        tables,
-        Some(super::preparation::JoinDecisions {
-            verdicts: &mut decided,
-            release_proofs,
-        }),
-        Some(&mut counterexamples),
-        unreached,
-        law_instances,
-        allow_nested_parallel,
-        Some(&verified_goals),
-        activity,
-    )?;
+    let (_weakened_joins, reusable_knowledge, mut captured_join_witness, deferred_join_batch) =
+        prepared.check_joins(
+            tables,
+            Some(super::preparation::JoinDecisions {
+                verdicts: &mut decided,
+                release_proofs,
+            }),
+            Some(&mut counterexamples),
+            unreached,
+            law_instances,
+            allow_nested_parallel,
+            Some(&verified_goals),
+            pass_one_joins,
+            reused_pass_one_prepared,
+            capture_join_witness,
+            defer_join_batch && release_proofs,
+            activity,
+        )?;
     monitor.set_subphase("loans", tables.knowledge.len());
     if release_proofs {
         for slot in &mut decided {
@@ -391,25 +527,78 @@ fn check_prepared_machine(
         Some(index) => index,
         None => KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?,
     };
+    let mut captured_loans_clean: Option<(
+        Box<[ObligationId]>,
+        Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
+    )> = None;
+    let can_reuse_pass_one_loans =
+        pass_one_loans_clean.is_some_and(|(expected_loans, expected_ends)| {
+            let ends_match = match (borrow_ends, expected_ends.as_deref()) {
+                (None, None) => true,
+                (Some(actual), Some(expected)) => actual == expected,
+                _ => false,
+            };
+            if !ends_match {
+                return false;
+            }
+            let mut live_count = 0usize;
+            for (obligation, row) in tables.obligations.iter() {
+                if matches!(row.kind, ObligationKind::Loan { .. }) {
+                    if expected_loans.get(live_count) != Some(&obligation) {
+                        return false;
+                    }
+                    live_count += 1;
+                }
+            }
+            live_count == expected_loans.len()
+        });
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
-    let (lent, conflicts) = storage.loans_with_index_proof(
-        references,
-        analyses,
-        tables,
-        borrow_ends,
-        &mut super::goals::StorageIndexOracle::new(
-            super::goals::DecisionContext {
-                context,
-                graph,
+    let (lent, conflicts) =
+        if can_reuse_pass_one_loans && let Some((expected_loans, _)) = pass_one_loans_clean {
+            (
+                expected_loans
+                    .iter()
+                    .map(|&obligation| (obligation, Ok(())))
+                    .collect(),
+                Vec::new(),
+            )
+        } else {
+            let mut oracle = super::goals::StorageIndexOracle::new(
+                super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                    verified_goals: Some(&verified_goals),
+                },
+                Construct::Machine,
+            );
+            let (lent, conflicts) = storage.loans_with_index_proof(
+                references,
+                analyses,
                 tables,
-                knowledge: &mut knowledge,
-                id,
-                activity,
-                verified_goals: Some(&verified_goals),
-            },
-            Construct::Machine,
-        ),
-    )?;
+                borrow_ends,
+                &mut oracle,
+            )?;
+            if capture_join_witness
+                && conflicts.is_empty()
+                && !oracle.queried_any()
+                && lent.iter().all(|(_, verdict)| verdict.is_ok())
+            {
+                let mut lent_ids: Vec<ObligationId> =
+                    lent.iter().map(|&(obligation, _)| obligation).collect();
+                if lent_ids.len() > 1 && !lent_ids.is_sorted() {
+                    lent_ids.sort_unstable();
+                }
+                captured_loans_clean = Some((
+                    lent_ids.into_boxed_slice(),
+                    borrow_ends.map(std::sync::Arc::from),
+                ));
+            }
+            (lent, conflicts)
+        };
     for (obligation, verdict) in lent {
         let slot = decided
             .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
@@ -432,10 +621,9 @@ fn check_prepared_machine(
         .iter()
         .any(|(_, row)| tables.propositions.is_declaration_identity(row.proposition));
     // Keep the established deferral order even for machines that will run
-    // serially. Dependent goals must still be decided as they are formed.
-    const DEFER_THRESHOLD: usize = 16;
-    let can_defer = (allow_nested_parallel || tables.obligations.len() >= DEFER_THRESHOLD)
-        && worker_budget::current_workers() > 1
+    // serially so independent obligations can be batch-verified by tier.
+    // Dependent goals must still be decided as they are formed.
+    let can_defer = tables.obligations.len() >= 2
         && activity.has_constant_search_budget()
         && carrier.is_none()
         && !has_call_congruence
@@ -705,6 +893,38 @@ fn check_prepared_machine(
                 id,
                 Construct::Obligation(obligation),
                 "deferred strict rank comparison to preserving certificate check",
+            )));
+            continue;
+        }
+        if let (ObligationKind::RankComparison { component, edge }, Ok(goal_prop)) =
+            (&row.kind, &formed_goal)
+            && rankings::claims_strict(lowered, *edge) == Some(true)
+            && let Ok(equal_goal) = rankings::goal(
+                lowered,
+                ranking_bindings,
+                obligation,
+                *component,
+                *edge,
+                rankings::Comparison::Equal,
+            )
+            && super::goals::strict_rank_is_refuted_by_model(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                obligation,
+                discharge_point,
+                goal_prop,
+                &equal_goal,
+                activity,
+            )
+        {
+            decided[index] = Some(Err(refusal(
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                id,
+                Construct::Obligation(obligation),
+                "strict rank decrease is refuted by a reachable scalar model",
             )));
             continue;
         }
@@ -1204,7 +1424,7 @@ fn check_prepared_machine(
                           knowledge: &mut KnowledgeIndex,
                           activity: &mut ProofSearchActivity,
                           counterexamples: &mut Vec<_>| {
-        let verdict = decide_indexed_discharged(
+        let verdict = decide_indexed_discharged_batched(
             &mut super::goals::DecisionContext {
                 context,
                 graph,
@@ -1226,20 +1446,78 @@ fn check_prepared_machine(
         );
         (item.index, verdict)
     };
-    let mut record = |(index, verdict): DeferredVerdict| {
-        decided[index] = Some(verdict);
+    let mut pending_meta: Vec<(usize, EvidenceMode)> = Vec::new();
+    let mut pending_proofs: Vec<super::PendingBatchProof> = Vec::new();
+    let mut record = |(index, verdict): DeferredVerdict| match verdict {
+        Ok(BatchedObligationOutcome::Immediate(discharged)) => {
+            decided[index] = Some(Ok(discharged));
+        }
+        Ok(BatchedObligationOutcome::Deferred { pending, mode }) => {
+            pending_meta.push((index, mode));
+            pending_proofs.push(*pending);
+        }
+        Err(refused) => {
+            decided[index] = Some(Err(refused));
+        }
     };
+    let mut deferred_unique: Vec<DeferredObligation> = Vec::with_capacity(deferred.len());
+    let mut deferred_dups: Vec<(DeferredObligation, usize)> = Vec::new();
+    if deferred.len() >= 2 {
+        use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+        let slot_cap = (deferred.len() * 2).next_power_of_two().max(16);
+        let mut slots = vec![u32::MAX; slot_cap];
+        let mask = slot_cap - 1;
+        let mut unique_hashes: Vec<u64> = Vec::with_capacity(deferred.len());
+        for item in deferred {
+            let mut hasher = arena::BuildIndexHasher.build_hasher();
+            item.point.hash(&mut hasher);
+            item.goal.hash(&mut hasher);
+            let hash = hasher.finish();
+            let mut probe = (hash as usize) & mask;
+            let mut matched_decided_index: Option<usize> = None;
+            loop {
+                let entry = slots[probe];
+                if entry == u32::MAX {
+                    break;
+                }
+                let pos = entry as usize;
+                if unique_hashes[pos] == hash
+                    && deferred_unique[pos].point == item.point
+                    && deferred_unique[pos].goal == item.goal
+                {
+                    matched_decided_index = Some(deferred_unique[pos].index);
+                    break;
+                }
+                probe = (probe + 1) & mask;
+            }
+            if matches!(item.mode, EvidenceMode::None)
+                && let Some(canonical_index) = matched_decided_index
+            {
+                deferred_dups.push((item, canonical_index));
+            } else {
+                let pos = deferred_unique.len();
+                deferred_unique.push(item);
+                unique_hashes.push(hash);
+                if matched_decided_index.is_none() {
+                    slots[probe] = pos as u32;
+                }
+            }
+        }
+    } else {
+        deferred_unique = deferred;
+    }
     // Sealed operations never read or populate the cache of verified-only
     // goals. Keep counterexamples private until commit.
     let committed = if allow_nested_parallel
-        && deferred.len() >= MIN_PARALLEL_OPERATIONS
-        && deferred
+        && worker_budget::current_workers() > 1
+        && deferred_unique.len() >= MIN_PARALLEL_OPERATIONS
+        && deferred_unique
             .iter()
             .all(|item| item.mode == EvidenceMode::OperationSafety)
     {
         let shared = knowledge.shared_handle();
         check_operation_batches(
-            &deferred,
+            &deferred_unique,
             activity,
             |chunk, local| {
                 let mut scratch = local
@@ -1263,13 +1541,413 @@ fn check_prepared_machine(
     } else {
         0
     };
-    for item in deferred.into_iter().skip(committed) {
+    for item in deferred_unique.into_iter().skip(committed) {
         record(check_deferred(
             item,
             &mut knowledge,
             activity,
             &mut counterexamples,
         ));
+    }
+    let join_batch_len = match &deferred_join_batch {
+        Some(crate::control_flow::joins::DeferredJoinBatch::Seeded { proofs, .. }) => proofs.len(),
+        Some(crate::control_flow::joins::DeferredJoinBatch::Normal { proofs, .. }) => proofs.len(),
+        None => 0,
+    };
+    let mut needs_non_deferred_join_retry = false;
+    if join_batch_len > 0 || !pending_proofs.is_empty() {
+        let combined_proofs: Vec<super::PendingBatchProof>;
+        let (join_meta_box, ob_proofs_offset) = match deferred_join_batch {
+            Some(crate::control_flow::joins::DeferredJoinBatch::Seeded {
+                entries,
+                mut proofs,
+            }) => {
+                let offset = proofs.len();
+                proofs.append(&mut pending_proofs);
+                combined_proofs = proofs;
+                (Some(Err(entries)), offset)
+            }
+            Some(crate::control_flow::joins::DeferredJoinBatch::Normal {
+                meta,
+                mut proofs,
+                captured_certificates,
+                settled_predicates,
+                all_slots_proved_if_ok,
+            }) => {
+                let offset = proofs.len();
+                proofs.append(&mut pending_proofs);
+                combined_proofs = proofs;
+                (
+                    Some(Ok((
+                        meta,
+                        captured_certificates,
+                        settled_predicates,
+                        all_slots_proved_if_ok,
+                    ))),
+                    offset,
+                )
+            }
+            None => {
+                combined_proofs = pending_proofs;
+                (None, 0)
+            }
+        };
+        let batch_results = super::verify_pending_batch(context, id, &combined_proofs);
+        let mut combined_iter = combined_proofs.into_iter().zip(batch_results);
+        if let Some(join_kind) = join_meta_box {
+            match join_kind {
+                Err(entries) => {
+                    for ((slot, index, obligation, point), (pending, batch_res)) in entries
+                        .into_iter()
+                        .zip(combined_iter.by_ref().take(ob_proofs_offset))
+                    {
+                        if batch_res.is_ok() {
+                            verified_goals.insert(
+                                pending.goal,
+                                pending.assumptions.into_vec(),
+                                pending.axioms.into_vec(),
+                            );
+                        } else {
+                            let mut local_activity = activity.take_probe();
+                            let retry = crate::decide_indexed_with_arrivals(
+                                &mut super::goals::DecisionContext {
+                                    context,
+                                    graph,
+                                    tables,
+                                    knowledge: &mut knowledge,
+                                    id,
+                                    activity: &mut local_activity,
+                                    verified_goals: Some(&verified_goals),
+                                },
+                                super::goals::ObligationTarget {
+                                    obligation,
+                                    point,
+                                    goal: pending.goal,
+                                    unreached,
+                                },
+                                super::goals::ArrivalSlot {
+                                    verified_arrivals: &prepared.join_plan.verified_arrivals,
+                                    slot,
+                                    disposition: crate::ArrivalDisposition::VerifyOnly {
+                                        cache: false,
+                                    },
+                                    diagnose: false,
+                                    pass_one_arrivals: None,
+                                    capture_certificate: None,
+                                    capture_used_rows: None,
+                                    defer_verify: false,
+                                    edge_not_absurd: None,
+                                    disjunct_hint: None,
+                                },
+                                None,
+                            );
+                            activity.finish_probe(local_activity, retry.is_ok());
+                            match retry {
+                                Ok(crate::ArrivalOutcome::Verified) => {
+                                    decided[index] = Some(Ok(Discharged::Verified));
+                                }
+                                Ok(crate::ArrivalOutcome::Pending { entry, share_goal }) => {
+                                    entry.publish(
+                                        &prepared.join_plan.verified_arrivals[slot],
+                                        if share_goal {
+                                            Some(&verified_goals)
+                                        } else {
+                                            None
+                                        },
+                                    );
+                                    decided[index] = Some(Ok(Discharged::Verified));
+                                }
+                                Ok(crate::ArrivalOutcome::Evidence(evidence)) => {
+                                    decided[index] = Some(Ok(Discharged::ProofEvidence(
+                                        std::sync::Arc::new(evidence),
+                                    )));
+                                }
+                                Ok(
+                                    crate::ArrivalOutcome::Cached { .. }
+                                    | crate::ArrivalOutcome::DeferredVerify { .. },
+                                ) => {
+                                    decided[index] = Some(Err(refusal(
+                                        RefusalReason::Unproved(
+                                            terminal_check_tables::UnprovedCause::NoDerivation,
+                                        ),
+                                        id,
+                                        Construct::Obligation(obligation),
+                                        "seeded join arrival retry returned unexpected cached state",
+                                    )));
+                                }
+                                Err(refused) => {
+                                    decided[index] = Some(Err(refused));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok((
+                    meta_list,
+                    mut captured_certificates,
+                    settled_predicates,
+                    all_slots_proved_if_ok,
+                )) => {
+                    let mut all_ok = true;
+                    for (meta, (pending, batch_res)) in meta_list
+                        .into_iter()
+                        .zip(combined_iter.by_ref().take(ob_proofs_offset))
+                    {
+                        match batch_res {
+                            Ok(_) => {
+                                if let Some(slots) = captured_certificates.as_mut()
+                                    && let Some(cert_slot) = slots.get_mut(meta.slot)
+                                {
+                                    let concerns = Construct::Obligation(meta.obligation);
+                                    let (edge_scalar_arguments, has_erased_arguments) = match (
+                                        storage.arrival(meta.edge, concerns),
+                                        storage.arrival_erased(meta.edge, concerns),
+                                    ) {
+                                        (Ok((_, args, _)), Ok(erased)) => {
+                                            (args.to_vec().into_boxed_slice(), !erased.is_empty())
+                                        }
+                                        _ => (Box::default(), true),
+                                    };
+                                    *cert_slot = Some(super::PassOneArrivalCertificate {
+                                        obligation: meta.obligation,
+                                        edge_scalar_arguments,
+                                        has_erased_arguments,
+                                        goal: pending.goal.clone(),
+                                        assumptions: std::sync::Arc::from(
+                                            pending.assumptions.as_ref(),
+                                        ),
+                                        axioms: std::sync::Arc::from(pending.axioms.as_ref()),
+                                        proof_evidence: pending.proof_evidence,
+                                    });
+                                }
+                                verified_goals.insert(
+                                    pending.goal,
+                                    pending.assumptions.into_vec(),
+                                    pending.axioms.into_vec(),
+                                );
+                            }
+                            Err(refused) => {
+                                all_ok = false;
+                                if meta.target_can_weaken {
+                                    needs_non_deferred_join_retry = true;
+                                }
+                                decided[meta.index] = Some(Err(refused));
+                            }
+                        }
+                    }
+                    if all_ok
+                        && all_slots_proved_if_ok
+                        && let Some(certs) = captured_certificates
+                    {
+                        let mut arrival_certificates: Vec<_> =
+                            certs.into_iter().flatten().collect();
+                        arrival_certificates.sort_unstable_by_key(|cert| cert.obligation);
+                        if !settled_predicates.is_empty() || !arrival_certificates.is_empty() {
+                            captured_join_witness = Some(super::PassOneJoinWitness {
+                                settled_predicates: std::sync::Arc::from(settled_predicates),
+                                arrival_certificates: std::sync::Arc::from(arrival_certificates),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let proofs_ref = verified_goals.proofs();
+        for ((index, mode), (pending, batch_res)) in pending_meta.into_iter().zip(combined_iter) {
+            match batch_res {
+                Ok(route) => {
+                    if pending.from_certificate
+                        && let Some(proofs) = proofs_ref
+                    {
+                        proofs.record_hit();
+                    }
+                    let used_assumptions = pending.assumptions.into_vec();
+                    let used_axioms = pending.axioms.into_vec();
+                    verified_goals.insert(
+                        pending.goal.clone(),
+                        used_assumptions.clone(),
+                        used_axioms.clone(),
+                    );
+                    match mode {
+                        EvidenceMode::None => {
+                            if let Some(proofs) = proofs_ref {
+                                if let Some(existing_seal) = pending.existing_seal {
+                                    if proofs.records_output() {
+                                        proofs.record_seal(existing_seal);
+                                    }
+                                } else {
+                                    proofs.record(
+                                        id,
+                                        pending.obligation,
+                                        &pending.goal,
+                                        &used_assumptions,
+                                        &used_axioms,
+                                        &pending.proof_evidence,
+                                    );
+                                }
+                            }
+                            decided[index] = Some(Ok(Discharged::Verified));
+                        }
+                        EvidenceMode::OperationSafety => {
+                            if let Some(existing_seal) = pending.existing_seal {
+                                if let Some(proofs) = proofs_ref
+                                    && proofs.records_output()
+                                {
+                                    proofs.record_seal(existing_seal.clone());
+                                }
+                                decided[index] = Some(Ok(Discharged::OperationSeal(
+                                    std::sync::Arc::new(existing_seal),
+                                )));
+                                continue;
+                            }
+                            let observed = super::knowledge_index::formed_observation_axioms(
+                                &pending.goal,
+                                &used_axioms,
+                            );
+                            let encoding_refusal = |error| Refusal {
+                                reason: RefusalReason::ForeignIdentity,
+                                site: terminal_check_tables::RefusalSite::Machine(
+                                    id,
+                                    Construct::Obligation(pending.obligation),
+                                ),
+                                source_span: None,
+                                detail: format!("evidence encoding {error:?}").into_boxed_str(),
+                                obligation: None,
+                            };
+                            let sealed = match observed {
+                                std::borrow::Cow::Borrowed(_) => {
+                                    terminal_codec::ObligationEvidenceSeal::seal(
+                                        id,
+                                        pending.obligation,
+                                        &pending.goal,
+                                        &used_assumptions,
+                                        &used_axioms,
+                                        &pending.proof_evidence,
+                                    )
+                                    .map_err(encoding_refusal)
+                                    .map(|seal| {
+                                        if let Some(proofs) = proofs_ref {
+                                            proofs.record_seal(seal.clone());
+                                        }
+                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
+                                    })
+                                }
+                                std::borrow::Cow::Owned(observed_axioms) => {
+                                    if let Some(proofs) = proofs_ref {
+                                        proofs.record(
+                                            id,
+                                            pending.obligation,
+                                            &pending.goal,
+                                            &used_assumptions,
+                                            &used_axioms,
+                                            &pending.proof_evidence,
+                                        );
+                                    }
+                                    terminal_codec::ObligationEvidenceSeal::seal(
+                                        id,
+                                        pending.obligation,
+                                        &pending.goal,
+                                        &used_assumptions,
+                                        &observed_axioms,
+                                        &pending.proof_evidence,
+                                    )
+                                    .map_err(encoding_refusal)
+                                    .map(|seal| {
+                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
+                                    })
+                                }
+                            };
+                            decided[index] = Some(sealed);
+                        }
+                        EvidenceMode::CollectionRequirement => {
+                            if let Some(proofs) = proofs_ref {
+                                proofs.record(
+                                    id,
+                                    pending.obligation,
+                                    &pending.goal,
+                                    &used_assumptions,
+                                    &used_axioms,
+                                    &pending.proof_evidence,
+                                );
+                            }
+                            let proposition = pending.goal.clone();
+                            let evidence = Evidence {
+                                goal: pending.goal,
+                                assumptions: std::sync::Arc::from(
+                                    pending.assumption_rows.into_vec(),
+                                ),
+                                axioms: std::sync::Arc::from(pending.axiom_rows.into_vec()),
+                                proof_evidence: pending.proof_evidence,
+                                fact: proof_admission::AcceptedFact {
+                                    obligation: pending.obligation,
+                                    proposition,
+                                    route,
+                                },
+                            };
+                            decided[index] =
+                                Some(Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence))));
+                        }
+                        EvidenceMode::Retained => {
+                            unreachable!("EvidenceMode::Retained is never deferred for batching")
+                        }
+                    }
+                }
+                Err(refused) => {
+                    if pending.from_certificate {
+                        let fallback = decide_indexed_discharged(
+                            &mut super::goals::DecisionContext {
+                                context,
+                                graph,
+                                tables,
+                                knowledge: &mut knowledge,
+                                id,
+                                activity,
+                                verified_goals: Some(&verified_goals),
+                            },
+                            super::goals::ObligationTarget {
+                                obligation: pending.obligation,
+                                point: pending.point,
+                                goal: pending.goal,
+                                unreached,
+                            },
+                            call_witnesses,
+                            Some(&mut counterexamples),
+                            mode,
+                        );
+                        decided[index] = Some(fallback);
+                    } else {
+                        decided[index] = Some(Err(refused));
+                    }
+                }
+            }
+        }
+    }
+    for (dup_item, canonical_index) in deferred_dups {
+        if matches!(decided[canonical_index], Some(Ok(_))) {
+            decided[dup_item.index] = Some(Ok(Discharged::Verified));
+        } else {
+            let verdict = decide_indexed_discharged(
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                    verified_goals: Some(&verified_goals),
+                },
+                super::goals::ObligationTarget {
+                    obligation: dup_item.obligation,
+                    point: dup_item.point,
+                    goal: dup_item.goal,
+                    unreached,
+                },
+                call_witnesses,
+                Some(&mut counterexamples),
+                dup_item.mode,
+            );
+            decided[dup_item.index] = Some(verdict);
+        }
     }
     for (index, obligation, range) in deferred_target_ranges {
         if matches!(
@@ -1282,12 +1960,17 @@ fn check_prepared_machine(
             ))));
         }
     }
+    let settle_mode = if release_proofs {
+        EvidenceMode::None
+    } else {
+        EvidenceMode::Retained
+    };
     rankings::settle_comparisons(
         lowered,
         ranking_bindings,
         &mut decided,
         |obligation, edge, goal| {
-            decide_indexed(
+            decide_indexed_discharged(
                 &mut super::goals::DecisionContext {
                     context,
                     graph,
@@ -1305,6 +1988,7 @@ fn check_prepared_machine(
                 },
                 call_witnesses,
                 Some(&mut counterexamples),
+                settle_mode,
             )
         },
     )?;
@@ -1346,7 +2030,7 @@ fn check_prepared_machine(
                 ranking_bindings,
                 &mut decided,
                 |obligation, edge, goal| {
-                    decide_indexed(
+                    decide_indexed_discharged(
                         &mut super::goals::DecisionContext {
                             context,
                             graph,
@@ -1364,70 +2048,74 @@ fn check_prepared_machine(
                         },
                         call_witnesses,
                         Some(&mut counterexamples),
+                        settle_mode,
                     )
                 },
             )?;
         }
     }
     monitor.set_subphase("storage_checks", tables.knowledge.len());
-    for (created_at, captured, operation_id, maybe_goal) in
-        storage.proof_gated_boolean_view_goals(references, tables)?
-    {
-        let Some((index, (obligation, row))) =
-            tables.obligations.iter().enumerate().find(|(_, (_, row))| {
-                row.created_at == created_at
-                    && matches!(
-                        row.kind,
-                        ObligationKind::Loan {
-                            captured: loan_captured,
-                            access:
-                                language_core::ReferenceAccess::Shared
-                                | language_core::ReferenceAccess::Mutable,
-                            ..
-                        } if loan_captured == captured
-                    )
-            })
-        else {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Operation(operation_id),
-                "proof-gated boolean representation view has no loan obligation",
-            ));
-        };
-        if !matches!(decided[index], Some(Ok(_))) {
-            continue;
-        }
-        let verdict = match maybe_goal {
-            Some(goal) => decide_indexed(
-                &mut super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
+    let mut had_proof_gated_bool_goals = false;
+    if !(pass_one_storage_clean && release_proofs) {
+        let bool_view_goals = storage.proof_gated_boolean_view_goals(references, tables)?;
+        had_proof_gated_bool_goals = !bool_view_goals.is_empty();
+        for (created_at, captured, operation_id, maybe_goal) in bool_view_goals {
+            let Some((index, (obligation, row))) =
+                tables.obligations.iter().enumerate().find(|(_, (_, row))| {
+                    row.created_at == created_at
+                        && matches!(
+                            row.kind,
+                            ObligationKind::Loan {
+                                captured: loan_captured,
+                                access:
+                                    language_core::ReferenceAccess::Shared
+                                    | language_core::ReferenceAccess::Mutable,
+                                ..
+                            } if loan_captured == captured
+                        )
+                })
+            else {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
                     id,
-                    activity,
-                    verified_goals: Some(&verified_goals),
-                },
-                super::goals::ObligationTarget {
-                    obligation,
-                    point: row.created_at,
-                    goal,
-                    unreached,
-                },
-                call_witnesses,
-                Some(&mut counterexamples),
-            )
-            .map(|_| ()),
-            None => Err(refusal(
-                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
-                id,
-                Construct::Obligation(obligation),
-                "mutable boolean representation view requires proof that the stored byte is 0 or 1",
-            )),
-        };
-        if let Err(unproved) = verdict {
-            decided[index] = Some(Err(unproved));
+                    Construct::Operation(operation_id),
+                    "proof-gated boolean representation view has no loan obligation",
+                ));
+            };
+            if !matches!(decided[index], Some(Ok(_))) {
+                continue;
+            }
+            let verdict = match maybe_goal {
+                Some(goal) => decide_indexed(
+                    &mut super::goals::DecisionContext {
+                        context,
+                        graph,
+                        tables,
+                        knowledge: &mut knowledge,
+                        id,
+                        activity,
+                        verified_goals: Some(&verified_goals),
+                    },
+                    super::goals::ObligationTarget {
+                        obligation,
+                        point: row.created_at,
+                        goal,
+                        unreached,
+                    },
+                    call_witnesses,
+                    Some(&mut counterexamples),
+                )
+                .map(|_| ()),
+                None => Err(refusal(
+                    RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                    id,
+                    Construct::Obligation(obligation),
+                    "mutable boolean representation view requires proof that the stored byte is 0 or 1",
+                )),
+            };
+            if let Err(unproved) = verdict {
+                decided[index] = Some(Err(unproved));
+            }
         }
     }
     if layout_conditions.next().is_some() || target_ranges.next().is_some() {
@@ -1468,6 +2156,7 @@ fn check_prepared_machine(
             | ObligationKind::RankComparison { .. } => None,
         })
         .collect();
+    let had_irrefutable_cases = !irrefutable_cases.is_empty();
     for (index, obligation, created_at, place, case) in irrefutable_cases {
         let concerns = Construct::Obligation(obligation);
         let (block, up_to) = graph.locate(created_at)?;
@@ -1574,330 +2263,395 @@ fn check_prepared_machine(
     }
     // Unproved stores, zeroed storage, and mutable literals open an invariant window
     // checked at each downstream consumption (`dependent_values.md`, "Invariant windows").
-    let omission_transfers = storage.omission_transfers(tables)?;
-    let mut windows: Vec<places::Window> = Vec::new();
-    let mut restoring: Vec<(places::Owner, OperationId)> = Vec::new();
+    let has_data_domain = tables
+        .obligations
+        .iter()
+        .any(|(_, row)| matches!(row.kind, ObligationKind::DataDomain { .. }));
+    let reuse_clean_storage =
+        pass_one_storage_clean && release_proofs && !has_data_domain && !had_irrefutable_cases;
     let mut settled = IdTable::default();
-    for ((obligation, row), verdict) in tables.obligations.iter().zip(decided) {
-        let verdict = verdict.unwrap_or_else(|| {
-            Err(refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Obligation(obligation),
-                "obligation left undecided",
-            ))
-        });
-        let ObligationKind::DataDomain { operation, clause } = row.kind else {
-            settled.push(verdict);
-            continue;
+    let mut uses: Vec<crate::StorageUse> = Vec::new();
+    let mut closures: Vec<WindowUse> = Vec::new();
+    let mut captured_storage_clean = false;
+    if reuse_clean_storage {
+        for ((obligation, _), verdict) in tables.obligations.iter().zip(decided) {
+            settled.push(verdict.unwrap_or_else(|| {
+                Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Obligation(obligation),
+                    "obligation left undecided",
+                ))
+            }));
+        }
+        let mut use_index = None;
+        let mut sparse_decision = super::goals::DecisionContext {
+            context,
+            graph,
+            tables,
+            knowledge: &mut knowledge,
+            id,
+            activity,
+            verified_goals: None,
         };
-        let concerns = Construct::Obligation(obligation);
-        let stores = storage.store(operation)?;
-        use places::WindowOrigin;
-        let origin = if omission_transfers.starts(tables, operation) {
-            WindowOrigin::MutableLiteral
-        } else if storage.zero_establishment(operation)? {
-            WindowOrigin::RawStorage
-        } else if storage.deferred_recast_establishment(operation)? {
-            WindowOrigin::DeferredRecast
-        } else {
-            WindowOrigin::Mutation
-        };
-        settled.push(match verdict {
-            // Construction and restoring writes prove owning default-domain clauses.
-            Ok(verdict @ (Discharged::ProofEvidence(_) | Discharged::Verified)) if stores => {
-                let owner = storage.owner(operation, clause, concerns)?;
-                restoring.push((
-                    storage.capture_owner(references, operation, owner, concerns)?,
-                    operation,
-                ));
-                Ok(verdict)
+        for judged in
+            super::each_custody::check_sparse_each_custody(module, lowered, &mut sparse_decision)?
+        {
+            let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
+            match use_index.find_first_at(&uses, judged.at) {
+                Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                    uses[used_slot].verdict = judged.verdict;
+                }
+                Some(_) => {}
+                None => {
+                    let new_slot = uses.len();
+                    uses.push(judged);
+                    use_index.record_pushed(&uses, new_slot);
+                }
             }
-            Err(unproved)
-                if matches!(unproved.reason, RefusalReason::Unproved(_))
-                    && (stores || origin != WindowOrigin::Mutation) =>
-            {
-                let owner = storage.owner(operation, clause, concerns)?;
-                if stores
-                    && (storage.untouched(
-                        references,
+        }
+    } else {
+        let omission_transfers = storage.omission_transfers(tables)?;
+        let mut windows: Vec<places::Window> = Vec::new();
+        let mut restoring: Vec<(places::Owner, OperationId)> = Vec::new();
+        for ((obligation, row), verdict) in tables.obligations.iter().zip(decided) {
+            let verdict = verdict.unwrap_or_else(|| {
+                Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Obligation(obligation),
+                    "obligation left undecided",
+                ))
+            });
+            let ObligationKind::DataDomain { operation, clause } = row.kind else {
+                settled.push(verdict);
+                continue;
+            };
+            let concerns = Construct::Obligation(obligation);
+            let stores = storage.store(operation)?;
+            use places::WindowOrigin;
+            let origin = if omission_transfers.starts(tables, operation) {
+                WindowOrigin::MutableLiteral
+            } else if storage.zero_establishment(operation)? {
+                WindowOrigin::RawStorage
+            } else if storage.deferred_recast_establishment(operation)? {
+                WindowOrigin::DeferredRecast
+            } else {
+                WindowOrigin::Mutation
+            };
+            settled.push(match verdict {
+                // Construction and restoring writes prove owning default-domain clauses.
+                Ok(verdict @ (Discharged::ProofEvidence(_) | Discharged::Verified)) if stores => {
+                    let owner = storage.owner(operation, clause, concerns)?;
+                    restoring.push((
+                        storage.capture_owner(references, operation, owner, concerns)?,
                         operation,
-                        &owner,
-                        concerns,
-                        &mut super::goals::index_proof(
-                            context,
-                            graph,
-                            tables,
-                            &mut knowledge,
-                            id,
+                    ));
+                    Ok(verdict)
+                }
+                Err(unproved)
+                    if matches!(unproved.reason, RefusalReason::Unproved(_))
+                        && (stores || origin != WindowOrigin::Mutation) =>
+                {
+                    let owner = storage.owner(operation, clause, concerns)?;
+                    if stores
+                        && (storage.untouched(
+                            references,
+                            operation,
+                            &owner,
                             concerns,
-                            activity,
-                        ),
-                    )? || storage.preserves_fixed_byte_array_domain(
-                        references,
-                        tables,
-                        operation,
-                        &owner,
-                        false,
-                        concerns,
-                        &mut |point, proposition| {
-                            let mut decision_context = super::goals::DecisionContext {
+                            &mut super::goals::index_proof(
                                 context,
                                 graph,
                                 tables,
-                                knowledge: &mut knowledge,
+                                &mut knowledge,
                                 id,
-                                activity,
-                                verified_goals: None,
-                            };
-                            super::goals::decide_storage_predicate(
-                                &mut decision_context,
                                 concerns,
-                                point,
-                                proposition,
-                            )
-                        },
-                    )?)
-                {
-                    Ok(Discharged::Preserved)
-                } else {
-                    storage.open_domain_window(
-                        references,
-                        &omission_transfers,
-                        &mut windows,
-                        obligation,
-                        operation,
-                        owner,
-                        origin,
-                    )?;
-                    Ok(Discharged::Window(std::sync::Arc::new(unproved)))
+                                activity,
+                            ),
+                        )? || storage.preserves_fixed_byte_array_domain(
+                            references,
+                            tables,
+                            operation,
+                            &owner,
+                            false,
+                            concerns,
+                            &mut |point, proposition| {
+                                let mut decision_context = super::goals::DecisionContext {
+                                    context,
+                                    graph,
+                                    tables,
+                                    knowledge: &mut knowledge,
+                                    id,
+                                    activity,
+                                    verified_goals: None,
+                                };
+                                super::goals::decide_storage_predicate(
+                                    &mut decision_context,
+                                    concerns,
+                                    point,
+                                    proposition,
+                                )
+                            },
+                        )?)
+                    {
+                        Ok(Discharged::Preserved)
+                    } else {
+                        storage.open_domain_window(
+                            references,
+                            &omission_transfers,
+                            &mut windows,
+                            obligation,
+                            operation,
+                            owner,
+                            origin,
+                        )?;
+                        Ok(Discharged::Window(std::sync::Arc::new(unproved)))
+                    }
+                }
+                verdict => verdict,
+            });
+        }
+        // A single-byte ASCII write into a fixed array declared `in Utf8 & Ascii`
+        // preserves `ValidUtf8` when no `AsciiOnly` window is open on overlapping
+        // storage anywhere in the machine.
+        let mut keep_window = Vec::with_capacity(windows.len());
+        for window in &windows {
+            let mut preserved_utf8 = false;
+            if window.origin == places::WindowOrigin::Mutation
+                && storage.store(window.opened_by)?
+                && let ObligationKind::DataDomain { operation, clause } = tables
+                    .obligations
+                    .get(window.obligation)
+                    .map(|row| row.kind)
+                    .ok_or_else(|| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            id,
+                            Construct::Obligation(window.obligation),
+                            "window names an absent obligation",
+                        )
+                    })?
+                && !storage.has_open_ascii_window_for(
+                    &windows,
+                    &window.backing,
+                    Construct::Obligation(window.obligation),
+                )?
+            {
+                let concerns = Construct::Obligation(window.obligation);
+                let owner = storage.owner(operation, clause, concerns)?;
+                preserved_utf8 = storage.preserves_fixed_byte_array_domain(
+                    references,
+                    tables,
+                    operation,
+                    &owner,
+                    true,
+                    concerns,
+                    &mut |point, proposition| {
+                        let mut decision_context = super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge: &mut knowledge,
+                            id,
+                            activity,
+                            verified_goals: None,
+                        };
+                        super::goals::decide_storage_predicate(
+                            &mut decision_context,
+                            concerns,
+                            point,
+                            proposition,
+                        )
+                    },
+                )?;
+            }
+            if preserved_utf8 {
+                if let Some(slot) = settled.get_mut(window.obligation) {
+                    *slot = Ok(Discharged::Preserved);
+                }
+                keep_window.push(false);
+            } else {
+                keep_window.push(true);
+            }
+        }
+        let mut keep_iter = keep_window.into_iter();
+        windows.retain(|_| keep_iter.next() == Some(true));
+        let restored;
+        if !windows.is_empty() && !restoring.is_empty() {
+            restoring.sort_unstable_by(|(left, first), (right, second)| {
+                left.key().cmp(&right.key()).then_with(|| first.cmp(second))
+            });
+            restored = restoring
+                .iter()
+                .map(|(_, operation)| *operation)
+                .collect::<Vec<_>>();
+            for window in &mut windows {
+                let start =
+                    restoring.partition_point(|(owner, _)| owner.key() < window.owner.key());
+                let count = restoring[start..].partition_point(|(owner, _)| owner == &window.owner);
+                window.restored = &restored[start..start + count];
+            }
+        }
+        drop(restoring);
+        let windows = storage.independent_windows(references, tables, &windows)?;
+        let (built_uses, case_goals) = storage.uses(
+            references,
+            tables,
+            &omission_transfers,
+            empty_contracts,
+            inhabitation,
+        )?;
+        uses = built_uses;
+        let had_case_goals = !case_goals.is_empty();
+        // Ordinary proved uses never need a lookup table. Build it at the first
+        // producer verdict or failed case that actually needs to find a site.
+        let mut use_index = None;
+        let mut failed_cases = Vec::new();
+        for goal in case_goals {
+            let proved =
+                decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)?;
+            if !proved {
+                failed_cases.push(goal.at);
+            }
+        }
+        if !failed_cases.is_empty() {
+            use_index
+                .get_or_insert_with(|| StorageUseIndex::new(&uses))
+                .reject_cases(&mut uses, id, &failed_cases);
+        }
+        // Check byte-domain establishments at their producer, even if the result is unused.
+        let byte_establishments = storage.byte_predicate_establishments(analyses, references)?;
+        let had_byte_establishments = !byte_establishments.is_empty();
+        for judged in byte_establishments {
+            let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
+            match use_index.find_first_at(&uses, judged.at) {
+                Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                    uses[used_slot].verdict = judged.verdict;
+                }
+                Some(_) => {}
+                None => {
+                    let new_slot = uses.len();
+                    uses.push(judged);
+                    use_index.record_pushed(&uses, new_slot);
                 }
             }
-            verdict => verdict,
-        });
-    }
-    // A single-byte ASCII write into a fixed array declared `in Utf8 & Ascii`
-    // preserves `ValidUtf8` when no `AsciiOnly` window is open on overlapping
-    // storage anywhere in the machine.
-    let mut keep_window = Vec::with_capacity(windows.len());
-    for window in &windows {
-        let mut preserved_utf8 = false;
-        if window.origin == places::WindowOrigin::Mutation
-            && storage.store(window.opened_by)?
-            && let ObligationKind::DataDomain { operation, clause } = tables
-                .obligations
-                .get(window.obligation)
-                .map(|row| row.kind)
-                .ok_or_else(|| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        id,
-                        Construct::Obligation(window.obligation),
-                        "window names an absent obligation",
-                    )
-                })?
-            && !storage.has_open_ascii_window_for(
-                &windows,
-                &window.backing,
-                Construct::Obligation(window.obligation),
-            )?
+        }
+        let mut sparse_decision = super::goals::DecisionContext {
+            context,
+            graph,
+            tables,
+            knowledge: &mut knowledge,
+            id,
+            activity,
+            verified_goals: None,
+        };
+        for judged in
+            super::each_custody::check_sparse_each_custody(module, lowered, &mut sparse_decision)?
         {
-            let concerns = Construct::Obligation(window.obligation);
-            let owner = storage.owner(operation, clause, concerns)?;
-            preserved_utf8 = storage.preserves_fixed_byte_array_domain(
-                references,
-                tables,
-                operation,
-                &owner,
-                true,
-                concerns,
-                &mut |point, proposition| {
-                    let mut decision_context = super::goals::DecisionContext {
+            let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
+            match use_index.find_first_at(&uses, judged.at) {
+                Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                    uses[used_slot].verdict = judged.verdict;
+                }
+                Some(_) => {}
+                None => {
+                    let new_slot = uses.len();
+                    uses.push(judged);
+                    use_index.record_pushed(&uses, new_slot);
+                }
+            }
+        }
+        for consumption in storage.consumptions(references, tables, &windows)? {
+            let window = windows.get(consumption.window).ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    consumption.at,
+                    "internal compiler error: value consumption is missing its borrow scope",
+                )
+            })?;
+            let proved = consumption.goal.and_then(|goal| {
+                decide_indexed(
+                    &mut super::goals::DecisionContext {
                         context,
                         graph,
                         tables,
                         knowledge: &mut knowledge,
                         id,
                         activity,
-                        verified_goals: None,
+                        verified_goals: Some(&verified_goals),
+                    },
+                    super::goals::ObligationTarget {
+                        obligation: window.obligation,
+                        point: consumption.point,
+                        goal,
+                        unreached,
+                    },
+                    call_witnesses,
+                    None,
+                )
+            });
+            let verdict = match proved {
+                // Observing zeroed gated storage before its requires hold is an unestablished use.
+                Err(unproved)
+                    if matches!(
+                        window.origin,
+                        places::WindowOrigin::RawStorage | places::WindowOrigin::DeferredRecast
+                    ) && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
+                {
+                    let unestablished = Refusal {
+                        reason: RefusalReason::Unestablished,
+                        site: terminal_check_tables::RefusalSite::Machine(id, consumption.at),
+                        source_span: None,
+                        detail: if window.origin == places::WindowOrigin::DeferredRecast {
+                            format!("unestablished recast target: {}", unproved.detail)
+                        } else {
+                            format!(
+                                "zeroed storage of a gated type is used before its requires holds: {}",
+                                unproved.detail
+                            )
+                        }
+                        .into_boxed_str(),
+                        obligation: Some(window.obligation),
                     };
-                    super::goals::decide_storage_predicate(
-                        &mut decision_context,
-                        concerns,
-                        point,
-                        proposition,
-                    )
-                },
-            )?;
-        }
-        if preserved_utf8 {
-            if let Some(slot) = settled.get_mut(window.obligation) {
-                *slot = Ok(Discharged::Preserved);
-            }
-            keep_window.push(false);
-        } else {
-            keep_window.push(true);
-        }
-    }
-    let mut keep_iter = keep_window.into_iter();
-    windows.retain(|_| keep_iter.next() == Some(true));
-    let restored;
-    if !windows.is_empty() && !restoring.is_empty() {
-        restoring.sort_unstable_by(|(left, first), (right, second)| {
-            left.key().cmp(&right.key()).then_with(|| first.cmp(second))
-        });
-        restored = restoring
-            .iter()
-            .map(|(_, operation)| *operation)
-            .collect::<Vec<_>>();
-        for window in &mut windows {
-            let start = restoring.partition_point(|(owner, _)| owner.key() < window.owner.key());
-            let count = restoring[start..].partition_point(|(owner, _)| owner == &window.owner);
-            window.restored = &restored[start..start + count];
-        }
-    }
-    drop(restoring);
-    let windows = storage.independent_windows(references, tables, &windows)?;
-    let (mut uses, case_goals) = storage.uses(
-        references,
-        tables,
-        &omission_transfers,
-        empty_contracts,
-        inhabitation,
-    )?;
-    // Ordinary proved uses never need a lookup table. Build it at the first
-    // producer verdict or failed case that actually needs to find a site.
-    let mut use_index = None;
-    let mut failed_cases = Vec::new();
-    for goal in case_goals {
-        let proved = decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)?;
-        if !proved {
-            failed_cases.push(goal.at);
-        }
-    }
-    if !failed_cases.is_empty() {
-        use_index
-            .get_or_insert_with(|| StorageUseIndex::new(&uses))
-            .reject_cases(&mut uses, id, &failed_cases);
-    }
-    // Check byte-domain establishments at their producer, even if the result is unused.
-    for judged in storage.byte_predicate_establishments(analyses, references)? {
-        let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
-        match use_index.find_first_at(&uses, judged.at) {
-            Some(used_slot) if uses[used_slot].verdict.is_ok() => {
-                uses[used_slot].verdict = judged.verdict;
-            }
-            Some(_) => {}
-            None => {
-                let new_slot = uses.len();
-                uses.push(judged);
-                use_index.record_pushed(&uses, new_slot);
-            }
-        }
-    }
-    let mut sparse_decision = super::goals::DecisionContext {
-        context,
-        graph,
-        tables,
-        knowledge: &mut knowledge,
-        id,
-        activity,
-        verified_goals: None,
-    };
-    for judged in
-        super::each_custody::check_sparse_each_custody(module, lowered, &mut sparse_decision)?
-    {
-        let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
-        match use_index.find_first_at(&uses, judged.at) {
-            Some(used_slot) if uses[used_slot].verdict.is_ok() => {
-                uses[used_slot].verdict = judged.verdict;
-            }
-            Some(_) => {}
-            None => {
-                let new_slot = uses.len();
-                uses.push(judged);
-                use_index.record_pushed(&uses, new_slot);
-            }
-        }
-    }
-    let mut closures = Vec::new();
-    for consumption in storage.consumptions(references, tables, &windows)? {
-        let window = windows.get(consumption.window).ok_or_else(|| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                consumption.at,
-                "internal compiler error: value consumption is missing its borrow scope",
-            )
-        })?;
-        let proved = consumption.goal.and_then(|goal| {
-            decide_indexed(
-                &mut super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
-                    id,
-                    activity,
-                    verified_goals: Some(&verified_goals),
-                },
-                super::goals::ObligationTarget {
-                    obligation: window.obligation,
-                    point: consumption.point,
-                    goal,
-                    unreached,
-                },
-                call_witnesses,
-                None,
-            )
-        });
-        let verdict = match proved {
-            // Observing zeroed gated storage before its requires hold is an unestablished use.
-            Err(unproved)
-                if matches!(
-                    window.origin,
-                    places::WindowOrigin::RawStorage | places::WindowOrigin::DeferredRecast
-                ) && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
-            {
-                let unestablished = Refusal {
-                    reason: RefusalReason::Unestablished,
-                    site: terminal_check_tables::RefusalSite::Machine(id, consumption.at),
-                    source_span: None,
-                    detail: if window.origin == places::WindowOrigin::DeferredRecast {
-                        format!("unestablished recast target: {}", unproved.detail)
-                    } else {
-                        format!(
-                            "zeroed storage of a gated type is used before its requires holds: {}",
-                            unproved.detail
-                        )
+                    let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
+                    match use_index.find_first_at(&uses, consumption.at) {
+                        Some(used_slot) if uses[used_slot].verdict.is_ok() => {
+                            uses[used_slot].verdict = Err(unestablished.clone());
+                        }
+                        Some(_) => {}
+                        None => {
+                            let new_slot = uses.len();
+                            uses.push(crate::StorageUse {
+                                at: consumption.at,
+                                verdict: Err(unestablished.clone()),
+                            });
+                            use_index.record_pushed(&uses, new_slot);
+                        }
                     }
-                    .into_boxed_str(),
-                    obligation: Some(window.obligation),
-                };
-                let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
-                match use_index.find_first_at(&uses, consumption.at) {
-                    Some(used_slot) if uses[used_slot].verdict.is_ok() => {
-                        uses[used_slot].verdict = Err(unestablished.clone());
-                    }
-                    Some(_) => {}
-                    None => {
-                        let new_slot = uses.len();
-                        uses.push(crate::StorageUse {
-                            at: consumption.at,
-                            verdict: Err(unestablished.clone()),
-                        });
-                        use_index.record_pushed(&uses, new_slot);
-                    }
+                    Err(unestablished)
                 }
-                Err(unestablished)
-            }
-            proved => proved,
-        };
-        closures.push(WindowUse {
-            opened_by: window.obligation,
-            at: consumption.at,
-            verdict,
-        });
+                proved => proved,
+            };
+            closures.push(WindowUse {
+                opened_by: window.obligation,
+                at: consumption.at,
+                verdict,
+            });
+        }
+        if capture_join_witness
+            && !had_proof_gated_bool_goals
+            && !had_irrefutable_cases
+            && !has_data_domain
+            && !had_case_goals
+            && !had_byte_establishments
+            && windows.is_empty()
+            && closures.is_empty()
+            && uses.iter().all(|used| used.verdict.is_ok())
+        {
+            captured_storage_clean = true;
+        }
     }
     let eager_warnings = matches!(
         retention,
@@ -1923,16 +2677,22 @@ fn check_prepared_machine(
         branch_warnings::Deferred::default()
     };
     activity.scratch.return_knowledge(knowledge);
-    Ok(MachineDischarge {
-        verdicts: settled,
-        uses,
-        windows: closures,
-        #[cfg(any(test, feature = "test-support"))]
-        weakened_joins: _weakened_joins,
-        conflicts,
-        counterexamples,
-        branch_warnings: materialized_warnings,
-        reused_seals: Vec::new(),
+    Ok(PreparedMachineOutcome {
+        discharge: MachineDischarge {
+            verdicts: settled,
+            uses,
+            windows: closures,
+            #[cfg(any(test, feature = "test-support"))]
+            weakened_joins: _weakened_joins,
+            conflicts,
+            counterexamples,
+            branch_warnings: materialized_warnings,
+            reused_seals: Vec::new(),
+        },
+        captured_joins: captured_join_witness,
+        captured_loans_clean,
+        captured_storage_clean,
+        needs_non_deferred_join_retry,
     })
 }
 
@@ -1951,6 +2711,137 @@ pub(super) fn form_body_facts<'a>(
 ) -> Checked<()> {
     form_storage_facts(id, lowered, tables, (storage, references))?;
     form_scalar_op_facts(module, id, lowered, tables, types)
+}
+
+#[inline]
+fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool {
+    use terminal_psi::OperationKind;
+    match kind {
+        // Pure scalar operations never emit storage read equations, read premises,
+        // returned type premises, or subslice predicate premises.
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicFence { .. } => false,
+        OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::AtomicAccess { .. } => true,
+    }
 }
 
 /// Populates knowledge rows that depend only on storage, non-scalar ops, CFG
@@ -1977,8 +2868,15 @@ pub(super) fn form_storage_facts<'a>(
             },
         );
     }
+    let mut reaching_pool = places::ReachingPool::default();
+    let mut place_shapes = places::PlaceShapeTable::default();
     // Readable record formals of the machine or a loop head satisfy their type's `requires`.
-    for (block, premise) in storage.entry_type_premises(references, tables)? {
+    for (block, premise) in storage.entry_type_premises_reusing(
+        references,
+        tables,
+        &mut reaching_pool,
+        &mut place_shapes,
+    )? {
         push_knowledge(
             tables,
             premise,
@@ -1986,10 +2884,19 @@ pub(super) fn form_storage_facts<'a>(
             Justification::FormalType,
         );
     }
+    let has_clauses = storage.has_type_clauses_or_domains();
     for block in &lowered.blocks {
         for operation in &block.operations {
-            // Field reads produce fresh values whose equations come from the write log.
-            if let Some(equation) = storage.read_equation(references, tables, operation)? {
+            if !operation_may_emit_storage_facts(&operation.kind) {
+                continue;
+            }
+            let (equation, read_premises) = storage.read_equation_and_premises(
+                references,
+                tables,
+                operation,
+                &mut reaching_pool,
+            )?;
+            if let Some(equation) = equation {
                 push_knowledge(
                     tables,
                     equation,
@@ -1997,13 +2904,7 @@ pub(super) fn form_storage_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
-            // Record storage constraints established on the versions observed or produced.
-            for premise in storage
-                .read_premises(references, tables, operation)?
-                .into_iter()
-                .chain(storage.returned_type_premises(references, tables, operation)?)
-                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
-            {
+            for premise in read_premises {
                 push_knowledge(
                     tables,
                     premise,
@@ -2011,11 +2912,55 @@ pub(super) fn form_storage_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
+            if has_clauses
+                && matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::CallMachine { .. }
+                        | terminal_psi::OperationKind::Call { .. }
+                        | terminal_psi::OperationKind::CallUnit { .. }
+                        | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                        | terminal_psi::OperationKind::CallStructural { .. }
+                        | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+                        | terminal_psi::OperationKind::BoundaryCall { .. }
+                )
+            {
+                for premise in storage.returned_type_premises(
+                    references,
+                    tables,
+                    operation,
+                    &mut place_shapes,
+                )? {
+                    push_knowledge(
+                        tables,
+                        premise,
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+            }
+            if matches!(
+                operation.kind,
+                terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+            ) {
+                for premise in storage.subslice_predicate_premises(references, tables, operation)? {
+                    push_knowledge(
+                        tables,
+                        premise,
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+            }
         }
     }
     // Record excluded cases, payload equations, and payload type clauses on each dispatch edge.
     for block in &lowered.blocks {
-        for (edge, selected) in storage.excluded_dispatch_cases(references, tables, block)? {
+        if !matches!(block.terminator, Terminator::StructuralCase { .. }) {
+            continue;
+        }
+        let (excluded, case_names) =
+            storage.dispatch_case_facts_reusing(references, tables, block, &mut reaching_pool)?;
+        for (edge, selected) in excluded {
             push_knowledge(
                 tables,
                 Proposition::Falsehood,
@@ -2023,11 +2968,18 @@ pub(super) fn form_storage_facts<'a>(
                 Justification::ExcludedDispatchCase { edge, selected },
             );
         }
+        let bound_payloads = storage.bound_payloads(block)?;
         let equations = storage
-            .payload_equations(references, tables, block)?
+            .payload_equations_for_reusing(
+                references,
+                tables,
+                block,
+                &bound_payloads,
+                &mut reaching_pool,
+            )?
             .into_iter()
-            .chain(storage.dispatch_case_names(references, tables, block)?);
-        let premises = storage.payload_premises(references, tables, block)?;
+            .chain(case_names);
+        let premises = storage.payload_premises_for(references, tables, block, &bound_payloads)?;
         for (edge, proposition) in equations.chain(
             premises
                 .into_iter()
@@ -2453,7 +3405,31 @@ pub(super) fn fill_contract_facts<'a>(
         }
     }
     let sites = call_contracts::MachineCalls::new(lowered, tables)?;
-    for invocation in tables.invocations.keys().collect::<Vec<_>>() {
+    let mut applied_by_callee: arena::FlatFnvMap<u64, Vec<usize>> = arena::FlatFnvMap::new();
+    for (slot, applied) in tables.applied_operations.iter().enumerate() {
+        let key = applied.callee.get();
+        if let Some(bucket) = applied_by_callee.get_mut(key) {
+            bucket.push(slot);
+        } else {
+            applied_by_callee.insert(key, vec![slot]);
+        }
+    }
+    let mut realized_by_callee: arena::FlatFnvMap<u64, Vec<usize>> = arena::FlatFnvMap::new();
+    for (slot, realized) in tables.realized_guarantees.iter().enumerate() {
+        let key = realized.callee.get();
+        if let Some(bucket) = realized_by_callee.get_mut(key) {
+            bucket.push(slot);
+        } else {
+            realized_by_callee.insert(key, vec![slot]);
+        }
+    }
+    let mut scanned_knowledge_len = 0usize;
+    let mut known_identities: Vec<(KnowledgeId, ProgramPoint, Proposition)> = Vec::new();
+    let invocation_count = tables.invocations.len();
+    for invocation_slot in 0..invocation_count {
+        let Some(invocation) = tables.invocations.identity_at(invocation_slot) else {
+            continue;
+        };
         let row = terminal_check_tables::row(
             &tables.invocations,
             invocation,
@@ -2514,24 +3490,39 @@ pub(super) fn fill_contract_facts<'a>(
         let mut erased = erased_actuals(module, contract, call.inputs, id, invocation)?;
         // Selected operation equations for this call (`AppliedOperation`).
         let applied = match row.callee {
-            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
-                .applied_operations
-                .iter()
-                .filter(|applied| {
-                    applied.callee == callee && !applied.site.is_some_and(|site| site != row.site)
-                })
-                .map(|applied| applied.statement.clone())
-                .collect::<Vec<_>>(),
+            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => {
+                applied_by_callee
+                    .get(callee.get())
+                    .map(|slots| {
+                        slots
+                            .iter()
+                            .filter_map(|&slot| {
+                                let applied = &tables.applied_operations[slot];
+                                (!applied.site.is_some_and(|site| site != row.site))
+                                    .then(|| applied.statement.clone())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            }
             Callee::Declared(_) | Callee::Selected { .. } => Vec::new(),
         };
         // Sibling implementation guarantees for this call (`RealizedGuarantee`).
         let realized = match row.callee {
-            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
-                .realized_guarantees
-                .iter()
-                .filter(|realized| realized.callee == callee)
-                .map(|realized| (realized.clause, realized.statement.clone()))
-                .collect::<Vec<_>>(),
+            Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => {
+                realized_by_callee
+                    .get(callee.get())
+                    .map(|slots| {
+                        slots
+                            .iter()
+                            .map(|&slot| {
+                                let realized = &tables.realized_guarantees[slot];
+                                (realized.clause, realized.statement.clone())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            }
             Callee::Declared(_) | Callee::Selected { .. } => Vec::new(),
         };
         let mut ensures = contract.ensures.scalar_clauses().peekable();
@@ -2567,17 +3558,23 @@ pub(super) fn fill_contract_facts<'a>(
         // one of their applications holds its construction.
         let mut stated_identities = Vec::new();
         if !applied.is_empty() {
-            for (row, known) in tables.knowledge.iter() {
-                if !storage.graph().dominates(
-                    known.available_from,
-                    ProgramPoint::AfterOperation(operation),
-                )? {
-                    continue;
+            let total_knowledge = tables.knowledge.len();
+            if scanned_knowledge_len < total_knowledge {
+                for (knowledge_id, known) in tables.knowledge.iter().skip(scanned_knowledge_len) {
+                    if let Some(identity @ Proposition::DeclarationIdentity(_)) =
+                        super::substitution::knowledge_proposition(tables, knowledge_id)
+                    {
+                        known_identities.push((knowledge_id, known.available_from, identity));
+                    }
                 }
-                if let Some(identity @ Proposition::DeclarationIdentity(_)) =
-                    super::substitution::knowledge_proposition(tables, row)
+                scanned_knowledge_len = total_knowledge;
+            }
+            for (knowledge_id, available_from, identity) in &known_identities {
+                if storage
+                    .graph()
+                    .dominates(*available_from, ProgramPoint::AfterOperation(operation))?
                 {
-                    stated_identities.push((row, identity));
+                    stated_identities.push((*knowledge_id, identity.clone()));
                 }
             }
         }

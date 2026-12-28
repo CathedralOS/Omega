@@ -165,6 +165,190 @@ impl<'a> Storage<'a> {
     /// The equation a read establishes on its normal successor:
     /// `read == v` when `v` is the one value its place holds on every path
     /// to it, else none.
+    #[inline]
+    pub(crate) fn has_type_clauses_or_domains(&self) -> bool {
+        self.plan.has_type_clauses_or_domains
+    }
+
+    pub(crate) fn read_equation_and_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+        pool: &mut ReachingPool,
+    ) -> Checked<(Option<Proposition>, Vec<Proposition>)> {
+        if matches!(
+            operation.kind,
+            OperationKind::FixedArrayLength { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+        ) {
+            let equation = self.read_equation(references, tables, operation)?;
+            let premises = self.read_premises(references, tables, operation)?;
+            return Ok((equation, premises));
+        }
+        let concerns = Construct::Operation(operation.id);
+        let Some(source) = self.read_source(operation)? else {
+            let mut premises = if matches!(
+                operation.kind,
+                OperationKind::ByteSequenceRead { .. }
+                    | OperationKind::StructuralByteSequenceFieldRead { .. }
+            ) {
+                self.byte_read_predicate_premises(references, tables, operation)?
+            } else {
+                Vec::new()
+            };
+            premises.extend(self.scalar_domain_read_premises(operation)?);
+            return Ok((None, premises));
+        };
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let before = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "a read has no point before it"))?;
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
+        let (leaf, is_direct_place) = match source {
+            super::read_observations::ReadSource::Place(leaf) => {
+                if self.interned(tables, &leaf, concerns)?.is_none() {
+                    return Err(self.foreign(
+                        concerns,
+                        "a read names a projection the place table does not hold",
+                    ));
+                }
+                (leaf, true)
+            }
+            super::read_observations::ReadSource::View(access) => {
+                let Some(cell) =
+                    self.captured_access_cell(references, tables, &access, (block, before))?
+                else {
+                    let equation = if self.interned(tables, &access.selected, concerns)?.is_some() {
+                        let mut budget = pool
+                            .checkout(self.graph.block_count(), self.boundaries.reaching_budget);
+                        budget.observations = Observations::All;
+                        let reached = self.reaching(
+                            references,
+                            tables,
+                            Asked::Contents(&access.selected),
+                            (block, before),
+                            &mut budget,
+                            concerns,
+                        )?;
+                        pool.recycle(budget);
+                        if let Some((held, held_type)) =
+                            self.reached_scalar_term(tables, reached, concerns)?
+                            && held_type == result.scalar_type
+                            && !matches!(held_type, ScalarType::Callable(_))
+                        {
+                            Some(Proposition::Equal(
+                                ScalarTerm::value(result.id, result.scalar_type),
+                                held,
+                            ))
+                        } else {
+                            self.entry_input_read_equation(
+                                references,
+                                tables,
+                                &access.selected,
+                                result.id,
+                                result.scalar_type,
+                                (block, before),
+                                concerns,
+                            )?
+                        }
+                    } else {
+                        self.entry_input_read_equation(
+                            references,
+                            tables,
+                            &access.selected,
+                            result.id,
+                            result.scalar_type,
+                            (block, before),
+                            concerns,
+                        )?
+                    };
+                    let mut premises = if matches!(
+                        operation.kind,
+                        OperationKind::ByteSequenceRead { .. }
+                            | OperationKind::StructuralByteSequenceFieldRead { .. }
+                    ) {
+                        self.byte_read_predicate_premises(references, tables, operation)?
+                    } else {
+                        Vec::new()
+                    };
+                    premises.extend(self.scalar_domain_read_premises(operation)?);
+                    return Ok((equation, premises));
+                };
+                (cell, false)
+            }
+        };
+        let mut budget = pool.checkout(self.graph.block_count(), self.boundaries.reaching_budget);
+        budget.observations = Observations::All;
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(&leaf),
+            (block, before),
+            &mut budget,
+            concerns,
+        )?;
+        let snapshot_boundary = budget.boundary;
+        let equation = if let Reached::Extent(producer) = reached {
+            let eq = self.extent_equation(references, tables, operation, producer, &budget)?;
+            pool.recycle(budget);
+            eq
+        } else {
+            pool.recycle(budget);
+            self.finish_read_equation(
+                references,
+                tables,
+                operation,
+                &leaf,
+                (result.id, result.scalar_type),
+                (block, before),
+                reached,
+                concerns,
+            )?
+        };
+        let mut premises = if matches!(
+            operation.kind,
+            OperationKind::ByteSequenceRead { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+        ) {
+            self.byte_read_predicate_premises(references, tables, operation)?
+        } else {
+            Vec::new()
+        };
+        premises.extend(self.scalar_domain_read_premises(operation)?);
+        if is_direct_place {
+            premises.extend(self.premises_with_snapshot(
+                references,
+                tables,
+                &leaf,
+                (result.id, result.scalar_type, None),
+                (block, before),
+                Some((reached, snapshot_boundary)),
+                Some(pool),
+                concerns,
+            )?);
+            if let Some(cases) = self.fixed_array_runtime_index_cases(
+                references,
+                tables,
+                &leaf,
+                result.id,
+                result.scalar_type,
+                (block, before),
+                concerns,
+            )? {
+                premises.push(cases);
+            }
+        }
+        Ok((equation, premises))
+    }
+
     pub(crate) fn read_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -280,13 +464,37 @@ impl<'a> Storage<'a> {
         if let Reached::Extent(producer) = reached {
             return self.extent_equation(references, tables, operation, producer, &budget);
         }
+        self.finish_read_equation(
+            references,
+            tables,
+            operation,
+            &leaf,
+            (result.id, result.scalar_type),
+            (block, before),
+            reached,
+            concerns,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: &Operation,
+        leaf: &Lineage,
+        (result_id, result_type): (ValueId, ScalarType),
+        (block, before): (BlockId, usize),
+        reached: Reached,
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
         let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
             if let Some(equation) = self.scalar_representation_view_read_equation(
                 references,
                 tables,
-                &leaf,
-                result.id,
-                result.scalar_type,
+                leaf,
+                result_id,
+                result_type,
                 (block, before),
                 concerns,
             )? {
@@ -295,27 +503,27 @@ impl<'a> Storage<'a> {
             return self.entry_input_read_equation(
                 references,
                 tables,
-                &leaf,
-                result.id,
-                result.scalar_type,
+                leaf,
+                result_id,
+                result_type,
                 (block, before),
                 concerns,
             );
         };
-        if held_type != result.scalar_type {
+        if held_type != result_type {
             if let Some(equation) = self.scalar_representation_view_read_equation(
                 references,
                 tables,
-                &leaf,
-                result.id,
-                result.scalar_type,
+                leaf,
+                result_id,
+                result_type,
                 (block, before),
                 concerns,
             )? {
                 return Ok(Some(equation));
             }
             if matches!(
-                (result.scalar_type, held_type),
+                (result_type, held_type),
                 (ScalarType::Callable(dst), ScalarType::Callable(src))
                     if self
                         .module
@@ -342,7 +550,7 @@ impl<'a> Storage<'a> {
             return Ok(None);
         }
         Ok(Some(Proposition::Equal(
-            ScalarTerm::value(result.id, result.scalar_type),
+            ScalarTerm::value(result_id, result_type),
             held,
         )))
     }
@@ -1005,8 +1213,32 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         leaf: &Lineage,
+        at: (BlockId, usize),
+        selected_case: Option<StructuralCaseId>,
+        concerns: Construct,
+    ) -> Checked<Option<(Lineage, usize, usize)>> {
+        self.established_arrival_with_snapshot(
+            references,
+            tables,
+            leaf,
+            at,
+            selected_case,
+            None,
+            None,
+            concerns,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn established_arrival_with_snapshot(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
         (block, before): (BlockId, usize),
         selected_case: Option<StructuralCaseId>,
+        snapshot: Option<(Reached, BoundaryDepth)>,
+        pool: Option<&mut ReachingPool>,
         concerns: Construct,
     ) -> Checked<Option<(Lineage, usize, usize)>> {
         // Follow the storage to the value that was established. Named
@@ -1023,17 +1255,81 @@ impl<'a> Storage<'a> {
         } else {
             (block, before)
         };
-        let mut budget = self.provenance_budget();
-        budget.selected_payload_case = selected_case;
-        let reached = self.reaching(
-            references,
-            tables,
-            Asked::Contents(leaf),
-            (block, before),
-            &mut budget,
-            concerns,
-        )?;
-        let shared = match budget.boundary {
+        // `Observations::All` only differs from `Observations::Boundary` by
+        // stopping at earlier read observations. When the snapshot walk already
+        // returned a non-`Unknown` value that is NOT a read observation (e.g.
+        // `StorageContent`, `Established`, `Zero`, `Extent`, or a non-read op
+        // written by a store), `Observations::Boundary` produces the exact same
+        // `(Reached, BoundaryDepth)` without a second reaching walk.
+        let reused_snapshot = if selected_case.is_none()
+            && let Some((snap_reached, snap_boundary)) = snapshot
+        {
+            match snap_reached {
+                Reached::Unknown => None,
+                Reached::Value(held) => {
+                    let is_storage_content = matches!(
+                        tables.values.get(held).map(|row| row.origin),
+                        Some(ValueOrigin::StorageContent { .. })
+                    );
+                    if is_storage_content
+                        || self.observation_block(tables, held, concerns)?.is_none()
+                    {
+                        Some((snap_reached, snap_boundary))
+                    } else {
+                        None
+                    }
+                }
+                other @ (Reached::Established(_)
+                | Reached::Case(_)
+                | Reached::NamedCase { .. }
+                | Reached::Input(_)
+                | Reached::InputProjection(_)
+                | Reached::ExcludedCase
+                | Reached::Zero(_)
+                | Reached::ErasedTerm(_)
+                | Reached::Extent(_)
+                | Reached::BytePredicate(_)
+                | Reached::Unestablished
+                | Reached::Cycle
+                | Reached::PossiblyOpen
+                | Reached::Open
+                | Reached::Closed) => Some((other, snap_boundary)),
+            }
+        } else {
+            None
+        };
+        let (reached, boundary) = if let Some(reused) = reused_snapshot {
+            reused
+        } else if let Some(pool) = pool {
+            let mut budget =
+                pool.checkout(self.graph.block_count(), self.boundaries.reaching_budget);
+            budget.observations = Observations::Boundary;
+            budget.selected_payload_case = selected_case;
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(leaf),
+                (block, before),
+                &mut budget,
+                concerns,
+            )?;
+            let boundary = budget.boundary;
+            pool.recycle(budget);
+            (reached, boundary)
+        } else {
+            let mut budget = self.provenance_budget();
+            budget.selected_payload_case = selected_case;
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(leaf),
+                (block, before),
+                &mut budget,
+                concerns,
+            )?;
+            (reached, budget.boundary)
+        };
+        let shared = match boundary {
             BoundaryDepth::Established(depth) => Some(depth),
             BoundaryDepth::Cycle | BoundaryDepth::Local => None,
         };
@@ -1141,13 +1437,36 @@ impl<'a> Storage<'a> {
         at: (BlockId, usize),
         concerns: Construct,
     ) -> Checked<Vec<Proposition>> {
+        self.premises_with_snapshot(references, tables, leaf, observed, at, None, None, concerns)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn premises_with_snapshot(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        observed: (ValueId, ScalarType, Option<StructuralCaseId>),
+        at: (BlockId, usize),
+        snapshot: Option<(Reached, BoundaryDepth)>,
+        pool: Option<&mut ReachingPool>,
+        concerns: Construct,
+    ) -> Checked<Vec<Proposition>> {
         let (block, before) = at;
         let (observed, scalar_type, selected_case) = observed;
         if !self.plan.has_type_clauses_or_domains && selected_case.is_none() {
             return Ok(Vec::new());
         }
-        let Some((arrived, start, shared)) =
-            self.established_arrival(references, tables, leaf, at, selected_case, concerns)?
+        let Some((arrived, start, shared)) = self.established_arrival_with_snapshot(
+            references,
+            tables,
+            leaf,
+            at,
+            selected_case,
+            snapshot,
+            pool,
+            concerns,
+        )?
         else {
             return Ok(Vec::new());
         };
@@ -1255,10 +1574,7 @@ impl<'a> Storage<'a> {
     /// The payload parameters a dispatch binds, one per payload field of
     /// each edge: the edge, the parameter of its arm's block and the
     /// payload leaf it is bound from. Empty for any other terminator.
-    pub(in crate::storage::places) fn bound_payloads(
-        &self,
-        block: &Block,
-    ) -> Checked<Vec<BoundPayload<'a>>> {
+    pub(crate) fn bound_payloads(&self, block: &Block) -> Checked<Vec<BoundPayload<'a>>> {
         let Terminator::StructuralCase {
             source,
             path,
@@ -1294,21 +1610,22 @@ impl<'a> Storage<'a> {
         Ok(bound)
     }
 
-    /// An edge for a different tag cannot run when the same storage holds
-    /// one known case on every arrival at the dispatch.
-    pub(crate) fn excluded_dispatch_cases(
+    /// Combines excluded dispatch cases (`Reached::Case`) and boundary case-name
+    /// bindings (`Reached::NamedCase`) in a single `Asked::Case` reaching walk.
+    pub(crate) fn dispatch_case_facts_reusing(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         block: &Block,
-    ) -> Checked<Vec<(EdgeId, StructuralCaseId)>> {
+        pool: &mut ReachingPool,
+    ) -> Checked<(Vec<(EdgeId, StructuralCaseId)>, Vec<(EdgeId, Proposition)>)> {
         let Terminator::StructuralCase {
             source,
             path,
             cases,
         } = &block.terminator
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
         let concerns = Construct::Block(block.id);
         let subject = self.stored_at(*source, path, concerns)?;
@@ -1317,101 +1634,80 @@ impl<'a> Storage<'a> {
             .iter()
             .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
         {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
-        let Reached::Case(selected) = self.reaching(
+        let mut budget = pool.checkout(self.graph.block_count(), self.boundaries.reaching_budget);
+        let reached = self.reaching(
             references,
             tables,
             Asked::Case(&subject, None),
             (block.id, usize::MAX),
-            &mut self.budget(),
+            &mut budget,
             concerns,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        Ok(cases
-            .iter()
-            .filter(|edge| edge.case != selected)
-            .map(|edge| (edge.edge, selected))
-            .collect())
-    }
-
-    /// What a dispatch binds on one of its edges: each payload parameter of
-    /// the target block equal to the one value its payload leaf holds on
-    /// every path to the dispatch, when there is one. The same answer a
-    /// payload read would get, for the form in which a dispatch delivers a
-    /// payload (control_flow.md: "Selected payload fields become scalar
-    /// parameters on that case's edge before cleanup.").
-    /// A dispatch on a sum that still holds the case it held at a storage
-    /// boundary selects, on each edge, the case that boundary's name of the
-    /// edge's case says it holds, so what a clause states over the names is
-    /// known in each arm: `(result in Result::Err) || P(result.value)` leaves
-    /// `P` in the `Ok` arm.
-    pub(crate) fn dispatch_case_names(
-        &self,
-        references: &mut DescriptorAnalysis<'a>,
-        tables: &MachineTables,
-        block: &Block,
-    ) -> Checked<Vec<(EdgeId, Proposition)>> {
-        let Terminator::StructuralCase {
-            source,
-            path,
-            cases,
-        } = &block.terminator
-        else {
-            return Ok(Vec::new());
-        };
-        let concerns = Construct::Block(block.id);
-        let subject = self.stored_at(*source, path, concerns)?;
-        if subject
-            .segments
-            .iter()
-            .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
-        {
-            return Ok(Vec::new());
+        )?;
+        pool.recycle(budget);
+        match reached {
+            Reached::Case(selected) => {
+                let excluded = cases
+                    .iter()
+                    .filter(|edge| edge.case != selected)
+                    .map(|edge| (edge.edge, selected))
+                    .collect();
+                Ok((excluded, Vec::new()))
+            }
+            Reached::NamedCase { place, after } => {
+                let names = match after {
+                    None => self.boundaries.entry_cases.as_slice(),
+                    Some(call) => self.boundaries.call_case_values(index(call.get())),
+                };
+                let case_names = cases
+                    .iter()
+                    .filter_map(|edge| {
+                        case_name(names, place, edge.case).map(|name| {
+                            (
+                                edge.edge,
+                                Proposition::Equal(
+                                    ScalarTerm::value(name, ScalarType::Boolean),
+                                    ScalarTerm::Boolean(true),
+                                ),
+                            )
+                        })
+                    })
+                    .collect();
+                Ok((Vec::new(), case_names))
+            }
+            Reached::Input(_)
+            | Reached::InputProjection(_)
+            | Reached::Cycle
+            | Reached::Value(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Zero(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::ExcludedCase
+            | Reached::Established(_)
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => Ok((Vec::new(), Vec::new())),
         }
-        let Reached::NamedCase { place, after } = self.reaching(
-            references,
-            tables,
-            Asked::Case(&subject, None),
-            (block.id, usize::MAX),
-            &mut self.budget(),
-            concerns,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        let names = match after {
-            None => self.boundaries.entry_cases.as_slice(),
-            Some(call) => self.boundaries.call_case_values(index(call.get())),
-        };
-        Ok(cases
-            .iter()
-            .filter_map(|edge| {
-                case_name(names, place, edge.case).map(|name| {
-                    (
-                        edge.edge,
-                        Proposition::Equal(
-                            ScalarTerm::value(name, ScalarType::Boolean),
-                            ScalarTerm::Boolean(true),
-                        ),
-                    )
-                })
-            })
-            .collect())
     }
 
-    pub(crate) fn payload_equations(
+    pub(crate) fn payload_equations_for_reusing(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         block: &Block,
+        bound_payloads: &[BoundPayload<'a>],
+        pool: &mut ReachingPool,
     ) -> Checked<Vec<(EdgeId, Proposition)>> {
         let concerns = Construct::Block(block.id);
         let mut equations = Vec::new();
-        for bound in self.bound_payloads(block)? {
-            let mut budget = self.snapshot_budget();
+        for bound in bound_payloads {
+            let mut budget =
+                pool.checkout(self.graph.block_count(), self.boundaries.reaching_budget);
+            budget.observations = Observations::All;
             let reached = self.reaching(
                 references,
                 tables,
@@ -1420,6 +1716,7 @@ impl<'a> Storage<'a> {
                 &mut budget,
                 concerns,
             )?;
+            pool.recycle(budget);
             let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
             else {
                 continue;
@@ -1458,8 +1755,19 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         block: &Block,
     ) -> Checked<Vec<(EdgeId, Lineage, Proposition)>> {
+        let bound_payloads = self.bound_payloads(block)?;
+        self.payload_premises_for(references, tables, block, &bound_payloads)
+    }
+
+    pub(crate) fn payload_premises_for(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block: &Block,
+        bound_payloads: &[BoundPayload<'a>],
+    ) -> Checked<Vec<(EdgeId, Lineage, Proposition)>> {
         let mut premises = Vec::new();
-        for bound in self.bound_payloads(block)? {
+        for bound in bound_payloads {
             for premise in self.premises(
                 references,
                 tables,

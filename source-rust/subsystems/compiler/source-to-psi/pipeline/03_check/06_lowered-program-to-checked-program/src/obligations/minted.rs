@@ -593,7 +593,7 @@ impl OwedKey {
 
 type ReturnClause = (EdgeId, u32, ObligationId);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct NormalGuarantees {
     rows: Vec<(ReturnClause, ObligationId)>,
 }

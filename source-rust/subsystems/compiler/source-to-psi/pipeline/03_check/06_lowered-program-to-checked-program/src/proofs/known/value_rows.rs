@@ -55,16 +55,34 @@ impl ValueFamily {
     /// Every value `propositions` name. A proposition whose visit is
     /// incomplete adds what it exposed; any value it hides still gets a
     /// row in the overflow the first time a query writes it.
+    #[cfg(test)]
     pub(crate) fn of<'v, 'a>(
         values: impl Into<ProofValues<'v>>,
         propositions: impl IntoIterator<Item = &'a Proposition>,
     ) -> Self {
-        let values = values.into();
+        let mut scratch = Vec::new();
+        Self::of_into(values.into(), propositions, &mut scratch)
+    }
+
+    /// Build the value family reusing `scratch` to collect named IDs.
+    pub(crate) fn for_known_with_scratch<'v, 'a>(
+        values: ProofValues<'v>,
+        propositions: impl IntoIterator<Item = &'a Proposition>,
+        scratch: &mut Vec<ValueId>,
+    ) -> Self {
+        Self::of_into(values, propositions, scratch)
+    }
+
+    fn of_into<'v, 'a>(
+        values: ProofValues<'v>,
+        propositions: impl IntoIterator<Item = &'a Proposition>,
+        members: &mut Vec<ValueId>,
+    ) -> Self {
         let namespace = match values.identity(0) {
             Some(first) => first.get()..first.get().saturating_add(values.count() as u64),
             None => 0..0,
         };
-        let mut members = Vec::new();
+        members.clear();
         for proposition in propositions {
             proposition.visit_value_ids(|value| {
                 if namespace.contains(&value.get()) {
@@ -118,7 +136,7 @@ impl ValueFamily {
         };
         Self {
             namespace,
-            members: members.into(),
+            members: Arc::from(members.as_slice()),
             index,
         }
     }
@@ -186,7 +204,7 @@ impl ValueFamily {
     pub(crate) fn rows<T: Clone>(&self, default: T) -> ValueRows<T> {
         ValueRows {
             family: self.clone(),
-            rows: vec![default.clone(); self.members.len()],
+            rows: vec![default.clone(); self.len()],
             overflow: arena::InlineProbeTable::new(),
             default,
         }
@@ -302,7 +320,10 @@ impl<T: Clone> ValueRows<T> {
     /// Each family member and its row, in value order. Values outside the
     /// family are not listed.
     pub(crate) fn members(&self) -> impl Iterator<Item = (ValueId, &T)> {
-        self.family.members.iter().copied().zip(&self.rows)
+        self.rows
+            .iter()
+            .enumerate()
+            .map(|(slot, row)| (self.family.member(slot), row))
     }
 }
 

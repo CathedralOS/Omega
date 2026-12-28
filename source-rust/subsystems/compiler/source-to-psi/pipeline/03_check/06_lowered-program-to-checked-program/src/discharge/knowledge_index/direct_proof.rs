@@ -15,7 +15,7 @@ pub(super) fn try_direct_proof(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     depth: u8,
 ) -> Option<ProofNode> {
     if depth == 0 && should_index_direct_premises(goal) {
@@ -25,7 +25,7 @@ pub(super) fn try_direct_proof(
         return Some(std::sync::Arc::try_unwrap(proof).unwrap_or_else(|shared| (*shared).clone()));
     }
     if let Some(proof) = find_direct_premise(goal, assumptions, true)
-        .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
+        .or_else(|| find_direct_premise(goal, axioms, false))
     {
         return Some(proof);
     }
@@ -43,15 +43,8 @@ pub(super) fn try_direct_proof(
                     rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
                 });
             }
-            if let Some(equality) =
-                find_symmetric_equality(left, right, assumptions, true).or_else(|| {
-                    find_symmetric_equality(
-                        left,
-                        right,
-                        PropositionSlice::Contiguous(axioms),
-                        false,
-                    )
-                })
+            if let Some(equality) = find_symmetric_equality(left, right, assumptions, true)
+                .or_else(|| find_symmetric_equality(left, right, axioms, false))
             {
                 return Some(ProofNode {
                     conclusion: goal.clone(),
@@ -240,7 +233,7 @@ fn count_conjunction_leaves_bounded(goal: &Proposition, depth: u8, limit: usize)
 impl<'premise> DirectPremiseIndex<'premise> {
     pub(super) fn build(
         assumptions: PropositionSlice<'premise>,
-        axioms: &'premise [Proposition],
+        axioms: PropositionSlice<'premise>,
     ) -> Self {
         let mut total_entries = 0usize;
         let mut total_leaf_entries = 0usize;
@@ -254,7 +247,7 @@ impl<'premise> DirectPremiseIndex<'premise> {
                 &mut total_equalities,
             );
         }
-        for premise in axioms {
+        for premise in axioms.iter() {
             Self::count_entries(
                 premise,
                 0,
@@ -503,7 +496,7 @@ pub(super) fn try_direct_proof_indexed(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     index: &mut DirectPremiseIndex<'_>,
     depth: u8,
 ) -> Option<std::sync::Arc<ProofNode>> {
@@ -560,7 +553,7 @@ pub(super) fn try_direct_proof_indexed(
             }))
         }
         Proposition::Conjunction(_) => find_direct_premise(goal, assumptions, true)
-            .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
+            .or_else(|| find_direct_premise(goal, axioms, false))
             .map(std::sync::Arc::new),
         Proposition::Disjunction(parts) if depth < 8 && !parts.is_empty() => {
             for (arm_index, part) in parts.iter().enumerate() {

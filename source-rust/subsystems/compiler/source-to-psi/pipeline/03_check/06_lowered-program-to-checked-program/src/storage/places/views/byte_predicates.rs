@@ -1239,21 +1239,84 @@ impl<'a> Storage<'a> {
             .checked_sub(1)
             .ok_or_else(|| self.foreign(concerns, "a byte subslice has no producer position"))?;
         let mut known = Vec::new();
+        let mut last_producer_current: Option<(OperationId, bool)> = None;
         for predicate in ByteSequencePredicate::ALL {
             if !whole && !predicate.is_subslice_preserving() {
                 continue;
             }
-            let term = match self.byte_source_at(
+            let from_contents = self.byte_source_from_contents(
                 references,
                 tables,
                 predicate,
                 &source,
                 concerns,
                 (block, before),
-            ) {
-                Ok(term) => term,
-                Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
-                Err(_) => continue,
+            );
+            let term = match &from_contents {
+                Ok(ScalarTerm::ByteSequencePredicate { root, path, .. }) if path.is_empty() => {
+                    let resolved = match self.root_kind(*root, concerns) {
+                        Ok(StructuralPlaceKind::OperationResult { producer, .. }) => {
+                            let current = match last_producer_current {
+                                Some((prev, ok)) if prev == producer => ok,
+                                _ => {
+                                    let subject = Lineage {
+                                        root: *root,
+                                        segments: Vec::new(),
+                                    };
+                                    let ok = self.byte_subject_current(
+                                        references,
+                                        &subject,
+                                        producer,
+                                        (block, before),
+                                        concerns,
+                                    )?;
+                                    last_producer_current = Some((producer, ok));
+                                    ok
+                                }
+                            };
+                            if current {
+                                from_contents
+                            } else {
+                                let subject = Lineage {
+                                    root: *root,
+                                    segments: Vec::new(),
+                                };
+                                match self.saved_byte_predicate(
+                                    references,
+                                    predicate,
+                                    &subject,
+                                    concerns,
+                                    (block, before),
+                                )? {
+                                    SavedBytePredicate::Current(term) => Ok(term),
+                                    SavedBytePredicate::Retired | SavedBytePredicate::Absent => {
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        Ok(_) => from_contents,
+                        Err(refusal) => return Err(refusal),
+                    };
+                    match resolved {
+                        Ok(term) => term,
+                        Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
+                        Err(_) => continue,
+                    }
+                }
+                Ok(term) => term.clone(),
+                Err(crate::Unbound::Refused(refusal)) => return Err(refusal.clone()),
+                Err(crate::Unbound::Unproved(_)) => match self.saved_byte_predicate(
+                    references,
+                    predicate,
+                    &source,
+                    concerns,
+                    (block, before),
+                )? {
+                    SavedBytePredicate::Current(term) => term,
+                    SavedBytePredicate::Retired | SavedBytePredicate::Absent => continue,
+                },
+                Err(crate::Unbound::Unsupported(_)) => continue,
             };
             for inherited in ByteSequencePredicate::ALL {
                 if predicate.implies(inherited) {

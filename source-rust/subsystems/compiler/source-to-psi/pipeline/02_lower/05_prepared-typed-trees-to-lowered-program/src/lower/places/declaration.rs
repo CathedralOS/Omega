@@ -72,6 +72,10 @@ pub(crate) struct Records<'a> {
     /// Scalar storage types keep their exact type identity and qualification;
     /// array elements of the same width may have different storage types.
     pub(super) primitives: Vec<(ValueType, std::sync::Arc<str>, StructuralTypeId)>,
+    /// Dense O(1) lookup from `StructuralTypeId.get() - 1` to primitive `ValueType`.
+    pub(super) primitive_value_by_id: Box<[Option<ValueType>]>,
+    /// Sorted `(hash(home_name), index_in_primitives)` index for fast `primitive(...)` lookups.
+    pub(super) primitives_by_identity_hash: Box<[(u64, u32)]>,
     /// Primitive storage type for each borrowed or control-flow-assigned scalar
     /// slot, in body slot order.
     pub(super) slot_homes: SlotHomeTable,
@@ -1040,6 +1044,24 @@ pub(crate) fn declare<'a, 'b>(
     }
     let has_intrinsic_qualifications =
         intrinsic_qualifications(types, &primitives, &field_identities, &payload_identities);
+    let max_primitive_id = primitives
+        .iter()
+        .map(|(_, _, id)| id.get() as usize)
+        .max()
+        .unwrap_or(0);
+    let mut primitive_value_by_id = vec![None; max_primitive_id];
+    let mut primitives_by_identity_hash = Vec::with_capacity(primitives.len());
+    for (index, &(value_type, ref home, id)) in primitives.iter().enumerate() {
+        let slot = (id.get() - 1) as usize;
+        if slot < primitive_value_by_id.len() {
+            primitive_value_by_id[slot] = Some(value_type);
+        }
+        let name_hash = std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, home.as_ref());
+        primitives_by_identity_hash.push((name_hash, index as u32));
+    }
+    if primitives_by_identity_hash.len() > 1 {
+        primitives_by_identity_hash.sort_unstable();
+    }
     Ok(Declared {
         records: Records {
             field_openings: Default::default(),
@@ -1054,6 +1076,8 @@ pub(crate) fn declare<'a, 'b>(
                 foreign_identity(entry, "incomplete declared type contracts for emptiness")
             })?,
             primitives,
+            primitive_value_by_id: primitive_value_by_id.into_boxed_slice(),
+            primitives_by_identity_hash: primitives_by_identity_hash.into_boxed_slice(),
             slot_homes,
             field_identities,
             payload_identities,
@@ -1681,18 +1705,15 @@ impl Records<'_> {
     }
 
     pub(super) fn is_primitive_home(&self, record: StructuralTypeId) -> bool {
-        self.primitives
-            .iter()
-            .any(|(_, _, primitive)| *primitive == record)
+        self.primitive_value_type(record).is_some()
     }
 
     pub(in crate::lower) fn primitive_value_type(
         &self,
         record: StructuralTypeId,
     ) -> Option<ValueType> {
-        self.primitives
-            .iter()
-            .find_map(|(value_type, _, primitive)| (*primitive == record).then_some(*value_type))
+        let slot = usize::try_from(record.get() - 1).ok()?;
+        self.primitive_value_by_id.get(slot).copied().flatten()
     }
 
     pub(in crate::lower) fn multiplicity(
@@ -1721,16 +1742,35 @@ impl Records<'_> {
         identity: Option<&str>,
         machine: MachineId,
     ) -> Checked<StructuralTypeId> {
-        let mut matching = self.primitives.iter().filter(|(known, home, _)| {
-            Some(home.as_ref()) == identity
-                && (*known == value_type
-                    || (known.scalar() == value_type.scalar() && known.qualification().is_none()))
-        });
-        let found = matching.next();
-        if let Some((_, _, home)) = found
-            && matching.next().is_none()
-        {
-            return Ok(*home);
+        if let Some(identity) = identity {
+            let name_hash = std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, identity);
+            let start = self
+                .primitives_by_identity_hash
+                .partition_point(|&(hash, _)| hash < name_hash);
+            let mut found: Option<StructuralTypeId> = None;
+            let mut ambiguous = false;
+            for &(hash, index) in &self.primitives_by_identity_hash[start..] {
+                if hash != name_hash {
+                    break;
+                }
+                let &(known, ref home, home_id) = &self.primitives[index as usize];
+                if home.as_ref() == identity
+                    && (known == value_type
+                        || (known.scalar() == value_type.scalar()
+                            && known.qualification().is_none()))
+                {
+                    if found.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    found = Some(home_id);
+                }
+            }
+            if let Some(home_id) = found
+                && !ambiguous
+            {
+                return Ok(home_id);
+            }
         }
         Err(Refusal {
             reason: RefusalReason::ForeignIdentity,

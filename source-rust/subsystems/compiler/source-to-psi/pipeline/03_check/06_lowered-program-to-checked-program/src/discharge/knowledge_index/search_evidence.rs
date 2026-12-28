@@ -39,7 +39,7 @@ pub(crate) fn search_proof_evidence<'v>(
     obligation: ObligationId,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
@@ -66,22 +66,29 @@ struct ProofSearchTarget<'a> {
     obligation: ObligationId,
     goal: &'a Proposition,
     assumptions: PropositionSlice<'a>,
-    axioms: &'a [Proposition],
+    axioms: PropositionSlice<'a>,
     unreached: &'a [ValueId],
     call_witnesses: &'a [prove::CallResultWitness],
 }
 
-pub(crate) fn search_proof_evidence_compact_fast_path<'v>(
+pub(crate) struct SearchFailureStatus {
+    pub(crate) refusal: Refusal,
+    pub(crate) budget_exhausted: bool,
+    pub(crate) found_scalar_counterexample: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_proof_evidence_compact_fast_path_status<'v>(
     context: &PropositionContext,
     values: impl Into<known::ProofValues<'v>>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
-) -> Checked<ProofEvidenceEnvelope> {
+) -> Result<ProofEvidenceEnvelope, SearchFailureStatus> {
     search_proof_evidence_inner(
         context,
         values.into(),
@@ -101,6 +108,37 @@ pub(crate) fn search_proof_evidence_compact_fast_path<'v>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_proof_evidence_speculative_status<'v>(
+    context: &PropositionContext,
+    values: impl Into<known::ProofValues<'v>>,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: PropositionSlice<'_>,
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+) -> Result<ProofEvidenceEnvelope, SearchFailureStatus> {
+    search_proof_evidence_inner(
+        context,
+        values.into(),
+        ProofSearchTarget {
+            id,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            unreached,
+            call_witnesses: &[],
+        },
+        activity,
+        None,
+        false,
+        SearchBudget::Speculative,
+    )
+}
+
 pub(crate) fn search_proof_evidence_full_budget<'v>(
     context: &PropositionContext,
     values: impl Into<known::ProofValues<'v>>,
@@ -108,10 +146,36 @@ pub(crate) fn search_proof_evidence_full_budget<'v>(
     obligation: ObligationId,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
 ) -> Checked<ProofEvidenceEnvelope> {
+    search_proof_evidence_full_budget_status(
+        context,
+        values,
+        id,
+        obligation,
+        goal,
+        assumptions,
+        axioms,
+        unreached,
+        activity,
+    )
+    .map_err(|status| status.refusal)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_proof_evidence_full_budget_status<'v>(
+    context: &PropositionContext,
+    values: impl Into<known::ProofValues<'v>>,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: PropositionSlice<'_>,
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+) -> Result<ProofEvidenceEnvelope, SearchFailureStatus> {
     search_proof_evidence_inner(
         context,
         values.into(),
@@ -138,7 +202,7 @@ pub(crate) fn search_proof_evidence_with_witnesses<'v>(
     obligation: ObligationId,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
-    axioms: &[Proposition],
+    axioms: PropositionSlice<'_>,
     unreached: &[ValueId],
     call_witnesses: &[prove::CallResultWitness],
     activity: &mut ProofSearchActivity,
@@ -166,6 +230,7 @@ pub(crate) fn search_proof_evidence_with_witnesses<'v>(
             SearchBudget::Speculative
         },
     )
+    .map_err(|status| status.refusal)
 }
 
 fn search_proof_evidence_inner(
@@ -176,7 +241,7 @@ fn search_proof_evidence_inner(
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     diagnose: bool,
     budget: SearchBudget,
-) -> Checked<ProofEvidenceEnvelope> {
+) -> Result<ProofEvidenceEnvelope, SearchFailureStatus> {
     let ProofSearchTarget {
         id,
         obligation,
@@ -192,7 +257,7 @@ fn search_proof_evidence_inner(
         obligation.get(),
         goal,
         assumptions.to_cow(),
-        axioms,
+        &axioms.to_cow(),
         unreached,
         diagnose,
     ));
@@ -213,7 +278,7 @@ fn search_proof_evidence_inner(
         match budget {
             SearchBudget::Full => {}
             SearchBudget::Speculative => prover = prover.with_speculative_join_budget(),
-            SearchBudget::CompactFastPath => prover = prover.with_compact_arrival_budget(),
+            SearchBudget::CompactFastPath => prover = prover.with_compact_arrival_budget(goal),
         }
         let searched = prover.prove_with_diagnosis(goal, diagnose);
         let result = searched.map_err(|reason| {
@@ -293,7 +358,7 @@ fn search_proof_evidence_inner(
                             context,
                             goal,
                             &assumptions.to_cow(),
-                            axioms,
+                            &axioms.to_cow(),
                             &default_proof,
                         )
                         .is_ok()
@@ -323,16 +388,29 @@ fn search_proof_evidence_inner(
             };
             unproved(id, obligation, cause, reason.to_owned())
         });
+        let budget_exhausted = prover.budget_exhausted();
+        let found_scalar_counterexample = prover.found_scalar_counterexample();
         prover.recycle_scratch();
-        result?
+        match result {
+            Ok(proof) => proof,
+            Err(refusal) => {
+                return Err(SearchFailureStatus {
+                    refusal,
+                    budget_exhausted,
+                    found_scalar_counterexample,
+                });
+            }
+        }
     };
-    let identity = EvidenceIdentity::new(obligation.get()).ok_or_else(|| {
-        refusal(
+    let identity = EvidenceIdentity::new(obligation.get()).ok_or_else(|| SearchFailureStatus {
+        refusal: refusal(
             RefusalReason::ForeignIdentity,
             id,
             Construct::Obligation(obligation),
             "obligation identity is not an evidence identity",
-        )
+        ),
+        budget_exhausted: false,
+        found_scalar_counterexample: false,
     })?;
     Ok(ProofEvidenceEnvelope {
         identity,
@@ -360,6 +438,21 @@ pub(crate) fn unproved(
 /// their own bounds regardless of what the enclosing comparison asks for.
 /// Observation facts follow the graph facts in first occurrence order so
 /// explicit proof replay can reconstruct the same positions.
+/// Dynamic observation bounds appended after graph axioms for a formed goal,
+/// avoiding any clone of the base graph axioms (empty in the common case).
+pub(crate) fn extra_observation_axioms(goal: &Proposition) -> Vec<Proposition> {
+    let mut extra = Vec::new();
+    goal.visit_scalar_terms(|subject| {
+        if let ScalarTerm::StructuralRead { path, .. } = subject
+            && let Some(bound) = terminal_semantics::structural_observation_bound(path, subject)
+            && !extra.contains(&bound)
+        {
+            extra.push(bound);
+        }
+    });
+    extra
+}
+
 pub(crate) fn formed_observation_axioms<'a>(
     goal: &Proposition,
     graph_axioms: impl Into<std::borrow::Cow<'a, [Proposition]>>,

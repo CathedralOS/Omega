@@ -194,42 +194,116 @@ impl<'a> Storage<'a> {
         let mut last_direct_call_root: Option<(OperationId, PlaceId)> = None;
         let mut last_call_captured: Option<(OperationId, Lineage)> = None;
         let mut last_block_root_provider: Option<(BlockId, PlaceId, bool)> = None;
-        let mut segments = Vec::new();
+        let mut place_shapes = PlaceShapeTable::default();
+        // Record `entry_snapshot_segment` validity along parent chains:
+        // 0 = unvisited, 1 = valid for owner, 2 = invalid for owner.
+        // Because every ExactPlaceId has a unique root (hence unique owner),
+        // the validity depends solely on the place chain itself.
+        let mut entry_valid: Vec<u8> = Vec::new();
         for (value, row) in tables.values.iter() {
             if let ValueOrigin::StorageCase { place, case, after } = row.origin {
-                self.case_name_is_declared(tables, value, row.scalar_type, place, case, after)?;
+                self.case_name_is_declared_indexed(
+                    tables,
+                    value,
+                    row.scalar_type,
+                    place,
+                    case,
+                    after,
+                    &mut place_shapes,
+                )?;
                 continue;
             }
             let ValueOrigin::StorageContent { place, after } = row.origin else {
                 continue;
             };
             let concerns = Construct::Value(value);
-            let leaf =
-                lineage::lineage_with_segments(self.machine, &tables.places, place, segments)?;
-            let owner = self.root_kind(leaf.root, concerns)?;
-            let bound_at_entry = || {
-                leaf.segments.iter().all(|&segment| {
-                    terminal_check_tables::bindings::entry_snapshot_segment(
-                        segment,
-                        owner,
-                        &tables.values,
-                    )
-                })
+            let (resolved_shape, root) =
+                self.shape_of_place_indexed(tables, place, concerns, &mut place_shapes)?;
+            if !matches!(resolved_shape, Shape::Scalar(declared) if declared == row.scalar_type) {
+                return Err(self.foreign(
+                    concerns,
+                    "an initial content value of storage that is no scalar leaf of a formal or declared call result",
+                ));
+            }
+            let owner = self.root_kind(root, concerns)?;
+            let mut bound_at_entry = || -> Checked<bool> {
+                if entry_valid.len() < tables.places.len() {
+                    entry_valid.resize(tables.places.len(), 0);
+                }
+                let mut chain: [ExactPlaceId; 16] = [place; 16];
+                let mut chain_len = 0usize;
+                let mut overflow: Vec<ExactPlaceId> = Vec::new();
+                let mut cursor = place;
+                let mut result = true;
+                loop {
+                    let slot = index(cursor.get());
+                    let state = entry_valid.get(slot).copied().unwrap_or(0);
+                    if state != 0 {
+                        result = state == 1;
+                        break;
+                    }
+                    let place_row = tables.places.checked(cursor, self.machine, concerns)?;
+                    match place_row.origin {
+                        terminal_check_tables::bindings::PlaceOrigin::Root(_) => {
+                            if slot < entry_valid.len() {
+                                entry_valid[slot] = 1;
+                            }
+                            break;
+                        }
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            parent,
+                            segment,
+                        } => {
+                            if !terminal_check_tables::bindings::entry_snapshot_segment(
+                                segment,
+                                owner,
+                                &tables.values,
+                            ) {
+                                result = false;
+                                if slot < entry_valid.len() {
+                                    entry_valid[slot] = 2;
+                                }
+                                break;
+                            }
+                            if chain_len < chain.len() {
+                                chain[chain_len] = cursor;
+                                chain_len += 1;
+                            } else {
+                                overflow.push(cursor);
+                            }
+                            cursor = parent;
+                        }
+                    }
+                }
+                let tag = if result { 1u8 } else { 2u8 };
+                for &visited in &chain[..chain_len] {
+                    let slot = index(visited.get());
+                    if slot < entry_valid.len() {
+                        entry_valid[slot] = tag;
+                    }
+                }
+                for visited in overflow {
+                    let slot = index(visited.get());
+                    if slot < entry_valid.len() {
+                        entry_valid[slot] = tag;
+                    }
+                }
+                Ok(result)
             };
             let (supported, block_entry) = match after {
                 None => match owner {
-                    StructuralPlaceKind::Parameter { .. } => (bound_at_entry(), None),
+                    StructuralPlaceKind::Parameter { .. } => (bound_at_entry()?, None),
                     StructuralPlaceKind::BlockParameter { block, .. } => (
                         terminal_psi::StructuralParameterDeclaration::find_by_place(
                             &self.block(block)?.structural_parameters,
-                            leaf.root,
+                            root,
                         )
                         .is_some_and(|formal| {
                             terminal_psi::structural_access_covers(
                                 formal.access,
                                 terminal_psi::StructuralAccess::SharedBorrow,
                             )
-                        }) && bound_at_entry(),
+                        }) && bound_at_entry()?,
                         Some(block),
                     ),
                     StructuralPlaceKind::Result
@@ -239,38 +313,43 @@ impl<'a> Storage<'a> {
                     | StructuralPlaceKind::TrivialAffineLocal { .. } => (false, None),
                 },
                 Some(call) => {
-                    let already_checked = last_direct_call_root == Some((call, leaf.root))
-                        || last_call_captured
-                            .as_ref()
-                            .is_some_and(|(prev_call, prev)| {
-                                *prev_call == call
-                                    && prev.root == leaf.root
-                                    && leaf.segments.starts_with(&prev.segments)
-                            });
-                    if !already_checked {
-                        let captured = self.call_content_boundary(tables, call, &leaf, concerns)?;
-                        if captured.segments.is_empty()
-                            && matches!(
-                                owner,
-                                StructuralPlaceKind::OperationResult { producer, .. }
-                                    if producer == call
-                            )
-                        {
-                            last_direct_call_root = Some((call, leaf.root));
-                        } else {
-                            last_call_captured = Some((call, captured));
+                    if last_direct_call_root != Some((call, root)) {
+                        let leaf = lineage(self.machine, &tables.places, place)?;
+                        let already_checked =
+                            last_call_captured
+                                .as_ref()
+                                .is_some_and(|(prev_call, prev)| {
+                                    *prev_call == call
+                                        && prev.root == leaf.root
+                                        && leaf.segments.starts_with(&prev.segments)
+                                });
+                        if !already_checked {
+                            let captured =
+                                self.call_content_boundary(tables, call, &leaf, concerns)?;
+                            if captured.segments.is_empty()
+                                && matches!(
+                                    owner,
+                                    StructuralPlaceKind::OperationResult { producer, .. }
+                                        if producer == call
+                                )
+                            {
+                                last_direct_call_root = Some((call, root));
+                            } else {
+                                last_call_captured = Some((call, captured));
+                            }
                         }
                     }
                     (true, None)
                 }
             };
-            if !supported
-                || !matches!(self.shape(&leaf, concerns)?, Shape::Scalar(declared) if declared == row.scalar_type)
-            {
-                return Err(self.foreign(concerns,
-                    "an initial content value of storage that is no scalar leaf of a formal or declared call result"));
+            if !supported {
+                return Err(self.foreign(
+                    concerns,
+                    "an initial content value of storage that is no scalar leaf of a formal or declared call result",
+                ));
             }
             if let Some(block) = block_entry {
+                let leaf = lineage(self.machine, &tables.places, place)?;
                 // A scalar behind a provider reference is fresh on every read:
                 // its permission names no address a later read could observe.
                 let has_referent = leaf
@@ -302,7 +381,6 @@ impl<'a> Storage<'a> {
                         .record_entry_raw(backed.place, value);
                 }
             }
-            segments = leaf.segments;
         }
         for block_observations in &mut self.forming().observations {
             block_observations.finalize_entries();
@@ -313,7 +391,7 @@ impl<'a> Storage<'a> {
     /// A case name stands for one declared case of a sum an invocation formal
     /// supplies at entry, or a call establishes at its normal return. A block
     /// formal is bound anew on each arrival, and nothing names its case yet.
-    fn case_name_is_declared(
+    fn case_name_is_declared_indexed(
         &self,
         tables: &MachineTables,
         value: ValueId,
@@ -321,27 +399,12 @@ impl<'a> Storage<'a> {
         place: ExactPlaceId,
         case: StructuralCaseId,
         after: Option<OperationId>,
+        place_shapes: &mut PlaceShapeTable<'a>,
     ) -> Checked<()> {
         let concerns = Construct::Value(value);
-        let sum = lineage(self.machine, &tables.places, place)?;
-        let supported = match after {
-            None => {
-                let owner = self.root_kind(sum.root, concerns)?;
-                matches!(owner, StructuralPlaceKind::Parameter { .. })
-                    && sum.segments.iter().all(|&segment| {
-                        terminal_check_tables::bindings::entry_snapshot_segment(
-                            segment,
-                            owner,
-                            &tables.values,
-                        )
-                    })
-            }
-            Some(call) => {
-                self.call_content_boundary(tables, call, &sum, concerns)?;
-                true
-            }
-        };
-        let declared = match self.shape(&sum, concerns)? {
+        let (resolved_shape, root) =
+            self.shape_of_place_indexed(tables, place, concerns, place_shapes)?;
+        let declared = match resolved_shape {
             Shape::Typed(sum_type) => matches!(
                 &self.declaration(sum_type, concerns)?.shape,
                 terminal_psi::sum_or_mixed_shape_pattern!(cases)
@@ -353,7 +416,50 @@ impl<'a> Storage<'a> {
             | Shape::View
             | Shape::Payload(_) => false,
         };
-        if !supported || !declared || scalar_type != ScalarType::Boolean {
+        if !declared || scalar_type != ScalarType::Boolean {
+            return Err(self.foreign(
+                concerns,
+                "a case name of storage that is no sum of a formal or declared call result, or of a case it does not declare",
+            ));
+        }
+        let supported = match after {
+            None => {
+                let owner = self.root_kind(root, concerns)?;
+                if !matches!(owner, StructuralPlaceKind::Parameter { .. }) {
+                    false
+                } else {
+                    let mut cursor = place;
+                    let mut valid = true;
+                    loop {
+                        let place_row = tables.places.checked(cursor, self.machine, concerns)?;
+                        match place_row.origin {
+                            terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                            terminal_check_tables::bindings::PlaceOrigin::Projection {
+                                parent,
+                                segment,
+                            } => {
+                                if !terminal_check_tables::bindings::entry_snapshot_segment(
+                                    segment,
+                                    owner,
+                                    &tables.values,
+                                ) {
+                                    valid = false;
+                                    break;
+                                }
+                                cursor = parent;
+                            }
+                        }
+                    }
+                    valid
+                }
+            }
+            Some(call) => {
+                let sum = lineage(self.machine, &tables.places, place)?;
+                self.call_content_boundary(tables, call, &sum, concerns)?;
+                true
+            }
+        };
+        if !supported {
             return Err(self.foreign(
                 concerns,
                 "a case name of storage that is no sum of a formal or declared call result, or of a case it does not declare",
@@ -410,6 +516,7 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         operation: &Operation,
+        place_shapes: &mut PlaceShapeTable<'a>,
     ) -> Checked<Vec<Proposition>> {
         if !self.plan.has_type_clauses_or_domains {
             return Ok(Vec::new());
@@ -624,58 +731,126 @@ impl<'a> Storage<'a> {
             .locate(ProgramPoint::AfterOperation(operation.id))?;
         let mut premises = Vec::new();
         let mut last_root_quals: Option<(PlaceId, bool, bool)> = None;
+        let mut established_places = InlineBitset::new();
+        let mut non_referent_direct_places = InlineBitset::new();
+        let mut last_root_borrowed_arrival: Option<(PlaceId, bool)> = None;
         for owner_place in owner_places {
-            let owner = lineage(self.machine, &tables.places, owner_place)?;
-            let Shape::Typed(data) = self.shape(&owner, concerns)? else {
+            let (Shape::Typed(data), root) =
+                self.shape_of_place_indexed(tables, owner_place, concerns, place_shapes)?
+            else {
                 continue;
             };
-            let clauses = if self.plan.type_clauses.has_direct(data) {
+            let has_direct_clauses = self.plan.type_clauses.has_direct(data);
+            let (has_whole, has_projected) = match last_root_quals {
+                Some((prev_root, whole, projected)) if prev_root == root => (whole, projected),
+                _ => {
+                    let (whole, projected) = self.root_qualifications_presence(root, concerns)?;
+                    last_root_quals = Some((root, whole, projected));
+                    (whole, projected)
+                }
+            };
+            let owner_row = tables.places.checked(owner_place, self.machine, concerns)?;
+            let is_root = matches!(
+                owner_row.origin,
+                terminal_check_tables::bindings::PlaceOrigin::Root(_)
+            );
+            let may_have_domain = (has_whole && is_root) || (has_projected && !is_root);
+            if !has_direct_clauses && !may_have_domain {
+                continue;
+            }
+            let clauses = if has_direct_clauses {
                 self.clauses_of(data, concerns)?
             } else {
                 &[][..]
             };
-            let has_case_segment = owner
-                .segments
-                .iter()
-                .any(|segment| matches!(segment, Segment::Case(_)));
-            let domain_predicates = if !has_case_segment {
-                let (has_whole, has_projected) = match last_root_quals {
-                    Some((root, whole, projected)) if root == owner.root => (whole, projected),
-                    _ => {
-                        let (whole, projected) =
-                            self.root_qualifications_presence(owner.root, concerns)?;
-                        last_root_quals = Some((owner.root, whole, projected));
-                        (whole, projected)
+            let owner_slot = usize::try_from(owner_place.get() - 1).unwrap_or(usize::MAX);
+            // Fast scan of ancestor flags without allocating `Lineage`.
+            let (has_case_segment, has_referent_segment, owner_depth, parent_established) =
+                match owner_row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => {
+                        (false, false, 0, false)
+                    }
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent,
+                        segment,
+                    } => {
+                        let parent_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
+                        let parent_est = !matches!(segment, Segment::Referent)
+                            && established_places.contains(parent_slot);
+                        if !may_have_domain
+                            && parent_est
+                            && non_referent_direct_places.contains(parent_slot)
+                        {
+                            (false, false, 0, true)
+                        } else {
+                            let mut has_case = matches!(segment, Segment::Case(_));
+                            let mut has_ref = matches!(segment, Segment::Referent);
+                            let mut depth = 1usize;
+                            let mut at = parent;
+                            for _ in 0..tables.places.len() {
+                                let row = tables.places.checked(at, self.machine, concerns)?;
+                                match row.origin {
+                                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                                        parent: next,
+                                        segment: seg,
+                                    } => {
+                                        if matches!(seg, Segment::Case(_)) {
+                                            has_case = true;
+                                        }
+                                        if matches!(seg, Segment::Referent) {
+                                            has_ref = true;
+                                        }
+                                        depth += 1;
+                                        at = next;
+                                    }
+                                }
+                            }
+                            (has_case, has_ref, depth, parent_est)
+                        }
                     }
                 };
-                if (has_whole && owner.segments.is_empty())
-                    || (has_projected && !owner.segments.is_empty())
-                {
-                    self.declared_domain_predicates(&owner, data, concerns)?
-                } else {
-                    Vec::new()
-                }
+            let mut owner_lineage: Option<Lineage> = None;
+            let domain_predicates = if !has_case_segment && may_have_domain {
+                let owner = owner_lineage.get_or_insert(lineage(
+                    self.machine,
+                    &tables.places,
+                    owner_place,
+                )?);
+                self.declared_domain_predicates(owner, data, concerns)?
             } else {
                 Vec::new()
             };
             if clauses.is_empty() && domain_predicates.is_empty() {
                 continue;
             }
-            let direct_result_owner = direct_result_root == Some(owner.root);
-            let owner_established_by_call = if direct_result_owner {
+            let direct_result_owner = direct_result_root == Some(root);
+            let is_borrowed_arrival = match last_root_borrowed_arrival {
+                Some((prev_root, borrowed)) if prev_root == root => borrowed,
+                _ => {
+                    let borrowed = self.is_borrowed_arrival(root, concerns)?;
+                    last_root_borrowed_arrival = Some((root, borrowed));
+                    borrowed
+                }
+            };
+            let owner_established_by_call = if direct_result_owner || parent_established {
                 true
-            } else if self.cleanup_writes.is_empty() && !owner.segments.contains(&Segment::Referent)
-            {
-                let owner_backing = if !self.is_borrowed_arrival(owner.root, concerns)? {
+            } else if !has_referent_segment {
+                let owner = owner_lineage.get_or_insert(lineage(
+                    self.machine,
+                    &tables.places,
+                    owner_place,
+                )?);
+                let owner_backing = if !is_borrowed_arrival {
                     Some(Backing::direct(owner.clone()))
                 } else {
-                    let resolved = self.backing(references, &owner, block, up_to, concerns)?;
+                    let resolved = self.backing(references, owner, block, up_to, concerns)?;
                     resolved.single_place().is_some().then_some(resolved)
                 };
                 owner_backing.is_some_and(|backing| {
                     let crossed =
                         super::super::bitset::CrossedEntries::new(self.graph.block_count());
-                    let asked_owner = Asked::Contents(&owner);
+                    let asked_owner = Asked::Contents(owner);
                     self.reaching_writes_rev(block, up_to, &backing)
                         .find(|(_, row)| asked_owner.ended_by(self, &backing, row, &crossed))
                         .is_some_and(|(_, row)| {
@@ -687,27 +862,34 @@ impl<'a> Storage<'a> {
             } else {
                 false
             };
+            let owner_is_direct_established =
+                owner_established_by_call && !has_referent_segment && !is_borrowed_arrival;
+            if owner_established_by_call {
+                established_places.insert(owner_slot);
+            }
+            if !has_referent_segment {
+                non_referent_direct_places.insert(owner_slot);
+            }
+            let mut returned = ReturnedOwner {
+                storage: self,
+                references,
+                tables,
+                block,
+                up_to,
+                concerns,
+                operation: operation.id,
+                owner_root: root,
+                owner_place,
+                owner_type: data,
+                owner_has_referent: has_referent_segment,
+                owner_depth,
+                owner_lineage: &mut owner_lineage,
+                call_values: values,
+                call_cases: cases,
+                owner_established_by_call,
+                owner_is_direct_established,
+            };
             for clause in clauses {
-                let mut returned = ReturnedOwner {
-                    held: Held {
-                        point: Some(ProgramPoint::AfterOperation(operation.id)),
-                        storage: self,
-                        references,
-                        tables,
-                        place: &owner,
-                        block,
-                        up_to,
-                        concerns,
-                        recast_bounds: None,
-                    },
-                    operation: operation.id,
-                    owner_place,
-                    owner_depth: owner.segments.len(),
-                    call_values: values,
-                    call_cases: cases,
-                    direct_result_owner,
-                    owner_established_by_call,
-                };
                 match crate::substitute(clause, &mut returned) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
                     Ok(premise) => premises.push(premise),
@@ -716,26 +898,6 @@ impl<'a> Storage<'a> {
                 }
             }
             for predicate in domain_predicates {
-                let mut returned = ReturnedOwner {
-                    held: Held {
-                        point: Some(ProgramPoint::AfterOperation(operation.id)),
-                        storage: self,
-                        references,
-                        tables,
-                        place: &owner,
-                        block,
-                        up_to,
-                        concerns,
-                        recast_bounds: None,
-                    },
-                    operation: operation.id,
-                    owner_place,
-                    owner_depth: owner.segments.len(),
-                    call_values: values,
-                    call_cases: cases,
-                    direct_result_owner,
-                    owner_established_by_call,
-                };
                 let mut adapted = super::super::establishment::SubjectBindings {
                     subject: predicate.subject,
                     inner: &mut returned,
@@ -747,6 +909,12 @@ impl<'a> Storage<'a> {
                     Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 }
             }
+        }
+        if premises.len() > 1 {
+            if !premises.is_sorted() {
+                premises.sort();
+            }
+            premises.dedup();
         }
         Ok(premises)
     }
@@ -788,10 +956,12 @@ impl<'a> Storage<'a> {
     ///   and write-only formals leave case tests unstated.
     ///
     /// The passes can state one clause twice; the copy is dropped.
-    pub(crate) fn entry_type_premises(
+    pub(crate) fn entry_type_premises_reusing(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
+        pool: &mut ReachingPool,
+        place_shapes: &mut PlaceShapeTable<'a>,
     ) -> Checked<Vec<(BlockId, Proposition)>> {
         if !self.plan.has_type_clauses_or_domains {
             return Ok(Vec::new());
@@ -800,9 +970,10 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Machine;
         let mut premises = Vec::new();
         let mut owners = Vec::new();
-        let mut seen_entry_places = InlineBitset::new();
+        // Per-place state: 0 = unseen, 1 = inserted (above any Case), 2 = under a Case segment.
+        let mut entry_anc_state: Vec<u8> = vec![0u8; tables.places.len()];
         let mut owner_places: Vec<(BlockId, ExactPlaceId)> = Vec::new();
-        let mut ancestors: Vec<ExactPlaceId> = Vec::new();
+        let mut ancestors: Vec<(ExactPlaceId, bool)> = Vec::new();
         let mut last_root_info: Option<(PlaceId, bool, bool, bool)> = None;
         let mut root_may_emit = |root: PlaceId| -> Checked<bool> {
             let (has_whole, has_projected, has_subtree) = match last_root_info {
@@ -817,78 +988,112 @@ impl<'a> Storage<'a> {
             };
             Ok(has_whole || has_projected || has_subtree)
         };
-        for (slot, held) in self.boundaries.entry.iter().enumerate() {
-            if held.is_none() {
-                continue;
+        let mut collect_ancestors_above_case = |start_place: ExactPlaceId,
+                                                block: BlockId,
+                                                is_readable_entry_param: bool,
+                                                entry_anc_state: &mut [u8],
+                                                owner_places: &mut Vec<(BlockId, ExactPlaceId)>|
+         -> Checked<()> {
+            let start_slot = usize::try_from(start_place.get() - 1).unwrap_or(usize::MAX);
+            if entry_anc_state.get(start_slot).copied().unwrap_or(0) != 0 {
+                return Ok(());
             }
-            let place = ExactPlaceId::new(slot as u64 + 1)
-                .ok_or_else(|| self.foreign(concerns, "a storage content identity overflow"))?;
-            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
-            if !root_may_emit(root)? {
-                continue;
-            }
-            let (block, formals) = match self.root_kind(root, concerns)? {
-                StructuralPlaceKind::Parameter { .. } => (
-                    self.lowered.entry,
-                    self.lowered.structural_parameters.as_slice(),
-                ),
-                StructuralPlaceKind::BlockParameter { block, .. } => {
-                    (block, self.block(block)?.structural_parameters.as_slice())
+            ancestors.clear();
+            let mut at = start_place;
+            let mut parent_blocked = false;
+            for _ in 0..tables.places.len() {
+                let at_slot = usize::try_from(at.get() - 1).unwrap_or(usize::MAX);
+                let state = entry_anc_state.get(at_slot).copied().unwrap_or(0);
+                if state != 0 {
+                    parent_blocked = state == 2;
+                    break;
                 }
-                StructuralPlaceKind::Result
-                | StructuralPlaceKind::OperationResult { .. }
-                | StructuralPlaceKind::ByteSequenceLiteral { .. }
-                | StructuralPlaceKind::ProviderAttachment { .. }
-                | StructuralPlaceKind::TrivialAffineLocal { .. } => continue,
-            };
-            if terminal_psi::StructuralParameterDeclaration::find_by_place(formals, root).is_none()
-            {
-                continue;
+                let row = tables.places.checked(at, self.machine, concerns)?;
+                match row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => {
+                        ancestors.push((at, false));
+                        break;
+                    }
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent: next,
+                        segment,
+                    } => {
+                        ancestors.push((at, matches!(segment, Segment::Case(_))));
+                        at = next;
+                    }
+                }
             }
+            let ok_tag = if is_readable_entry_param { 1u8 } else { 3u8 };
+            let mut blocked = parent_blocked;
+            for &(anc, is_case) in ancestors.iter().rev() {
+                if is_case {
+                    blocked = true;
+                }
+                let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
+                if anc_slot < entry_anc_state.len() {
+                    entry_anc_state[anc_slot] = if blocked { 2 } else { ok_tag };
+                }
+                if !blocked {
+                    owner_places.push((block, anc));
+                }
+            }
+            Ok(())
+        };
+        for &(place, _) in &self.boundaries.entry_values {
             let leaf_row = tables.places.checked(place, self.machine, concerns)?;
             let terminal_check_tables::bindings::PlaceOrigin::Projection { parent, .. } =
                 leaf_row.origin
             else {
                 continue;
             };
-            ancestors.clear();
-            let mut at = parent;
-            for _ in 0..tables.places.len() {
-                ancestors.push(at);
-                let row = tables.places.checked(at, self.machine, concerns)?;
-                match row.origin {
-                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
-                    terminal_check_tables::bindings::PlaceOrigin::Projection {
-                        parent: next,
-                        ..
-                    } => at = next,
-                }
+            let parent_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
+            if entry_anc_state.get(parent_slot).copied().unwrap_or(0) != 0 {
+                continue;
             }
-            let is_entry = block == entry;
-            for (depth, &anc) in ancestors.iter().rev().enumerate() {
-                if depth > 0 {
-                    let row = tables.places.checked(anc, self.machine, concerns)?;
-                    if matches!(
-                        row.origin,
-                        terminal_check_tables::bindings::PlaceOrigin::Projection {
-                            segment: Segment::Case(_),
-                            ..
-                        }
-                    ) {
-                        break;
-                    }
-                }
-                if is_entry {
-                    let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
-                    if seen_entry_places.insert(anc_slot) {
-                        owner_places.push((block, anc));
-                    }
-                } else {
-                    owner_places.push((block, anc));
-                }
+            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
+            if !root_may_emit(root)? {
+                continue;
             }
+            let (block, formals, is_entry_param) = match self.root_kind(root, concerns)? {
+                StructuralPlaceKind::Parameter { .. } => (
+                    self.lowered.entry,
+                    self.lowered.structural_parameters.as_slice(),
+                    true,
+                ),
+                StructuralPlaceKind::BlockParameter { block, .. } => (
+                    block,
+                    self.block(block)?.structural_parameters.as_slice(),
+                    false,
+                ),
+                StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => continue,
+            };
+            let Some(formal) =
+                terminal_psi::StructuralParameterDeclaration::find_by_place(formals, root)
+            else {
+                continue;
+            };
+            let is_readable_entry_param = is_entry_param
+                && terminal_psi::structural_access_covers(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                );
+            collect_ancestors_above_case(
+                parent,
+                block,
+                is_readable_entry_param,
+                &mut entry_anc_state,
+                &mut owner_places,
+            )?;
         }
         for case in &self.boundaries.entry_cases {
+            let case_slot = usize::try_from(case.place.get() - 1).unwrap_or(usize::MAX);
+            if entry_anc_state.get(case_slot).copied().unwrap_or(0) != 0 {
+                continue;
+            }
             let root =
                 super::super::lineage::root_of_place(self.machine, &tables.places, case.place)?;
             if !root_may_emit(root)? {
@@ -912,47 +1117,19 @@ impl<'a> Storage<'a> {
             }) {
                 continue;
             }
-            ancestors.clear();
-            let mut at = case.place;
-            for _ in 0..tables.places.len() {
-                ancestors.push(at);
-                let row = tables.places.checked(at, self.machine, concerns)?;
-                match row.origin {
-                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
-                    terminal_check_tables::bindings::PlaceOrigin::Projection {
-                        parent: next,
-                        ..
-                    } => at = next,
-                }
-            }
-            let is_entry = self.lowered.entry == entry;
-            for (depth, &anc) in ancestors.iter().rev().enumerate() {
-                if depth > 0 {
-                    let row = tables.places.checked(anc, self.machine, concerns)?;
-                    if matches!(
-                        row.origin,
-                        terminal_check_tables::bindings::PlaceOrigin::Projection {
-                            segment: Segment::Case(_),
-                            ..
-                        }
-                    ) {
-                        break;
-                    }
-                }
-                if is_entry {
-                    let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
-                    if seen_entry_places.insert(anc_slot) {
-                        owner_places.push((self.lowered.entry, anc));
-                    }
-                } else {
-                    owner_places.push((self.lowered.entry, anc));
-                }
-            }
+            collect_ancestors_above_case(
+                case.place,
+                self.lowered.entry,
+                true,
+                &mut entry_anc_state,
+                &mut owner_places,
+            )?;
         }
         // A formal whose clauses observe non-scalar properties such as
-        // `align_of(self.cell)` has no entry scalar leaf in `boundaries.entry`.
-        // Seed every readable formal (and nested records or shared references)
-        // that declares a data clause or domain predicate.
+        // `align_of(self.cell)` or byte predicates has no entry scalar leaf in
+        // `boundaries.entry`. Every formal with any entry scalar leaf or entry
+        // case was already collected into `owner_places` above, so only walk
+        // formals carrying domain qualifications or non-scalar clauses.
         let mut visited = Vec::new();
         for formal in &self.lowered.structural_parameters {
             if !terminal_psi::structural_access_covers(
@@ -1075,17 +1252,19 @@ impl<'a> Storage<'a> {
                         .contains(usize::try_from(place.get() - 1).unwrap_or(usize::MAX))
             });
         }
-        for (block, owner_place) in owner_places {
-            owners.push((block, lineage(self.machine, &tables.places, owner_place)?));
-        }
-        // Track only entry-block owners that hit an implication or an unresolved
-        // binding during `EntryOwner` substitution. Leaves whose prefixes are all
-        // seeded in `owners` (guaranteed when `boundaries.entry` holds the leaf)
-        // and absent from `uncovered_entry_owners` already have every applicable
-        // clause/domain emitted without running per-leaf CFG reaching walks below.
-        let mut uncovered_entry_owners: Vec<Lineage> = Vec::new();
+        let direct_entry_eligible =
+            self.plan.has_type_clauses_or_domains && self.graph.predecessors(entry)?.is_empty();
         let mut last_entry_quals: Option<(PlaceId, bool, bool)> = None;
-        for (block, owner) in owners {
+        let formal_owners = owners;
+        let mut owners: Vec<(
+            BlockId,
+            PlaceId,
+            Option<Lineage>,
+            Option<ExactPlaceId>,
+            StructuralTypeId,
+            bool,
+        )> = Vec::with_capacity(formal_owners.len() + owner_places.len());
+        for (block, owner) in formal_owners {
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
             };
@@ -1100,6 +1279,50 @@ impl<'a> Storage<'a> {
             };
             let check_domain = (has_whole && owner.segments.is_empty())
                 || (has_projected && !owner.segments.is_empty());
+            if !self.plan.type_clauses.has_direct(data) && !check_domain {
+                continue;
+            }
+            let root = owner.root;
+            owners.push((block, root, Some(owner), None, data, check_domain));
+        }
+        for (block, owner_place) in owner_places {
+            let (Shape::Typed(data), root) =
+                self.shape_of_place_indexed(tables, owner_place, concerns, place_shapes)?
+            else {
+                continue;
+            };
+            let has_direct = self.plan.type_clauses.has_direct(data);
+            let (has_whole, has_projected) = match last_entry_quals {
+                Some((prev_root, whole, projected)) if prev_root == root => (whole, projected),
+                _ => {
+                    let (whole, projected) = self.root_qualifications_presence(root, concerns)?;
+                    last_entry_quals = Some((root, whole, projected));
+                    (whole, projected)
+                }
+            };
+            let is_root = matches!(
+                tables
+                    .places
+                    .checked(owner_place, self.machine, concerns)?
+                    .origin,
+                terminal_check_tables::bindings::PlaceOrigin::Root(_)
+            );
+            let check_domain = (has_whole && is_root) || (has_projected && !is_root);
+            if !has_direct && !check_domain {
+                continue;
+            }
+            owners.push((block, root, None, Some(owner_place), data, check_domain));
+        }
+        // Track only entry-block owners that hit an unbound case (or unresolved
+        // non-direct binding) during `EntryOwner` substitution. When
+        // `direct_entry_eligible` holds, `EntryOwner` with
+        // `substitute_observed_premise` already emits a superset of every
+        // premise `Observed` could derive for any non-Case, non-Referent,
+        // `SharedBorrow` leaf in `boundaries.entry` unless `case()` returned
+        // `Unproved` (where `Held::case_at` may still close a 1-case sum).
+        let mut uncovered_entry_owners: Vec<Lineage> = Vec::new();
+        let mut uncovered_roots = InlineBitset::new();
+        for (block, owner_root, mut owner_lineage, owner_place, data, check_domain) in owners {
             let clauses = if self.plan.type_clauses.has_direct(data) {
                 self.clauses_of(data, concerns)?
             } else {
@@ -1108,17 +1331,37 @@ impl<'a> Storage<'a> {
             if clauses.is_empty() && !check_domain {
                 continue;
             }
+            let use_observed_premise = block == entry && direct_entry_eligible;
             let mut needs_leaf_walk = false;
             for clause in clauses {
                 let mut entry_owner = EntryOwner {
                     storage: self,
                     tables,
-                    place: &owner,
+                    owner_root,
+                    place: &mut owner_lineage,
+                    owner_place,
+                    owner_type: data,
+                    had_unbound_case: false,
                 };
-                match crate::substitute(clause, &mut entry_owner) {
-                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                let substituted = if use_observed_premise {
+                    crate::substitute_observed_premise(clause, &mut entry_owner)
+                } else {
+                    crate::substitute(clause, &mut entry_owner)
+                };
+                match substituted {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {
+                        if use_observed_premise && entry_owner.had_unbound_case {
+                            needs_leaf_walk = true;
+                        }
+                    }
                     Ok(premise) => {
-                        if block == entry && matches!(premise, Proposition::Implication { .. }) {
+                        if use_observed_premise {
+                            if entry_owner.had_unbound_case {
+                                needs_leaf_walk = true;
+                            }
+                        } else if block == entry
+                            && matches!(premise, Proposition::Implication { .. })
+                        {
                             needs_leaf_walk = true;
                         }
                         premises.push((block, premise));
@@ -1127,7 +1370,11 @@ impl<'a> Storage<'a> {
                     // does not serve, leaves the clause unstated: no
                     // premise, and nothing assumed in its place.
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
-                        if block == entry {
+                        if use_observed_premise {
+                            if entry_owner.had_unbound_case {
+                                needs_leaf_walk = true;
+                            }
+                        } else if block == entry {
                             needs_leaf_walk = true;
                         }
                     }
@@ -1135,7 +1382,15 @@ impl<'a> Storage<'a> {
                 }
             }
             let domain_predicates = if check_domain {
-                self.declared_domain_predicates(&owner, data, concerns)?
+                let owner = match owner_lineage.as_ref() {
+                    Some(existing) => existing,
+                    None => owner_lineage.insert(lineage(
+                        self.machine,
+                        &tables.places,
+                        owner_place.expect("lazy owner has exact place"),
+                    )?),
+                };
+                self.declared_domain_predicates(owner, data, concerns)?
             } else {
                 Vec::new()
             };
@@ -1143,22 +1398,45 @@ impl<'a> Storage<'a> {
                 let mut entry_owner = EntryOwner {
                     storage: self,
                     tables,
-                    place: &owner,
+                    owner_root,
+                    place: &mut owner_lineage,
+                    owner_place,
+                    owner_type: data,
+                    had_unbound_case: false,
                 };
                 let mut adapted = super::super::establishment::SubjectBindings {
                     subject: predicate.subject,
                     inner: &mut entry_owner,
                 };
-                match crate::substitute(&predicate.proposition, &mut adapted) {
-                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                let substituted = if use_observed_premise {
+                    crate::substitute_observed_premise(&predicate.proposition, &mut adapted)
+                } else {
+                    crate::substitute(&predicate.proposition, &mut adapted)
+                };
+                match substituted {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {
+                        if use_observed_premise && entry_owner.had_unbound_case {
+                            needs_leaf_walk = true;
+                        }
+                    }
                     Ok(premise) => {
-                        if block == entry && matches!(premise, Proposition::Implication { .. }) {
+                        if use_observed_premise {
+                            if entry_owner.had_unbound_case {
+                                needs_leaf_walk = true;
+                            }
+                        } else if block == entry
+                            && matches!(premise, Proposition::Implication { .. })
+                        {
                             needs_leaf_walk = true;
                         }
                         premises.push((block, premise));
                     }
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
-                        if block == entry {
+                        if use_observed_premise {
+                            if entry_owner.had_unbound_case {
+                                needs_leaf_walk = true;
+                            }
+                        } else if block == entry {
                             needs_leaf_walk = true;
                         }
                     }
@@ -1166,17 +1444,69 @@ impl<'a> Storage<'a> {
                 }
             }
             if needs_leaf_walk {
+                uncovered_roots.insert(index(owner_root.get()));
+                let owner = match owner_lineage {
+                    Some(existing) => existing,
+                    None => lineage(
+                        self.machine,
+                        &tables.places,
+                        owner_place.expect("lazy owner has exact place"),
+                    )?,
+                };
                 uncovered_entry_owners.push(owner);
             }
         }
-        let direct_entry_eligible = self.plan.has_type_clauses_or_domains
-            && self.cleanup_writes.is_empty()
-            && self.graph.predecessors(entry)?.is_empty();
-        for (value, row) in tables.values.iter() {
-            let ValueOrigin::StorageContent { place, after: None } = row.origin else {
-                continue;
+        let mut seen_l2_parents = InlineBitset::new();
+        let mut last_l2_root_provider: Option<(PlaceId, bool)> = None;
+        for &(place, value) in &self.boundaries.entry_values {
+            let first_row = tables.places.checked(place, self.machine, concerns)?;
+            if let terminal_check_tables::bindings::PlaceOrigin::Projection { parent, segment } =
+                first_row.origin
+            {
+                let parent_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
+                if direct_entry_eligible
+                    && uncovered_roots.is_empty()
+                    && !matches!(segment, Segment::Case(_))
+                    && entry_anc_state.get(parent_slot).copied().unwrap_or(0) == 1
+                {
+                    continue;
+                }
+                if !matches!(segment, Segment::Case(_) | Segment::Referent)
+                    && seen_l2_parents.contains(parent_slot)
+                {
+                    continue;
+                }
+            }
+            let mut cursor = place;
+            let mut depth = 0usize;
+            let mut has_case = false;
+            let mut found_root: Option<PlaceId> = None;
+            let mut direct_parent: Option<ExactPlaceId> = None;
+            for _ in 0..tables.places.len() {
+                let place_row = tables.places.checked(cursor, self.machine, concerns)?;
+                match place_row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(root) => {
+                        found_root = Some(root);
+                        break;
+                    }
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent,
+                        segment,
+                    } => {
+                        if depth == 0 {
+                            direct_parent = Some(parent);
+                        }
+                        if matches!(segment, Segment::Case(_)) {
+                            has_case = true;
+                        }
+                        depth += 1;
+                        cursor = parent;
+                    }
+                }
+            }
+            let Some(root) = found_root else {
+                return Err(self.foreign(concerns, "a storage place cycle has no root"));
             };
-            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
             // Every formal arrives with an established value. Its standing
             // predicates apply to those entry versions, including the untouched
             // siblings of a write-only replacement. Observing storage requires
@@ -1193,61 +1523,24 @@ impl<'a> Storage<'a> {
             {
                 continue;
             }
+            let formal_is_readable = terminal_psi::structural_access_covers(
+                formal.access,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            );
             if direct_entry_eligible
-                && uncovered_entry_owners.is_empty()
-                && terminal_psi::structural_access_covers(
-                    formal.access,
-                    terminal_psi::StructuralAccess::SharedBorrow,
-                )
-                && self
-                    .boundaries
-                    .entry
-                    .get(index(place.get()))
-                    .is_some_and(Option::is_some)
+                && depth > 0
+                && !has_case
+                && !uncovered_roots.contains(index(root.get()))
+                && formal_is_readable
             {
-                let mut cursor = place;
-                let mut depth = 0usize;
-                let mut direct_path = true;
-                for _ in 0..tables.places.len() {
-                    let Some(place_row) = tables.places.get(cursor) else {
-                        direct_path = false;
-                        break;
-                    };
-                    match place_row.origin {
-                        terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
-                        terminal_check_tables::bindings::PlaceOrigin::Projection {
-                            parent,
-                            segment,
-                        } => {
-                            if matches!(segment, Segment::Case(_) | Segment::Referent) {
-                                direct_path = false;
-                                break;
-                            }
-                            depth += 1;
-                            cursor = parent;
-                        }
-                    }
-                }
-                if direct_path && depth > 0 {
-                    continue;
-                }
+                continue;
             }
             let leaf = lineage(self.machine, &tables.places, place)?;
+            let has_referent = leaf.segments.contains(&Segment::Referent);
             if direct_entry_eligible
-                && !leaf.segments.is_empty()
-                && !leaf
-                    .segments
-                    .iter()
-                    .any(|segment| matches!(segment, Segment::Case(_) | Segment::Referent))
-                && terminal_psi::structural_access_covers(
-                    formal.access,
-                    terminal_psi::StructuralAccess::SharedBorrow,
-                )
-                && self
-                    .boundaries
-                    .entry
-                    .get(index(place.get()))
-                    .is_some_and(Option::is_some)
+                && depth > 0
+                && !has_case
+                && formal_is_readable
                 && !uncovered_entry_owners.iter().any(|candidate| {
                     candidate.root == leaf.root
                         && candidate.segments.len() < leaf.segments.len()
@@ -1257,19 +1550,56 @@ impl<'a> Storage<'a> {
                 continue;
             }
             if direct_entry_eligible
-                && !leaf.segments.contains(&Segment::Referent)
                 && formal.qualifications.is_empty()
                 && formal.projected_qualifications.is_empty()
                 && !self.path_has_any_direct_clause(&leaf, Construct::Value(value))?
             {
                 continue;
             }
-            for premise in self.premises(
+            if direct_entry_eligible
+                && !has_referent
+                && formal_is_readable
+                && let Some(parent_exact) = direct_parent
+            {
+                let is_provider = match last_l2_root_provider {
+                    Some((prev_root, prev_provider)) if prev_root == root => prev_provider,
+                    _ => {
+                        let provider = if let Some(at) = self.descriptor_position((entry, 0)) {
+                            self.provider_referent(references, &leaf, at, Construct::Value(value))?
+                                .is_some()
+                        } else {
+                            false
+                        };
+                        last_l2_root_provider = Some((root, provider));
+                        provider
+                    }
+                };
+                if !is_provider {
+                    let parent_slot = usize::try_from(parent_exact.get() - 1).unwrap_or(usize::MAX);
+                    if !seen_l2_parents.insert(parent_slot) {
+                        continue;
+                    }
+                }
+            }
+            let scalar_type = tables
+                .values
+                .checked(value, self.machine, Construct::Value(value))?
+                .scalar_type;
+            // At `(entry, 0)` with no predecessors, a non-referent formal leaf
+            // has zero intervening stores, so its reaching arrival is directly
+            // `StorageContent(value)` at depth `leaf.segments.len()`.
+            let direct_snapshot = (direct_entry_eligible && !has_referent).then_some((
+                Reached::Value(value),
+                BoundaryDepth::Established(leaf.segments.len()),
+            ));
+            for premise in self.premises_with_snapshot(
                 references,
                 tables,
                 &leaf,
-                (value, row.scalar_type, None),
+                (value, scalar_type, None),
                 (entry, 0),
+                direct_snapshot,
+                Some(pool),
                 Construct::Value(value),
             )? {
                 premises.push((entry, premise));
@@ -1385,47 +1715,95 @@ impl<'a> Storage<'a> {
 /// Post-call snapshot bindings for `returned_type_premises`: resolves direct
 /// post-call scalar and case snapshots from `boundaries.call_values` /
 /// `boundaries.call_case_values` in O(log N) without allocating a `Reaching`
-/// walk, and delegates non-snapshot observations (extents, alignments,
-/// byte predicates, referents, or untouched mutable-borrow siblings) to `Held`.
+/// walk or `Lineage`, and delegates non-snapshot observations to `Held`.
 struct ReturnedOwner<'s, 'a> {
-    held: Held<'s, 'a>,
+    storage: &'s Storage<'a>,
+    references: &'s mut DescriptorAnalysis<'a>,
+    tables: &'s MachineTables,
+    block: BlockId,
+    up_to: usize,
+    concerns: Construct,
     operation: OperationId,
+    owner_root: PlaceId,
     owner_place: ExactPlaceId,
+    owner_type: StructuralTypeId,
+    owner_has_referent: bool,
     owner_depth: usize,
+    owner_lineage: &'s mut Option<Lineage>,
     call_values: &'s [(ExactPlaceId, ValueId)],
     call_cases: &'s [CaseName],
-    direct_result_owner: bool,
     owner_established_by_call: bool,
+    owner_is_direct_established: bool,
 }
 
-impl ReturnedOwner<'_, '_> {
+impl<'s, 'a> ReturnedOwner<'s, 'a> {
+    fn ensure_lineage(&mut self) -> Result<&Lineage, crate::Unbound> {
+        if self.owner_lineage.is_none() {
+            let computed = lineage(self.storage.machine, &self.tables.places, self.owner_place)
+                .map_err(crate::Unbound::Refused)?;
+            *self.owner_lineage = Some(computed);
+        }
+        Ok(self.owner_lineage.as_ref().expect("initialized lineage"))
+    }
+
+    fn with_held<R>(
+        &mut self,
+        run: impl FnOnce(&mut Held<'_, 'a>) -> Result<R, crate::Unbound>,
+    ) -> Result<R, crate::Unbound> {
+        if self.owner_lineage.is_none() {
+            let computed = lineage(self.storage.machine, &self.tables.places, self.owner_place)
+                .map_err(crate::Unbound::Refused)?;
+            *self.owner_lineage = Some(computed);
+        }
+        let place = self.owner_lineage.as_ref().expect("initialized lineage");
+        let mut held = Held {
+            point: Some(ProgramPoint::AfterOperation(self.operation)),
+            storage: self.storage,
+            references: self.references,
+            tables: self.tables,
+            place,
+            block: self.block,
+            up_to: self.up_to,
+            concerns: self.concerns,
+            recast_bounds: None,
+        };
+        run(&mut held)
+    }
+
     fn direct_call_snapshot_value(
-        &self,
+        &mut self,
         leaf: &Lineage,
         scalar_type: ScalarType,
     ) -> Result<Option<ScalarTerm>, crate::Unbound> {
-        let storage = self.held.storage;
-        let concerns = self.held.concerns;
+        let storage = self.storage;
+        let concerns = self.concerns;
         if leaf.segments.contains(&Segment::Referent)
-            || !storage.cleanup_writes.is_empty()
             || !self.owner_established_by_call
-            || leaf.root != self.held.place.root
+            || leaf.root != self.owner_root
         {
             return Ok(None);
         }
-        let exact = if leaf.segments.len() >= self.owner_depth
-            && leaf.segments.starts_with(&self.held.place.segments)
-        {
+        let owner_segments_match = {
+            let owner = self.ensure_lineage()?;
+            leaf.segments.len() >= owner.segments.len()
+                && leaf.segments.starts_with(&owner.segments)
+        };
+        let exact = if owner_segments_match {
+            let owner_len = self
+                .owner_lineage
+                .as_ref()
+                .expect("initialized lineage")
+                .segments
+                .len();
             let mut at = self.owner_place;
             let mut resolved = Some(at);
-            for segment in &leaf.segments[self.owner_depth..] {
+            for segment in &leaf.segments[owner_len..] {
                 let row = self
-                    .held
                     .tables
                     .places
                     .checked(at, storage.machine, concerns)
                     .map_err(crate::Unbound::Refused)?;
-                let Some(child) = row.child(&self.held.tables.places, *segment) else {
+                let Some(child) = row.child(&self.tables.places, *segment) else {
                     resolved = None;
                     break;
                 };
@@ -1435,7 +1813,7 @@ impl ReturnedOwner<'_, '_> {
             resolved
         } else {
             storage
-                .interned(self.held.tables, leaf, concerns)
+                .interned(self.tables, leaf, concerns)
                 .map_err(crate::Unbound::Refused)?
         };
         if let Some(exact) = exact
@@ -1445,7 +1823,6 @@ impl ReturnedOwner<'_, '_> {
         {
             let value = self.call_values[position].1;
             let held_type = self
-                .held
                 .tables
                 .values
                 .checked(value, storage.machine, concerns)
@@ -1469,6 +1846,77 @@ impl ReturnedOwner<'_, '_> {
         Ok(None)
     }
 
+    fn direct_call_observation(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        append_extent: bool,
+        scalar_type: ScalarType,
+    ) -> Result<Option<ScalarTerm>, crate::Unbound> {
+        let storage = self.storage;
+        let concerns = self.concerns;
+        if Some(root) != terminal_check_tables::program::self_place() {
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
+                "a data clause names storage other than its own value",
+            )));
+        }
+        if !self.owner_established_by_call || self.owner_has_referent {
+            return Ok(None);
+        }
+        let mut at = self.owner_place;
+        for segment in path {
+            let step = match segment {
+                CanonicalStructuralPathSegment::Field(field) => Segment::Field(*field),
+                CanonicalStructuralPathSegment::Case(case) => Segment::Case(*case),
+                CanonicalStructuralPathSegment::FixedIndex(position) => {
+                    Segment::FixedIndex(*position)
+                }
+                CanonicalStructuralPathSegment::Referent => return Ok(None),
+            };
+            let row = self
+                .tables
+                .places
+                .checked(at, storage.machine, concerns)
+                .map_err(crate::Unbound::Refused)?;
+            let Some(child) = row.child(&self.tables.places, step) else {
+                return Ok(None);
+            };
+            at = child;
+        }
+        if append_extent {
+            let row = self
+                .tables
+                .places
+                .checked(at, storage.machine, concerns)
+                .map_err(crate::Unbound::Refused)?;
+            let Some(child) = row.child(&self.tables.places, Segment::Extent) else {
+                return Ok(None);
+            };
+            at = child;
+        }
+        if let Ok(position) = self
+            .call_values
+            .binary_search_by_key(&at, |(place, _)| *place)
+        {
+            let value = self.call_values[position].1;
+            let held_type = self
+                .tables
+                .values
+                .checked(value, storage.machine, concerns)
+                .map_err(crate::Unbound::Refused)?
+                .scalar_type;
+            if held_type == scalar_type {
+                return Ok(Some(ScalarTerm::value(value, scalar_type)));
+            }
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
+                "a clause names storage with another scalar type",
+            )));
+        }
+        Ok(None)
+    }
+
     fn observation(
         &mut self,
         leaf: &Lineage,
@@ -1477,26 +1925,23 @@ impl ReturnedOwner<'_, '_> {
         if let Some(term) = self.direct_call_snapshot_value(leaf, scalar_type)? {
             return Ok(term);
         }
-        // For a direct call result leaf with no referent and no extent segment,
-        // `supply.rs` only returns `Reached::Established` on a `call_values` miss,
-        // which `Held::observation` maps directly to `Unbound::Unproved`.
-        if self.direct_result_owner
-            && leaf.root == self.held.place.root
+        if self.owner_is_direct_established
+            && leaf.root == self.owner_root
             && !leaf.segments.contains(&Segment::Referent)
             && !matches!(leaf.segments.last(), Some(Segment::Extent))
-            && self.held.storage.cleanup_writes.is_empty()
-            && !self
-                .held
-                .storage
-                .is_borrowed_arrival(leaf.root, self.held.concerns)
-                .map_err(crate::Unbound::Refused)?
         {
-            return Err(crate::Unbound::Unproved(
-                "the clause's observation has no reaching value identity",
-            ));
+            let starts_with_owner = {
+                let owner = self.ensure_lineage()?;
+                leaf.segments.starts_with(&owner.segments)
+            };
+            if starts_with_owner {
+                return Err(crate::Unbound::Unproved(
+                    "the clause's observation has no reaching value identity",
+                ));
+            }
         }
-        let _ = self.operation;
-        self.held.observation(leaf, scalar_type)
+        let _ = (self.operation, self.owner_depth);
+        self.with_held(|held| held.observation(leaf, scalar_type))
     }
 }
 
@@ -1504,7 +1949,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
     type Error = crate::Unbound;
 
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
-        self.held.validate_float_meaning_source(source)
+        self.storage.validate_float_meaning_source(source)
     }
 
     fn value(
@@ -1512,7 +1957,13 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         value: ValueId,
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        self.held.value(value, scalar_type)
+        super::super::clause_input(
+            self.storage.machine,
+            self.concerns,
+            self.tables,
+            value,
+            scalar_type,
+        )
     }
 
     fn field(
@@ -1523,12 +1974,33 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Refused(self.held.storage.foreign(
-                self.held.concerns,
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a data predicate has no invocation-entry contents",
             )));
         }
-        let leaf = self.held.beneath(root, path)?;
+        if let Some(term) = self.direct_call_observation(root, path, false, scalar_type)? {
+            return Ok(term);
+        }
+        if self.owner_is_direct_established
+            && !path.contains(&CanonicalStructuralPathSegment::Referent)
+        {
+            if !matches!(
+                self.storage
+                    .shape_from_typed(self.owner_type, path, false, self.concerns)
+                    .map_err(crate::Unbound::Refused)?,
+                Shape::Scalar(declared) if declared == scalar_type
+            ) {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "a clause names storage with another scalar type",
+                )));
+            }
+            return Err(crate::Unbound::Unproved(
+                "the clause's observation has no reaching value identity",
+            ));
+        }
+        let leaf = self.with_held(|held| held.beneath(root, path))?;
         self.observation(&leaf, scalar_type)
     }
 
@@ -1542,15 +2014,20 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
             .iter()
             .all(|step| matches!(step, semantic_vocabulary::ScalarReadProjection::Static(_)))
         {
-            let mut leaf = self.held.beneath(root, &[])?;
+            let mut canonical = Vec::with_capacity(path.len());
             for step in path {
                 if let semantic_vocabulary::ScalarReadProjection::Static(segment) = step {
-                    leaf = extended(leaf, std::slice::from_ref(segment))?;
+                    canonical.push(*segment);
                 }
             }
-            return self.observation(&leaf, value_type);
+            return self.field(
+                semantic_vocabulary::ContentPlaceVersion::Current,
+                root,
+                &canonical,
+                value_type,
+            );
         }
-        self.held.structural_read(root, path, value_type)
+        self.with_held(|held| held.structural_read(root, path, value_type))
     }
 
     fn field_alternatives(
@@ -1560,8 +2037,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, Self::Error> {
-        self.held
-            .field_alternatives(version, root, path, scalar_type)
+        self.with_held(|held| held.field_alternatives(version, root, path, scalar_type))
     }
 
     fn extent(
@@ -1570,15 +2046,50 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, Self::Error> {
-        let mut leaf = self.held.beneath(root, path)?;
-        leaf.segments.push(Segment::Extent);
-        if let Some(term) =
-            self.direct_call_snapshot_value(&leaf, ScalarType::Integer(scalar_type))?
+        let target_type = ScalarType::Integer(scalar_type);
+        if let Some(term) = self.direct_call_observation(root, path, true, target_type)? {
+            return Ok(term);
+        }
+        if self.owner_is_direct_established
+            && !path.contains(&CanonicalStructuralPathSegment::Referent)
         {
+            let is_fixed_array = matches!(
+                self.storage
+                    .shape_from_typed(self.owner_type, path, false, self.concerns)
+                    .map_err(crate::Unbound::Refused)?,
+                Shape::Typed(ty)
+                    if matches!(
+                        self.storage
+                            .declaration(ty, self.concerns)
+                            .map_err(crate::Unbound::Refused)?
+                            .shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    )
+            );
+            if !is_fixed_array {
+                if !matches!(
+                    self.storage
+                        .shape_from_typed(self.owner_type, path, true, self.concerns)
+                        .map_err(crate::Unbound::Refused)?,
+                    Shape::Scalar(declared) if declared == target_type
+                ) {
+                    return Err(crate::Unbound::Refused(self.storage.foreign(
+                        self.concerns,
+                        "a clause names storage with another scalar type",
+                    )));
+                }
+                return Err(crate::Unbound::Unproved(
+                    "the clause's observation has no reaching value identity",
+                ));
+            }
+        }
+        let mut leaf = self.with_held(|held| held.beneath(root, path))?;
+        leaf.segments.push(Segment::Extent);
+        if let Some(term) = self.direct_call_snapshot_value(&leaf, target_type)? {
             return Ok(term);
         }
         leaf.segments.pop();
-        self.held.extent_of(&leaf, scalar_type)
+        self.with_held(|held| held.extent_of(&leaf, scalar_type))
     }
 
     fn byte_predicate(
@@ -1587,7 +2098,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, Self::Error> {
-        self.held.byte_predicate(predicate, root, path)
+        self.with_held(|held| held.byte_predicate(predicate, root, path))
     }
 
     fn case(
@@ -1596,22 +2107,69 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
-        let sum = self.held.beneath(root, path)?;
-        if self.owner_established_by_call
-            && sum.root == self.held.place.root
-            && !sum.segments.contains(&Segment::Referent)
-            && self.held.storage.cleanup_writes.is_empty()
-            && !self.call_cases.is_empty()
-            && let Some(exact) = self
-                .held
-                .storage
-                .interned(self.held.tables, &sum, self.held.concerns)
-                .map_err(crate::Unbound::Refused)?
-            && let Some(name) = case_name(self.call_cases, exact, case)
-        {
-            return Ok(crate::CaseAnswer::Named(name));
+        if Some(root) != terminal_check_tables::program::self_place() {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
+                "a data clause names storage other than its own value",
+            )));
         }
-        self.held.case_of(&sum, case)
+        if self.owner_established_by_call
+            && !self.owner_has_referent
+            && !path.contains(&CanonicalStructuralPathSegment::Referent)
+        {
+            if !self.call_cases.is_empty() {
+                let mut at = Some(self.owner_place);
+                for segment in path {
+                    let step = match segment {
+                        CanonicalStructuralPathSegment::Field(field) => Segment::Field(*field),
+                        CanonicalStructuralPathSegment::Case(case_id) => Segment::Case(*case_id),
+                        CanonicalStructuralPathSegment::FixedIndex(position) => {
+                            Segment::FixedIndex(*position)
+                        }
+                        CanonicalStructuralPathSegment::Referent => {
+                            at = None;
+                            break;
+                        }
+                    };
+                    let current = at.expect("checked Some");
+                    let row = self
+                        .tables
+                        .places
+                        .checked(current, self.storage.machine, self.concerns)
+                        .map_err(crate::Unbound::Refused)?;
+                    at = row.child(&self.tables.places, step);
+                    if at.is_none() {
+                        break;
+                    }
+                }
+                if let Some(exact) = at
+                    && let Some(name) = case_name(self.call_cases, exact, case)
+                {
+                    return Ok(crate::CaseAnswer::Named(name));
+                }
+            }
+            if self.owner_is_direct_established
+                && !path
+                    .iter()
+                    .any(|segment| matches!(segment, CanonicalStructuralPathSegment::Case(_)))
+                && let Ok(Shape::Typed(sum_type)) =
+                    self.storage
+                        .shape_from_typed(self.owner_type, path, false, self.concerns)
+                && let Ok(decl) = self.storage.declaration(sum_type, self.concerns)
+                && let Some(cases) = decl.shape.sum_cases()
+            {
+                if cases.len() == 1 && cases[0].id == case {
+                    return Ok(crate::CaseAnswer::Holds(true));
+                }
+                if cases.len() > 1 && cases.iter().any(|declared| declared.id == case) {
+                    return Err(crate::Unbound::Unproved(
+                        "which case a returned value holds is not established by structure",
+                    ));
+                }
+            }
+        }
+        let sum = self.with_held(|held| held.beneath(root, path))?;
+        self.with_held(|held| held.case_of(&sum, case))
     }
 }
 
@@ -1622,12 +2180,26 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
 struct EntryOwner<'s, 'a> {
     storage: &'s Storage<'a>,
     tables: &'s MachineTables,
-    place: &'s Lineage, // Must be a readable formal or nested path beneath one; `beneath` rejects roots other than `self_place()`.
+    owner_root: PlaceId,
+    place: &'s mut Option<Lineage>,
+    owner_place: Option<ExactPlaceId>,
+    owner_type: StructuralTypeId,
+    had_unbound_case: bool,
 }
 
 impl EntryOwner<'_, '_> {
+    fn ensure_lineage(&mut self) -> Result<&Lineage, crate::Unbound> {
+        if self.place.is_none() {
+            let exact = self.owner_place.expect("lazy entry owner has exact place");
+            let computed = lineage(self.storage.machine, &self.tables.places, exact)
+                .map_err(crate::Unbound::Refused)?;
+            *self.place = Some(computed);
+        }
+        Ok(self.place.as_ref().expect("initialized entry lineage"))
+    }
+
     fn beneath(
-        &self,
+        &mut self,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Lineage, crate::Unbound> {
@@ -1637,7 +2209,79 @@ impl EntryOwner<'_, '_> {
                 "a data clause names storage other than its own value",
             )));
         }
-        extended(self.place.clone(), path)
+        let base = self.ensure_lineage()?.clone();
+        extended(base, path)
+    }
+
+    fn direct_entry_observation(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        append_extent: bool,
+        scalar_type: ScalarType,
+    ) -> Result<Option<ScalarTerm>, crate::Unbound> {
+        if Some(root) != terminal_check_tables::program::self_place() {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a data clause names storage other than its own value",
+            )));
+        }
+        let Some(mut at) = self.owner_place else {
+            return Ok(None);
+        };
+        for segment in path {
+            let step = match segment {
+                CanonicalStructuralPathSegment::Field(field) => Segment::Field(*field),
+                CanonicalStructuralPathSegment::Case(case) => Segment::Case(*case),
+                CanonicalStructuralPathSegment::FixedIndex(position) => {
+                    Segment::FixedIndex(*position)
+                }
+                CanonicalStructuralPathSegment::Referent => Segment::Referent,
+            };
+            let row = self
+                .tables
+                .places
+                .checked(at, self.storage.machine, Construct::Machine)
+                .map_err(crate::Unbound::Refused)?;
+            let Some(child) = row.child(&self.tables.places, step) else {
+                return Ok(None);
+            };
+            at = child;
+        }
+        if append_extent {
+            let row = self
+                .tables
+                .places
+                .checked(at, self.storage.machine, Construct::Machine)
+                .map_err(crate::Unbound::Refused)?;
+            let Some(child) = row.child(&self.tables.places, Segment::Extent) else {
+                return Ok(None);
+            };
+            at = child;
+        }
+        let Some(held) = self
+            .storage
+            .boundaries
+            .entry
+            .get(index(at.get()))
+            .copied()
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        let held_type = self
+            .tables
+            .values
+            .checked(held, self.storage.machine, Construct::Machine)
+            .map_err(crate::Unbound::Refused)?
+            .scalar_type;
+        if held_type != scalar_type {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a formal's field holds a value of another type than its clause term",
+            )));
+        }
+        Ok(Some(ScalarTerm::value(held, scalar_type)))
     }
 
     fn observation(
@@ -1715,7 +2359,27 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                 "a data predicate has no invocation-entry contents",
             )));
         }
-        self.observation(&self.beneath(root, path)?, scalar_type)
+        if let Some(term) = self.direct_entry_observation(root, path, false, scalar_type)? {
+            return Ok(term);
+        }
+        if self.owner_place.is_some() {
+            if !matches!(
+                self.storage
+                    .shape_from_typed(self.owner_type, path, false, Construct::Machine)
+                    .map_err(crate::Unbound::Refused)?,
+                Shape::Scalar(declared) if declared == scalar_type
+            ) {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    Construct::Machine,
+                    "a clause names storage with another scalar type",
+                )));
+            }
+            return Err(crate::Unbound::Unproved(
+                "no operation names the field, so its entry content has no value identity",
+            ));
+        }
+        let leaf = self.beneath(root, path)?;
+        self.observation(&leaf, scalar_type)
     }
 
     fn structural_read(
@@ -1724,6 +2388,36 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
+        if self.owner_place.is_some()
+            && path.iter().all(|step| {
+                matches!(
+                    step,
+                    semantic_vocabulary::ScalarReadProjection::Static(_)
+                        | semantic_vocabulary::ScalarReadProjection::Referent
+                )
+            })
+        {
+            let mut canonical = Vec::with_capacity(path.len());
+            for step in path {
+                match step {
+                    semantic_vocabulary::ScalarReadProjection::Static(segment) => {
+                        canonical.push(*segment);
+                    }
+                    semantic_vocabulary::ScalarReadProjection::Referent => {
+                        canonical.push(CanonicalStructuralPathSegment::Referent);
+                    }
+                    semantic_vocabulary::ScalarReadProjection::Extent
+                    | semantic_vocabulary::ScalarReadProjection::Alignment
+                    | semantic_vocabulary::ScalarReadProjection::Index(_) => unreachable!(),
+                }
+            }
+            return self.field(
+                semantic_vocabulary::ContentPlaceVersion::Current,
+                root,
+                &canonical,
+                value_type,
+            );
+        }
         let mut actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
@@ -1771,9 +2465,29 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
         scalar_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, crate::Unbound> {
+        let target_type = ScalarType::Integer(scalar_type);
+        if let Some(term) = self.direct_entry_observation(root, path, true, target_type)? {
+            return Ok(term);
+        }
+        if self.owner_place.is_some() {
+            if !matches!(
+                self.storage
+                    .shape_from_typed(self.owner_type, path, true, Construct::Machine)
+                    .map_err(crate::Unbound::Refused)?,
+                Shape::Scalar(declared) if declared == target_type
+            ) {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    Construct::Machine,
+                    "a clause names storage with another scalar type",
+                )));
+            }
+            return Err(crate::Unbound::Unproved(
+                "no operation names the field, so its entry content has no value identity",
+            ));
+        }
         let mut leaf = self.beneath(root, path)?;
         leaf.segments.push(Segment::Extent);
-        self.observation(&leaf, ScalarType::Integer(scalar_type))
+        self.observation(&leaf, target_type)
     }
 
     fn byte_predicate(
@@ -1836,10 +2550,15 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
-        let place = self.beneath(root, path)?;
+        if Some(root) != terminal_check_tables::program::self_place() {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a data clause names storage other than its own value",
+            )));
+        }
         let readable = terminal_psi::StructuralParameterDeclaration::find_by_place(
             &self.storage.lowered.structural_parameters,
-            place.root,
+            self.owner_root,
         )
         .is_some_and(|formal| {
             terminal_psi::structural_access_covers(
@@ -1848,18 +2567,75 @@ impl crate::Bindings for EntryOwner<'_, '_> {
             )
         });
         if !readable {
+            self.had_unbound_case = true;
             return Err(crate::Unbound::Unproved(
                 "which case a write-only or non-entry formal holds is not established at entry",
             ));
         }
-        self.storage
+        if let Some(mut at) = self.owner_place {
+            let mut resolved = Some(at);
+            for segment in path {
+                let step = match segment {
+                    CanonicalStructuralPathSegment::Field(field) => Segment::Field(*field),
+                    CanonicalStructuralPathSegment::Case(case_id) => Segment::Case(*case_id),
+                    CanonicalStructuralPathSegment::FixedIndex(position) => {
+                        Segment::FixedIndex(*position)
+                    }
+                    CanonicalStructuralPathSegment::Referent => Segment::Referent,
+                };
+                let row = self
+                    .tables
+                    .places
+                    .checked(at, self.storage.machine, Construct::Machine)
+                    .map_err(crate::Unbound::Refused)?;
+                let Some(child) = row.child(&self.tables.places, step) else {
+                    resolved = None;
+                    break;
+                };
+                at = child;
+                resolved = Some(at);
+            }
+            if let Some(exact) = resolved
+                && let Some(name) = case_name(&self.storage.boundaries.entry_cases, exact, case)
+            {
+                return Ok(crate::CaseAnswer::Named(name));
+            }
+        }
+        let place = self.beneath(root, path)?;
+        match self
+            .storage
             .interned(self.tables, &place, Construct::Machine)
             .map_err(crate::Unbound::Refused)?
             .and_then(|exact| case_name(&self.storage.boundaries.entry_cases, exact, case))
             .map(crate::CaseAnswer::Named)
-            .ok_or(crate::Unbound::Unproved(
-                "which case a formal holds at entry is not established by structure",
-            ))
+        {
+            Some(answer) => Ok(answer),
+            None => {
+                if !place.segments.contains(&Segment::Referent)
+                    && !place
+                        .segments
+                        .iter()
+                        .any(|segment| matches!(segment, Segment::Case(_)))
+                    && let Ok(Shape::Typed(sum_type)) =
+                        self.storage.shape(&place, Construct::Machine)
+                    && let Ok(decl) = self.storage.declaration(sum_type, Construct::Machine)
+                    && let Some(cases) = decl.shape.sum_cases()
+                {
+                    if cases.len() == 1 && cases[0].id == case {
+                        return Ok(crate::CaseAnswer::Holds(true));
+                    }
+                    if cases.len() > 1 && cases.iter().any(|declared| declared.id == case) {
+                        return Err(crate::Unbound::Unproved(
+                            "which case a formal holds at entry is not established by structure",
+                        ));
+                    }
+                }
+                self.had_unbound_case = true;
+                Err(crate::Unbound::Unproved(
+                    "which case a formal holds at entry is not established by structure",
+                ))
+            }
+        }
     }
 }
 

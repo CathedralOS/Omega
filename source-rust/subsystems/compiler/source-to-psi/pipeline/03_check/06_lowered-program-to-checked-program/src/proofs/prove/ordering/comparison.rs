@@ -93,6 +93,17 @@ impl<'a> Prover<'a> {
         {
             return if strict { Ok(proof) } else { weaken(proof) };
         }
+        let fast_sides = matches!(left, semantic_vocabulary::scalar_integer_literal!())
+            || matches!(right, semantic_vocabulary::scalar_integer_literal!())
+            || (matches!(left, ScalarTerm::Value { id, .. } if self.has_settled_bound(*id, Direction::Upper))
+                && matches!(right, ScalarTerm::Value { id, .. } if self.has_settled_bound(*id, Direction::Lower)));
+        let mut early_sides_error: Option<Unproven> = None;
+        if fast_sides {
+            match self.compare_via_sides(left, right, integer, strict) {
+                Ok(proof) => return Ok(proof),
+                Err(err) => early_sides_error = Some(err),
+            }
+        }
         if !self.floor_only()
             && let Some(proof) = self
                 .saturating_subtract_order(left, right, strict)
@@ -121,6 +132,19 @@ impl<'a> Prover<'a> {
         {
             return Ok(proof);
         }
+        if let Some(err) = early_sides_error {
+            return Err(err);
+        }
+        self.compare_via_sides(left, right, integer, strict)
+    }
+
+    fn compare_via_sides(
+        &mut self,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        integer: IntegerType,
+        strict: bool,
+    ) -> Result<ProofNode, Unproven> {
         let left_side = self.comparison_side(left, Direction::Upper)?;
         let right_side = self.comparison_side(right, Direction::Lower)?;
         let ordered = left_side
@@ -520,7 +544,9 @@ impl<'a> Prover<'a> {
         let mut recorded: Vec<RelationNode> = Vec::new();
         let mut queue: std::collections::VecDeque<(ScalarTerm, usize, bool)> =
             std::collections::VecDeque::new();
-        for (next, step, step_strict) in self.relation_steps(from, to, strict, false, None) {
+        let mut step_scratch: Vec<(ScalarTerm, RelationStep, bool)> = Vec::new();
+        self.relation_steps_into(from, to, strict, false, None, &mut step_scratch);
+        for (next, step, step_strict) in step_scratch.drain(..) {
             if !step.is_order() {
                 continue;
             }
@@ -546,6 +572,30 @@ impl<'a> Prover<'a> {
         if queue.is_empty() {
             return None;
         }
+        let reconstruct = |recorded: &[RelationNode],
+                           facts: &[Fact],
+                           tail_index: usize,
+                           final_strict: bool|
+         -> Option<ProofNode> {
+            let mut path = Vec::new();
+            let mut cursor = Some(tail_index);
+            while let Some(index) = cursor {
+                cursor = recorded[index].parent;
+                path.push(index);
+            }
+            path.reverse();
+            let mut steps: Option<Vec<Option<ProofNode>>> = path
+                .into_iter()
+                .map(|index| Some(Some(recorded[index].step.materialize(facts)?)))
+                .collect();
+            let mut steps = steps.take()?;
+            let proof = join_balanced(&mut steps)?;
+            Some(if final_strict && !strict {
+                weaken(proof).ok()?
+            } else {
+                proof
+            })
+        };
         let mut visited = self.definitions.like([false; 2]);
         while let Some((at, node_index, at_strict)) = queue.pop_front() {
             if let ScalarTerm::Value { id, .. } = &at {
@@ -558,37 +608,40 @@ impl<'a> Prover<'a> {
                 continue;
             }
             if &at == to {
-                if at_strict || !strict {
-                    let mut path = Vec::new();
-                    let mut cursor = Some(node_index);
-                    while let Some(index) = cursor {
-                        cursor = recorded[index].parent;
-                        path.push(index);
-                    }
-                    path.reverse();
-                    let mut steps: Option<Vec<Option<ProofNode>>> = path
-                        .into_iter()
-                        .map(|index| Some(Some(recorded[index].step.materialize(&self.facts)?)))
-                        .collect();
-                    if let Some(mut steps) = steps.take()
-                        && let Some(proof) = join_balanced(&mut steps)
-                    {
-                        return Some(if at_strict && !strict {
-                            weaken(proof).ok()?
-                        } else {
-                            proof
-                        });
-                    }
+                if (at_strict || !strict)
+                    && let Some(proof) = reconstruct(&recorded, &self.facts, node_index, at_strict)
+                {
+                    return Some(proof);
                 }
                 continue;
             }
-            for (next, step, step_strict) in
-                self.relation_steps(&at, to, strict && !at_strict, at_strict, Some(&visited))
-            {
+            self.relation_steps_into(
+                &at,
+                to,
+                strict && !at_strict,
+                at_strict,
+                Some(&visited),
+                &mut step_scratch,
+            );
+            for (next, step, step_strict) in step_scratch.drain(..) {
                 if !step.is_order() {
                     continue;
                 }
                 let next_strict = at_strict || step_strict;
+                if &next == to {
+                    if next_strict || !strict {
+                        let index = recorded.len();
+                        recorded.push(RelationNode {
+                            step,
+                            parent: Some(node_index),
+                        });
+                        if let Some(proof) = reconstruct(&recorded, &self.facts, index, next_strict)
+                        {
+                            return Some(proof);
+                        }
+                    }
+                    continue;
+                }
                 if let ScalarTerm::Value { id, .. } = &next
                     && visited
                         .get(*id)
@@ -615,7 +668,9 @@ impl<'a> Prover<'a> {
         to: &ScalarTerm,
         strict: bool,
     ) -> Vec<(ScalarTerm, ProofNode, bool)> {
-        self.relation_steps(at, to, strict, false, None)
+        let mut steps = Vec::new();
+        self.relation_steps_into(at, to, strict, false, None, &mut steps);
+        steps
             .into_iter()
             .filter_map(|(next, step, step_strict)| {
                 Some((next, step.materialize(&self.facts)?, step_strict))
@@ -623,15 +678,16 @@ impl<'a> Prover<'a> {
             .collect()
     }
 
-    fn relation_steps(
+    fn relation_steps_into(
         &mut self,
         at: &ScalarTerm,
         to: &ScalarTerm,
         strict: bool,
         at_strict: bool,
         visited: Option<&ValueRows<[bool; 2]>>,
-    ) -> Vec<(ScalarTerm, RelationStep, bool)> {
-        let mut steps = Vec::new();
+        steps: &mut Vec<(ScalarTerm, RelationStep, bool)>,
+    ) {
+        steps.clear();
         // A guard can name the unfolded expression instead of its result ID.
         // Any operand selects candidate facts. Only an exact endpoint match
         // can start the chain, and intermediate nodes remain value IDs.
@@ -685,7 +741,7 @@ impl<'a> Prover<'a> {
                     operand = Some(id);
                     false
                 });
-                let Some(id) = operand else { return steps };
+                let Some(id) = operand else { return };
                 id
             }
         };
@@ -1121,7 +1177,6 @@ impl<'a> Prover<'a> {
                 | Proposition::ModelSpecificWritten { .. } => {}
             }
         }
-        steps
     }
 
     /// A proof of `0 < term`.

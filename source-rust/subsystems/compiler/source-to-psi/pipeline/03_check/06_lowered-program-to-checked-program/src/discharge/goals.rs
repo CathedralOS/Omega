@@ -2,13 +2,14 @@
 
 use super::knowledge_index::{
     KnowledgeIndex, NarrowedKnowledge, SharedKnowledgeIndex, search_proof_evidence,
-    search_proof_evidence_compact_fast_path, search_proof_evidence_full_budget,
+    search_proof_evidence_compact_fast_path_status, search_proof_evidence_full_budget,
+    search_proof_evidence_full_budget_status, search_proof_evidence_speculative_status,
     search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
 use super::verification::{
-    Hypotheses, verify_compacted, verify_compacted_only, verify_indexed,
-    verify_indexed_with_premises,
+    Hypotheses, PendingBatchProof, prepare_pending_batch_proof, remap_proof_into_union_fresh,
+    verify_compacted, verify_compacted_only, verify_indexed, verify_indexed_with_premises,
 };
 use super::{Discharged, Evidence, refusal};
 use crate::ProofSearchActivity;
@@ -75,6 +76,7 @@ fn goal_shard(hash: u64) -> usize {
 /// query point's live dominating rows.
 pub(crate) struct VerifiedGoalTable {
     proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
+    pass_one_context_identical: bool,
     shards: std::sync::OnceLock<
         Box<[std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS]>,
     >,
@@ -84,17 +86,27 @@ impl Default for VerifiedGoalTable {
     fn default() -> Self {
         Self {
             proofs: None,
+            pass_one_context_identical: false,
             shards: std::sync::OnceLock::new(),
         }
     }
 }
 
 impl VerifiedGoalTable {
-    pub(super) fn new(proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>) -> Self {
+    pub(super) fn new(
+        proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
+        pass_one_context_identical: bool,
+    ) -> Self {
         Self {
             proofs,
+            pass_one_context_identical,
             shards: std::sync::OnceLock::new(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn pass_one_context_identical(&self) -> bool {
+        self.pass_one_context_identical
     }
 
     fn init_shards(
@@ -114,21 +126,89 @@ impl VerifiedGoalTable {
         arena::BuildIndexHasher.hash_one(proposition)
     }
 
-    fn lookup(
+    /// Direct O(|cited_premises|) dominating-row lookup without materializing a
+    /// cone or full hypothesis table first, also returning the matched dominating
+    /// `KnowledgeId` rows so callers can track exact wave-invalidation dependencies.
+    pub(crate) fn lookup_direct_with_rows(
+        &self,
+        knowledge: &SharedKnowledgeIndex,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        goal: &Proposition,
+        need_premises: bool,
+    ) -> Option<(
+        Vec<terminal_check_tables::KnowledgeId>,
+        Option<(Vec<Proposition>, Vec<Proposition>)>,
+    )> {
+        if !knowledge.can_verify_hint_directly(graph) {
+            return None;
+        }
+        let goal_hash = Self::hash_prop(goal);
+        let shard = &self.init_shards()[goal_shard(goal_hash)];
+        let Ok(entries) = shard.lock() else {
+            return None;
+        };
+        let mut matched_rows: Option<Vec<terminal_check_tables::KnowledgeId>> = None;
+        let entry = entries.get(goal_hash, |entry| {
+            if &entry.goal != goal {
+                return false;
+            }
+            if let Ok(Some(selected)) = knowledge.verify_hint_directly(
+                graph,
+                tables,
+                point,
+                entry.premises.assumptions(),
+                entry.premises.assumption_hashes(),
+                entry.premises.axioms(),
+                entry.premises.axiom_hashes(),
+            ) {
+                matched_rows = Some(selected.assumption_rows);
+                true
+            } else {
+                false
+            }
+        })?;
+        let rows = matched_rows.unwrap_or_default();
+        let premises = need_premises.then(|| {
+            (
+                entry.premises.assumptions().to_vec(),
+                entry.premises.axioms().to_vec(),
+            )
+        });
+        Some((rows, premises))
+    }
+
+    /// Direct O(|cited_premises|) dominating-row lookup without materializing a
+    /// cone or full hypothesis table first.
+    pub(crate) fn lookup_direct(
+        &self,
+        knowledge: &SharedKnowledgeIndex,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        goal: &Proposition,
+        need_premises: bool,
+    ) -> Option<Option<(Vec<Proposition>, Vec<Proposition>)>> {
+        self.lookup_direct_with_rows(knowledge, graph, tables, point, goal, need_premises)
+            .map(|(_, premises)| premises)
+    }
+
+    pub(crate) fn lookup<Axiom: std::borrow::Borrow<Proposition>>(
         &self,
         knowledge: &SharedKnowledgeIndex,
         goal: &Proposition,
-        hypotheses: &Hypotheses<&Proposition>,
+        hypotheses: &Hypotheses<&Proposition, Axiom>,
         need_premises: bool,
     ) -> Option<Option<super::HashedPremises>> {
         self.lookup_with_optional_index(Some(knowledge), goal, hypotheses, need_premises)
     }
 
-    fn lookup_with_optional_index(
+    fn lookup_with_optional_index<Axiom: std::borrow::Borrow<Proposition>>(
         &self,
         knowledge: Option<&SharedKnowledgeIndex>,
         goal: &Proposition,
-        hypotheses: &Hypotheses<&Proposition>,
+        hypotheses: &Hypotheses<&Proposition, Axiom>,
         need_premises: bool,
     ) -> Option<Option<super::HashedPremises>> {
         let shards = self.shards.get()?;
@@ -223,6 +303,12 @@ pub(crate) struct ArrivalSlot<'a> {
     pub(crate) slot: usize,
     pub(crate) disposition: ArrivalDisposition,
     pub(crate) diagnose: bool,
+    pub(crate) pass_one_arrivals: Option<&'a [super::PassOneArrivalCertificate]>,
+    pub(crate) capture_certificate: Option<&'a mut Option<super::PassOneArrivalCertificate>>,
+    pub(crate) capture_used_rows: Option<&'a mut Option<Box<[terminal_check_tables::KnowledgeId]>>>,
+    pub(crate) defer_verify: bool,
+    pub(crate) edge_not_absurd: Option<&'a mut places::InlineBitset>,
+    pub(crate) disjunct_hint: Option<usize>,
 }
 
 /// Builds the concrete proof goal for one obligation in this machine.
@@ -694,6 +780,14 @@ impl VerifiedArrivalEvidence {
         }
         *entry.lock().expect("verified arrival") = Some(self);
     }
+
+    pub(crate) fn verified(
+        used_assumptions: Vec<Proposition>,
+        used_axioms: Vec<Proposition>,
+        goal: Proposition,
+    ) -> Self {
+        Self::new(used_assumptions, used_axioms, ArrivalProof::Verified(goal))
+    }
 }
 
 enum ArrivalProof {
@@ -729,6 +823,10 @@ pub(crate) enum ArrivalOutcome {
     Pending {
         entry: VerifiedArrivalEvidence,
         share_goal: bool,
+    },
+    DeferredVerify {
+        pending: Box<PendingBatchProof>,
+        cache: bool,
     },
     Evidence(Evidence),
     Cached {
@@ -847,7 +945,7 @@ pub(super) fn resolve_hypothesis_rows_for_certificate(
     knowledge: Option<&SharedKnowledgeIndex>,
     needed_assumptions: &[Proposition],
     needed_axioms: &[Proposition],
-    live: &Hypotheses<&Proposition>,
+    live: &Hypotheses<&Proposition, &Proposition>,
     needs_rows: bool,
 ) -> Option<(
     Vec<terminal_check_tables::KnowledgeId>,
@@ -916,12 +1014,88 @@ pub(super) fn resolve_hypothesis_rows_for_certificate(
     Some((assumption_rows, axiom_rows))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_certificate_rows_directly(
+    shared_index: &SharedKnowledgeIndex,
+    graph: &Graph,
+    tables: &MachineTables,
+    point: ProgramPoint,
+    needed_assumptions: &[Proposition],
+    needed_axioms: &[Proposition],
+    needs_rows: bool,
+) -> Checked<
+    Option<(
+        Vec<terminal_check_tables::KnowledgeId>,
+        Vec<terminal_check_tables::KnowledgeId>,
+    )>,
+> {
+    if needed_assumptions.is_empty() && needed_axioms.is_empty() {
+        return Ok(Some((Vec::new(), Vec::new())));
+    }
+    use std::hash::BuildHasher as _;
+    let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+    let mut assumption_rows = if needs_rows {
+        Vec::with_capacity(needed_assumptions.len())
+    } else {
+        Vec::new()
+    };
+    for wanted in needed_assumptions {
+        let wanted_hash = arena::BuildIndexHasher.hash_one(wanted) | 1;
+        let Some(row_id) = shared_index.find_exact_dominating_row_of_kind(
+            graph,
+            tables,
+            point,
+            used_block,
+            used_pos,
+            used_dom,
+            wanted,
+            wanted_hash,
+            false,
+        )?
+        else {
+            return Ok(None);
+        };
+        if needs_rows {
+            assumption_rows.push(row_id);
+        }
+    }
+    let mut axiom_rows = if needs_rows {
+        Vec::with_capacity(needed_axioms.len())
+    } else {
+        Vec::new()
+    };
+    for wanted in needed_axioms {
+        let wanted_hash = arena::BuildIndexHasher.hash_one(wanted) | 1;
+        let Some(row_id) = shared_index.find_exact_dominating_row_of_kind(
+            graph,
+            tables,
+            point,
+            used_block,
+            used_pos,
+            used_dom,
+            wanted,
+            wanted_hash,
+            true,
+        )?
+        else {
+            return Ok(None);
+        };
+        if needs_rows {
+            axiom_rows.push(row_id);
+        }
+    }
+    Ok(Some((assumption_rows, axiom_rows)))
+}
+
 impl VerifiedArrivalEvidence {
     fn resolve_rows(
         &self,
         knowledge: Option<&SharedKnowledgeIndex>,
         goal: &Proposition,
-        hypotheses: &Hypotheses<impl std::borrow::Borrow<Proposition>>,
+        hypotheses: &Hypotheses<
+            impl std::borrow::Borrow<Proposition>,
+            impl std::borrow::Borrow<Proposition>,
+        >,
         needs_rows: bool,
     ) -> Option<(
         Vec<terminal_check_tables::KnowledgeId>,
@@ -982,9 +1156,9 @@ impl VerifiedArrivalEvidence {
 /// with it, pulling whole disjunctions into the connected component.
 /// Try the same goal on a subsequence of the available assumptions first.
 /// Keep the full hypotheses untouched until there is a proof to check.
-fn compact_arrival_assumptions<'a>(
+fn compact_arrival_assumptions<'a, Axiom>(
     goal: &Proposition,
-    hypotheses: &Hypotheses<&'a Proposition>,
+    hypotheses: &Hypotheses<&'a Proposition, Axiom>,
 ) -> Option<(
     Vec<terminal_check_tables::KnowledgeId>,
     Vec<&'a Proposition>,
@@ -1054,11 +1228,24 @@ pub(crate) fn decide_indexed_with_arrivals(
         slot,
         disposition,
         diagnose,
+        pass_one_arrivals,
+        mut capture_certificate,
+        mut capture_used_rows,
+        defer_verify,
+        mut edge_not_absurd,
+        disjunct_hint,
     } = arrival;
+    let edge_slot = match point {
+        ProgramPoint::Edge(edge) => usize::try_from(edge.get() - 1).ok(),
+        ProgramPoint::BlockEntry(_)
+        | ProgramPoint::AfterOperation(_)
+        | ProgramPoint::BeforeCleanup { .. }
+        | ProgramPoint::AfterCleanup { .. } => None,
+    };
     let shared_index = knowledge.shared_handle();
     let lookup = |knowledge: &SharedKnowledgeIndex,
                   goal: &Proposition,
-                  hypotheses: &Hypotheses<&Proposition>|
+                  hypotheses: &Hypotheses<&Proposition, &Proposition>|
      -> Option<ArrivalOutcome> {
         let mut cell = verified_arrivals
             .get(slot)?
@@ -1111,18 +1298,15 @@ pub(crate) fn decide_indexed_with_arrivals(
      -> ArrivalOutcome {
         match disposition {
             ArrivalDisposition::VerifyOnly { cache } => {
-                if cache {
-                    ArrivalOutcome::Pending {
-                        entry: VerifiedArrivalEvidence::new(
-                            used_assumptions,
-                            used_axioms,
-                            ArrivalProof::Verified(evidence.goal),
-                        ),
-                        share_goal: false,
-                    }
-                } else {
-                    ArrivalOutcome::Verified
+                if cache && let Some(entry) = verified_arrivals.get(slot) {
+                    let mut cell = entry.lock().expect("verified arrival");
+                    *cell = Some(VerifiedArrivalEvidence::new(
+                        used_assumptions,
+                        used_axioms,
+                        ArrivalProof::Verified(evidence.goal),
+                    ));
                 }
+                ArrivalOutcome::Verified
             }
             ArrivalDisposition::CacheOnly => {
                 if let Some(entry) = verified_arrivals.get(slot) {
@@ -1167,35 +1351,97 @@ pub(crate) fn decide_indexed_with_arrivals(
             ArrivalDisposition::ReturnOnce => ArrivalOutcome::Evidence(evidence),
         }
     };
-    let verify_and_finish = |goal: Proposition,
-                             selected: Hypotheses<&Proposition>,
-                             proof: ProofEvidenceEnvelope|
+    let mut verify_and_finish = |goal: Proposition,
+                                 selected: Hypotheses<&Proposition, &Proposition>,
+                                 proof: ProofEvidenceEnvelope|
      -> Checked<ArrivalOutcome> {
         let outcome = if let ArrivalDisposition::VerifyOnly { cache } = disposition {
-            let (used_assumptions, used_axioms, _proof_evidence) =
-                verify_compacted_only(context, id, obligation, &goal, selected, proof)?;
-            if cache {
-                ArrivalOutcome::Pending {
-                    entry: VerifiedArrivalEvidence::new(
-                        used_assumptions,
-                        used_axioms,
-                        ArrivalProof::Verified(goal),
-                    ),
-                    share_goal: true,
-                }
-            } else {
-                if let Some(verified_goals) = verified_goals {
-                    verified_goals.insert(goal, used_assumptions, used_axioms);
-                }
-                ArrivalOutcome::Verified
+            let is_zero_premise_primitive =
+                matches!(proof.proof.rule, proof_admission::ProofRule::Primitive(_))
+                    && selected.assumptions.is_empty()
+                    && selected.axioms.is_empty()
+                    && proof.proof.conclusion == goal;
+            if defer_verify && !is_zero_premise_primitive {
+                return Ok(ArrivalOutcome::DeferredVerify {
+                    pending: Box::new(prepare_pending_batch_proof(
+                        obligation, point, goal, selected, proof,
+                    )),
+                    cache,
+                });
             }
+            let (used_assumptions, used_axioms, accepted_proof, used_rows) =
+                verify_compacted_only(context, id, obligation, &goal, selected, proof)?;
+            if let Some(out_rows) = capture_used_rows.as_deref_mut() {
+                *out_rows = Some(used_rows.clone());
+            }
+            if let Some(out_cert) = capture_certificate.as_deref_mut() {
+                *out_cert = Some(super::PassOneArrivalCertificate {
+                    obligation,
+                    edge_scalar_arguments: Box::default(),
+                    has_erased_arguments: true,
+                    goal: goal.clone(),
+                    assumptions: std::sync::Arc::from(used_assumptions.as_slice()),
+                    axioms: std::sync::Arc::from(used_axioms.as_slice()),
+                    proof_evidence: accepted_proof,
+                });
+            }
+            if let Some(verified_goals) = verified_goals {
+                verified_goals.insert(goal.clone(), used_assumptions.clone(), used_axioms.clone());
+            }
+            if cache && let Some(entry) = verified_arrivals.get(slot) {
+                let mut cell = entry.lock().expect("verified arrival");
+                *cell = Some(VerifiedArrivalEvidence::new(
+                    used_assumptions,
+                    used_axioms,
+                    ArrivalProof::Verified(goal),
+                ));
+            }
+            ArrivalOutcome::Verified
         } else {
             let (evidence, used_assumptions, used_axioms) =
                 verify_compacted(context, id, obligation, goal, selected, proof)?;
+            if let Some(out_rows) = capture_used_rows.as_deref_mut() {
+                *out_rows = Some(evidence.assumptions.as_ref().to_vec().into_boxed_slice());
+            }
+            if let Some(out_cert) = capture_certificate.as_deref_mut() {
+                *out_cert = Some(super::PassOneArrivalCertificate {
+                    obligation,
+                    edge_scalar_arguments: Box::default(),
+                    has_erased_arguments: true,
+                    goal: evidence.goal.clone(),
+                    assumptions: std::sync::Arc::from(used_assumptions.as_slice()),
+                    axioms: std::sync::Arc::from(used_axioms.as_slice()),
+                    proof_evidence: evidence.proof_evidence.clone(),
+                });
+            }
             finish(evidence, used_assumptions, used_axioms)
         };
         Ok(outcome)
     };
+    if let ArrivalDisposition::VerifyOnly { cache } = disposition
+        && let Some(verified_goals) = verified_goals
+        && let Some((_, matched)) = verified_goals.lookup_direct_with_rows(
+            &shared_index,
+            graph,
+            tables,
+            point,
+            &goal,
+            cache,
+        )
+    {
+        if let Some((used_assumptions, used_axioms)) = matched
+            && cache
+            && let Some(entry) = verified_arrivals.get(slot)
+        {
+            let mut cell = entry.lock().expect("verified arrival");
+            *cell = Some(VerifiedArrivalEvidence::new(
+                used_assumptions,
+                used_axioms,
+                ArrivalProof::Verified(goal),
+            ));
+        }
+        return Ok(ArrivalOutcome::Verified);
+    }
     let concerns = Construct::Obligation(obligation);
     let independent = if matches!(disposition, ArrivalDisposition::VerifyOnly { .. })
         && activity.mode() == crate::AutomaticDischargeMode::Default
@@ -1204,6 +1450,1469 @@ pub(crate) fn decide_indexed_with_arrivals(
     } else {
         None
     };
+    let mut cone_assumptions_len = usize::MAX;
+    let mut cone_axioms_len = usize::MAX;
+    let mut cone_status = None;
+    if independent.is_none() {
+        if let Some(certs) = pass_one_arrivals {
+            let matched_cert = certs
+                .binary_search_by_key(&obligation, |entry| entry.obligation)
+                .ok()
+                .and_then(|pos| certs.get(pos))
+                .filter(|entry| entry.goal == goal)
+                .or_else(|| certs.iter().find(|entry| entry.goal == goal));
+            if let Some(cert) = matched_cert {
+                let needs_rows = !matches!(disposition, ArrivalDisposition::VerifyOnly { .. });
+                let accept_cert = |used_assumptions: Vec<Proposition>,
+                                   used_axioms: Vec<Proposition>,
+                                   assumption_rows: Vec<terminal_check_tables::KnowledgeId>,
+                                   axiom_rows: Vec<terminal_check_tables::KnowledgeId>,
+                                   proof_evidence: ProofEvidenceEnvelope,
+                                   route: proof_admission::AcceptedFactRoute|
+                 -> ArrivalOutcome {
+                    if let ArrivalDisposition::VerifyOnly { cache } = disposition {
+                        if let Some(verified_goals) = verified_goals {
+                            verified_goals.insert(
+                                goal.clone(),
+                                used_assumptions.clone(),
+                                used_axioms.clone(),
+                            );
+                        }
+                        if cache && let Some(entry) = verified_arrivals.get(slot) {
+                            let mut cell = entry.lock().expect("verified arrival");
+                            *cell = Some(VerifiedArrivalEvidence::new(
+                                used_assumptions,
+                                used_axioms,
+                                ArrivalProof::Verified(goal.clone()),
+                            ));
+                        }
+                        ArrivalOutcome::Verified
+                    } else {
+                        let evidence = Evidence {
+                            goal: goal.clone(),
+                            assumptions: std::sync::Arc::from(assumption_rows),
+                            axioms: std::sync::Arc::from(axiom_rows),
+                            proof_evidence,
+                            fact: AcceptedFact {
+                                obligation,
+                                proposition: goal.clone(),
+                                route,
+                            },
+                        };
+                        finish(evidence, used_assumptions, used_axioms)
+                    }
+                };
+                let defer_cert = defer_verify
+                    && matches!(disposition, ArrivalDisposition::VerifyOnly { cache: false });
+                let try_direct =
+                    |live: &Hypotheses<&Proposition, &Proposition>| -> Option<ArrivalOutcome> {
+                        let (assumption_rows, axiom_rows) =
+                            if cert.assumptions.is_empty() && cert.axioms.is_empty() {
+                                (Vec::new(), Vec::new())
+                            } else {
+                                resolve_hypothesis_rows_for_certificate(
+                                    Some(&shared_index),
+                                    &cert.assumptions,
+                                    &cert.axioms,
+                                    live,
+                                    needs_rows,
+                                )?
+                            };
+                        if defer_cert {
+                            return Some(ArrivalOutcome::DeferredVerify {
+                                pending: Box::new(
+                                    super::verification::prepare_pending_certificate_proof(
+                                        obligation,
+                                        point,
+                                        goal.clone(),
+                                        assumption_rows,
+                                        axiom_rows,
+                                        cert.assumptions.to_vec(),
+                                        cert.axioms.to_vec(),
+                                        cert.proof_evidence.clone(),
+                                        None,
+                                        true,
+                                        false,
+                                    ),
+                                ),
+                                cache: false,
+                            });
+                        }
+                        let observed = super::knowledge_index::formed_observation_axioms(
+                            &goal,
+                            cert.axioms.as_ref(),
+                        );
+                        artifacts::compile_timings::counters::record_kernel_verification();
+                        let route = proof_admission::verify_proof_evidence_borrowed(
+                            context,
+                            &goal,
+                            &cert.assumptions,
+                            &observed,
+                            cert.proof_evidence.as_ref(),
+                        )
+                        .ok()?;
+                        Some(accept_cert(
+                            cert.assumptions.to_vec(),
+                            cert.axioms.to_vec(),
+                            assumption_rows,
+                            axiom_rows,
+                            cert.proof_evidence.clone(),
+                            route,
+                        ))
+                    };
+                let try_graft =
+                    |live: &Hypotheses<&Proposition, &Proposition>| -> Option<ArrivalOutcome> {
+                        let grafted = super::verification::graft_live_subproofs(
+                            &cert.assumptions,
+                            &cert.axioms,
+                            &cert.proof_evidence,
+                            live,
+                            Some(&shared_index),
+                            needs_rows,
+                        )?;
+                        if defer_cert {
+                            return Some(ArrivalOutcome::DeferredVerify {
+                                pending: Box::new(
+                                    super::verification::prepare_pending_certificate_proof(
+                                        obligation,
+                                        point,
+                                        goal.clone(),
+                                        grafted.assumption_rows,
+                                        grafted.axiom_rows,
+                                        grafted.assumptions,
+                                        grafted.axioms,
+                                        grafted.proof_evidence,
+                                        None,
+                                        true,
+                                        true,
+                                    ),
+                                ),
+                                cache: false,
+                            });
+                        }
+                        let observed = super::knowledge_index::formed_observation_axioms(
+                            &goal,
+                            &grafted.axioms,
+                        );
+                        artifacts::compile_timings::counters::record_kernel_verification();
+                        let route = proof_admission::verify_proof_evidence_borrowed(
+                            context,
+                            &goal,
+                            &grafted.assumptions,
+                            &observed,
+                            grafted.proof_evidence.as_ref(),
+                        )
+                        .ok()?;
+                        Some(accept_cert(
+                            grafted.assumptions,
+                            grafted.axioms,
+                            grafted.assumption_rows,
+                            grafted.axiom_rows,
+                            grafted.proof_evidence,
+                            route,
+                        ))
+                    };
+                let mut try_full = false;
+                if shared_index.can_verify_hint_directly(graph)
+                    && let Some((assumption_rows, axiom_rows)) = resolve_certificate_rows_directly(
+                        &shared_index,
+                        graph,
+                        tables,
+                        point,
+                        &cert.assumptions,
+                        &cert.axioms,
+                        needs_rows,
+                    )?
+                {
+                    if verified_goals.is_some_and(|table| table.pass_one_context_identical())
+                        && matches!(disposition, ArrivalDisposition::VerifyOnly { .. })
+                        && super::knowledge_index::extra_observation_axioms(&goal).is_empty()
+                    {
+                        return Ok(ArrivalOutcome::Verified);
+                    }
+                    if defer_cert {
+                        return Ok(ArrivalOutcome::DeferredVerify {
+                            pending: Box::new(
+                                super::verification::prepare_pending_certificate_proof(
+                                    obligation,
+                                    point,
+                                    goal.clone(),
+                                    assumption_rows,
+                                    axiom_rows,
+                                    cert.assumptions.to_vec(),
+                                    cert.axioms.to_vec(),
+                                    cert.proof_evidence.clone(),
+                                    None,
+                                    true,
+                                    false,
+                                ),
+                            ),
+                            cache: false,
+                        });
+                    }
+                    let observed = super::knowledge_index::formed_observation_axioms(
+                        &goal,
+                        cert.axioms.as_ref(),
+                    );
+                    artifacts::compile_timings::counters::record_kernel_verification();
+                    if let Ok(route) = proof_admission::verify_proof_evidence_borrowed(
+                        context,
+                        &goal,
+                        &cert.assumptions,
+                        &observed,
+                        cert.proof_evidence.as_ref(),
+                    ) {
+                        return Ok(accept_cert(
+                            cert.assumptions.to_vec(),
+                            cert.axioms.to_vec(),
+                            assumption_rows,
+                            axiom_rows,
+                            cert.proof_evidence.clone(),
+                            route,
+                        ));
+                    }
+                } else if shared_index.can_verify_hint_directly(graph) {
+                    if let Some(grafted) = super::verification::graft_live_subproofs_directly(
+                        &shared_index,
+                        graph,
+                        tables,
+                        point,
+                        &cert.assumptions,
+                        &cert.axioms,
+                        &cert.proof_evidence,
+                        needs_rows,
+                    )? {
+                        if defer_cert {
+                            return Ok(ArrivalOutcome::DeferredVerify {
+                                pending: Box::new(
+                                    super::verification::prepare_pending_certificate_proof(
+                                        obligation,
+                                        point,
+                                        goal.clone(),
+                                        grafted.assumption_rows,
+                                        grafted.axiom_rows,
+                                        grafted.assumptions,
+                                        grafted.axioms,
+                                        grafted.proof_evidence,
+                                        None,
+                                        true,
+                                        true,
+                                    ),
+                                ),
+                                cache: false,
+                            });
+                        }
+                        let observed = super::knowledge_index::formed_observation_axioms(
+                            &goal,
+                            &grafted.axioms,
+                        );
+                        artifacts::compile_timings::counters::record_kernel_verification();
+                        if let Ok(route) = proof_admission::verify_proof_evidence_borrowed(
+                            context,
+                            &goal,
+                            &grafted.assumptions,
+                            &observed,
+                            grafted.proof_evidence.as_ref(),
+                        ) {
+                            return Ok(accept_cert(
+                                grafted.assumptions,
+                                grafted.axioms,
+                                grafted.assumption_rows,
+                                grafted.axiom_rows,
+                                grafted.proof_evidence,
+                                route,
+                            ));
+                        }
+                    }
+                    if matches!(disposition, ArrivalDisposition::VerifyOnly { cache: false }) {
+                        if let Some(verified_goals) = verified_goals
+                            && verified_goals
+                                .lookup_direct(&shared_index, graph, tables, point, &goal, false)
+                                .is_some()
+                        {
+                            return Ok(ArrivalOutcome::Verified);
+                        }
+                        try_full = false;
+                    }
+                }
+                if !(shared_index.can_verify_hint_directly(graph)
+                    && matches!(disposition, ArrivalDisposition::VerifyOnly { cache: false }))
+                {
+                    let available =
+                        knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
+                    let hypotheses = match &available {
+                        NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+                    };
+                    if let Some(outcome) = lookup(&shared_index, &goal, hypotheses) {
+                        return Ok(outcome);
+                    }
+                    if let ArrivalDisposition::VerifyOnly { cache } = disposition
+                        && let Some(verified_goals) = verified_goals
+                        && let Some(matched) =
+                            verified_goals.lookup(&shared_index, &goal, hypotheses, cache)
+                    {
+                        if let Some(premises) = matched
+                            && cache
+                            && let Some(entry) = verified_arrivals.get(slot)
+                        {
+                            let mut cell = entry.lock().expect("verified arrival");
+                            *cell = Some(VerifiedArrivalEvidence {
+                                premises,
+                                proof: ArrivalProof::Verified(goal),
+                            });
+                        }
+                        return Ok(ArrivalOutcome::Verified);
+                    }
+                    if let Some(outcome) = try_direct(hypotheses).or_else(|| try_graft(hypotheses))
+                    {
+                        return Ok(outcome);
+                    }
+                    if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+                        try_full = true;
+                    }
+                    if try_full {
+                        let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
+                        if let Some(outcome) = try_direct(&full).or_else(|| try_graft(&full)) {
+                            return Ok(outcome);
+                        }
+                    }
+                }
+            }
+        }
+        if !matches!(&goal, Proposition::Conjunction(_))
+            && shared_index.can_verify_hint_directly(graph)
+            && let Some((selected, proof)) =
+                try_direct_atomic_proof(context, &shared_index, graph, tables, point, &goal)?
+        {
+            return verify_and_finish(goal, selected, proof);
+        }
+        if let Proposition::Disjunction(arms) = &goal
+            && let Some(arm_idx) = disjunct_hint
+            && let Some(arm_goal) = arms.get(arm_idx)
+        {
+            if shared_index.can_verify_hint_directly(graph) {
+                if let Proposition::Conjunction(parts) = arm_goal
+                    && parts.len() >= 2
+                {
+                    use std::hash::BuildHasher as _;
+                    let (used_block, used_pos, used_dom) =
+                        graph.locate_with_dominance_info(point)?;
+                    let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> =
+                        Vec::new();
+                    let mut combined_assumptions: Vec<&Proposition> = Vec::new();
+                    let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> =
+                        Vec::new();
+                    let mut combined_axioms: Vec<&Proposition> = Vec::new();
+                    let mut direct_nodes: Vec<DirectNode> = Vec::new();
+                    let mut direct_children: Vec<u32> = Vec::new();
+                    let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
+                    let mut hard_indices: Vec<usize> = Vec::new();
+                    for (part_index, part) in parts.iter().enumerate() {
+                        if let Some(prim) = try_direct_zero_premise_primitive(context, part) {
+                            part_plan.push(DirectPart::ZeroPremise(prim));
+                            continue;
+                        }
+                        let part_hash = arena::BuildIndexHasher.hash_one(part) | 1;
+                        if let Some(matched) = shared_index.find_dominating_proof_for_proposition(
+                            graph, tables, point, used_block, used_pos, used_dom, part, part_hash,
+                        )? {
+                            let row_id = shared_index.row_knowledge_id(matched.row_idx);
+                            let row_prop = shared_index.row_proposition(tables, matched.row_idx);
+                            let pos = if matched.is_axiom {
+                                match combined_axiom_rows.iter().position(|&id| id == row_id) {
+                                    Some(existing) => existing,
+                                    None => {
+                                        let next = combined_axiom_rows.len();
+                                        combined_axiom_rows.push(row_id);
+                                        combined_axioms.push(row_prop);
+                                        next
+                                    }
+                                }
+                            } else {
+                                match combined_assumption_rows.iter().position(|&id| id == row_id) {
+                                    Some(existing) => existing,
+                                    None => {
+                                        let next = combined_assumption_rows.len();
+                                        combined_assumption_rows.push(row_id);
+                                        combined_assumptions.push(row_prop);
+                                        next
+                                    }
+                                }
+                            };
+                            part_plan.push(DirectPart::Matched {
+                                pos,
+                                is_axiom: matched.is_axiom,
+                                kind: matched.kind,
+                                path_len: matched.path_len,
+                                path: matched.path,
+                            });
+                            continue;
+                        }
+                        if matches!(
+                            part,
+                            Proposition::Disjunction(_) | Proposition::Conjunction(_)
+                        ) && let Some(node_id) = try_direct_composite_node(
+                            context,
+                            &shared_index,
+                            graph,
+                            tables,
+                            point,
+                            used_block,
+                            used_pos,
+                            used_dom,
+                            part,
+                            0,
+                            &mut combined_assumption_rows,
+                            &mut combined_assumptions,
+                            &mut combined_axiom_rows,
+                            &mut combined_axioms,
+                            &mut direct_nodes,
+                            &mut direct_children,
+                        )? {
+                            part_plan.push(DirectPart::Composite(node_id));
+                            continue;
+                        }
+                        let hard_slot = hard_indices.len();
+                        hard_indices.push(part_index);
+                        part_plan.push(DirectPart::Hard(hard_slot));
+                    }
+                    if hard_indices.is_empty() {
+                        let mut assumption_roots: Vec<
+                            Option<std::sync::Arc<proof_admission::ProofNode>>,
+                        > = vec![None; combined_assumptions.len()];
+                        let mut axiom_roots: Vec<
+                            Option<std::sync::Arc<proof_admission::ProofNode>>,
+                        > = vec![None; combined_axioms.len()];
+                        let mut sub_proofs = Vec::with_capacity(parts.len());
+                        for (part, step) in parts.iter().zip(&part_plan) {
+                            sub_proofs.push(materialize_direct_part(
+                                part,
+                                step,
+                                &combined_assumptions,
+                                &combined_axioms,
+                                &mut assumption_roots,
+                                &mut axiom_roots,
+                                &direct_nodes,
+                                &direct_children,
+                                &[],
+                                None,
+                            ));
+                        }
+                        let mut combined_proof = ProofEvidenceEnvelope {
+                            identity: semantic_vocabulary::EvidenceIdentity::new(1)
+                                .expect("nonzero identity"),
+                            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                            proof: proof_admission::ProofNode {
+                                conclusion: arm_goal.clone(),
+                                rule: proof_admission::ProofRule::ConjunctionIntroduction(
+                                    sub_proofs,
+                                ),
+                            },
+                        };
+                        let selected = Hypotheses {
+                            assumption_rows: combined_assumption_rows,
+                            axiom_rows: combined_axiom_rows,
+                            assumptions: combined_assumptions,
+                            axioms: combined_axioms,
+                        };
+                        combined_proof.proof = proof_admission::ProofNode {
+                            conclusion: goal.clone(),
+                            rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                disjunct: std::sync::Arc::new(combined_proof.proof),
+                                index: arm_idx,
+                            },
+                        };
+                        return verify_and_finish(goal, selected, combined_proof);
+                    } else if hard_indices.len() < parts.len() {
+                        let hard_goal = if hard_indices.len() == 1 {
+                            parts[hard_indices[0]].clone()
+                        } else {
+                            Proposition::Conjunction(
+                                hard_indices.iter().map(|&idx| parts[idx].clone()).collect(),
+                            )
+                        };
+                        let hard_cone = knowledge
+                            .borrowed_cone(graph, tables, id, concerns, point, &hard_goal)?;
+                        let hard_hyps = match &hard_cone {
+                            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => {
+                                rows
+                            }
+                        };
+                        let hard_full_axioms = hard_hyps.axioms_for(&hard_goal);
+                        let mut probe = activity.continuation();
+                        let hard_res = search_proof_evidence_compact_fast_path_status(
+                            context,
+                            &tables.values,
+                            id,
+                            obligation,
+                            &hard_goal,
+                            prove::PropositionSlice::Borrowed(&hard_hyps.assumptions),
+                            hard_full_axioms.slice(),
+                            unreached,
+                            &mut probe,
+                        );
+                        activity.record_continuation_work(&mut probe);
+                        if let Ok(mut hard_proof) = hard_res {
+                            let hard_extra = hard_full_axioms.extra().to_vec();
+                            let hard_full_axioms_len = hard_full_axioms.len();
+                            drop(hard_full_axioms);
+                            let (NarrowedKnowledge::Narrowed(hard_rows)
+                            | NarrowedKnowledge::All(hard_rows)) = hard_cone;
+                            let mut assumption_map =
+                                Vec::with_capacity(hard_rows.assumptions.len());
+                            for (&row_id, &prop) in
+                                hard_rows.assumption_rows.iter().zip(&hard_rows.assumptions)
+                            {
+                                let pos = match combined_assumption_rows
+                                    .iter()
+                                    .position(|&id| id == row_id)
+                                {
+                                    Some(existing) => existing,
+                                    None => {
+                                        let next = combined_assumption_rows.len();
+                                        combined_assumption_rows.push(row_id);
+                                        combined_assumptions.push(prop);
+                                        next
+                                    }
+                                };
+                                assumption_map.push(pos);
+                            }
+                            let mut merged_axiom_rows = hard_rows.axiom_rows.clone();
+                            let mut merged_axioms: Vec<&Proposition> = hard_rows.axioms.clone();
+                            let mut direct_axiom_map =
+                                Vec::with_capacity(combined_axiom_rows.len());
+                            for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms)
+                            {
+                                let pos =
+                                    match merged_axiom_rows.iter().position(|&id| id == row_id) {
+                                        Some(existing) => existing,
+                                        None => {
+                                            let next = merged_axiom_rows.len();
+                                            merged_axiom_rows.push(row_id);
+                                            merged_axioms.push(prop);
+                                            next
+                                        }
+                                    };
+                                direct_axiom_map.push(pos);
+                            }
+                            let mut axiom_map: Vec<usize> = (0..hard_rows.axioms.len()).collect();
+                            let mut extra_ok = true;
+                            if !hard_extra.is_empty() {
+                                let combined_extra =
+                                    super::knowledge_index::extra_observation_axioms(&goal);
+                                for obs_axiom in &hard_extra {
+                                    if let Some(offset) = combined_extra
+                                        .iter()
+                                        .position(|candidate| candidate == obs_axiom)
+                                    {
+                                        axiom_map.push(merged_axioms.len() + offset);
+                                    } else {
+                                        extra_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if extra_ok
+                                && remap_proof_into_union_fresh(
+                                    &mut hard_proof.proof,
+                                    hard_rows.assumptions.len(),
+                                    hard_full_axioms_len,
+                                    combined_assumptions.len(),
+                                    &assumption_map,
+                                    &axiom_map,
+                                )
+                            {
+                                let hard_sub_proofs: Vec<
+                                    std::sync::Arc<proof_admission::ProofNode>,
+                                > = if hard_indices.len() == 1 {
+                                    vec![std::sync::Arc::new(hard_proof.proof)]
+                                } else if let proof_admission::ProofRule::ConjunctionIntroduction(
+                                    nodes,
+                                ) = &hard_proof.proof.rule
+                                    && nodes.len() == hard_indices.len()
+                                {
+                                    nodes.clone()
+                                } else {
+                                    let hard_arc = std::sync::Arc::new(hard_proof.proof);
+                                    hard_indices
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(conjunct, &part_idx)| {
+                                                std::sync::Arc::new(proof_admission::ProofNode {
+                                                    conclusion: parts[part_idx].clone(),
+                                                    rule: proof_admission::ProofRule::ConjunctionElimination {
+                                                        conjunction: hard_arc.clone(),
+                                                        conjunct,
+                                                    },
+                                                })
+                                            })
+                                            .collect()
+                                };
+                                let mut assumption_roots: Vec<
+                                    Option<std::sync::Arc<proof_admission::ProofNode>>,
+                                > = vec![None; combined_assumptions.len()];
+                                let mut axiom_roots: Vec<
+                                    Option<std::sync::Arc<proof_admission::ProofNode>>,
+                                > = vec![None; merged_axioms.len()];
+                                let mut sub_proofs = Vec::with_capacity(parts.len());
+                                for (part, step) in parts.iter().zip(&part_plan) {
+                                    sub_proofs.push(materialize_direct_part(
+                                        part,
+                                        step,
+                                        &combined_assumptions,
+                                        &merged_axioms,
+                                        &mut assumption_roots,
+                                        &mut axiom_roots,
+                                        &direct_nodes,
+                                        &direct_children,
+                                        &hard_sub_proofs,
+                                        Some(&direct_axiom_map),
+                                    ));
+                                }
+                                let mut combined_proof = ProofEvidenceEnvelope {
+                                    identity: hard_proof.identity,
+                                    proof_system_marker:
+                                        proof_admission::ProofSystemMarker::CURRENT,
+                                    proof: proof_admission::ProofNode {
+                                        conclusion: arm_goal.clone(),
+                                        rule: proof_admission::ProofRule::ConjunctionIntroduction(
+                                            sub_proofs,
+                                        ),
+                                    },
+                                };
+                                let selected = Hypotheses {
+                                    assumption_rows: combined_assumption_rows,
+                                    axiom_rows: merged_axiom_rows,
+                                    assumptions: combined_assumptions,
+                                    axioms: merged_axioms,
+                                };
+                                combined_proof.proof = proof_admission::ProofNode {
+                                    conclusion: goal.clone(),
+                                    rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                        disjunct: std::sync::Arc::new(combined_proof.proof),
+                                        index: arm_idx,
+                                    },
+                                };
+                                return verify_and_finish(goal, selected, combined_proof);
+                            }
+                        }
+                    }
+                } else if !matches!(arm_goal, Proposition::Conjunction(_))
+                    && let Some((selected, mut proof)) = try_direct_atomic_proof(
+                        context,
+                        &shared_index,
+                        graph,
+                        tables,
+                        point,
+                        arm_goal,
+                    )?
+                    && selected.axioms_for(arm_goal).extra().is_empty()
+                {
+                    proof.proof = proof_admission::ProofNode {
+                        conclusion: goal.clone(),
+                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                            disjunct: std::sync::Arc::new(proof.proof),
+                            index: arm_idx,
+                        },
+                    };
+                    return verify_and_finish(goal, selected, proof);
+                }
+            }
+            let arm_cone = knowledge.borrowed_cone(graph, tables, id, concerns, point, arm_goal)?;
+            let arm_hyps = match &arm_cone {
+                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+            };
+            let arm_axioms = arm_hyps.axioms_for(arm_goal);
+            if arm_axioms.extra().is_empty() {
+                let mut probe = activity.continuation();
+                let arm_res = search_proof_evidence_compact_fast_path_status(
+                    context,
+                    &tables.values,
+                    id,
+                    obligation,
+                    arm_goal,
+                    prove::PropositionSlice::Borrowed(&arm_hyps.assumptions),
+                    arm_axioms.slice(),
+                    unreached,
+                    &mut probe,
+                );
+                activity.record_continuation_work(&mut probe);
+                if let Ok(mut proof) = arm_res {
+                    let (NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows)) =
+                        arm_cone;
+                    proof.proof = proof_admission::ProofNode {
+                        conclusion: goal.clone(),
+                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                            disjunct: std::sync::Arc::new(proof.proof),
+                            index: arm_idx,
+                        },
+                    };
+                    return verify_and_finish(goal, rows, proof);
+                }
+            }
+        }
+        if let Proposition::Conjunction(parts) = &goal
+            && parts.len() >= 2
+            && shared_index.can_verify_hint_directly(graph)
+        {
+            use std::hash::BuildHasher as _;
+            let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+            let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
+            let mut combined_assumptions: Vec<&Proposition> = Vec::new();
+            let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
+            let mut combined_axioms: Vec<&Proposition> = Vec::new();
+            let mut direct_nodes: Vec<DirectNode> = Vec::new();
+            let mut direct_children: Vec<u32> = Vec::new();
+            let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
+            let mut hard_indices: Vec<usize> = Vec::new();
+            for (part_index, part) in parts.iter().enumerate() {
+                if let Some(prim) = try_direct_zero_premise_primitive(context, part) {
+                    part_plan.push(DirectPart::ZeroPremise(prim));
+                    continue;
+                }
+                let part_hash = arena::BuildIndexHasher.hash_one(part) | 1;
+                if let Some(matched) = shared_index.find_dominating_proof_for_proposition(
+                    graph, tables, point, used_block, used_pos, used_dom, part, part_hash,
+                )? {
+                    let row_id = shared_index.row_knowledge_id(matched.row_idx);
+                    let row_prop = shared_index.row_proposition(tables, matched.row_idx);
+                    let pos = if matched.is_axiom {
+                        match combined_axiom_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = combined_axiom_rows.len();
+                                combined_axiom_rows.push(row_id);
+                                combined_axioms.push(row_prop);
+                                next
+                            }
+                        }
+                    } else {
+                        match combined_assumption_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = combined_assumption_rows.len();
+                                combined_assumption_rows.push(row_id);
+                                combined_assumptions.push(row_prop);
+                                next
+                            }
+                        }
+                    };
+                    part_plan.push(DirectPart::Matched {
+                        pos,
+                        is_axiom: matched.is_axiom,
+                        kind: matched.kind,
+                        path_len: matched.path_len,
+                        path: matched.path,
+                    });
+                    continue;
+                }
+                if matches!(
+                    part,
+                    Proposition::Disjunction(_) | Proposition::Conjunction(_)
+                ) && let Some(node_id) = try_direct_composite_node(
+                    context,
+                    &shared_index,
+                    graph,
+                    tables,
+                    point,
+                    used_block,
+                    used_pos,
+                    used_dom,
+                    part,
+                    0,
+                    &mut combined_assumption_rows,
+                    &mut combined_assumptions,
+                    &mut combined_axiom_rows,
+                    &mut combined_axioms,
+                    &mut direct_nodes,
+                    &mut direct_children,
+                )? {
+                    part_plan.push(DirectPart::Composite(node_id));
+                    continue;
+                }
+                let hard_slot = hard_indices.len();
+                hard_indices.push(part_index);
+                part_plan.push(DirectPart::Hard(hard_slot));
+            }
+            if hard_indices.is_empty() {
+                let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                    vec![None; combined_assumptions.len()];
+                let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                    vec![None; combined_axioms.len()];
+                let mut sub_proofs = Vec::with_capacity(parts.len());
+                for (part, step) in parts.iter().zip(&part_plan) {
+                    sub_proofs.push(materialize_direct_part(
+                        part,
+                        step,
+                        &combined_assumptions,
+                        &combined_axioms,
+                        &mut assumption_roots,
+                        &mut axiom_roots,
+                        &direct_nodes,
+                        &direct_children,
+                        &[],
+                        None,
+                    ));
+                }
+                let combined_proof = ProofEvidenceEnvelope {
+                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
+                        .expect("nonzero identity"),
+                    proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                    proof: proof_admission::ProofNode {
+                        conclusion: goal.clone(),
+                        rule: proof_admission::ProofRule::ConjunctionIntroduction(sub_proofs),
+                    },
+                };
+                let selected = Hypotheses {
+                    assumption_rows: combined_assumption_rows,
+                    axiom_rows: combined_axiom_rows,
+                    assumptions: combined_assumptions,
+                    axioms: combined_axioms,
+                };
+                return verify_and_finish(goal, selected, combined_proof);
+            }
+            if hard_indices.len() < parts.len() {
+                let hard_goal = if hard_indices.len() == 1 {
+                    parts[hard_indices[0]].clone()
+                } else {
+                    Proposition::Conjunction(
+                        hard_indices.iter().map(|&idx| parts[idx].clone()).collect(),
+                    )
+                };
+                let mut finish_hard_proof = |hard_hyps: Hypotheses<&Proposition, &Proposition>,
+                                             mut hard_proof: ProofEvidenceEnvelope|
+                 -> Checked<Option<ArrivalOutcome>> {
+                    let mut merged_assumption_rows = combined_assumption_rows.clone();
+                    let mut merged_assumptions: Vec<&Proposition> = combined_assumptions.clone();
+                    let hard_full_axioms = hard_hyps.axioms_for(&hard_goal);
+                    let mut merged_axiom_rows = hard_hyps.axiom_rows.clone();
+                    let mut merged_axioms: Vec<&Proposition> = hard_hyps.axioms.clone();
+                    let mut direct_axiom_map = Vec::with_capacity(combined_axiom_rows.len());
+                    for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms) {
+                        let pos = match merged_axiom_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = merged_axiom_rows.len();
+                                merged_axiom_rows.push(row_id);
+                                merged_axioms.push(prop);
+                                next
+                            }
+                        };
+                        direct_axiom_map.push(pos);
+                    }
+                    let mut assumption_map = Vec::with_capacity(hard_hyps.assumptions.len());
+                    for (&row_id, &prop) in
+                        hard_hyps.assumption_rows.iter().zip(&hard_hyps.assumptions)
+                    {
+                        let pos = match merged_assumption_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = merged_assumption_rows.len();
+                                merged_assumption_rows.push(row_id);
+                                merged_assumptions.push(prop);
+                                next
+                            }
+                        };
+                        assumption_map.push(pos);
+                    }
+                    let mut axiom_map: Vec<usize> = (0..hard_hyps.axioms.len()).collect();
+                    let hard_extra = hard_full_axioms.extra();
+                    if !hard_extra.is_empty() {
+                        let combined_extra =
+                            super::knowledge_index::extra_observation_axioms(&goal);
+                        for obs_axiom in hard_extra {
+                            if let Some(offset) = combined_extra
+                                .iter()
+                                .position(|candidate| candidate == obs_axiom)
+                            {
+                                axiom_map.push(merged_axioms.len() + offset);
+                            } else {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    if !remap_proof_into_union_fresh(
+                        &mut hard_proof.proof,
+                        hard_hyps.assumptions.len(),
+                        hard_full_axioms.len(),
+                        merged_assumptions.len(),
+                        &assumption_map,
+                        &axiom_map,
+                    ) {
+                        return Ok(None);
+                    }
+                    let hard_sub_proofs: Vec<std::sync::Arc<proof_admission::ProofNode>> =
+                        if hard_indices.len() == 1 {
+                            vec![std::sync::Arc::new(hard_proof.proof)]
+                        } else if let proof_admission::ProofRule::ConjunctionIntroduction(nodes) =
+                            &hard_proof.proof.rule
+                            && nodes.len() == hard_indices.len()
+                        {
+                            nodes.clone()
+                        } else {
+                            let hard_arc = std::sync::Arc::new(hard_proof.proof);
+                            hard_indices
+                                .iter()
+                                .enumerate()
+                                .map(|(conjunct, &part_idx)| {
+                                    std::sync::Arc::new(proof_admission::ProofNode {
+                                        conclusion: parts[part_idx].clone(),
+                                        rule: proof_admission::ProofRule::ConjunctionElimination {
+                                            conjunction: hard_arc.clone(),
+                                            conjunct,
+                                        },
+                                    })
+                                })
+                                .collect()
+                        };
+                    let mut assumption_roots: Vec<
+                        Option<std::sync::Arc<proof_admission::ProofNode>>,
+                    > = vec![None; merged_assumptions.len()];
+                    let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                        vec![None; merged_axioms.len()];
+                    let mut sub_proofs = Vec::with_capacity(parts.len());
+                    for (part, step) in parts.iter().zip(&part_plan) {
+                        sub_proofs.push(materialize_direct_part(
+                            part,
+                            step,
+                            &merged_assumptions,
+                            &merged_axioms,
+                            &mut assumption_roots,
+                            &mut axiom_roots,
+                            &direct_nodes,
+                            &direct_children,
+                            &hard_sub_proofs,
+                            Some(&direct_axiom_map),
+                        ));
+                    }
+                    let combined_proof = ProofEvidenceEnvelope {
+                        identity: hard_proof.identity,
+                        proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                        proof: proof_admission::ProofNode {
+                            conclusion: goal.clone(),
+                            rule: proof_admission::ProofRule::ConjunctionIntroduction(sub_proofs),
+                        },
+                    };
+                    let selected = Hypotheses {
+                        assumption_rows: merged_assumption_rows,
+                        axiom_rows: merged_axiom_rows,
+                        assumptions: merged_assumptions,
+                        axioms: merged_axioms,
+                    };
+                    verify_and_finish(goal.clone(), selected, combined_proof).map(Some)
+                };
+                if let Some(arm_idx) = disjunct_hint {
+                    let mut unique_disj_pos: Option<usize> = None;
+                    let mut multiple_disj = false;
+                    for (h_pos, &p_idx) in hard_indices.iter().enumerate() {
+                        if let Proposition::Disjunction(arms) = &parts[p_idx]
+                            && arm_idx < arms.len()
+                        {
+                            if unique_disj_pos.is_some() {
+                                multiple_disj = true;
+                                break;
+                            }
+                            unique_disj_pos = Some(h_pos);
+                        }
+                    }
+                    if !multiple_disj && let Some(disj_pos) = unique_disj_pos {
+                        let shrunk_goal = if hard_indices.len() == 1 {
+                            let Proposition::Disjunction(arms) = &parts[hard_indices[0]] else {
+                                unreachable!();
+                            };
+                            arms[arm_idx].clone()
+                        } else {
+                            Proposition::Conjunction(
+                                hard_indices
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(h_pos, &p_idx)| {
+                                        if h_pos == disj_pos {
+                                            let Proposition::Disjunction(arms) = &parts[p_idx]
+                                            else {
+                                                unreachable!();
+                                            };
+                                            arms[arm_idx].clone()
+                                        } else {
+                                            parts[p_idx].clone()
+                                        }
+                                    })
+                                    .collect(),
+                            )
+                        };
+                        let shrunk_cone = knowledge.borrowed_cone(
+                            graph,
+                            tables,
+                            id,
+                            concerns,
+                            point,
+                            &shrunk_goal,
+                        )?;
+                        let shrunk_hyps = match &shrunk_cone {
+                            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => {
+                                rows
+                            }
+                        };
+                        let shrunk_axioms = shrunk_hyps.axioms_for(&shrunk_goal);
+                        if shrunk_axioms.extra().is_empty() {
+                            let mut probe = activity.continuation();
+                            let shrunk_res = search_proof_evidence_compact_fast_path_status(
+                                context,
+                                &tables.values,
+                                id,
+                                obligation,
+                                &shrunk_goal,
+                                prove::PropositionSlice::Borrowed(&shrunk_hyps.assumptions),
+                                shrunk_axioms.slice(),
+                                unreached,
+                                &mut probe,
+                            );
+                            activity.record_continuation_work(&mut probe);
+                            if let Ok(mut shrunk_proof) = shrunk_res {
+                                let (NarrowedKnowledge::Narrowed(rows)
+                                | NarrowedKnowledge::All(rows)) = shrunk_cone;
+                                if hard_indices.len() == 1 {
+                                    shrunk_proof.proof = proof_admission::ProofNode {
+                                        conclusion: hard_goal.clone(),
+                                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                            disjunct: std::sync::Arc::new(shrunk_proof.proof),
+                                            index: arm_idx,
+                                        },
+                                    };
+                                } else {
+                                    let mut sub_nodes: Vec<
+                                        std::sync::Arc<proof_admission::ProofNode>,
+                                    > = if let proof_admission::ProofRule::ConjunctionIntroduction(
+                                        nodes,
+                                    ) = &shrunk_proof.proof.rule
+                                        && nodes.len() == hard_indices.len()
+                                    {
+                                        nodes.clone()
+                                    } else {
+                                        let shrunk_arc = std::sync::Arc::new(shrunk_proof.proof);
+                                        let Proposition::Conjunction(shrunk_parts) = &shrunk_goal
+                                        else {
+                                            unreachable!();
+                                        };
+                                        shrunk_parts
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(conjunct, part_prop)| {
+                                                    std::sync::Arc::new(proof_admission::ProofNode {
+                                                        conclusion: part_prop.clone(),
+                                                        rule: proof_admission::ProofRule::ConjunctionElimination {
+                                                            conjunction: shrunk_arc.clone(),
+                                                            conjunct,
+                                                        },
+                                                    })
+                                                })
+                                                .collect()
+                                    };
+                                    let disj_node = std::sync::Arc::new(proof_admission::ProofNode {
+                                        conclusion: parts[hard_indices[disj_pos]].clone(),
+                                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                            disjunct: sub_nodes[disj_pos].clone(),
+                                            index: arm_idx,
+                                        },
+                                    });
+                                    sub_nodes[disj_pos] = disj_node;
+                                    shrunk_proof.proof = proof_admission::ProofNode {
+                                        conclusion: hard_goal.clone(),
+                                        rule: proof_admission::ProofRule::ConjunctionIntroduction(
+                                            sub_nodes,
+                                        ),
+                                    };
+                                }
+                                if let Some(outcome) = finish_hard_proof(rows, shrunk_proof)? {
+                                    return Ok(outcome);
+                                }
+                            }
+                        }
+                    }
+                }
+                let hard_cone_assumptions_len;
+                let hard_cone_axioms_len;
+                let mut hard_cone_status;
+                let mut hard_remap_failed = false;
+                {
+                    let hard_cone =
+                        knowledge.borrowed_cone(graph, tables, id, concerns, point, &hard_goal)?;
+                    let hard_cone_hyps = match &hard_cone {
+                        NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+                    };
+                    hard_cone_assumptions_len = hard_cone_hyps.assumptions.len();
+                    hard_cone_axioms_len = hard_cone_hyps.axioms.len();
+                    let mut probe = activity.continuation();
+                    let hard_result = search_proof_evidence_compact_fast_path_status(
+                        context,
+                        &tables.values,
+                        id,
+                        obligation,
+                        &hard_goal,
+                        prove::PropositionSlice::Borrowed(&hard_cone_hyps.assumptions),
+                        hard_cone_hyps.axioms_for(&hard_goal).slice(),
+                        unreached,
+                        &mut probe,
+                    );
+                    activity.record_continuation_work(&mut probe);
+                    match hard_result {
+                        Ok(proof) => {
+                            let (NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows)) =
+                                hard_cone;
+                            if let Some(outcome) = finish_hard_proof(rows, proof)? {
+                                return Ok(outcome);
+                            }
+                            hard_remap_failed = true;
+                            hard_cone_status = None;
+                        }
+                        Err(status) => {
+                            hard_cone_status = Some(status);
+                        }
+                    }
+                }
+                if !hard_remap_failed {
+                    let mut narrowed_failure_status: Option<
+                        super::knowledge_index::SearchFailureStatus,
+                    > = None;
+                    {
+                        let hard_available = knowledge
+                            .narrowed_or_full(graph, tables, id, concerns, point, &hard_goal)?;
+                        let hard_hyps = match &hard_available {
+                            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => {
+                                rows
+                            }
+                        };
+                        let same_as_cone = hard_hyps.assumptions.len() == hard_cone_assumptions_len
+                            && hard_hyps.axioms.len() == hard_cone_axioms_len;
+                        let cone_definitive = hard_cone_status.as_ref().is_some_and(|status| {
+                            !status.budget_exhausted || status.found_scalar_counterexample
+                        });
+                        if !same_as_cone
+                            && let Some((assumption_rows, assumptions)) =
+                                compact_arrival_assumptions(&hard_goal, hard_hyps)
+                            && assumptions.len() < hard_hyps.assumptions.len()
+                        {
+                            let mut probe = activity.continuation();
+                            let result = search_proof_evidence_compact_fast_path_status(
+                                context,
+                                &tables.values,
+                                id,
+                                obligation,
+                                &hard_goal,
+                                prove::PropositionSlice::Borrowed(&assumptions),
+                                hard_hyps.axioms_for(&hard_goal).slice(),
+                                unreached,
+                                &mut probe,
+                            );
+                            activity.record_continuation_work(&mut probe);
+                            if let Ok(proof) = result {
+                                let (NarrowedKnowledge::Narrowed(original)
+                                | NarrowedKnowledge::All(original)) = hard_available;
+                                if let Some(outcome) = finish_hard_proof(
+                                    Hypotheses {
+                                        assumption_rows,
+                                        assumptions,
+                                        ..original
+                                    },
+                                    proof,
+                                )? {
+                                    return Ok(outcome);
+                                }
+                                hard_remap_failed = true;
+                            } else if let NarrowedKnowledge::Narrowed(narrowed) = hard_available {
+                                let mut narrowed_activity = activity.continuation();
+                                let narrowed_result = if diagnose {
+                                    search_proof_evidence_full_budget_status(
+                                        context,
+                                        &tables.values,
+                                        id,
+                                        obligation,
+                                        &hard_goal,
+                                        prove::PropositionSlice::Borrowed(&narrowed.assumptions),
+                                        narrowed.axioms_for(&hard_goal).slice(),
+                                        unreached,
+                                        &mut narrowed_activity,
+                                    )
+                                } else {
+                                    search_proof_evidence_speculative_status(
+                                        context,
+                                        &tables.values,
+                                        id,
+                                        obligation,
+                                        &hard_goal,
+                                        prove::PropositionSlice::Borrowed(&narrowed.assumptions),
+                                        narrowed.axioms_for(&hard_goal).slice(),
+                                        unreached,
+                                        &mut narrowed_activity,
+                                    )
+                                };
+                                activity.record_continuation_work(&mut narrowed_activity);
+                                match narrowed_result {
+                                    Ok(proof) => {
+                                        if let Some(outcome) = finish_hard_proof(narrowed, proof)? {
+                                            return Ok(outcome);
+                                        }
+                                        hard_remap_failed = true;
+                                    }
+                                    Err(status) => {
+                                        narrowed_failure_status = Some(status);
+                                    }
+                                }
+                            } else if let NarrowedKnowledge::All(hypotheses) = hard_available
+                                && !diagnose
+                            {
+                                let mut all_activity = activity.continuation();
+                                let all_result = search_proof_evidence_speculative_status(
+                                    context,
+                                    &tables.values,
+                                    id,
+                                    obligation,
+                                    &hard_goal,
+                                    prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
+                                    hypotheses.axioms_for(&hard_goal).slice(),
+                                    unreached,
+                                    &mut all_activity,
+                                );
+                                activity.record_continuation_work(&mut all_activity);
+                                match all_result {
+                                    Ok(proof) => {
+                                        if let Some(outcome) = finish_hard_proof(hypotheses, proof)?
+                                        {
+                                            return Ok(outcome);
+                                        }
+                                        hard_remap_failed = true;
+                                    }
+                                    Err(status) => {
+                                        return Err(status.refusal);
+                                    }
+                                }
+                            }
+                        } else {
+                            match hard_available {
+                                NarrowedKnowledge::Narrowed(narrowed) => {
+                                    let narrowed_result = if same_as_cone && cone_definitive {
+                                        Err(hard_cone_status
+                                            .take()
+                                            .expect("cone status present when cone failed"))
+                                    } else {
+                                        let mut narrowed_activity = activity.continuation();
+                                        let res = if diagnose {
+                                            search_proof_evidence_full_budget_status(
+                                                context,
+                                                &tables.values,
+                                                id,
+                                                obligation,
+                                                &hard_goal,
+                                                prove::PropositionSlice::Borrowed(
+                                                    &narrowed.assumptions,
+                                                ),
+                                                narrowed.axioms_for(&hard_goal).slice(),
+                                                unreached,
+                                                &mut narrowed_activity,
+                                            )
+                                        } else {
+                                            search_proof_evidence_speculative_status(
+                                                context,
+                                                &tables.values,
+                                                id,
+                                                obligation,
+                                                &hard_goal,
+                                                prove::PropositionSlice::Borrowed(
+                                                    &narrowed.assumptions,
+                                                ),
+                                                narrowed.axioms_for(&hard_goal).slice(),
+                                                unreached,
+                                                &mut narrowed_activity,
+                                            )
+                                        };
+                                        activity.record_continuation_work(&mut narrowed_activity);
+                                        res
+                                    };
+                                    match narrowed_result {
+                                        Ok(proof) => {
+                                            if let Some(outcome) =
+                                                finish_hard_proof(narrowed, proof)?
+                                            {
+                                                return Ok(outcome);
+                                            }
+                                            hard_remap_failed = true;
+                                        }
+                                        Err(status) => {
+                                            narrowed_failure_status = Some(status);
+                                        }
+                                    }
+                                }
+                                NarrowedKnowledge::All(hypotheses) => {
+                                    if !diagnose {
+                                        if same_as_cone && cone_definitive {
+                                            return Err(hard_cone_status
+                                                .take()
+                                                .expect("cone status present when cone failed")
+                                                .refusal);
+                                        }
+                                        let mut all_activity = activity.continuation();
+                                        let all_result = search_proof_evidence_speculative_status(
+                                            context,
+                                            &tables.values,
+                                            id,
+                                            obligation,
+                                            &hard_goal,
+                                            prove::PropositionSlice::Borrowed(
+                                                &hypotheses.assumptions,
+                                            ),
+                                            hypotheses.axioms_for(&hard_goal).slice(),
+                                            unreached,
+                                            &mut all_activity,
+                                        );
+                                        activity.record_continuation_work(&mut all_activity);
+                                        match all_result {
+                                            Ok(proof) => {
+                                                if let Some(outcome) =
+                                                    finish_hard_proof(hypotheses, proof)?
+                                                {
+                                                    return Ok(outcome);
+                                                }
+                                                hard_remap_failed = true;
+                                            }
+                                            Err(status) => {
+                                                return Err(status.refusal);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !hard_remap_failed && let Some(narrowed_status) = narrowed_failure_status {
+                        let edge_known_not_absurd = edge_slot.is_some_and(|slot| {
+                            edge_not_absurd
+                                .as_deref()
+                                .is_some_and(|set| set.contains(slot))
+                        });
+                        if edge_known_not_absurd && !diagnose {
+                            return Err(narrowed_status.refusal);
+                        }
+                        if !edge_known_not_absurd
+                            && let Some(disconnected) =
+                                knowledge.disconnected_from_last_narrow(tables, graph, point)?
+                        {
+                            let mut disjoint_activity = activity.continuation();
+                            let disjoint_absurd = search_proof_evidence_speculative_status(
+                                context,
+                                &tables.values,
+                                id,
+                                obligation,
+                                &Proposition::Falsehood,
+                                prove::PropositionSlice::Borrowed(&disconnected.assumptions),
+                                prove::PropositionSlice::Borrowed(&disconnected.axioms),
+                                unreached,
+                                &mut disjoint_activity,
+                            );
+                            activity.record_continuation_work(&mut disjoint_activity);
+                            match disjoint_absurd {
+                                Ok(mut absurd) => {
+                                    let both = proof_admission::ProofNode {
+                                        conclusion: Proposition::Conjunction(vec![
+                                            Proposition::Falsehood,
+                                            goal.clone(),
+                                        ]),
+                                        rule: proof_admission::ProofRule::PredicateDenotation {
+                                            premise: std::sync::Arc::new(absurd.proof),
+                                        },
+                                    };
+                                    absurd.proof = proof_admission::ProofNode {
+                                        conclusion: goal.clone(),
+                                        rule: proof_admission::ProofRule::ConjunctionElimination {
+                                            conjunction: std::sync::Arc::new(both),
+                                            conjunct: 1,
+                                        },
+                                    };
+                                    let (evidence, used_assumptions, used_axioms) =
+                                        verify_compacted(
+                                            context,
+                                            id,
+                                            obligation,
+                                            goal,
+                                            disconnected,
+                                            absurd,
+                                        )?;
+                                    return Ok(finish(evidence, used_assumptions, used_axioms));
+                                }
+                                Err(disjoint_status) => {
+                                    if (!narrowed_status.budget_exhausted
+                                        || narrowed_status.found_scalar_counterexample)
+                                        && (!disjoint_status.budget_exhausted
+                                            || disjoint_status.found_scalar_counterexample)
+                                        && let (Some(slot), Some(set)) =
+                                            (edge_slot, edge_not_absurd.as_deref_mut())
+                                    {
+                                        set.insert(slot);
+                                    }
+                                    if !diagnose {
+                                        return Err(narrowed_status.refusal);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Try the smaller backward cone of influence first so provable arrivals
+        // avoid constructing and searching the full undirected variable component.
+        {
+            let cone_available =
+                knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
+            let cone_hypotheses = match &cone_available {
+                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+            };
+            if let Some(outcome) = lookup(&shared_index, &goal, cone_hypotheses) {
+                return Ok(outcome);
+            }
+            if let ArrivalDisposition::VerifyOnly { cache } = disposition
+                && let Some(verified_goals) = verified_goals
+                && let Some(matched) =
+                    verified_goals.lookup(&shared_index, &goal, cone_hypotheses, cache)
+            {
+                if let Some(premises) = matched
+                    && cache
+                    && let Some(entry) = verified_arrivals.get(slot)
+                {
+                    let mut cell = entry.lock().expect("verified arrival");
+                    *cell = Some(VerifiedArrivalEvidence {
+                        premises,
+                        proof: ArrivalProof::Verified(goal),
+                    });
+                }
+                return Ok(ArrivalOutcome::Verified);
+            }
+            cone_assumptions_len = cone_hypotheses.assumptions.len();
+            cone_axioms_len = cone_hypotheses.axioms.len();
+            let mut cone_probe = activity.continuation();
+            let cone_result = search_proof_evidence_compact_fast_path_status(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                prove::PropositionSlice::Borrowed(&cone_hypotheses.assumptions),
+                cone_hypotheses.axioms_for(&goal).slice(),
+                unreached,
+                &mut cone_probe,
+            );
+            activity.record_continuation_work(&mut cone_probe);
+            match cone_result {
+                Ok(proof) => {
+                    let (NarrowedKnowledge::Narrowed(selected) | NarrowedKnowledge::All(selected)) =
+                        cone_available;
+                    return verify_and_finish(goal, selected, proof);
+                }
+                Err(status) => {
+                    cone_status = Some(status);
+                }
+            }
+        }
+    }
     let available = if independent.is_some() {
         // Even a closed arrival must name a real point and cannot conceal a
         // malformed dominating row. Only the premise walk and copies disappear.
@@ -1258,18 +2967,24 @@ pub(crate) fn decide_indexed_with_arrivals(
     let hypotheses = match &available {
         NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
     };
-    if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses)
+    let same_as_cone = hypotheses.assumptions.len() == cone_assumptions_len
+        && hypotheses.axioms.len() == cone_axioms_len;
+    let cone_definitive = cone_status
+        .as_ref()
+        .is_some_and(|status| !status.budget_exhausted || status.found_scalar_counterexample);
+    if !same_as_cone
+        && let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses)
         && assumptions.len() < hypotheses.assumptions.len()
     {
         let mut probe = activity.take_probe();
-        let result = search_proof_evidence_compact_fast_path(
+        let result = search_proof_evidence_compact_fast_path_status(
             context,
             &tables.values,
             id,
             obligation,
             &goal,
             prove::PropositionSlice::Borrowed(&assumptions),
-            &hypotheses.axioms_for(&goal),
+            hypotheses.axioms_for(&goal).slice(),
             unreached,
             &mut probe,
         );
@@ -1287,84 +3002,109 @@ pub(crate) fn decide_indexed_with_arrivals(
     }
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            let mut narrowed_activity = activity.take_probe();
-            let narrowed_result = if diagnose {
-                search_proof_evidence_full_budget(
-                    context,
-                    &tables.values,
-                    id,
-                    obligation,
-                    &goal,
-                    prove::PropositionSlice::Borrowed(&narrowed.assumptions),
-                    &narrowed.axioms_for(&goal),
-                    unreached,
-                    &mut narrowed_activity,
-                )
+            let narrowed_result = if same_as_cone && cone_definitive {
+                Err(cone_status
+                    .take()
+                    .expect("cone status present when cone failed"))
             } else {
-                search_proof_evidence(
-                    context,
-                    &tables.values,
-                    id,
-                    obligation,
-                    &goal,
-                    prove::PropositionSlice::Borrowed(&narrowed.assumptions),
-                    &narrowed.axioms_for(&goal),
-                    unreached,
-                    &mut narrowed_activity,
-                    None,
-                    false,
-                )
+                let mut narrowed_activity = activity.take_probe();
+                let res = if diagnose {
+                    search_proof_evidence_full_budget_status(
+                        context,
+                        &tables.values,
+                        id,
+                        obligation,
+                        &goal,
+                        prove::PropositionSlice::Borrowed(&narrowed.assumptions),
+                        narrowed.axioms_for(&goal).slice(),
+                        unreached,
+                        &mut narrowed_activity,
+                    )
+                } else {
+                    search_proof_evidence_speculative_status(
+                        context,
+                        &tables.values,
+                        id,
+                        obligation,
+                        &goal,
+                        prove::PropositionSlice::Borrowed(&narrowed.assumptions),
+                        narrowed.axioms_for(&goal).slice(),
+                        unreached,
+                        &mut narrowed_activity,
+                    )
+                };
+                activity.finish_probe(narrowed_activity, false);
+                res
             };
-            activity.finish_probe(narrowed_activity, false);
-            if let Ok(proof_evidence) = narrowed_result {
-                return verify_and_finish(goal, narrowed, proof_evidence);
-            }
+            let narrowed_status = match narrowed_result {
+                Ok(proof_evidence) => return verify_and_finish(goal, narrowed, proof_evidence),
+                Err(status) => status,
+            };
             // Every row excluded by `narrowed_or_full` is variable-disjoint from
             // `goal` and `narrowed` when the machine has no incomplete rows.
             // Disjoint premises can prove `goal` only by contradicting each other
             // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
             // the same connected component on weakenable join arrivals.
-            if let Some(disconnected) =
-                knowledge.disconnected_from_last_narrow(tables, graph, point)?
+            let edge_known_not_absurd = edge_slot.is_some_and(|slot| {
+                edge_not_absurd
+                    .as_deref()
+                    .is_some_and(|set| set.contains(slot))
+            });
+            if edge_known_not_absurd && !diagnose {
+                return Err(narrowed_status.refusal);
+            }
+            if !edge_known_not_absurd
+                && let Some(disconnected) =
+                    knowledge.disconnected_from_last_narrow(tables, graph, point)?
             {
                 let mut disjoint_activity = activity.take_probe();
-                let disjoint_absurd = search_proof_evidence(
+                let disjoint_absurd = search_proof_evidence_speculative_status(
                     context,
                     &tables.values,
                     id,
                     obligation,
                     &Proposition::Falsehood,
                     prove::PropositionSlice::Borrowed(&disconnected.assumptions),
-                    &disconnected.axioms,
+                    prove::PropositionSlice::Borrowed(&disconnected.axioms),
                     unreached,
                     &mut disjoint_activity,
-                    None,
-                    false,
                 );
                 activity.finish_probe(disjoint_activity, false);
-                if let Ok(mut absurd) = disjoint_absurd {
-                    let both = proof_admission::ProofNode {
-                        conclusion: Proposition::Conjunction(vec![
-                            Proposition::Falsehood,
-                            goal.clone(),
-                        ]),
-                        rule: proof_admission::ProofRule::PredicateDenotation {
-                            premise: std::sync::Arc::new(absurd.proof),
-                        },
-                    };
-                    absurd.proof = proof_admission::ProofNode {
-                        conclusion: goal.clone(),
-                        rule: proof_admission::ProofRule::ConjunctionElimination {
-                            conjunction: std::sync::Arc::new(both),
-                            conjunct: 1,
-                        },
-                    };
-                    let (evidence, used_assumptions, used_axioms) =
-                        verify_compacted(context, id, obligation, goal, disconnected, absurd)?;
-                    return Ok(finish(evidence, used_assumptions, used_axioms));
-                }
-                if !diagnose {
-                    return Err(narrowed_result.expect_err("checked Ok above"));
+                match disjoint_absurd {
+                    Ok(mut absurd) => {
+                        let both = proof_admission::ProofNode {
+                            conclusion: Proposition::Conjunction(vec![
+                                Proposition::Falsehood,
+                                goal.clone(),
+                            ]),
+                            rule: proof_admission::ProofRule::PredicateDenotation {
+                                premise: std::sync::Arc::new(absurd.proof),
+                            },
+                        };
+                        absurd.proof = proof_admission::ProofNode {
+                            conclusion: goal.clone(),
+                            rule: proof_admission::ProofRule::ConjunctionElimination {
+                                conjunction: std::sync::Arc::new(both),
+                                conjunct: 1,
+                            },
+                        };
+                        let (evidence, used_assumptions, used_axioms) =
+                            verify_compacted(context, id, obligation, goal, disconnected, absurd)?;
+                        return Ok(finish(evidence, used_assumptions, used_axioms));
+                    }
+                    Err(disjoint_status) => {
+                        if (!narrowed_status.budget_exhausted
+                            || narrowed_status.found_scalar_counterexample)
+                            && (!disjoint_status.budget_exhausted
+                                || disjoint_status.found_scalar_counterexample)
+                            && let (Some(slot), Some(set)) = (edge_slot, edge_not_absurd)
+                        {
+                            set.insert(slot);
+                        }
+                        if !diagnose {
+                            return Err(narrowed_status.refusal);
+                        }
+                    }
                 }
             }
             let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
@@ -1378,7 +3118,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 obligation,
                 &goal,
                 prove::PropositionSlice::Borrowed(&full.assumptions),
-                &full.axioms_for(&goal),
+                full.axioms_for(&goal).slice(),
                 unreached,
                 activity,
                 counterexamples,
@@ -1387,6 +3127,12 @@ pub(crate) fn decide_indexed_with_arrivals(
             verify_and_finish(goal, full, proof_evidence)
         }
         NarrowedKnowledge::All(hypotheses) => {
+            if !diagnose && same_as_cone && cone_definitive {
+                return Err(cone_status
+                    .take()
+                    .expect("cone status present when cone failed")
+                    .refusal);
+            }
             let proof_evidence = search_proof_evidence(
                 context,
                 &tables.values,
@@ -1394,7 +3140,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 obligation,
                 &goal,
                 prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
-                &hypotheses.axioms_for(&goal),
+                hypotheses.axioms_for(&goal).slice(),
                 unreached,
                 activity,
                 counterexamples,
@@ -1403,6 +3149,50 @@ pub(crate) fn decide_indexed_with_arrivals(
             verify_and_finish(goal, hypotheses, proof_evidence)
         }
     }
+}
+
+pub(crate) enum BatchedObligationOutcome {
+    Immediate(Discharged),
+    Deferred {
+        pending: Box<PendingBatchProof>,
+        mode: EvidenceMode,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn strict_rank_is_refuted_by_model(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    strict_goal: &Proposition,
+    equal_goal: &Proposition,
+    activity: &mut ProofSearchActivity,
+) -> bool {
+    let concerns = Construct::Obligation(obligation);
+    let Ok(full) = knowledge.full_borrowed(graph, tables, id, concerns, point) else {
+        return false;
+    };
+    let axioms = full.axioms_for(strict_goal);
+    let mut probe_activity = activity.continuation();
+    let mut prover = prove::Prover::from_slice(
+        context,
+        prove::PropositionSlice::Borrowed(&full.assumptions),
+        axioms.slice(),
+        &tables.values,
+        &mut probe_activity,
+    );
+    if prover.prove_direct_only(strict_goal) {
+        prover.recycle_scratch();
+        return false;
+    }
+    let refuted = (prover.prove_direct_only(equal_goal) && prover.has_reachable_scalar_model())
+        || prover.has_speculative_scalar_counterexample(strict_goal);
+    prover.recycle_scratch();
+    refuted
 }
 
 pub(crate) fn decide_indexed(
@@ -1430,6 +3220,46 @@ pub(crate) fn decide_indexed_discharged(
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
     seal_mode: EvidenceMode,
 ) -> Checked<Discharged> {
+    match decide_indexed_discharged_inner(
+        decision,
+        target,
+        call_witnesses,
+        counterexamples,
+        seal_mode,
+        false,
+    )? {
+        BatchedObligationOutcome::Immediate(discharged) => Ok(discharged),
+        BatchedObligationOutcome::Deferred { .. } => {
+            unreachable!("defer_verify is false")
+        }
+    }
+}
+
+pub(crate) fn decide_indexed_discharged_batched(
+    decision: &mut DecisionContext<'_, '_>,
+    target: ObligationTarget<'_>,
+    call_witnesses: &[prove::CallResultWitness],
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    seal_mode: EvidenceMode,
+) -> Checked<BatchedObligationOutcome> {
+    decide_indexed_discharged_inner(
+        decision,
+        target,
+        call_witnesses,
+        counterexamples,
+        seal_mode,
+        true,
+    )
+}
+
+fn decide_indexed_discharged_inner(
+    decision: &mut DecisionContext<'_, '_>,
+    target: ObligationTarget<'_>,
+    call_witnesses: &[prove::CallResultWitness],
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    seal_mode: EvidenceMode,
+    defer_verify: bool,
+) -> Checked<BatchedObligationOutcome> {
     let DecisionContext {
         context,
         graph,
@@ -1449,6 +3279,9 @@ pub(crate) fn decide_indexed_discharged(
     } = target;
     let concerns = Construct::Obligation(obligation);
     let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
+    let defer_cert = defer_verify && !matches!(seal_mode, EvidenceMode::Retained);
+    let pass_one_context_identical =
+        verified_goals.is_some_and(|table| table.pass_one_context_identical());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
     // When recording, consult already verified goals before adding another
     // premise-free certificate. The cold path omits those redundant rows.
@@ -1457,11 +3290,28 @@ pub(crate) fn decide_indexed_discharged(
         && !(proofs.records_output() && matches!(seal_mode, EvidenceMode::None))
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
-        let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
-        if let Some(discharged) = proofs.verify_candidate(
-            context, id, obligation, &goal, seal, None, None, seal_mode, cache, false,
-        ) {
-            return Ok(discharged);
+        if pass_one_context_identical
+            && let Some(discharged) =
+                proofs.try_reuse_pass_one_empty_candidate(id, obligation, &goal, seal, seal_mode)
+        {
+            return Ok(BatchedObligationOutcome::Immediate(discharged));
+        }
+        if defer_cert {
+            if let Some(pending) = proofs.prepare_candidate_for_batch(
+                id, obligation, point, &goal, seal, None, None, seal_mode,
+            ) {
+                return Ok(BatchedObligationOutcome::Deferred {
+                    pending: Box::new(pending),
+                    mode: seal_mode,
+                });
+            }
+        } else {
+            let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
+            if let Some(discharged) = proofs.verify_candidate(
+                context, id, obligation, &goal, seal, None, None, seal_mode, cache, false,
+            ) {
+                return Ok(BatchedObligationOutcome::Immediate(discharged));
+            }
         }
     }
     let shared_index = knowledge.shared_handle();
@@ -1471,141 +3321,252 @@ pub(crate) fn decide_indexed_discharged(
     {
         let mut try_full = false;
         let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
-        {
-            let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
-            let initial = match &available {
-                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-            };
-            if matches!(seal_mode, EvidenceMode::None)
-                && let Some(verified_goals) = verified_goals
-                && verified_goals
-                    .lookup(&shared_index, &goal, initial, false)
-                    .is_some()
-            {
-                return Ok(Discharged::Verified);
-            }
-            if let Some(seal) = candidate_seal
-                && let Some(discharged) = proofs.verify_candidate(
-                    context,
+        let mut decoded_candidate: Option<(terminal_codec::ObligationEvidenceParts, bool)> = None;
+        let mut candidate_decoded = false;
+        let mut decoded_post_opt: Option<(terminal_codec::ObligationEvidenceParts, bool)> = None;
+        let mut post_opt_decoded = false;
+        let mut candidate_direct_missed = false;
+        let mut post_opt_direct_missed = false;
+        let mut direct_checked_all = false;
+        if defer_cert && shared_index.can_verify_hint_directly(graph) {
+            if let Some(seal) = candidate_seal {
+                if pass_one_context_identical
+                    && let Some(discharged) = proofs.try_reuse_pass_one_candidate_direct(
+                        id,
+                        obligation,
+                        point,
+                        &goal,
+                        seal,
+                        &shared_index,
+                        graph,
+                        tables,
+                        seal_mode,
+                    )?
+                {
+                    return Ok(BatchedObligationOutcome::Immediate(discharged));
+                }
+                if !candidate_decoded {
+                    decoded_candidate = proofs.decode_matched_candidate_parts(seal);
+                    candidate_decoded = true;
+                }
+                if let Some(pending) = proofs.prepare_decoded_candidate_for_batch_direct(
                     id,
                     obligation,
+                    point,
                     &goal,
                     seal,
-                    Some(initial),
-                    Some(&shared_index),
+                    &mut decoded_candidate,
+                    &shared_index,
+                    graph,
+                    tables,
                     seal_mode,
-                    cache,
-                    false,
-                )
-            {
-                return Ok(discharged);
+                )? {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(pending),
+                        mode: seal_mode,
+                    });
+                }
+                candidate_direct_missed = true;
             }
             if let Some(post_opt_seal) = post_opt_seal {
-                let live = if post_opt_seal.has_no_hypotheses() {
-                    None
-                } else {
-                    Some(initial)
-                };
-                if let Some(discharged) = proofs.verify_candidate(
-                    context,
+                if !post_opt_decoded {
+                    decoded_post_opt = proofs.decode_matched_candidate_parts(post_opt_seal);
+                    post_opt_decoded = true;
+                }
+                if let Some(pending) = proofs.prepare_decoded_candidate_for_batch_direct(
                     id,
                     obligation,
+                    point,
                     &goal,
                     post_opt_seal,
-                    live,
-                    Some(&shared_index),
+                    &mut decoded_post_opt,
+                    &shared_index,
+                    graph,
+                    tables,
                     seal_mode,
-                    cache,
-                    false,
-                ) {
-                    return Ok(discharged);
+                )? {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(pending),
+                        mode: seal_mode,
+                    });
+                }
+                post_opt_direct_missed = true;
+            }
+            if let Some((parts, _)) = decoded_candidate.as_ref()
+                && let Some(pending) = proofs.prepare_decoded_grafted_candidate_for_batch_direct(
+                    obligation,
+                    point,
+                    &goal,
+                    parts,
+                    &shared_index,
+                    graph,
+                    tables,
+                    seal_mode,
+                )?
+            {
+                return Ok(BatchedObligationOutcome::Deferred {
+                    pending: Box::new(pending),
+                    mode: seal_mode,
+                });
+            }
+            direct_checked_all = true;
+        }
+        if !direct_checked_all {
+            if defer_cert && !candidate_decoded {
+                decoded_candidate =
+                    candidate_seal.and_then(|seal| proofs.decode_matched_candidate_parts(seal));
+            }
+            if defer_cert && !post_opt_decoded {
+                decoded_post_opt =
+                    post_opt_seal.and_then(|seal| proofs.decode_matched_candidate_parts(seal));
+            }
+            let try_seal =
+                |seal: &terminal_codec::ObligationEvidenceSeal,
+                 decoded_slot: &mut Option<(terminal_codec::ObligationEvidenceParts, bool)>,
+                 live: Option<&Hypotheses<&Proposition, &Proposition>>|
+                 -> Option<BatchedObligationOutcome> {
+                    if defer_cert {
+                        proofs
+                            .prepare_decoded_candidate_for_batch(
+                                id,
+                                obligation,
+                                point,
+                                &goal,
+                                seal,
+                                decoded_slot,
+                                live,
+                                Some(&shared_index),
+                                seal_mode,
+                            )
+                            .map(|pending| BatchedObligationOutcome::Deferred {
+                                pending: Box::new(pending),
+                                mode: seal_mode,
+                            })
+                    } else {
+                        proofs
+                            .verify_candidate(
+                                context,
+                                id,
+                                obligation,
+                                &goal,
+                                seal,
+                                live,
+                                Some(&shared_index),
+                                seal_mode,
+                                cache,
+                                false,
+                            )
+                            .map(BatchedObligationOutcome::Immediate)
+                    }
+                };
+            let try_graft =
+                |seal: &terminal_codec::ObligationEvidenceSeal,
+                 decoded_slot: &Option<(terminal_codec::ObligationEvidenceParts, bool)>,
+                 live: &Hypotheses<&Proposition, &Proposition>|
+                 -> Option<BatchedObligationOutcome> {
+                    if defer_cert {
+                        let (parts, _) = decoded_slot.as_ref()?;
+                        proofs
+                            .prepare_decoded_grafted_candidate_for_batch(
+                                obligation,
+                                point,
+                                &goal,
+                                parts,
+                                live,
+                                Some(&shared_index),
+                                seal_mode,
+                            )
+                            .map(|pending| BatchedObligationOutcome::Deferred {
+                                pending: Box::new(pending),
+                                mode: seal_mode,
+                            })
+                    } else {
+                        proofs
+                            .verify_grafted_candidate(
+                                context,
+                                id,
+                                obligation,
+                                &goal,
+                                seal,
+                                live,
+                                Some(&shared_index),
+                                seal_mode,
+                                cache,
+                            )
+                            .map(BatchedObligationOutcome::Immediate)
+                    }
+                };
+            {
+                let available =
+                    knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
+                let initial = match &available {
+                    NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+                };
+                if matches!(seal_mode, EvidenceMode::None)
+                    && let Some(verified_goals) = verified_goals
+                    && verified_goals
+                        .lookup(&shared_index, &goal, initial, false)
+                        .is_some()
+                {
+                    return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
+                }
+                if !candidate_direct_missed
+                    && let Some(seal) = candidate_seal
+                    && let Some(outcome) = try_seal(seal, &mut decoded_candidate, Some(initial))
+                {
+                    return Ok(outcome);
+                }
+                if !post_opt_direct_missed && let Some(post_opt_seal) = post_opt_seal {
+                    let live = if post_opt_seal.has_no_hypotheses() {
+                        None
+                    } else {
+                        Some(initial)
+                    };
+                    if let Some(outcome) = try_seal(post_opt_seal, &mut decoded_post_opt, live) {
+                        return Ok(outcome);
+                    }
+                }
+                if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+                    try_full = true;
+                } else if !proofs.records_output()
+                    && let Some(seal) = candidate_seal
+                    && let Some(outcome) = try_graft(seal, &decoded_candidate, initial)
+                {
+                    return Ok(outcome);
                 }
             }
-            if matches!(available, NarrowedKnowledge::Narrowed(_)) {
-                try_full = true;
-            } else if !proofs.records_output()
-                && let Some(seal) = candidate_seal
-                && let Some(discharged) = proofs.verify_grafted_candidate(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    seal,
-                    initial,
-                    Some(&shared_index),
-                    seal_mode,
-                    cache,
-                )
-            {
-                return Ok(discharged);
-            }
-        }
-        if try_full {
-            let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
-            if let Some(seal) = candidate_seal
-                && let Some(discharged) = proofs.verify_candidate(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    seal,
-                    Some(&full),
-                    Some(&shared_index),
-                    seal_mode,
-                    cache,
-                    false,
-                )
-            {
-                return Ok(discharged);
-            }
-            if let Some(post_opt_seal) = post_opt_seal
-                && let Some(discharged) = proofs.verify_candidate(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    post_opt_seal,
-                    Some(&full),
-                    Some(&shared_index),
-                    seal_mode,
-                    cache,
-                    false,
-                )
-            {
-                return Ok(discharged);
-            }
-            if !proofs.records_output()
-                && let Some(seal) = candidate_seal
-                && let Some(discharged) = proofs.verify_grafted_candidate(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    seal,
-                    &full,
-                    Some(&shared_index),
-                    seal_mode,
-                    cache,
-                )
-            {
-                return Ok(discharged);
+            if try_full {
+                let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
+                if !candidate_direct_missed
+                    && let Some(seal) = candidate_seal
+                    && let Some(outcome) = try_seal(seal, &mut decoded_candidate, Some(&full))
+                {
+                    return Ok(outcome);
+                }
+                if !post_opt_direct_missed
+                    && let Some(post_opt_seal) = post_opt_seal
+                    && let Some(outcome) =
+                        try_seal(post_opt_seal, &mut decoded_post_opt, Some(&full))
+                {
+                    return Ok(outcome);
+                }
+                if !proofs.records_output()
+                    && let Some(seal) = candidate_seal
+                    && let Some(outcome) = try_graft(seal, &decoded_candidate, &full)
+                {
+                    return Ok(outcome);
+                }
             }
         }
         proofs.search();
     }
-    let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
     if matches!(seal_mode, EvidenceMode::None)
         && let Some(verified_goals) = verified_goals
-    {
-        let initial = match &available {
-            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-        };
-        if verified_goals
-            .lookup(&shared_index, &goal, initial, false)
+        && verified_goals
+            .lookup_direct(&shared_index, graph, tables, point, &goal, false)
             .is_some()
-        {
-            return Ok(Discharged::Verified);
-        }
+    {
+        return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
     }
     if let Some(proofs) = proofs
         && candidate_seal.is_none()
@@ -1614,19 +3575,38 @@ pub(crate) fn decide_indexed_discharged(
         proofs.search();
     }
     let finish_verify = |goal: Proposition,
-                         selected: Hypotheses<&Proposition>,
+                         selected: Hypotheses<&Proposition, &Proposition>,
                          proof_evidence: ProofEvidenceEnvelope|
-     -> Checked<Discharged> {
+     -> Checked<BatchedObligationOutcome> {
+        let is_zero_premise_primitive = matches!(
+            proof_evidence.proof.rule,
+            proof_admission::ProofRule::Primitive(_)
+        ) && selected.assumptions.is_empty()
+            && selected.axioms.is_empty()
+            && proof_evidence.proof.conclusion == goal;
         match seal_mode {
             EvidenceMode::None => {
-                let (used_assumptions, used_axioms, accepted_proof) = verify_compacted_only(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    selected,
-                    proof_evidence,
-                )?;
+                if defer_verify && !is_zero_premise_primitive {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(prepare_pending_batch_proof(
+                            obligation,
+                            point,
+                            goal,
+                            selected,
+                            proof_evidence,
+                        )),
+                        mode: seal_mode,
+                    });
+                }
+                let (used_assumptions, used_axioms, accepted_proof, _used_rows) =
+                    verify_compacted_only(
+                        context,
+                        id,
+                        obligation,
+                        &goal,
+                        selected,
+                        proof_evidence,
+                    )?;
                 if let Some(proofs) = proofs {
                     proofs.record(
                         id,
@@ -1640,17 +3620,30 @@ pub(crate) fn decide_indexed_discharged(
                 if let Some(verified_goals) = verified_goals {
                     verified_goals.insert(goal, used_assumptions, used_axioms);
                 }
-                Ok(Discharged::Verified)
+                Ok(BatchedObligationOutcome::Immediate(Discharged::Verified))
             }
             EvidenceMode::OperationSafety => {
-                let (used_assumptions, used_axioms, accepted_proof) = verify_compacted_only(
-                    context,
-                    id,
-                    obligation,
-                    &goal,
-                    selected,
-                    proof_evidence,
-                )?;
+                if defer_verify {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(prepare_pending_batch_proof(
+                            obligation,
+                            point,
+                            goal,
+                            selected,
+                            proof_evidence,
+                        )),
+                        mode: seal_mode,
+                    });
+                }
+                let (used_assumptions, used_axioms, accepted_proof, _used_rows) =
+                    verify_compacted_only(
+                        context,
+                        id,
+                        obligation,
+                        &goal,
+                        selected,
+                        proof_evidence,
+                    )?;
                 let observed =
                     super::knowledge_index::formed_observation_axioms(&goal, &used_axioms);
                 let encoding_refusal = |error| Refusal {
@@ -1701,9 +3694,23 @@ pub(crate) fn decide_indexed_discharged(
                         .map_err(encoding_refusal)?
                     }
                 };
-                Ok(Discharged::OperationSeal(std::sync::Arc::new(seal)))
+                Ok(BatchedObligationOutcome::Immediate(
+                    Discharged::OperationSeal(std::sync::Arc::new(seal)),
+                ))
             }
             EvidenceMode::CollectionRequirement => {
+                if defer_verify {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(prepare_pending_batch_proof(
+                            obligation,
+                            point,
+                            goal,
+                            selected,
+                            proof_evidence,
+                        )),
+                        mode: seal_mode,
+                    });
+                }
                 let (evidence, assumptions, axioms) =
                     verify_compacted(context, id, obligation, goal, selected, proof_evidence)?;
                 if let Some(proofs) = proofs {
@@ -1716,7 +3723,12 @@ pub(crate) fn decide_indexed_discharged(
                         &evidence.proof_evidence,
                     );
                 }
-                Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                if let Some(verified_goals) = verified_goals {
+                    verified_goals.insert(evidence.goal.clone(), assumptions, axioms);
+                }
+                Ok(BatchedObligationOutcome::Immediate(
+                    Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                ))
             }
             EvidenceMode::Retained => {
                 if let Some(proofs) = proofs
@@ -1739,18 +3751,324 @@ pub(crate) fn decide_indexed_discharged(
                         &axioms,
                         &compacted_proof,
                     );
-                    Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                    Ok(BatchedObligationOutcome::Immediate(
+                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                    ))
                 } else {
                     let evidence =
                         verify_indexed(context, id, obligation, goal, selected, proof_evidence)?;
-                    Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
+                    Ok(BatchedObligationOutcome::Immediate(
+                        Discharged::ProofEvidence(std::sync::Arc::new(evidence)),
+                    ))
                 }
             }
         }
     };
+    let concerns = Construct::Obligation(obligation);
+    if !matches!(seal_mode, EvidenceMode::Retained) && shared_index.can_verify_hint_directly(graph)
+    {
+        if !matches!(&goal, Proposition::Conjunction(_)) {
+            if let Some((selected, proof)) =
+                try_direct_atomic_proof(context, &shared_index, graph, tables, point, &goal)?
+            {
+                return finish_verify(goal, selected, proof);
+            }
+        } else if let Proposition::Conjunction(parts) = &goal
+            && !parts.is_empty()
+        {
+            use std::hash::BuildHasher as _;
+            let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+            let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
+            let mut combined_assumptions: Vec<&Proposition> = Vec::new();
+            let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
+            let mut combined_axioms: Vec<&Proposition> = Vec::new();
+            let mut direct_nodes: Vec<DirectNode> = Vec::new();
+            let mut direct_children: Vec<u32> = Vec::new();
+            let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
+            let mut hard_indices: Vec<usize> = Vec::new();
+            for (part_index, part) in parts.iter().enumerate() {
+                if let Some(prim) = try_direct_zero_premise_primitive(context, part) {
+                    part_plan.push(DirectPart::ZeroPremise(prim));
+                    continue;
+                }
+                let part_hash = arena::BuildIndexHasher.hash_one(part) | 1;
+                if let Some(matched) = shared_index.find_dominating_proof_for_proposition(
+                    graph, tables, point, used_block, used_pos, used_dom, part, part_hash,
+                )? {
+                    let row_id = shared_index.row_knowledge_id(matched.row_idx);
+                    let row_prop = shared_index.row_proposition(tables, matched.row_idx);
+                    let pos = if matched.is_axiom {
+                        match combined_axiom_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = combined_axiom_rows.len();
+                                combined_axiom_rows.push(row_id);
+                                combined_axioms.push(row_prop);
+                                next
+                            }
+                        }
+                    } else {
+                        match combined_assumption_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = combined_assumption_rows.len();
+                                combined_assumption_rows.push(row_id);
+                                combined_assumptions.push(row_prop);
+                                next
+                            }
+                        }
+                    };
+                    part_plan.push(DirectPart::Matched {
+                        pos,
+                        is_axiom: matched.is_axiom,
+                        kind: matched.kind,
+                        path_len: matched.path_len,
+                        path: matched.path,
+                    });
+                    continue;
+                }
+                if matches!(
+                    part,
+                    Proposition::Disjunction(_) | Proposition::Conjunction(_)
+                ) && let Some(node_id) = try_direct_composite_node(
+                    context,
+                    &shared_index,
+                    graph,
+                    tables,
+                    point,
+                    used_block,
+                    used_pos,
+                    used_dom,
+                    part,
+                    0,
+                    &mut combined_assumption_rows,
+                    &mut combined_assumptions,
+                    &mut combined_axiom_rows,
+                    &mut combined_axioms,
+                    &mut direct_nodes,
+                    &mut direct_children,
+                )? {
+                    part_plan.push(DirectPart::Composite(node_id));
+                    continue;
+                }
+                let hard_slot = hard_indices.len();
+                hard_indices.push(part_index);
+                part_plan.push(DirectPart::Hard(hard_slot));
+            }
+            if hard_indices.is_empty() {
+                let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                    vec![None; combined_assumptions.len()];
+                let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                    vec![None; combined_axioms.len()];
+                let mut sub_proofs = Vec::with_capacity(parts.len());
+                for (part, step) in parts.iter().zip(&part_plan) {
+                    sub_proofs.push(materialize_direct_part(
+                        part,
+                        step,
+                        &combined_assumptions,
+                        &combined_axioms,
+                        &mut assumption_roots,
+                        &mut axiom_roots,
+                        &direct_nodes,
+                        &direct_children,
+                        &[],
+                        None,
+                    ));
+                }
+                let combined_proof = ProofEvidenceEnvelope {
+                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
+                        .expect("nonzero identity"),
+                    proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                    proof: proof_admission::ProofNode {
+                        conclusion: goal.clone(),
+                        rule: proof_admission::ProofRule::ConjunctionIntroduction(sub_proofs),
+                    },
+                };
+                let selected = Hypotheses {
+                    assumption_rows: combined_assumption_rows,
+                    axiom_rows: combined_axiom_rows,
+                    assumptions: combined_assumptions,
+                    axioms: combined_axioms,
+                };
+                return finish_verify(goal, selected, combined_proof);
+            }
+            if hard_indices.len() < parts.len() {
+                let hard_goal = if hard_indices.len() == 1 {
+                    parts[hard_indices[0]].clone()
+                } else {
+                    Proposition::Conjunction(
+                        hard_indices.iter().map(|&idx| parts[idx].clone()).collect(),
+                    )
+                };
+                let hard_cone =
+                    knowledge.borrowed_cone(graph, tables, id, concerns, point, &hard_goal)?;
+                let hard_hyps = match &hard_cone {
+                    NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+                };
+                let mut probe = activity.continuation();
+                let hard_result = search_proof_evidence_full_budget(
+                    context,
+                    &tables.values,
+                    id,
+                    obligation,
+                    &hard_goal,
+                    prove::PropositionSlice::Borrowed(&hard_hyps.assumptions),
+                    hard_hyps.axioms_for(&hard_goal).slice(),
+                    unreached,
+                    &mut probe,
+                );
+                activity.record_continuation_work(&mut probe);
+                if let Ok(mut hard_proof) = hard_result {
+                    let (NarrowedKnowledge::Narrowed(hard_hyps)
+                    | NarrowedKnowledge::All(hard_hyps)) = hard_cone;
+                    let mut merged_assumption_rows = combined_assumption_rows.clone();
+                    let mut merged_assumptions: Vec<&Proposition> = combined_assumptions.clone();
+                    let hard_full_axioms = hard_hyps.axioms_for(&hard_goal);
+                    let mut merged_axiom_rows = hard_hyps.axiom_rows.clone();
+                    let mut merged_axioms: Vec<&Proposition> = hard_hyps.axioms.clone();
+                    let mut direct_axiom_map = Vec::with_capacity(combined_axiom_rows.len());
+                    for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms) {
+                        let pos = match merged_axiom_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = merged_axiom_rows.len();
+                                merged_axiom_rows.push(row_id);
+                                merged_axioms.push(prop);
+                                next
+                            }
+                        };
+                        direct_axiom_map.push(pos);
+                    }
+                    let mut assumption_map = Vec::with_capacity(hard_hyps.assumptions.len());
+                    for (&row_id, &prop) in
+                        hard_hyps.assumption_rows.iter().zip(&hard_hyps.assumptions)
+                    {
+                        let pos = match merged_assumption_rows.iter().position(|&id| id == row_id) {
+                            Some(existing) => existing,
+                            None => {
+                                let next = merged_assumption_rows.len();
+                                merged_assumption_rows.push(row_id);
+                                merged_assumptions.push(prop);
+                                next
+                            }
+                        };
+                        assumption_map.push(pos);
+                    }
+                    let mut axiom_map: Vec<usize> = (0..hard_hyps.axioms.len()).collect();
+                    let mut extra_ok = true;
+                    let hard_extra = hard_full_axioms.extra();
+                    if !hard_extra.is_empty() {
+                        let combined_extra =
+                            super::knowledge_index::extra_observation_axioms(&goal);
+                        for obs_axiom in hard_extra {
+                            if let Some(offset) = combined_extra
+                                .iter()
+                                .position(|candidate| candidate == obs_axiom)
+                            {
+                                axiom_map.push(merged_axioms.len() + offset);
+                            } else {
+                                extra_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if extra_ok
+                        && remap_proof_into_union_fresh(
+                            &mut hard_proof.proof,
+                            hard_hyps.assumptions.len(),
+                            hard_full_axioms.len(),
+                            merged_assumptions.len(),
+                            &assumption_map,
+                            &axiom_map,
+                        )
+                    {
+                        let hard_sub_proofs: Vec<std::sync::Arc<proof_admission::ProofNode>> =
+                            if hard_indices.len() == 1 {
+                                vec![std::sync::Arc::new(hard_proof.proof)]
+                            } else if let proof_admission::ProofRule::ConjunctionIntroduction(nodes) =
+                                &hard_proof.proof.rule
+                                && nodes.len() == hard_indices.len()
+                            {
+                                nodes.clone()
+                            } else {
+                                let hard_arc = std::sync::Arc::new(hard_proof.proof);
+                                hard_indices
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(conjunct, &part_idx)| {
+                                        std::sync::Arc::new(proof_admission::ProofNode {
+                                            conclusion: parts[part_idx].clone(),
+                                            rule:
+                                                proof_admission::ProofRule::ConjunctionElimination {
+                                                    conjunction: hard_arc.clone(),
+                                                    conjunct,
+                                                },
+                                        })
+                                    })
+                                    .collect()
+                            };
+                        let mut assumption_roots: Vec<
+                            Option<std::sync::Arc<proof_admission::ProofNode>>,
+                        > = vec![None; merged_assumptions.len()];
+                        let mut axiom_roots: Vec<
+                            Option<std::sync::Arc<proof_admission::ProofNode>>,
+                        > = vec![None; merged_axioms.len()];
+                        let mut sub_proofs = Vec::with_capacity(parts.len());
+                        for (part, step) in parts.iter().zip(&part_plan) {
+                            sub_proofs.push(materialize_direct_part(
+                                part,
+                                step,
+                                &merged_assumptions,
+                                &merged_axioms,
+                                &mut assumption_roots,
+                                &mut axiom_roots,
+                                &direct_nodes,
+                                &direct_children,
+                                &hard_sub_proofs,
+                                Some(&direct_axiom_map),
+                            ));
+                        }
+                        let combined_proof = ProofEvidenceEnvelope {
+                            identity: hard_proof.identity,
+                            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                            proof: proof_admission::ProofNode {
+                                conclusion: goal.clone(),
+                                rule: proof_admission::ProofRule::ConjunctionIntroduction(
+                                    sub_proofs,
+                                ),
+                            },
+                        };
+                        let selected = Hypotheses {
+                            assumption_rows: merged_assumption_rows,
+                            axiom_rows: merged_axiom_rows,
+                            assumptions: merged_assumptions,
+                            axioms: merged_axioms,
+                        };
+                        return finish_verify(goal, selected, combined_proof);
+                    }
+                }
+            }
+        }
+    }
+    let available = knowledge.borrowed_cone(graph, tables, id, concerns, point, &goal)?;
+    if matches!(seal_mode, EvidenceMode::None)
+        && let Some(verified_goals) = verified_goals
+    {
+        let initial = match &available {
+            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+        };
+        if verified_goals
+            .lookup(&shared_index, &goal, initial, false)
+            .is_some()
+        {
+            return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
+        }
+    }
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            let mut narrowed_activity = activity.take_probe();
+            let cone_assumptions_len = narrowed.assumptions.len();
+            let cone_axioms_len = narrowed.axioms.len();
+            let mut narrowed_activity = activity.continuation();
             let narrowed_result = search_proof_evidence_full_budget(
                 context,
                 &tables.values,
@@ -1758,13 +4076,36 @@ pub(crate) fn decide_indexed_discharged(
                 obligation,
                 &goal,
                 prove::PropositionSlice::Borrowed(&narrowed.assumptions),
-                &narrowed.axioms_for(&goal),
+                narrowed.axioms_for(&goal).slice(),
                 unreached,
                 &mut narrowed_activity,
             );
             activity.finish_probe(narrowed_activity, false);
             if let Ok(proof_evidence) = narrowed_result {
                 return finish_verify(goal, narrowed, proof_evidence);
+            }
+            let component =
+                knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
+            if let NarrowedKnowledge::Narrowed(component_rows) = component
+                && (component_rows.assumptions.len() != cone_assumptions_len
+                    || component_rows.axioms.len() != cone_axioms_len)
+            {
+                let mut component_activity = activity.continuation();
+                let component_result = search_proof_evidence_full_budget(
+                    context,
+                    &tables.values,
+                    id,
+                    obligation,
+                    &goal,
+                    prove::PropositionSlice::Borrowed(&component_rows.assumptions),
+                    component_rows.axioms_for(&goal).slice(),
+                    unreached,
+                    &mut component_activity,
+                );
+                activity.record_continuation_work(&mut component_activity);
+                if let Ok(proof_evidence) = component_result {
+                    return finish_verify(goal, component_rows, proof_evidence);
+                }
             }
             let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
             let proof_evidence = search_proof_evidence_with_witnesses(
@@ -1774,7 +4115,7 @@ pub(crate) fn decide_indexed_discharged(
                 obligation,
                 &goal,
                 prove::PropositionSlice::Borrowed(&full.assumptions),
-                &full.axioms_for(&goal),
+                full.axioms_for(&goal).slice(),
                 unreached,
                 call_witnesses,
                 activity,
@@ -1791,7 +4132,7 @@ pub(crate) fn decide_indexed_discharged(
                 obligation,
                 &goal,
                 prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
-                &hypotheses.axioms_for(&goal),
+                hypotheses.axioms_for(&goal).slice(),
                 unreached,
                 call_witnesses,
                 activity,
@@ -1801,6 +4142,738 @@ pub(crate) fn decide_indexed_discharged(
             finish_verify(goal, hypotheses, proof_evidence)
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum DirectZeroPremise {
+    Truth,
+    Reflexive,
+    ClosedInteger,
+    CarrierBound,
+    ReflexiveLessOrEqual,
+}
+
+enum DirectPart {
+    ZeroPremise(DirectZeroPremise),
+    Matched {
+        pos: usize,
+        is_axiom: bool,
+        kind: super::knowledge_index::DirectMatchKind,
+        path_len: u8,
+        path: [u16; 6],
+    },
+    Composite(u32),
+    Hard(usize),
+}
+
+enum DirectNode {
+    ZeroPremise(DirectZeroPremise),
+    Matched {
+        pos: usize,
+        is_axiom: bool,
+        kind: super::knowledge_index::DirectMatchKind,
+        path_len: u8,
+        path: [u16; 6],
+    },
+    Conjunction {
+        child_start: u32,
+        child_len: u32,
+    },
+    Disjunction {
+        index: usize,
+        child: u32,
+    },
+}
+
+const MAX_DIRECT_COMPOSITE_DEPTH: u8 = 4;
+
+#[allow(clippy::too_many_arguments)]
+fn try_direct_composite_node<'t>(
+    context: &PropositionContext,
+    shared_index: &'t SharedKnowledgeIndex,
+    graph: &Graph,
+    tables: &'t MachineTables,
+    point: ProgramPoint,
+    used_block: semantic_vocabulary::BlockId,
+    used_pos: usize,
+    used_dom: &terminal_semantics::control_graph::DominanceInterval,
+    goal: &Proposition,
+    depth: u8,
+    combined_assumption_rows: &mut Vec<terminal_check_tables::KnowledgeId>,
+    combined_assumptions: &mut Vec<&'t Proposition>,
+    combined_axiom_rows: &mut Vec<terminal_check_tables::KnowledgeId>,
+    combined_axioms: &mut Vec<&'t Proposition>,
+    nodes: &mut Vec<DirectNode>,
+    children: &mut Vec<u32>,
+) -> Checked<Option<u32>> {
+    use std::hash::BuildHasher as _;
+    if let Some(prim) = try_direct_zero_premise_primitive(context, goal) {
+        let id = nodes.len() as u32;
+        nodes.push(DirectNode::ZeroPremise(prim));
+        return Ok(Some(id));
+    }
+    let goal_hash = arena::BuildIndexHasher.hash_one(goal) | 1;
+    if let Some(matched) = shared_index.find_dominating_proof_for_proposition(
+        graph, tables, point, used_block, used_pos, used_dom, goal, goal_hash,
+    )? {
+        let row_id = shared_index.row_knowledge_id(matched.row_idx);
+        let row_prop = shared_index.row_proposition(tables, matched.row_idx);
+        let pos = if matched.is_axiom {
+            match combined_axiom_rows.iter().position(|&id| id == row_id) {
+                Some(existing) => existing,
+                None => {
+                    let next = combined_axiom_rows.len();
+                    combined_axiom_rows.push(row_id);
+                    combined_axioms.push(row_prop);
+                    next
+                }
+            }
+        } else {
+            match combined_assumption_rows.iter().position(|&id| id == row_id) {
+                Some(existing) => existing,
+                None => {
+                    let next = combined_assumption_rows.len();
+                    combined_assumption_rows.push(row_id);
+                    combined_assumptions.push(row_prop);
+                    next
+                }
+            }
+        };
+        let id = nodes.len() as u32;
+        nodes.push(DirectNode::Matched {
+            pos,
+            is_axiom: matched.is_axiom,
+            kind: matched.kind,
+            path_len: matched.path_len,
+            path: matched.path,
+        });
+        return Ok(Some(id));
+    }
+    if depth >= MAX_DIRECT_COMPOSITE_DEPTH {
+        return Ok(None);
+    }
+    match goal {
+        Proposition::Conjunction(parts) if !parts.is_empty() => {
+            let saved_a = combined_assumption_rows.len();
+            let saved_x = combined_axiom_rows.len();
+            let saved_nodes = nodes.len();
+            let saved_children = children.len();
+            let mut local_children = Vec::with_capacity(parts.len());
+            for part in parts {
+                if let Some(child_id) = try_direct_composite_node(
+                    context,
+                    shared_index,
+                    graph,
+                    tables,
+                    point,
+                    used_block,
+                    used_pos,
+                    used_dom,
+                    part,
+                    depth + 1,
+                    combined_assumption_rows,
+                    combined_assumptions,
+                    combined_axiom_rows,
+                    combined_axioms,
+                    nodes,
+                    children,
+                )? {
+                    local_children.push(child_id);
+                } else {
+                    combined_assumption_rows.truncate(saved_a);
+                    combined_assumptions.truncate(saved_a);
+                    combined_axiom_rows.truncate(saved_x);
+                    combined_axioms.truncate(saved_x);
+                    nodes.truncate(saved_nodes);
+                    children.truncate(saved_children);
+                    return Ok(None);
+                }
+            }
+            let child_start = children.len() as u32;
+            let child_len = local_children.len() as u32;
+            children.extend_from_slice(&local_children);
+            let id = nodes.len() as u32;
+            nodes.push(DirectNode::Conjunction {
+                child_start,
+                child_len,
+            });
+            Ok(Some(id))
+        }
+        Proposition::Disjunction(arms) if !arms.is_empty() => {
+            for (arm_index, arm) in arms.iter().enumerate() {
+                let saved_a = combined_assumption_rows.len();
+                let saved_x = combined_axiom_rows.len();
+                let saved_nodes = nodes.len();
+                let saved_children = children.len();
+                if let Some(child_id) = try_direct_composite_node(
+                    context,
+                    shared_index,
+                    graph,
+                    tables,
+                    point,
+                    used_block,
+                    used_pos,
+                    used_dom,
+                    arm,
+                    depth + 1,
+                    combined_assumption_rows,
+                    combined_assumptions,
+                    combined_axiom_rows,
+                    combined_axioms,
+                    nodes,
+                    children,
+                )? {
+                    let id = nodes.len() as u32;
+                    nodes.push(DirectNode::Disjunction {
+                        index: arm_index,
+                        child: child_id,
+                    });
+                    return Ok(Some(id));
+                }
+                combined_assumption_rows.truncate(saved_a);
+                combined_assumptions.truncate(saved_a);
+                combined_axiom_rows.truncate(saved_x);
+                combined_axioms.truncate(saved_x);
+                nodes.truncate(saved_nodes);
+                children.truncate(saved_children);
+            }
+            Ok(None)
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => Ok(None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn materialize_direct_node(
+    goal: &Proposition,
+    node_id: u32,
+    nodes: &[DirectNode],
+    children: &[u32],
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+    assumption_roots: &mut [Option<std::sync::Arc<proof_admission::ProofNode>>],
+    axiom_roots: &mut [Option<std::sync::Arc<proof_admission::ProofNode>>],
+    direct_axiom_map: Option<&[usize]>,
+) -> std::sync::Arc<proof_admission::ProofNode> {
+    match nodes[node_id as usize] {
+        DirectNode::ZeroPremise(prim) => std::sync::Arc::new(build_zero_premise_node(goal, prim)),
+        DirectNode::Matched {
+            pos,
+            is_axiom,
+            kind,
+            path_len,
+            path,
+        } => {
+            let (root_prop, root_node) = if is_axiom {
+                let mapped_pos = direct_axiom_map.map_or(pos, |map| map[pos]);
+                let prop = axioms[mapped_pos];
+                let node = axiom_roots[mapped_pos]
+                    .get_or_insert_with(|| {
+                        std::sync::Arc::new(proof_admission::ProofNode {
+                            conclusion: prop.clone(),
+                            rule: proof_admission::ProofRule::SemanticAxiom { index: mapped_pos },
+                        })
+                    })
+                    .clone();
+                (prop, node)
+            } else {
+                let prop = assumptions[pos];
+                let node = assumption_roots[pos]
+                    .get_or_insert_with(|| {
+                        std::sync::Arc::new(proof_admission::ProofNode {
+                            conclusion: prop.clone(),
+                            rule: proof_admission::ProofRule::Assumption { index: pos },
+                        })
+                    })
+                    .clone();
+                (prop, node)
+            };
+            build_matched_node(goal, root_prop, root_node, kind, path_len, &path)
+        }
+        DirectNode::Conjunction {
+            child_start,
+            child_len,
+        } => {
+            let Proposition::Conjunction(parts) = goal else {
+                unreachable!("DirectNode::Conjunction only constructed for Conjunction");
+            };
+            let start = child_start as usize;
+            let end = start + child_len as usize;
+            let mut sub_proofs = Vec::with_capacity(parts.len());
+            for (part, &child_id) in parts.iter().zip(&children[start..end]) {
+                sub_proofs.push(materialize_direct_node(
+                    part,
+                    child_id,
+                    nodes,
+                    children,
+                    assumptions,
+                    axioms,
+                    assumption_roots,
+                    axiom_roots,
+                    direct_axiom_map,
+                ));
+            }
+            std::sync::Arc::new(proof_admission::ProofNode {
+                conclusion: goal.clone(),
+                rule: proof_admission::ProofRule::ConjunctionIntroduction(sub_proofs),
+            })
+        }
+        DirectNode::Disjunction { index, child } => {
+            let Proposition::Disjunction(arms) = goal else {
+                unreachable!("DirectNode::Disjunction only constructed for Disjunction");
+            };
+            let disjunct = materialize_direct_node(
+                &arms[index],
+                child,
+                nodes,
+                children,
+                assumptions,
+                axioms,
+                assumption_roots,
+                axiom_roots,
+                direct_axiom_map,
+            );
+            std::sync::Arc::new(proof_admission::ProofNode {
+                conclusion: goal.clone(),
+                rule: proof_admission::ProofRule::DisjunctionIntroduction { disjunct, index },
+            })
+        }
+    }
+}
+
+fn try_direct_zero_premise_primitive(
+    context: &PropositionContext,
+    goal: &Proposition,
+) -> Option<DirectZeroPremise> {
+    match goal {
+        Proposition::Truth => Some(DirectZeroPremise::Truth),
+        Proposition::Equal(left, right) if left == right => proof_admission::decide_primitive(
+            context,
+            goal,
+            proof_admission::PrimitiveJudgment::ReflexiveEquality,
+        )
+        .ok()
+        .map(|()| DirectZeroPremise::Reflexive),
+        Proposition::IntegerMathEqual(left, right) if left == right => {
+            proof_admission::decide_primitive(
+                context,
+                goal,
+                proof_admission::PrimitiveJudgment::ReflexiveEquality,
+            )
+            .ok()
+            .map(|()| DirectZeroPremise::Reflexive)
+        }
+        Proposition::LessOrEqual(left, right) => {
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. })
+            ) && proof_admission::decide_primitive(
+                context,
+                goal,
+                proof_admission::PrimitiveJudgment::ClosedIntegerRelation,
+            )
+            .is_ok()
+            {
+                return Some(DirectZeroPremise::ClosedInteger);
+            }
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Value { .. })
+                    | (ScalarTerm::Value { .. }, ScalarTerm::Integer { .. })
+            ) && proof_admission::decide_primitive(
+                context,
+                goal,
+                proof_admission::PrimitiveJudgment::IntegerCarrierBound,
+            )
+            .is_ok()
+            {
+                return Some(DirectZeroPremise::CarrierBound);
+            }
+            if left == right
+                && left
+                    .scalar_type()
+                    .as_integer()
+                    .is_some_and(|integer| !integer.is_address())
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                if proof_admission::decide_primitive(
+                    context,
+                    &equality,
+                    proof_admission::PrimitiveJudgment::ReflexiveEquality,
+                )
+                .is_ok()
+                {
+                    return Some(DirectZeroPremise::ReflexiveLessOrEqual);
+                }
+            }
+            None
+        }
+        Proposition::LessThan(ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. }) => {
+            proof_admission::decide_primitive(
+                context,
+                goal,
+                proof_admission::PrimitiveJudgment::ClosedIntegerRelation,
+            )
+            .ok()
+            .map(|()| DirectZeroPremise::ClosedInteger)
+        }
+        Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
+    }
+}
+
+fn build_zero_premise_node(
+    part: &Proposition,
+    prim: DirectZeroPremise,
+) -> proof_admission::ProofNode {
+    match prim {
+        DirectZeroPremise::Truth => proof_admission::ProofNode {
+            conclusion: Proposition::Truth,
+            rule: proof_admission::ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
+        },
+        DirectZeroPremise::Reflexive => proof_admission::ProofNode {
+            conclusion: part.clone(),
+            rule: proof_admission::ProofRule::Primitive(
+                proof_admission::PrimitiveJudgment::ReflexiveEquality,
+            ),
+        },
+        DirectZeroPremise::ClosedInteger => proof_admission::ProofNode {
+            conclusion: part.clone(),
+            rule: proof_admission::ProofRule::Primitive(
+                proof_admission::PrimitiveJudgment::ClosedIntegerRelation,
+            ),
+        },
+        DirectZeroPremise::CarrierBound => proof_admission::ProofNode {
+            conclusion: part.clone(),
+            rule: proof_admission::ProofRule::Primitive(
+                proof_admission::PrimitiveJudgment::IntegerCarrierBound,
+            ),
+        },
+        DirectZeroPremise::ReflexiveLessOrEqual => {
+            let Proposition::LessOrEqual(left, right) = part else {
+                unreachable!("ReflexiveLessOrEqual only constructed for LessOrEqual");
+            };
+            let equality = Proposition::Equal(left.clone(), right.clone());
+            proof_admission::ProofNode {
+                conclusion: part.clone(),
+                rule: proof_admission::ProofRule::IntegerOrderWeakening {
+                    relation: std::sync::Arc::new(proof_admission::ProofNode {
+                        conclusion: equality,
+                        rule: proof_admission::ProofRule::Primitive(
+                            proof_admission::PrimitiveJudgment::ReflexiveEquality,
+                        ),
+                    }),
+                },
+            }
+        }
+    }
+}
+
+fn build_matched_node(
+    part: &Proposition,
+    root_prop: &Proposition,
+    root_node: std::sync::Arc<proof_admission::ProofNode>,
+    kind: super::knowledge_index::DirectMatchKind,
+    path_len: u8,
+    path: &[u16; 6],
+) -> std::sync::Arc<proof_admission::ProofNode> {
+    let mut current_prop = root_prop;
+    let mut current_node = root_node;
+    for &step in &path[..usize::from(path_len)] {
+        let conjunct = usize::from(step);
+        let Proposition::Conjunction(children) = current_prop else {
+            unreachable!("conjunction path must walk Conjunction nodes");
+        };
+        current_prop = &children[conjunct];
+        current_node = std::sync::Arc::new(proof_admission::ProofNode {
+            conclusion: current_prop.clone(),
+            rule: proof_admission::ProofRule::ConjunctionElimination {
+                conjunction: current_node,
+                conjunct,
+            },
+        });
+    }
+    match kind {
+        super::knowledge_index::DirectMatchKind::Exact => current_node,
+        super::knowledge_index::DirectMatchKind::Symmetric => {
+            std::sync::Arc::new(proof_admission::ProofNode {
+                conclusion: part.clone(),
+                rule: proof_admission::ProofRule::EqualitySymmetry {
+                    equality: current_node,
+                },
+            })
+        }
+        super::knowledge_index::DirectMatchKind::Weakened => {
+            std::sync::Arc::new(proof_admission::ProofNode {
+                conclusion: part.clone(),
+                rule: proof_admission::ProofRule::IntegerOrderWeakening {
+                    relation: current_node,
+                },
+            })
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn materialize_direct_part(
+    part: &Proposition,
+    step: &DirectPart,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+    assumption_roots: &mut [Option<std::sync::Arc<proof_admission::ProofNode>>],
+    axiom_roots: &mut [Option<std::sync::Arc<proof_admission::ProofNode>>],
+    direct_nodes: &[DirectNode],
+    direct_children: &[u32],
+    hard_sub_proofs: &[std::sync::Arc<proof_admission::ProofNode>],
+    direct_axiom_map: Option<&[usize]>,
+) -> std::sync::Arc<proof_admission::ProofNode> {
+    match *step {
+        DirectPart::ZeroPremise(prim) => std::sync::Arc::new(build_zero_premise_node(part, prim)),
+        DirectPart::Matched {
+            pos,
+            is_axiom,
+            kind,
+            path_len,
+            path,
+        } => {
+            let (root_prop, root_node) = if is_axiom {
+                let mapped_pos = direct_axiom_map.map_or(pos, |map| map[pos]);
+                let prop = axioms[mapped_pos];
+                let node = axiom_roots[mapped_pos]
+                    .get_or_insert_with(|| {
+                        std::sync::Arc::new(proof_admission::ProofNode {
+                            conclusion: prop.clone(),
+                            rule: proof_admission::ProofRule::SemanticAxiom { index: mapped_pos },
+                        })
+                    })
+                    .clone();
+                (prop, node)
+            } else {
+                let prop = assumptions[pos];
+                let node = assumption_roots[pos]
+                    .get_or_insert_with(|| {
+                        std::sync::Arc::new(proof_admission::ProofNode {
+                            conclusion: prop.clone(),
+                            rule: proof_admission::ProofRule::Assumption { index: pos },
+                        })
+                    })
+                    .clone();
+                (prop, node)
+            };
+            build_matched_node(part, root_prop, root_node, kind, path_len, &path)
+        }
+        DirectPart::Composite(node_id) => materialize_direct_node(
+            part,
+            node_id,
+            direct_nodes,
+            direct_children,
+            assumptions,
+            axioms,
+            assumption_roots,
+            axiom_roots,
+            direct_axiom_map,
+        ),
+        DirectPart::Hard(hard_slot) => hard_sub_proofs[hard_slot].clone(),
+    }
+}
+
+fn try_direct_atomic_proof<'t>(
+    context: &PropositionContext,
+    shared_index: &'t SharedKnowledgeIndex,
+    graph: &Graph,
+    tables: &'t MachineTables,
+    point: ProgramPoint,
+    goal: &Proposition,
+) -> Checked<
+    Option<(
+        Hypotheses<&'t Proposition, &'t Proposition>,
+        ProofEvidenceEnvelope,
+    )>,
+> {
+    use std::hash::BuildHasher as _;
+    if let Some(prim) = try_direct_zero_premise_primitive(context, goal) {
+        let _ = graph.locate_with_dominance_info(point)?;
+        return Ok(Some((
+            Hypotheses {
+                assumption_rows: Vec::new(),
+                axiom_rows: Vec::new(),
+                assumptions: Vec::new(),
+                axioms: Vec::new(),
+            },
+            ProofEvidenceEnvelope {
+                identity: semantic_vocabulary::EvidenceIdentity::new(1).expect("nonzero identity"),
+                proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                proof: build_zero_premise_node(goal, prim),
+            },
+        )));
+    }
+    let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+    let goal_hash = arena::BuildIndexHasher.hash_one(goal) | 1;
+    if let Some(matched) = shared_index.find_dominating_proof_for_proposition(
+        graph, tables, point, used_block, used_pos, used_dom, goal, goal_hash,
+    )? {
+        let row_id = shared_index.row_knowledge_id(matched.row_idx);
+        let row_prop = shared_index.row_proposition(tables, matched.row_idx);
+        let (hyps, root_rule) = if matched.is_axiom {
+            (
+                Hypotheses {
+                    assumption_rows: Vec::new(),
+                    axiom_rows: vec![row_id],
+                    assumptions: Vec::new(),
+                    axioms: vec![row_prop],
+                },
+                proof_admission::ProofRule::SemanticAxiom { index: 0 },
+            )
+        } else {
+            (
+                Hypotheses {
+                    assumption_rows: vec![row_id],
+                    axiom_rows: Vec::new(),
+                    assumptions: vec![row_prop],
+                    axioms: Vec::new(),
+                },
+                proof_admission::ProofRule::Assumption { index: 0 },
+            )
+        };
+        let proof_node = if matched.path_len == 0
+            && matches!(matched.kind, super::knowledge_index::DirectMatchKind::Exact)
+        {
+            proof_admission::ProofNode {
+                conclusion: goal.clone(),
+                rule: root_rule,
+            }
+        } else {
+            let root_arc = std::sync::Arc::new(proof_admission::ProofNode {
+                conclusion: row_prop.clone(),
+                rule: root_rule,
+            });
+            let built = build_matched_node(
+                goal,
+                row_prop,
+                root_arc,
+                matched.kind,
+                matched.path_len,
+                &matched.path,
+            );
+            std::sync::Arc::try_unwrap(built).unwrap_or_else(|shared| (*shared).clone())
+        };
+        return Ok(Some((
+            hyps,
+            ProofEvidenceEnvelope {
+                identity: semantic_vocabulary::EvidenceIdentity::new(1).expect("nonzero identity"),
+                proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                proof: proof_node,
+            },
+        )));
+    }
+    if matches!(goal, Proposition::Disjunction(_)) {
+        let mut combined_assumption_rows = Vec::new();
+        let mut combined_assumptions = Vec::new();
+        let mut combined_axiom_rows = Vec::new();
+        let mut combined_axioms = Vec::new();
+        let mut nodes = Vec::new();
+        let mut children = Vec::new();
+        if let Some(root_id) = try_direct_composite_node(
+            context,
+            shared_index,
+            graph,
+            tables,
+            point,
+            used_block,
+            used_pos,
+            used_dom,
+            goal,
+            0,
+            &mut combined_assumption_rows,
+            &mut combined_assumptions,
+            &mut combined_axiom_rows,
+            &mut combined_axioms,
+            &mut nodes,
+            &mut children,
+        )? {
+            let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                vec![None; combined_assumptions.len()];
+            let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
+                vec![None; combined_axioms.len()];
+            let built = materialize_direct_node(
+                goal,
+                root_id,
+                &nodes,
+                &children,
+                &combined_assumptions,
+                &combined_axioms,
+                &mut assumption_roots,
+                &mut axiom_roots,
+                None,
+            );
+            let proof_node =
+                std::sync::Arc::try_unwrap(built).unwrap_or_else(|shared| (*shared).clone());
+            return Ok(Some((
+                Hypotheses {
+                    assumption_rows: combined_assumption_rows,
+                    axiom_rows: combined_axiom_rows,
+                    assumptions: combined_assumptions,
+                    axioms: combined_axioms,
+                },
+                ProofEvidenceEnvelope {
+                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
+                        .expect("nonzero identity"),
+                    proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                    proof: proof_node,
+                },
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// Proves every case-tag flag required by a payload access (`places::CaseGoal`)
@@ -1842,7 +4915,7 @@ pub(crate) fn decide_case_goal(
 fn accept_borrowed_storage_proof(
     context: &PropositionContext,
     statement: &Proposition,
-    hypotheses: &mut Hypotheses<&Proposition>,
+    hypotheses: &mut Hypotheses<&Proposition, &Proposition>,
     proof: proof_admission::ProofNode,
 ) -> bool {
     let Some(identity) = semantic_vocabulary::EvidenceIdentity::new(1) else {
@@ -1863,11 +4936,12 @@ fn accept_borrowed_storage_proof(
         return false;
     }
     let assumptions: Vec<Proposition> = hypotheses.assumptions.iter().copied().cloned().collect();
+    let axioms: Vec<Proposition> = hypotheses.axioms.iter().copied().cloned().collect();
     proof_admission::accept_proof_evidence(
         context,
         statement,
         &assumptions,
-        &hypotheses.axioms,
+        &axioms,
         &envelope.proof,
     )
     .is_ok()
@@ -1891,7 +4965,7 @@ pub(super) fn decide_storage_predicate(
     } = decision;
     let (context, graph, tables, id) = (*context, *graph, *tables, *id);
     let shared_index = verified_goals.is_some().then(|| knowledge.shared_handle());
-    let accepted = |mut hypotheses: Hypotheses<&Proposition>,
+    let accepted = |mut hypotheses: Hypotheses<&Proposition, &Proposition>,
                     search_activity: &mut ProofSearchActivity| {
         if let (Some(verified_goals), Some(shared_index)) = (*verified_goals, shared_index.as_ref())
             && verified_goals
@@ -1903,7 +4977,7 @@ pub(super) fn decide_storage_predicate(
         let mut prover = prove::Prover::from_slice(
             context,
             prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
-            &hypotheses.axioms,
+            prove::PropositionSlice::Borrowed(&hypotheses.axioms),
             &tables.values,
             search_activity,
         );
@@ -2033,6 +5107,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
         bool,
     >,
     fixed_indices: FlatOracleTable<(ProgramPoint, ValueId), Option<u64>>,
+    queried: bool,
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
@@ -2048,7 +5123,12 @@ impl<'a, 'b> StorageIndexOracle<'a, 'b> {
             verified_goals: decision.verified_goals,
             relations: FlatOracleTable::default(),
             fixed_indices: FlatOracleTable::default(),
+            queried: false,
         }
+    }
+
+    pub(super) fn queried_any(&self) -> bool {
+        self.queried
     }
 }
 
@@ -2060,6 +5140,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
         left: IndexSelector,
         right: IndexSelector,
     ) -> Checked<bool> {
+        self.queried = true;
         let key = (point, relation, left, right);
         if let Some(recorded) = self.relations.get(&key) {
             return Ok(recorded);
@@ -2089,6 +5170,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
         index: ValueId,
         extent: u64,
     ) -> Checked<Option<u64>> {
+        self.queried = true;
         if extent == 0 {
             return Ok(None);
         }
@@ -2107,13 +5189,13 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                 ScalarTerm::value(index, row.scalar_type),
                 ScalarTerm::value(index, row.scalar_type),
             );
-            let try_resolve = |mut hypotheses: Hypotheses<&Proposition>,
+            let try_resolve = |mut hypotheses: Hypotheses<&Proposition, &Proposition>,
                                search_activity: &mut ProofSearchActivity|
              -> Checked<Option<u64>> {
                 let mut prover = prove::Prover::from_slice(
                     self.context,
                     prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
-                    &hypotheses.axioms,
+                    prove::PropositionSlice::Borrowed(&hypotheses.axioms),
                     &self.tables.values,
                     search_activity,
                 );
@@ -2133,7 +5215,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     return Ok(None);
                 };
                 let proof = prover.prove(&statement);
-                prover.recycle_scratch();
+                drop(prover);
                 let accepted = proof.is_ok_and(|proof| {
                     accept_borrowed_storage_proof(self.context, &statement, &mut hypotheses, proof)
                 });
@@ -2340,7 +5422,7 @@ mod arrival_resolution_tests {
         let hypotheses = super::Hypotheses {
             assumptions,
             assumption_rows: (1..=12).map(knowledge).collect(),
-            axioms: vec![],
+            axioms: Vec::<&Proposition>::new(),
             axiom_rows: vec![],
         };
         assert_eq!(

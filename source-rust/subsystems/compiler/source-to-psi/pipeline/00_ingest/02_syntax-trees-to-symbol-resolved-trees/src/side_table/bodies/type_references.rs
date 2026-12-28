@@ -981,12 +981,7 @@ pub(super) fn resolve_static_machine_argument(
                     })
                 };
                 sink.side_table
-                    .parameter_symbols
-                    .iter()
-                    .find(|&&(decl_span, param_sym)| {
-                        decl_span == arg_span && matches_pinned_sym(param_sym)
-                    })
-                    .map(|&(_, param_sym)| param_sym)
+                    .find_parameter_symbol_matching(arg_span, matches_pinned_sym)
             } else {
                 None
             };

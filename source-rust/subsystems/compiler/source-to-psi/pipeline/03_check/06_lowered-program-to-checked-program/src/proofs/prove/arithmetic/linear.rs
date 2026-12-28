@@ -865,6 +865,113 @@ impl Row {
     }
 }
 
+/// Shared checked linear-only value equalities reused between `linear_only_system`
+/// and `linear_order_premises`.
+pub(in crate::proofs::prove) struct LinearOnlyEqualities {
+    values: Box<[usize]>,
+    equality_value_ids: Box<[ValueId]>,
+    has_non_value_equality_subject: bool,
+    checked: Option<OwnedCheckedValueEquations>,
+}
+
+impl LinearOnlyEqualities {
+    fn denoted(
+        &self,
+        context: &PropositionContext,
+        proposition: &Proposition,
+    ) -> Option<Proposition> {
+        let Some(checked) = &self.checked else {
+            return Some(proposition.clone());
+        };
+        if proposition_unaffected_by_value_equalities(
+            proposition,
+            self.has_non_value_equality_subject,
+            &self.equality_value_ids,
+        ) {
+            return Some(proposition.clone());
+        }
+        checked.denotation(context, proposition).ok()
+    }
+}
+
+fn math_term_has_embed(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::Embed(_) => true,
+        IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => false,
+        IntegerMathTerm::Add(left, right)
+        | IntegerMathTerm::Subtract(left, right)
+        | IntegerMathTerm::Multiply(left, right)
+        | IntegerMathTerm::ShiftLeft {
+            value: left,
+            count: right,
+        }
+        | IntegerMathTerm::Quotient(left, right)
+        | IntegerMathTerm::Remainder(left, right) => {
+            math_term_has_embed(left) || math_term_has_embed(right)
+        }
+    }
+}
+
+/// True when `CheckedValueEquations::denotation` is guaranteed to return
+/// `proposition.clone()` unchanged: every equality has a `ScalarTerm::Value`
+/// subject, `proposition` mentions at least one value (so it cannot fold as a
+/// closed literal relation) and none of its values appear in `equality_value_ids`,
+/// and no `IntegerMathTerm::Embed` or unnormalized `Equal` form is present.
+fn proposition_unaffected_by_value_equalities(
+    proposition: &Proposition,
+    has_non_value_equality_subject: bool,
+    equality_value_ids: &[ValueId],
+) -> bool {
+    if has_non_value_equality_subject {
+        return false;
+    }
+    match proposition {
+        Proposition::LessOrEqual(..) | Proposition::LessThan(..) => {}
+        Proposition::Equal(left, right) => {
+            if left.scalar_type() == ScalarType::Boolean || left > right {
+                return false;
+            }
+        }
+        Proposition::IntegerMathLessOrEqual(left, right)
+        | Proposition::IntegerMathLessThan(left, right)
+        | Proposition::IntegerMathEqual(left, right) => {
+            if math_term_has_embed(left) || math_term_has_embed(right) {
+                return false;
+            }
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return false,
+    }
+    let mut has_any = false;
+    let mut hits_equality = false;
+    let complete = proposition.visit_value_ids(|id| {
+        has_any = true;
+        if !hits_equality && equality_value_ids.binary_search(&id).is_ok() {
+            hits_equality = true;
+        }
+    });
+    complete && has_any && !hits_equality
+}
+
 /// Pre-reduced linear system over a `Prover`'s fixed equation facts.
 pub(in crate::proofs::prove) struct CachedLinearSystem {
     has_math: bool,
@@ -880,8 +987,7 @@ pub(in crate::proofs::prove) struct CachedLinearSystem {
 }
 
 pub(in crate::proofs::prove) struct CachedLinearOrderPremises {
-    values: Vec<usize>,
-    checked: Option<OwnedCheckedValueEquations>,
+    equalities: Arc<LinearOnlyEqualities>,
     interner: AtomInterner,
     premises: Vec<CachedOrderPremise>,
 }
@@ -906,92 +1012,17 @@ impl CachedLinearSystem {
         if !self.has_equalities {
             return Some(proposition.clone());
         }
-        if !self.has_non_value_equality_subject && self.is_bare_unaffected_relation(proposition) {
+        if proposition_unaffected_by_value_equalities(
+            proposition,
+            self.has_non_value_equality_subject,
+            &self.equality_value_ids,
+        ) {
             return Some(proposition.clone());
         }
         self.checked_equalities
             .as_ref()?
             .denotation(context, proposition)
             .ok()
-    }
-
-    fn is_bare_unaffected_relation(&self, proposition: &Proposition) -> bool {
-        let (left, right) = match proposition {
-            Proposition::LessOrEqual(left_term, right_term)
-            | Proposition::LessThan(left_term, right_term)
-            | Proposition::Equal(left_term, right_term) => (left_term, right_term),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Conjunction(_)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => return false,
-        };
-        let unaffected = |term: &ScalarTerm| match term {
-            ScalarTerm::Value { id, .. } => self.equality_value_ids.binary_search(id).is_err(),
-            ScalarTerm::Integer { .. } => true,
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => false,
-        };
-        unaffected(left) && unaffected(right)
     }
 
     fn reduce_target(&self, target: Form) -> Option<(Vec<i128>, i128)> {
@@ -1308,7 +1339,7 @@ impl Prover<'_> {
                     Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
                 )
             })
-            .nth(MAX_EQUATIONS)
+            .nth(MAX_EQUATIONS * 4)
             .is_some()
         {
             return None;
@@ -1348,7 +1379,10 @@ impl Prover<'_> {
         let Proposition::IntegerMathEqual(left, right) = &transported else {
             return None;
         };
-        let equations = self.linear_equations(&denoted);
+        let equations = self.linear_equations(&denoted, &values);
+        if equations.len() > MAX_EQUATIONS {
+            return None;
+        }
         let mut terms = [left.clone(), right.clone()];
         enum ProductStep<'a, E> {
             Direct {
@@ -1714,6 +1748,44 @@ impl Prover<'_> {
             .as_deref()
     }
 
+    fn linear_only_equalities(&self) -> Option<&Arc<LinearOnlyEqualities>> {
+        self.linear_only_equalities
+            .get_or_init(|| {
+                let values = self.acyclic_value_equalities(true);
+                let mut has_non_value_equality_subject = false;
+                let mut equality_value_ids = Vec::with_capacity(values.len());
+                let mut equalities = Vec::with_capacity(values.len());
+                for &index in &values {
+                    let prop = self.facts[index].proposition();
+                    if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = prop {
+                        equality_value_ids.push(*id);
+                    } else {
+                        has_non_value_equality_subject = true;
+                    }
+                    equalities.push(prop.clone());
+                }
+                if equality_value_ids.len() > 1 {
+                    if !equality_value_ids.is_sorted() {
+                        equality_value_ids.sort_unstable();
+                    }
+                    equality_value_ids.dedup();
+                }
+                let checked = (!equalities.is_empty())
+                    .then(|| OwnedCheckedValueEquations::check(self.context, equalities).ok())
+                    .flatten();
+                if !values.is_empty() && checked.is_none() {
+                    return None;
+                }
+                Some(Arc::new(LinearOnlyEqualities {
+                    values: values.into_boxed_slice(),
+                    equality_value_ids: equality_value_ids.into_boxed_slice(),
+                    has_non_value_equality_subject,
+                    checked,
+                }))
+            })
+            .as_ref()
+    }
+
     pub(in crate::proofs::prove) fn linear_constant_u64(
         &self,
         subject: &ScalarTerm,
@@ -1774,6 +1846,32 @@ impl Prover<'_> {
             return None;
         }
         let values = self.acyclic_value_equalities(linear_only);
+        // Every `Proposition::Equal` included in `values` substitutes its LHS to
+        // its RHS under `checked_equalities`, producing `t == t` which
+        // `linear_equations` always discards. When there are no `IntegerMathEqual`
+        // facts and no remaining computational-integer `Equal` facts outside
+        // `values`, the equation set is guaranteed empty: skip validation and basis
+        // construction entirely.
+        if !has_math {
+            let has_non_definition_integer_equality =
+                self.facts.iter().enumerate().any(|(fact_index, fact)| {
+                    if let Proposition::Equal(left, right) = fact.proposition()
+                        && left.scalar_type() == right.scalar_type()
+                        && left
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(IntegerType::is_computational)
+                        && values.binary_search(&fact_index).is_err()
+                    {
+                        true
+                    } else {
+                        false
+                    }
+                });
+            if !has_non_definition_integer_equality {
+                return None;
+            }
+        }
         let mut has_non_value_equality_subject = false;
         let mut has_opaque_value_equality = false;
         let mut equality_value_ids = Vec::with_capacity(values.len());
@@ -1804,12 +1902,19 @@ impl Prover<'_> {
             if !has_equalities {
                 return Some(proposition.clone());
             }
+            if proposition_unaffected_by_value_equalities(
+                proposition,
+                has_non_value_equality_subject,
+                &equality_value_ids,
+            ) {
+                return Some(proposition.clone());
+            }
             checked_equalities
                 .as_ref()?
                 .denotation(context, proposition)
                 .ok()
         };
-        let equations = self.linear_equations(&denoted);
+        let equations = self.linear_equations(&denoted, &values);
         if equations.is_empty() {
             return None;
         }
@@ -2132,7 +2237,11 @@ impl Prover<'_> {
     /// `linear_equations` as a linear equation.
     fn acyclic_value_equalities(&self, linear_only: bool) -> Vec<usize> {
         let mut kept = Vec::new();
-        let mut definitions: CandidateMap<&ScalarTerm, Vec<ScalarTerm>> = CandidateMap::default();
+        let mut definitions: CandidateMap<&ScalarTerm, usize> = CandidateMap::default();
+        let mut def_uses: Vec<Vec<ScalarTerm>> = Vec::new();
+        let mut visited_epoch: Vec<u32> = Vec::new();
+        let mut current_epoch: u32 = 0;
+        let mut worklist: Vec<usize> = Vec::new();
         for (index, fact) in self.facts.iter().enumerate() {
             let Proposition::Equal(
                 subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
@@ -2150,40 +2259,72 @@ impl Prover<'_> {
             {
                 continue;
             }
+            if matches!(
+                definition,
+                semantic_vocabulary::scalar_integer_literal!()
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::IeeeFloatLiteral(_)
+            ) {
+                let def_id = def_uses.len();
+                def_uses.push(Vec::new());
+                visited_epoch.push(0);
+                definitions.insert(subject, def_id);
+                kept.push(index);
+                continue;
+            }
             let mut direct = Vec::new();
             collect_term_subjects(definition, &mut direct);
-            let mut seen: CandidateMap<&ScalarTerm, ()> = CandidateMap::default();
-            let mut worklist: Vec<&ScalarTerm> = Vec::with_capacity(direct.len());
+            if direct.is_empty() {
+                let def_id = def_uses.len();
+                def_uses.push(direct);
+                visited_epoch.push(0);
+                definitions.insert(subject, def_id);
+                kept.push(index);
+                continue;
+            }
+            current_epoch = current_epoch.wrapping_add(1);
+            if current_epoch == 0 {
+                visited_epoch.fill(0);
+                current_epoch = 1;
+            }
+            worklist.clear();
             let mut reaches_subject = false;
             for term in &direct {
                 if term == subject {
                     reaches_subject = true;
                     break;
                 }
-                if seen.insert(term, ()).is_none() {
-                    worklist.push(term);
+                if let Some(&dep_id) = definitions.get(term)
+                    && visited_epoch[dep_id] != current_epoch
+                {
+                    visited_epoch[dep_id] = current_epoch;
+                    worklist.push(dep_id);
                 }
             }
             while !reaches_subject {
-                let Some(term) = worklist.pop() else {
+                let Some(dep_id) = worklist.pop() else {
                     break;
                 };
-                if let Some(uses) = definitions.get(term) {
-                    for used in uses {
-                        if used == subject {
-                            reaches_subject = true;
-                            break;
-                        }
-                        if seen.insert(used, ()).is_none() {
-                            worklist.push(used);
-                        }
+                for used in &def_uses[dep_id] {
+                    if used == subject {
+                        reaches_subject = true;
+                        break;
+                    }
+                    if let Some(&next_id) = definitions.get(used)
+                        && visited_epoch[next_id] != current_epoch
+                    {
+                        visited_epoch[next_id] = current_epoch;
+                        worklist.push(next_id);
                     }
                 }
             }
             if reaches_subject {
                 continue;
             }
-            definitions.insert(subject, direct);
+            let def_id = def_uses.len();
+            def_uses.push(direct);
+            visited_epoch.push(0);
+            definitions.insert(subject, def_id);
             kept.push(index);
         }
         kept
@@ -2194,6 +2335,7 @@ impl Prover<'_> {
     fn linear_equations<F: Fn(&PropositionContext, &Proposition) -> Option<Proposition>>(
         &self,
         denoted: &F,
+        definition_indices: &[usize],
     ) -> Vec<Equation> {
         self.facts
             .iter()
@@ -2204,6 +2346,9 @@ impl Prover<'_> {
                 let mathematical = match stated {
                     Proposition::IntegerMathEqual(..) => stated,
                     Proposition::Equal(..) => {
+                        if definition_indices.binary_search(&fact).is_ok() {
+                            return None;
+                        }
                         lifted = proof_admission::lift_fixed_integer_relation(stated)?;
                         &lifted
                     }
@@ -2383,37 +2528,58 @@ impl Prover<'_> {
     }
 
     fn build_linear_order_premises(&self) -> Option<CachedLinearOrderPremises> {
-        let equation_count = self
-            .facts
-            .iter()
-            .filter(|fact| {
-                matches!(
-                    fact.proposition(),
-                    Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
-                )
-            })
-            .take(MAX_EQUATIONS + 1)
-            .count();
-        if equation_count > MAX_EQUATIONS {
-            return None;
-        }
-        let values = self.acyclic_value_equalities(true);
-        let equalities: Vec<Proposition> = values
-            .iter()
-            .map(|&index| self.facts[index].proposition().clone())
-            .collect();
-        let checked = (!equalities.is_empty())
-            .then(|| OwnedCheckedValueEquations::check(self.context, equalities).ok())
-            .flatten();
-        if !values.is_empty() && checked.is_none() {
-            return None;
-        }
-        let denoted = |context: &PropositionContext, prop: &Proposition| -> Option<Proposition> {
-            match &checked {
-                None => Some(prop.clone()),
-                Some(checked) => checked.denotation(context, prop).ok(),
+        let mut equation_count = 0usize;
+        let mut has_order_candidate = false;
+        for fact in &self.facts {
+            match fact.proposition() {
+                Proposition::IntegerMathEqual(..) | Proposition::Equal(..) => {
+                    equation_count += 1;
+                    if equation_count > MAX_EQUATIONS {
+                        return None;
+                    }
+                }
+                Proposition::IntegerMathLessOrEqual(..) => {
+                    has_order_candidate = true;
+                }
+                Proposition::LessOrEqual(pl, pr)
+                    if pl.scalar_type() == pr.scalar_type()
+                        && pl
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(|ty| ty.is_computational() || ty.is_address()) =>
+                {
+                    has_order_candidate = true;
+                }
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
             }
-        };
+        }
+        if !has_order_candidate {
+            return None;
+        }
+        let equalities = Arc::clone(self.linear_only_equalities()?);
         let mut interner = AtomInterner::default();
         let mut premises = Vec::new();
         for index in 0..self.facts.len() {
@@ -2484,7 +2650,7 @@ impl Prover<'_> {
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => continue,
             };
-            let Some(prem_den) = denoted(self.context, &prem_math) else {
+            let Some(prem_den) = equalities.denoted(self.context, &prem_math) else {
                 continue;
             };
             let Proposition::IntegerMathLessOrEqual(prem_l, prem_r) = &prem_den else {
@@ -2511,8 +2677,7 @@ impl Prover<'_> {
             return None;
         }
         Some(CachedLinearOrderPremises {
-            values,
-            checked,
+            equalities,
             interner,
             premises,
         })
@@ -2589,10 +2754,7 @@ impl Prover<'_> {
         }
         let (transported_goal, goal_l, goal_r, matches_found, extra_atoms, values) = {
             let cached = self.linear_order_premises()?;
-            let transported_goal = match &cached.checked {
-                None => goal.clone(),
-                Some(checked) => checked.denotation(self.context, goal).ok()?,
-            };
+            let transported_goal = cached.equalities.denoted(self.context, goal)?;
             let goal_math = match &transported_goal {
                 Proposition::LessOrEqual(left, right)
                     if left.scalar_type() == right.scalar_type()
@@ -2637,6 +2799,18 @@ impl Prover<'_> {
             let mut overlay = OverlayInterner::new(&cached.interner);
             let goal_l_form = Form::of(&mut overlay, goal_l)?;
             let goal_r_form = Form::of(&mut overlay, goal_r)?;
+            let known_atoms = cached.interner.atoms.len() as u32;
+            if goal_l_form
+                .atoms
+                .iter()
+                .any(|&(id, coeff)| id.0 >= known_atoms && coeff > 0)
+                || goal_r_form
+                    .atoms
+                    .iter()
+                    .any(|&(id, coeff)| id.0 >= known_atoms && coeff < 0)
+            {
+                return None;
+            }
             let mut matches_found = Vec::new();
             for (premise_index, premise) in cached.premises.iter().enumerate() {
                 if !diff_is_nonnegative(&premise.prem_l_form, &goal_l_form)
@@ -2666,7 +2840,7 @@ impl Prover<'_> {
                 goal_r.clone(),
                 matches_found,
                 overlay.extra,
-                cached.values.clone(),
+                cached.equalities.values.to_vec(),
             )
         };
 

@@ -38,45 +38,96 @@ pub(super) fn publish_envelopes_and_reach(
     // be silently promoted to `Terminates`. Only private machines with no authored
     // `terminates?` opt-out (e.g. `terminates_guarantee == true` or nested states)
     // already start in `derived_terminates`; private machines with `terminates?` stay silent.
-    let private_eligible: Vec<MachineId> = elaboration
-        .module
-        .machines
-        .iter()
-        .filter(|machine| {
-            !derived_terminates.contains(machine.id)
-                && context
-                    .machine_plan(machine.id)
-                    .and_then(|plan| context.machine_decl(plan.source))
-                    .is_some_and(|decl| {
-                        !decl.is_public
-                            && !decl.bodyless
-                            && !decl.boundary
-                            && decl.terminates_guarantee
-                    })
-                && machine_cfg_is_acyclic(machine)
-                && machine_has_only_direct_calls(machine)
-        })
-        .map(|machine| machine.id)
-        .collect();
-    loop {
-        let mut changed = false;
-        for &candidate_id in &private_eligible {
-            if derived_terminates.contains(candidate_id) {
+    let machine_count = elaboration.module.machines.len();
+    let mut private_flags = vec![false; machine_count];
+    for machine in &elaboration.module.machines {
+        if !derived_terminates.contains(machine.id)
+            && context
+                .machine_plan(machine.id)
+                .and_then(|plan| context.machine_decl(plan.source))
+                .is_some_and(|decl| {
+                    !decl.is_public && !decl.bodyless && !decl.boundary && decl.terminates_guarantee
+                })
+            && machine_cfg_is_acyclic(machine)
+            && machine_has_only_direct_calls(machine)
+            && let Some(slot) = elaboration.module.machine_position(machine.id)
+        {
+            private_flags[slot] = true;
+        }
+    }
+    let mut remaining_deps = vec![0u32; machine_count];
+    let mut reverse_counts = vec![0u32; machine_count];
+    let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+    let mut seen_dep = arena::EpochMarks::new(machine_count);
+    for (slot, machine) in elaboration.module.machines.iter().enumerate() {
+        if !private_flags[slot] {
+            continue;
+        }
+        seen_dep.clear();
+        let mut self_call = false;
+        let mut missing = 0u32;
+        for callee_id in machine_direct_callees(machine) {
+            if callee_id == machine.id {
+                self_call = true;
+                break;
+            }
+            if derived_terminates.contains(callee_id) {
                 continue;
             }
-            let Some(machine) = elaboration.module.machine(candidate_id) else {
-                continue;
+            let Some(callee_slot) = elaboration.module.machine_position(callee_id) else {
+                self_call = true;
+                break;
             };
-            let all_callees_terminate = machine_direct_callees(machine).all(|callee_id| {
-                callee_id != candidate_id && derived_terminates.contains(callee_id)
-            });
-            if all_callees_terminate {
-                derived_terminates.insert(candidate_id);
-                changed = true;
+            if !private_flags[callee_slot] {
+                self_call = true;
+                break;
+            }
+            if seen_dep.mark(callee_slot as u32) {
+                missing += 1;
+                reverse_counts[callee_slot] += 1;
+                dep_edges.push((callee_slot as u32, slot as u32));
             }
         }
-        if !changed {
-            break;
+        if self_call {
+            private_flags[slot] = false;
+            remaining_deps[slot] = u32::MAX;
+        } else {
+            remaining_deps[slot] = missing;
+        }
+    }
+    let mut reverse_offsets = vec![0u32; machine_count + 1];
+    for slot in 0..machine_count {
+        reverse_offsets[slot + 1] = reverse_offsets[slot] + reverse_counts[slot];
+    }
+    let mut reverse_edges = vec![0u32; reverse_offsets[machine_count] as usize];
+    let mut write_cursor = reverse_offsets[..machine_count].to_vec();
+    for (callee_slot, caller_slot) in dep_edges {
+        let cursor = write_cursor[callee_slot as usize] as usize;
+        write_cursor[callee_slot as usize] += 1;
+        reverse_edges[cursor] = caller_slot;
+    }
+    let mut term_worklist: Vec<usize> = (0..machine_count)
+        .filter(|&slot| private_flags[slot] && remaining_deps[slot] == 0)
+        .collect();
+    while let Some(slot) = term_worklist.pop() {
+        let id = elaboration.module.machines[slot].id;
+        if derived_terminates.contains(id) {
+            continue;
+        }
+        derived_terminates.insert(id);
+        let start = reverse_offsets[slot] as usize;
+        let end = reverse_offsets[slot + 1] as usize;
+        for &caller_slot_u32 in &reverse_edges[start..end] {
+            let caller_slot = caller_slot_u32 as usize;
+            if private_flags[caller_slot]
+                && remaining_deps[caller_slot] > 0
+                && remaining_deps[caller_slot] != u32::MAX
+            {
+                remaining_deps[caller_slot] -= 1;
+                if remaining_deps[caller_slot] == 0 {
+                    term_worklist.push(caller_slot);
+                }
+            }
         }
     }
 
@@ -337,17 +388,22 @@ pub(super) fn publish_envelopes_and_reach(
         }
     }
     if !inferred_service_machines.is_empty() {
-        // Resolve each edge once. The catalog stays fixed during propagation.
-        let mut call_edges = Vec::new();
+        // Resolve reverse call edges (callee -> callers) once and propagate in a worklist.
+        let mut reverse_counts = vec![0u32; machine_count];
+        let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+        let mut seen_callee = arena::EpochMarks::new(machine_count);
         for (caller, machine) in elaboration.module.machines.iter().enumerate() {
             if !inferred_service_machines.contains(machine.id) {
                 continue;
             }
+            seen_callee.clear();
             let mut add_edge = |callee| {
                 if let Some(target) = elaboration.module.machine_position(callee)
                     && target != caller
+                    && seen_callee.mark(target as u32)
                 {
-                    call_edges.push((caller, target));
+                    reverse_counts[target] += 1;
+                    dep_edges.push((target as u32, caller as u32));
                 }
             };
             for block in &machine.blocks {
@@ -361,9 +417,34 @@ pub(super) fn publish_envelopes_and_reach(
                 }
             }
         }
-        loop {
-            let mut changed = false;
-            for &(source, target) in &call_edges {
+        let mut reverse_offsets = vec![0u32; machine_count + 1];
+        for slot in 0..machine_count {
+            reverse_offsets[slot + 1] = reverse_offsets[slot] + reverse_counts[slot];
+        }
+        let mut reverse_edges = vec![0u32; reverse_offsets[machine_count] as usize];
+        let mut write_cursor = reverse_offsets[..machine_count].to_vec();
+        for (callee_slot, caller_slot) in dep_edges {
+            let cursor = write_cursor[callee_slot as usize] as usize;
+            write_cursor[callee_slot as usize] += 1;
+            reverse_edges[cursor] = caller_slot;
+        }
+        let mut queued = vec![false; machine_count];
+        let mut worklist = Vec::new();
+        for (slot, machine) in elaboration.module.machines.iter().enumerate() {
+            if (!machine.published_service_ceiling.is_empty()
+                || !machine.published_synchronous_entries.is_empty())
+                && reverse_offsets[slot] < reverse_offsets[slot + 1]
+            {
+                queued[slot] = true;
+                worklist.push(slot);
+            }
+        }
+        while let Some(target) = worklist.pop() {
+            queued[target] = false;
+            let start = reverse_offsets[target] as usize;
+            let end = reverse_offsets[target + 1] as usize;
+            for &source_u32 in &reverse_edges[start..end] {
+                let source = source_u32 as usize;
                 let [caller, callee] = elaboration
                     .module
                     .machines
@@ -391,13 +472,17 @@ pub(super) fn publish_envelopes_and_reach(
                 if caller.published_service_ceiling.len() != prev_reach
                     || caller.published_synchronous_entries.len() != prev_sync
                 {
-                    caller.published_service_ceiling.sort_unstable();
-                    caller.published_synchronous_entries.sort_unstable();
-                    changed = true;
+                    if caller.published_service_ceiling.len() != prev_reach {
+                        caller.published_service_ceiling.sort_unstable();
+                    }
+                    if caller.published_synchronous_entries.len() != prev_sync {
+                        caller.published_synchronous_entries.sort_unstable();
+                    }
+                    if !queued[source] && reverse_offsets[source] < reverse_offsets[source + 1] {
+                        queued[source] = true;
+                        worklist.push(source);
+                    }
                 }
-            }
-            if !changed {
-                break;
             }
         }
         for (_, env_slot) in machine_envelopes.iter_mut() {
@@ -424,33 +509,59 @@ pub(super) fn publish_envelopes_and_reach(
     // Propagate authored `reaches` ceilings on boundary requirements (e.g.
     // `boundary trait Mark { machine read() -> u64 reaches Mark; }`) onto their
     // published `BoundaryMachineDeclaration` so Stage 06 enforces caller ceilings.
+    let mut activation_worker_by_step: arena::FlatFnvMap<u64, usize> = arena::FlatFnvMap::new();
+    for &(step, worker) in activation_steps {
+        if activation_worker_by_step.get(step.get()).is_none() {
+            let position = elaboration
+                .module
+                .machine_position(worker)
+                .expect("activation publication resolved the selected body");
+            activation_worker_by_step.insert(step.get(), position);
+        }
+    }
+    let mut boundary_machine_slot: arena::FlatFnvMap<u64, usize> = arena::FlatFnvMap::new();
+    for (slot, entry) in elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .enumerate()
+    {
+        if boundary_machine_slot.get(entry.id.get()).is_none() {
+            boundary_machine_slot.insert(entry.id.get(), slot);
+        }
+    }
+    let mut boundary_env_slot: arena::FlatFnvMap<u64, usize> = arena::FlatFnvMap::new();
+    for (slot, entry) in elaboration
+        .module
+        .execution
+        .callables
+        .boundary_envelopes
+        .iter()
+        .enumerate()
+    {
+        if let Some(entry) = entry.as_ref()
+            && boundary_env_slot.get(entry.boundary.get()).is_none()
+        {
+            boundary_env_slot.insert(entry.boundary.get(), slot);
+        }
+    }
     let mut updated_boundary_reach = false;
     for (boundary_id, boundary_source) in context.boundaries.rows.iter() {
         // A sealed step executes exactly its specialization's worker. Publish
         // those effects on the step, never on the non-executing preparation.
-        let worker = activation_steps
-            .iter()
-            .find(|(step, _)| *step == boundary_id)
-            .map(|(_, worker)| {
-                elaboration
-                    .module
-                    .machine_position(*worker)
-                    .expect("activation publication resolved the selected body")
-            })
-            .map(|index| &elaboration.module.machines[index]);
+        let worker = activation_worker_by_step
+            .get(boundary_id.get())
+            .map(|&index| &elaboration.module.machines[index]);
         let reaches = match (&boundary_source.signature.reaches, worker) {
             (_, Some(body)) => body.published_service_ceiling.as_slice(),
             (crate::body::Ceiling::Authored(services), None) => services.as_slice(),
             (crate::body::Ceiling::Inferred, None) => &[],
         };
         if !reaches.is_empty()
-            && let Some(published) = elaboration
-                .module
-                .interfaces
-                .boundary_machines
-                .iter_mut()
-                .find(|entry| entry.id == boundary_id)
+            && let Some(&bm_slot) = boundary_machine_slot.get(boundary_id.get())
         {
+            let published = &mut elaboration.module.interfaces.boundary_machines[bm_slot];
             for &service_id in reaches {
                 if !published.service_reach_is_installation_bound
                     && !published.fixed_service_reach.contains(&service_id)
@@ -465,14 +576,9 @@ pub(super) fn publish_envelopes_and_reach(
             }
             published.fixed_service_reach.sort_unstable();
             published.published_service_ceiling.sort_unstable();
-            if let Some(boundary_env) = elaboration
-                .module
-                .execution
-                .callables
-                .boundary_envelopes
-                .iter_mut()
-                .flatten()
-                .find(|entry| entry.boundary == boundary_id)
+            if let Some(&env_slot) = boundary_env_slot.get(boundary_id.get())
+                && let Some(boundary_env) =
+                    elaboration.module.execution.callables.boundary_envelopes[env_slot].as_mut()
             {
                 boundary_env.envelope.service_reach = published.published_service_ceiling.clone();
             }
@@ -483,13 +589,9 @@ pub(super) fn publish_envelopes_and_reach(
             (crate::body::Ceiling::Inferred, None) => &[],
         };
         if !invokes.is_empty()
-            && let Some(published) = elaboration
-                .module
-                .interfaces
-                .boundary_machines
-                .iter_mut()
-                .find(|entry| entry.id == boundary_id)
+            && let Some(&bm_slot) = boundary_machine_slot.get(boundary_id.get())
         {
+            let published = &mut elaboration.module.interfaces.boundary_machines[bm_slot];
             for &service_id in invokes {
                 if !published
                     .published_synchronous_entries
@@ -499,14 +601,9 @@ pub(super) fn publish_envelopes_and_reach(
                 }
             }
             published.published_synchronous_entries.sort_unstable();
-            if let Some(boundary_env) = elaboration
-                .module
-                .execution
-                .callables
-                .boundary_envelopes
-                .iter_mut()
-                .flatten()
-                .find(|entry| entry.boundary == boundary_id)
+            if let Some(&env_slot) = boundary_env_slot.get(boundary_id.get())
+                && let Some(boundary_env) =
+                    elaboration.module.execution.callables.boundary_envelopes[env_slot].as_mut()
             {
                 for &service_id in &published.published_synchronous_entries {
                     let invocation = terminal_psi::TerminalCallableInvocation::Service(service_id);

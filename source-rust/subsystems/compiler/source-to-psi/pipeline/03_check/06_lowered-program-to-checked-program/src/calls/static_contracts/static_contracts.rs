@@ -1519,12 +1519,22 @@ fn forwarded_binder_header<'a>(
 /// so a call's `requires` and `ensures` name the binders the caller's facts
 /// name.
 pub(crate) fn forward_binder_suppliers(elaboration: &mut Elaboration) {
+    forward_binder_suppliers_with_restore(elaboration, None);
+}
+
+pub(crate) fn forward_binder_suppliers_with_restore(
+    elaboration: &mut Elaboration,
+    mut restore: Option<&mut Vec<(MachineId, usize)>>,
+) {
     let forwarded = elaboration.forwarded_binders();
     if forwarded.len() <= STATIC_CONTRACT_INLINE_THRESHOLD {
         for (caller, site, from, to) in forwarded {
             if let Some(tables) = elaboration.tables.machines.get_mut(caller)
                 && !tables.forwarded_suppliers.contains(&(site, from, to))
             {
+                if let Some(log) = restore.as_deref_mut() {
+                    log.push((caller, tables.forwarded_suppliers.len()));
+                }
                 tables.forwarded_suppliers.push((site, from, to));
             }
         }
@@ -1536,6 +1546,9 @@ pub(crate) fn forward_binder_suppliers(elaboration: &mut Elaboration) {
             continue;
         }
         if let Some(tables) = elaboration.tables.machines.get_mut(caller) {
+            if let Some(log) = restore.as_deref_mut() {
+                log.push((caller, tables.forwarded_suppliers.len()));
+            }
             tables.forwarded_suppliers.push((site, from, to));
         }
     }

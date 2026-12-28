@@ -21,7 +21,8 @@ pub(crate) use record::ScopeItemIndex;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub use retained::rejoin_provider_defaults_from_side_tables;
 pub(crate) use retained::{
-    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
+    capture_provider_selection_from_side_tables, index_root_occurrences,
+    rejoin_in_scope_from_side_tables, rejoin_provider_defaults_with_occurrences,
 };
 
 use diagnostics::{Diagnostic, DriverRefusalKind};

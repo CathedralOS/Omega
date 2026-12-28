@@ -2439,8 +2439,7 @@ fn index_type_parameters(
             symbols.mark_non_inheritable_data_value_param(symbol);
         }
         sink.side_table
-            .parameter_symbols
-            .push((parameter.name.source_span(), symbol));
+            .bind_parameter_symbol(parameter.name.source_span(), symbol);
     }
 }
 

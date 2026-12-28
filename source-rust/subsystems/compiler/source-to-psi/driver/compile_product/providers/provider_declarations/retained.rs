@@ -8,6 +8,76 @@ use source_admission::RetainedDeclaration;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
+pub(crate) type RootOccurrence = (
+    (usize, usize, usize),
+    symbols::SymbolKind,
+    symbol_resolved_trees::side_table::SymbolId,
+);
+
+pub(crate) fn index_root_occurrences(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+) -> Vec<RootOccurrence> {
+    use symbols::SymbolKind;
+    use syntax_trees::item::Item;
+    let occurrence = |&handle: &syntax_trees::item::ItemHandle| {
+        let (span, kind) = match syntax.root_item(handle) {
+            Item::Trait(definition) if definition.is_boundary => {
+                (definition.name.source_span(), SymbolKind::Trait)
+            }
+            Item::Machine(machine) => (machine.name.source_span(), SymbolKind::Machine),
+            Item::Conformance(record) => (
+                record.alias.as_ref()?.source_span(),
+                SymbolKind::Conformance,
+            ),
+            Item::Const(constant) => (constant.declaration.name.source_span(), SymbolKind::Const),
+            Item::Data(data) => (data.name.source_span(), SymbolKind::Data),
+            Item::Trait(_)
+            | Item::Use(_)
+            | Item::TypeAlias(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Domain(_)
+            | Item::Capability(_) => return None,
+        };
+        Some((
+            (span.source_id.0, span.span.start, span.span.end),
+            kind,
+            resolved.item_symbol(dense_index, handle)?,
+        ))
+    };
+    let mut occurrences: Vec<_> = syntax
+        .root_item_handles()
+        .iter()
+        .filter_map(occurrence)
+        .collect();
+    occurrences.sort_unstable_by_key(|row| row.0);
+    occurrences
+}
+
+/// Rejoins retained dependency default provider selections using a pre-built
+/// sorted `occurrences` table so callers avoid re-scanning `root_item_handles`.
+pub(crate) fn rejoin_provider_defaults_with_occurrences(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    retained: &[RetainedProviderSelection],
+    occurrences: &[RootOccurrence],
+) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    rejoin_in_scope_with_occurrences(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        retained,
+        source_provenance::DependencyScope::Product,
+        false,
+        Some(occurrences),
+    )
+}
+
 /// Rejoins retained dependency default provider selections over frozen
 /// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn rejoin_provider_defaults_from_side_tables(
@@ -42,51 +112,63 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
     scope: source_provenance::DependencyScope,
     defaults: bool,
 ) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    rejoin_in_scope_with_occurrences(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        retained,
+        scope,
+        defaults,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rejoin_in_scope_with_occurrences(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    retained: &[RetainedProviderSelection],
+    scope: source_provenance::DependencyScope,
+    defaults: bool,
+    shared_occurrences: Option<&[RootOccurrence]>,
+) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
     if retained.is_empty() {
         return Ok(Vec::new());
     }
     // Index exact declaration occurrences once. Equal keys must remain
     // separate so a duplicate declaration still fails the uniqueness check.
-    use symbols::SymbolKind;
-    use syntax_trees::item::Item;
-    let occurrence = |&handle: &syntax_trees::item::ItemHandle| {
-        let (span, kind) = match syntax.root_item(handle) {
-            Item::Trait(definition) if definition.is_boundary => {
-                (definition.name.source_span(), SymbolKind::Trait)
-            }
-            Item::Machine(machine) => (machine.name.source_span(), SymbolKind::Machine),
-            Item::Conformance(record) => (
-                record.alias.as_ref()?.source_span(),
-                SymbolKind::Conformance,
-            ),
-            Item::Const(constant) => (constant.declaration.name.source_span(), SymbolKind::Const),
-            Item::Data(data) => (data.name.source_span(), SymbolKind::Data),
-            Item::Trait(_)
-            | Item::Use(_)
-            | Item::TypeAlias(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Domain(_)
-            | Item::Capability(_) => return None,
-        };
-        Some((
-            (span.source_id.0, span.span.start, span.span.end),
-            kind,
-            resolved.item_symbol(dense_index, handle)?,
-        ))
+    let owned_occurrences;
+    let occurrences = match shared_occurrences {
+        Some(shared) => shared,
+        None => {
+            owned_occurrences = index_root_occurrences(syntax, dense_index, resolved);
+            &owned_occurrences
+        }
     };
-    let roots = syntax.root_item_handles();
-    let mut occurrences: Vec<_> = roots.iter().filter_map(occurrence).collect();
-    occurrences.sort_unstable_by_key(|row| row.0);
+    let scope_paths: Vec<&std::path::Path> = if defaults {
+        let mut paths: Vec<&std::path::Path> = sources
+            .selected_files()
+            .filter(|file| file.dependency_scope == scope)
+            .map(|file| file.path.as_ref())
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+    } else {
+        Vec::new()
+    };
     let mut rejoined = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for entry in retained {
         // Dependency defaults are optional until their subject enters this scope,
         // so we skip unloaded subjects instead of failing closed.
         if defaults {
             let loaded = entry.subject.declarations().any(|member| {
-                sources
-                    .selected_files()
-                    .any(|file| file.dependency_scope == scope && file.path == member.source().path)
+                scope_paths
+                    .binary_search(&member.source().path.as_ref())
+                    .is_ok()
             });
             if !loaded {
                 continue;

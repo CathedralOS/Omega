@@ -954,6 +954,112 @@ impl Prover<'_> {
                 return ok;
             }
         }
+        // Unsigned `base_l - sub_l <(=) base_r - sub_r` (through 1-step SSA definitions)
+        // steers `sub_r + strict <= sub_l` and, when bases differ and are assignable, `base_l <= base_r`.
+        if !is_signed_integer(integer) {
+            let expanded_left = if let ScalarTerm::Value { id, .. } = left {
+                let alias = self.unwrap_value_alias(*id);
+                self.definition_rhs(alias)
+                    .or_else(|| self.definition_rhs(*id))
+                    .unwrap_or(left)
+            } else {
+                left
+            };
+            let expanded_right = if let ScalarTerm::Value { id, .. } = right {
+                let alias = self.unwrap_value_alias(*id);
+                self.definition_rhs(alias)
+                    .or_else(|| self.definition_rhs(*id))
+                    .unwrap_or(right)
+            } else {
+                right
+            };
+            if let (
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: left_type,
+                    left: base_left,
+                    right: sub_left,
+                },
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: right_type,
+                    left: base_right,
+                    right: sub_right,
+                },
+            ) = (expanded_left, expanded_right)
+                && *left_type == integer
+                && *right_type == integer
+                && let (
+                    ScalarTerm::Value {
+                        id: base_left_raw, ..
+                    },
+                    ScalarTerm::Value {
+                        id: base_right_raw, ..
+                    },
+                ) = (base_left.as_ref(), base_right.as_ref())
+            {
+                let base_left_id = self.unwrap_value_alias(*base_left_raw);
+                let base_right_id = self.unwrap_value_alias(*base_right_raw);
+                let bases_match = base_left_id == base_right_id
+                    || hints.equal_pairs.iter().any(|&(first, second)| {
+                        (first == base_left_id && second == base_right_id)
+                            || (first == base_right_id && second == base_left_id)
+                    })
+                    || matches!(
+                        (
+                            self.definition_rhs(base_left_id),
+                            self.definition_rhs(base_right_id)
+                        ),
+                        (Some(left_def), Some(right_def)) if left_def == right_def
+                    )
+                    || hints.equal_pairs.iter().any(|&(first, second)| {
+                        let middle = if first == base_left_id {
+                            Some(second)
+                        } else if second == base_left_id {
+                            Some(first)
+                        } else {
+                            None
+                        };
+                        middle.is_some_and(|mid| {
+                            mid == base_right_id
+                                || hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
+                                    (pair_left == mid && pair_right == base_right_id)
+                                        || (pair_left == base_right_id && pair_right == mid)
+                                })
+                        })
+                    });
+                if let (Some((sub_left_id, sub_left_ty)), Some((sub_right_id, sub_right_ty))) = (
+                    self.unwrap_order_value_term(sub_left, integer),
+                    self.unwrap_order_value_term(sub_right, integer),
+                ) && sub_left_ty == integer
+                    && sub_right_ty == integer
+                {
+                    if sub_left_id == sub_right_id && bases_match {
+                        return !strict;
+                    }
+                    if sub_left_id != sub_right_id {
+                        hints.add_var_order_gap(
+                            sub_right_id,
+                            sub_left_id,
+                            integer,
+                            u128::from(strict),
+                        );
+                    }
+                    if !bases_match
+                        && base_left_id != base_right_id
+                        && self.is_assignable_structural_read_target(base_left_id)
+                        && self.is_assignable_structural_read_target(base_right_id)
+                    {
+                        hints.add_var_order_gap(base_left_id, base_right_id, integer, 0);
+                    }
+                    if self.is_assignable_structural_read_target(base_left_id) {
+                        hints.add_var_order_gap(sub_left_id, base_left_id, integer, 0);
+                    }
+                    if self.is_assignable_structural_read_target(base_right_id) {
+                        hints.add_var_order_gap(sub_right_id, base_right_id, integer, 0);
+                    }
+                    return true;
+                }
+            }
+        }
         // Unsigned `a + c <(=) b` (including through a single SSA definition on `left`).
         if !is_signed_integer(integer)
             && let Some((b_id, b_ty)) = self.unwrap_order_value_term(right, integer)
@@ -1711,15 +1817,41 @@ impl Prover<'_> {
                     None => false,
                 }
             }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                self.collect_proposition_hints(premise, hints, false, 8)
+                    && self.collect_negated_goal_hints(conclusion, hints)
+            }
+            Proposition::IntegerMathEqual(left, right) => self.collect_integer_math_relation_hint(
+                left,
+                right,
+                MathRelationHint::NotEqual,
+                hints,
+                8,
+            ),
+            Proposition::IntegerMathLessThan(left, right) => self
+                .collect_integer_math_relation_hint(
+                    right,
+                    left,
+                    MathRelationHint::LessOrEqual,
+                    hints,
+                    8,
+                ),
+            Proposition::IntegerMathLessOrEqual(left, right) => self
+                .collect_integer_math_relation_hint(
+                    right,
+                    left,
+                    MathRelationHint::LessThan,
+                    hints,
+                    8,
+                ),
             Proposition::Atom(_)
             | Proposition::CpuSupports(_)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
             | Proposition::IeeeFloatComparison { .. }
             | Proposition::ScalarIeeeFloatComparison { .. }
             | Proposition::StructuralCaseMembership { .. }
-            | Proposition::Implication { .. }
             | Proposition::ContentConservation(_)
             | Proposition::FloatIntegerConversion(_)
             | Proposition::IeeeFloatIntegerExact { .. }

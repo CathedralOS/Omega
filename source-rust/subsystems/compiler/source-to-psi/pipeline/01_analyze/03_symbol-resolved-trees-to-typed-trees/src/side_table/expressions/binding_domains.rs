@@ -2,6 +2,37 @@
 
 use super::*;
 
+#[inline]
+fn has_at_least_two_double_colons(bytes: &[u8]) -> bool {
+    let mut found = 0u8;
+    let mut cursor = 0usize;
+    while cursor + 1 < bytes.len() {
+        if bytes[cursor] == b':' && bytes[cursor + 1] == b':' {
+            found += 1;
+            if found >= 2 {
+                return true;
+            }
+            cursor += 2;
+        } else {
+            cursor += 1;
+        }
+    }
+    false
+}
+
+#[inline]
+fn last_double_colon_segment(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut cursor = bytes.len();
+    while cursor >= 2 {
+        if bytes[cursor - 2] == b':' && bytes[cursor - 1] == b':' {
+            return &text[cursor..];
+        }
+        cursor -= 1;
+    }
+    text
+}
+
 enum DomainOperand<'a> {
     Binding(&'a LocalBindingEntry<'a>),
     DeclaredConstant(TypeReferenceHandle),
@@ -160,7 +191,8 @@ impl<'input> SideTableTyper<'input> {
     // verifies their domain qualification on the lowered form.
     pub(super) fn is_compound_domain_symbol(&self, domain_sym: SymbolId) -> bool {
         self.domain_definition(domain_sym).is_some_and(|domain| {
-            domain.alias.is_some() || domain.name.as_str(self.ast).matches("::").count() >= 2
+            domain.alias.is_some()
+                || has_at_least_two_double_colons(domain.name.as_str(self.ast).as_bytes())
         })
     }
 
@@ -370,12 +402,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn is_policy_domain(&self, domain_sym: SymbolId) -> bool {
         self.domain_definition(domain_sym).is_some_and(|domain| {
-            let short = domain
-                .name
-                .as_str(self.ast)
-                .rsplit("::")
-                .next()
-                .unwrap_or("");
+            let short = last_double_colon_segment(domain.name.as_str(self.ast));
             matches!(short, "Wrapping" | "Saturating" | "Trapping")
                 && !domain.type_parameters.is_empty()
         })
@@ -383,10 +410,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn domain_short_name(&self, domain_sym: SymbolId) -> &str {
         self.domain_definition(domain_sym)
-            .map(|domain| {
-                let full = domain.name.as_str(self.ast);
-                full.rsplit("::").next().unwrap_or(full)
-            })
+            .map(|domain| last_double_colon_segment(domain.name.as_str(self.ast)))
             .unwrap_or("<domain>")
     }
 

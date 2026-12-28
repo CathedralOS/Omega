@@ -207,11 +207,337 @@ impl ArgumentBoundsLookup {
     }
 }
 
+fn scalar_term_mentions_integer(term: &ScalarTerm) -> bool {
+    if matches!(term.scalar_type(), ScalarType::Integer(_)) {
+        return true;
+    }
+    match term {
+        ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. } => true,
+        ScalarTerm::BooleanNot { operand } => scalar_term_mentions_integer(operand),
+        ScalarTerm::BooleanEqual { left, right } => {
+            scalar_term_mentions_integer(left) || scalar_term_mentions_integer(right)
+        }
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => false,
+    }
+}
+
+fn may_bound_integer(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Equal(left, right) => {
+            scalar_term_mentions_integer(left) || scalar_term_mentions_integer(right)
+        }
+        Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::Falsehood => true,
+        Proposition::Truth
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
+    }
+}
+
+fn known_may_bound_integer(assumptions: &[&Proposition], axioms: &[&Proposition]) -> bool {
+    assumptions.iter().any(|prop| may_bound_integer(prop))
+        || axioms.iter().any(|prop| may_bound_integer(prop))
+}
+
+/// Returns direct literal bounds `(lower, upper)` for `target` without building
+/// a full `Prover` when every integer-relevant proposition in `assumptions` and
+/// `axioms` is a simple direct literal comparison against `target` (or an
+/// unrelated non-integer fact), with no disjunctions, implications, integer math,
+/// aliases, or arithmetic expressions that could yield tighter derived bounds.
+fn direct_simple_literal_bounds(
+    target: ValueId,
+    integer: semantic_vocabulary::IntegerType,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+) -> Option<LiteralBoundPair> {
+    direct_simple_literal_bounds_inner(target, integer, assumptions, axioms, false)
+}
+
+fn direct_simple_literal_bounds_ignoring_unrelated(
+    target: ValueId,
+    integer: semantic_vocabulary::IntegerType,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+) -> Option<LiteralBoundPair> {
+    direct_simple_literal_bounds_inner(target, integer, assumptions, axioms, true)
+}
+
+fn direct_simple_literal_bounds_inner(
+    target: ValueId,
+    integer: semantic_vocabulary::IntegerType,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+    ignore_unrelated: bool,
+) -> Option<LiteralBoundPair> {
+    let min_val = integer.minimum_value()?;
+    let max_val = integer.maximum_value()?;
+    let mut lower: Option<semantic_vocabulary::IntegerValue> = None;
+    let mut upper: Option<semantic_vocabulary::IntegerValue> = None;
+    let mut tighten_lower = |candidate: semantic_vocabulary::IntegerValue| -> bool {
+        if !integer.admits(candidate) {
+            return false;
+        }
+        lower = match lower {
+            None => Some(candidate),
+            Some(existing) => match integer.compare(candidate, existing) {
+                Some(std::cmp::Ordering::Greater) => Some(candidate),
+                Some(_) => Some(existing),
+                None => return false,
+            },
+        };
+        true
+    };
+    let mut tighten_upper = |candidate: semantic_vocabulary::IntegerValue| -> bool {
+        if !integer.admits(candidate) {
+            return false;
+        }
+        upper = match upper {
+            None => Some(candidate),
+            Some(existing) => match integer.compare(candidate, existing) {
+                Some(std::cmp::Ordering::Less) => Some(candidate),
+                Some(_) => Some(existing),
+                None => return false,
+            },
+        };
+        true
+    };
+    let mut stack: Vec<&Proposition> = Vec::with_capacity(assumptions.len() + axioms.len());
+    stack.extend(assumptions.iter().copied());
+    stack.extend(axioms.iter().copied());
+    while let Some(prop) = stack.pop() {
+        match prop {
+            Proposition::Truth
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
+            Proposition::Conjunction(parts) => {
+                stack.extend(parts.iter());
+            }
+            Proposition::Equal(left, right)
+                if !scalar_term_mentions_integer(left) && !scalar_term_mentions_integer(right) => {}
+            other if ignore_unrelated && !other.any_value_id(|value| value == target) => {}
+            Proposition::Equal(
+                ScalarTerm::Value { id: lhs, .. },
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+            )
+            | Proposition::Equal(
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+                ScalarTerm::Value { id: lhs, .. },
+            ) if *lhs == target && *lit_ty == integer => {
+                if !tighten_lower(*lit_val) || !tighten_upper(*lit_val) {
+                    return None;
+                }
+            }
+            Proposition::LessOrEqual(
+                ScalarTerm::Value { id: lhs, .. },
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+            ) if *lhs == target && *lit_ty == integer => {
+                if !tighten_upper(*lit_val) {
+                    return None;
+                }
+            }
+            Proposition::LessOrEqual(
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+                ScalarTerm::Value { id: rhs, .. },
+            ) if *rhs == target && *lit_ty == integer => {
+                if !tighten_lower(*lit_val) {
+                    return None;
+                }
+            }
+            Proposition::LessThan(
+                ScalarTerm::Value { id: lhs, .. },
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+            ) if *lhs == target && *lit_ty == integer => {
+                let stepped = match *lit_val {
+                    semantic_vocabulary::IntegerValue::Signed(v) => {
+                        semantic_vocabulary::IntegerValue::Signed(v.checked_sub(1)?)
+                    }
+                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
+                        semantic_vocabulary::IntegerValue::Unsigned(v.checked_sub(1)?)
+                    }
+                };
+                if !tighten_upper(stepped) {
+                    return None;
+                }
+            }
+            Proposition::LessThan(
+                ScalarTerm::Integer {
+                    scalar_type: lit_ty,
+                    value: lit_val,
+                },
+                ScalarTerm::Value { id: rhs, .. },
+            ) if *rhs == target && *lit_ty == integer => {
+                let stepped = match *lit_val {
+                    semantic_vocabulary::IntegerValue::Signed(v) => {
+                        semantic_vocabulary::IntegerValue::Signed(v.checked_add(1)?)
+                    }
+                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
+                        semantic_vocabulary::IntegerValue::Unsigned(v.checked_add(1)?)
+                    }
+                };
+                if !tighten_lower(stepped) {
+                    return None;
+                }
+            }
+            Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::Falsehood => return None,
+        }
+    }
+    if let (Some(lo), Some(hi)) = (lower, upper)
+        && integer.compare(lo, hi) == Some(std::cmp::Ordering::Greater)
+    {
+        return None;
+    }
+    let filtered_low =
+        lower.filter(|&lo| integer.compare(lo, min_val) != Some(std::cmp::Ordering::Equal));
+    let filtered_high =
+        upper.filter(|&hi| integer.compare(hi, max_val) != Some(std::cmp::Ordering::Equal));
+    Some((filtered_low, filtered_high))
+}
+
+fn proposition_contains_disjunction(proposition: &Proposition) -> bool {
+    fn walk(prop: &Proposition, depth: u8) -> bool {
+        if depth == 0 {
+            return true;
+        }
+        match prop {
+            Proposition::Disjunction(_) => true,
+            Proposition::Conjunction(parts) => parts.iter().any(|part| walk(part, depth - 1)),
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => walk(premise, depth - 1) || walk(conclusion, depth - 1),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
+        }
+    }
+    walk(proposition, 8)
+}
+
 /// Computes literal integer bounds for each incoming argument and states them on its
 /// join parameter. Unfolding expressions like `(x & 32) as u8 as u64` into block
 /// assumptions loses their operation axioms, so we derive inclusive bounds at the edge
 /// with the same prover (`control_flow.md`) and re-verify them on every arrival.
 pub(super) fn argument_bounds(
+    lowered: &TerminalMachine,
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
@@ -228,11 +554,33 @@ pub(super) fn argument_bounds(
     let mut unique_inline_len = 0usize;
     let mut unique_overflow = Vec::new();
     let mut int_param_count = 0usize;
+    let mut seen = ArgumentBoundsLookup::with_capacity(join.parameters.len());
     for (parameter, &argument) in join.parameters.iter().zip(arguments) {
-        if !matches!(parameter.scalar_type, ScalarType::Integer(_)) {
+        let ScalarType::Integer(expected_int) = parameter.scalar_type else {
+            continue;
+        };
+        int_param_count += 1;
+        if seen.get(argument).is_some() {
             continue;
         }
-        int_param_count += 1;
+        // O(1) fast path: an integer constant argument has exact bounds `[v, v]`
+        // without narrowing dominating hypotheses or constructing a `Prover`.
+        if let Some(row) = tables.values.get(argument)
+            && row.scalar_type == ScalarType::Integer(expected_int)
+            && let terminal_check_tables::values::ValueOrigin::Operation(op_id) = row.origin
+            && let Ok((op_block, op_pos)) = graph.locate(ProgramPoint::AfterOperation(op_id))
+            && let Some(op_slot) = op_pos.checked_sub(1)
+            && let Some(block_row) = lowered
+                .blocks
+                .get(super::super::scope::block_position(op_block))
+            && let Some(operation) = block_row.operations.get(op_slot)
+            && operation.id == op_id
+            && let terminal_psi::OperationKind::IntegerConstant { value } = operation.kind
+            && expected_int.admits(value)
+        {
+            seen.insert(argument, (Some(value), Some(value)));
+            continue;
+        }
         let already = if unique_overflow.is_empty() {
             unique_inline[..unique_inline_len].contains(&argument)
         } else {
@@ -250,10 +598,10 @@ pub(super) fn argument_bounds(
     if int_param_count == 0 {
         return bounds;
     }
-    let mut seen = ArgumentBoundsLookup::with_capacity(int_param_count);
-    // When an edge carries 2+ distinct integer arguments, prepare one shared
-    // `Prover` over their union component instead of rebuilding `Known::prepare`
-    // separately for every argument.
+    // When an edge carries 2+ distinct non-constant integer arguments, prepare one shared
+    // `Prover` over their union component only when that union is compact and
+    // disjunction-free; otherwise query each argument's own connected component
+    // so simple counters are never polluted by unrelated branch disjunctions.
     if unique_inline_len >= 2 {
         let mut combined_buf = Vec::new();
         let combined: &[ValueId] = if unique_overflow.is_empty() {
@@ -272,18 +620,140 @@ pub(super) fn argument_bounds(
             at_edge,
             combined,
         ) {
-            let mut prover = crate::prove::Prover::from_slice(
-                context,
-                crate::prove::PropositionSlice::Borrowed(&known.assumptions),
-                &known.axioms,
-                &tables.values,
-                activity,
-            );
-            for &argument in combined {
-                let computed = prover.literal_bounds(argument);
-                seen.insert(argument, computed);
+            if !known_may_bound_integer(&known.assumptions, &known.axioms) {
+                for &argument in combined {
+                    seen.insert(argument, (None, None));
+                }
+            } else {
+                let mut unresolved: Vec<ValueId> = Vec::new();
+                let mut exact_resolved: Vec<bool> = vec![false; combined.len()];
+                for prop in known.assumptions.iter().chain(known.axioms.iter()) {
+                    let exact_pair = match prop {
+                        Proposition::Equal(
+                            ScalarTerm::Value {
+                                id: lhs,
+                                scalar_type: ScalarType::Integer(val_ty),
+                            },
+                            ScalarTerm::Integer {
+                                scalar_type: lit_ty,
+                                value: lit_val,
+                            },
+                        )
+                        | Proposition::Equal(
+                            ScalarTerm::Integer {
+                                scalar_type: lit_ty,
+                                value: lit_val,
+                            },
+                            ScalarTerm::Value {
+                                id: lhs,
+                                scalar_type: ScalarType::Integer(val_ty),
+                            },
+                        ) if val_ty == lit_ty && val_ty.admits(*lit_val) => {
+                            Some((*lhs, *val_ty, *lit_val))
+                        }
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::Equal(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => None,
+                    };
+                    if let Some((arg_id, int_ty, exact)) = exact_pair
+                        && let Some(pos) = combined.iter().position(|&cand| cand == arg_id)
+                        && !exact_resolved[pos]
+                    {
+                        exact_resolved[pos] = true;
+                        let low = int_ty.minimum_value().and_then(|min| {
+                            (int_ty.compare(exact, min) != Some(std::cmp::Ordering::Equal))
+                                .then_some(exact)
+                        });
+                        let high = int_ty.maximum_value().and_then(|max| {
+                            (int_ty.compare(exact, max) != Some(std::cmp::Ordering::Equal))
+                                .then_some(exact)
+                        });
+                        seen.insert(arg_id, (low, high));
+                    }
+                }
+                let has_disjunction_or_implication = known
+                    .assumptions
+                    .iter()
+                    .chain(known.axioms.iter())
+                    .any(|prop| {
+                        matches!(
+                            prop,
+                            Proposition::Falsehood
+                                | Proposition::Disjunction(_)
+                                | Proposition::Implication { .. }
+                        ) || proposition_contains_disjunction(prop)
+                    });
+                if !has_disjunction_or_implication {
+                    for (pos, &argument) in combined.iter().enumerate() {
+                        if exact_resolved[pos] {
+                            continue;
+                        }
+                        let Some(ScalarType::Integer(int_ty)) =
+                            tables.values.get(argument).map(|row| row.scalar_type)
+                        else {
+                            unresolved.push(argument);
+                            continue;
+                        };
+                        if let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
+                            argument,
+                            int_ty,
+                            &known.assumptions,
+                            &known.axioms,
+                        ) {
+                            seen.insert(argument, simple);
+                        } else {
+                            unresolved.push(argument);
+                        }
+                    }
+                } else {
+                    for (pos, &argument) in combined.iter().enumerate() {
+                        if !exact_resolved[pos] {
+                            unresolved.push(argument);
+                        }
+                    }
+                }
+                if unresolved.len() >= 2
+                    && known.assumptions.len() <= 256
+                    && !has_disjunction_or_implication
+                {
+                    let mut prover = crate::prove::Prover::from_slice(
+                        context,
+                        crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                        crate::prove::PropositionSlice::Borrowed(&known.axioms),
+                        &tables.values,
+                        activity,
+                    );
+                    for &argument in &unresolved {
+                        let computed = prover.literal_bounds(argument);
+                        seen.insert(argument, computed);
+                    }
+                    prover.recycle_scratch();
+                }
             }
-            prover.recycle_scratch();
         }
     }
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
@@ -309,15 +779,85 @@ pub(super) fn argument_bounds(
                 seen.insert(*argument, (None, None));
                 continue;
             };
-            let mut prover = crate::prove::Prover::from_slice(
-                context,
-                crate::prove::PropositionSlice::Borrowed(&known.assumptions),
-                &known.axioms,
-                &tables.values,
-                activity,
-            );
-            let computed = prover.literal_bounds(*argument);
-            prover.recycle_scratch();
+            if !known_may_bound_integer(&known.assumptions, &known.axioms) {
+                seen.insert(*argument, (None, None));
+                continue;
+            }
+            let direct_exact = known
+                .assumptions
+                .iter()
+                .chain(known.axioms.iter())
+                .find_map(|prop| match prop {
+                    Proposition::Equal(
+                        ScalarTerm::Value { id: lhs, .. },
+                        ScalarTerm::Integer {
+                            scalar_type: lit_ty,
+                            value: lit_val,
+                        },
+                    )
+                    | Proposition::Equal(
+                        ScalarTerm::Integer {
+                            scalar_type: lit_ty,
+                            value: lit_val,
+                        },
+                        ScalarTerm::Value { id: lhs, .. },
+                    ) if *lhs == *argument && *lit_ty == integer && integer.admits(*lit_val) => {
+                        Some(*lit_val)
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => None,
+                });
+            let computed = if let Some(exact) = direct_exact {
+                let low = integer.minimum_value().and_then(|min| {
+                    (integer.compare(exact, min) != Some(std::cmp::Ordering::Equal))
+                        .then_some(exact)
+                });
+                let high = integer.maximum_value().and_then(|max| {
+                    (integer.compare(exact, max) != Some(std::cmp::Ordering::Equal))
+                        .then_some(exact)
+                });
+                (low, high)
+            } else if let Some(simple) =
+                direct_simple_literal_bounds(*argument, integer, &known.assumptions, &known.axioms)
+            {
+                simple
+            } else {
+                let mut prover = crate::prove::Prover::from_slice(
+                    context,
+                    crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                    crate::prove::PropositionSlice::Borrowed(&known.axioms),
+                    &tables.values,
+                    activity,
+                );
+                let computed = prover.literal_bounds(*argument);
+                prover.recycle_scratch();
+                computed
+            };
             seen.insert(*argument, computed);
             computed
         };

@@ -9,6 +9,11 @@ impl KnowledgeIndex {
         )))
     }
 
+    #[inline]
+    pub(crate) fn is_clean(&self) -> bool {
+        self.shared.bad_rows.is_empty()
+    }
+
     /// Appends one newly added `BlockEntry` knowledge row into this uniquely-owned
     /// index without rebuilding the CSR tables. Returns `Ok(false)` when a full
     /// rebuild is required (e.g. shared `Arc`, unseen `ValueId`,).
@@ -390,7 +395,7 @@ impl KnowledgeIndex {
         concerns: Construct,
         point: ProgramPoint,
         goal: &Proposition,
-    ) -> Checked<NarrowedKnowledge<&Proposition>> {
+    ) -> Checked<BorrowedNarrowedKnowledge<'_>> {
         self.narrowed_with_adjacency(
             graph,
             tables,
@@ -399,6 +404,7 @@ impl KnowledgeIndex {
             point,
             goal,
             false,
+            std::convert::identity,
             std::convert::identity,
         )
     }
@@ -427,6 +433,7 @@ impl KnowledgeIndex {
             goal,
             true,
             Proposition::clone,
+            Proposition::clone,
         )
     }
 
@@ -450,7 +457,7 @@ impl KnowledgeIndex {
         concerns: Construct,
         point: ProgramPoint,
         goal: &Proposition,
-    ) -> Checked<NarrowedKnowledge<&Proposition>> {
+    ) -> Checked<BorrowedNarrowedKnowledge<'_>> {
         self.narrowed_with_adjacency(
             graph,
             tables,
@@ -459,6 +466,7 @@ impl KnowledgeIndex {
             point,
             goal,
             true,
+            std::convert::identity,
             std::convert::identity,
         )
     }
@@ -488,7 +496,8 @@ impl KnowledgeIndex {
         .close(scratch, false)
     }
 
-    fn narrowed_with_adjacency<'a, Assumption>(
+    #[allow(clippy::too_many_arguments)]
+    fn narrowed_with_adjacency<'a, Assumption, Axiom>(
         &'a mut self,
         graph: &Graph,
         tables: &MachineTables,
@@ -498,7 +507,8 @@ impl KnowledgeIndex {
         goal: &Proposition,
         use_cone: bool,
         assumption: impl Fn(&'a Proposition) -> Assumption,
-    ) -> Checked<NarrowedKnowledge<Assumption>> {
+        axiom: impl Fn(&'a Proposition) -> Axiom,
+    ) -> Checked<NarrowedKnowledge<Assumption, Axiom>> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
@@ -511,6 +521,7 @@ impl KnowledgeIndex {
                 tables,
                 &self.scratch.kept_rows,
                 assumption,
+                axiom,
             )));
         }
         self.narrow_to_goal_values(graph, point, use_cone)?;
@@ -523,7 +534,7 @@ impl KnowledgeIndex {
             &mut self.scratch.kept_rows,
         );
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
-        let hypotheses = shared.materialize(tables, &self.scratch.kept_rows, assumption);
+        let hypotheses = shared.materialize(tables, &self.scratch.kept_rows, assumption, axiom);
         if self.scratch.kept_rows.len() < total {
             Ok(NarrowedKnowledge::Narrowed(hypotheses))
         } else {
@@ -630,6 +641,87 @@ impl KnowledgeIndex {
             disconnected.sort_unstable();
         }
         filter_invalidated_cpu_supports(shared, graph, used_block, used_pos, &mut disconnected);
+        // Prune dead defining axioms (`v == rhs` where `v` occurs nowhere else
+        // in `disconnected` and is not referenced by `rhs`) via a linear peel.
+        // Eliminating an unconstrained fresh SSA definition is equisatisfiable
+        // for `Falsehood` and avoids building a Prover over 1000+ dead op rows.
+        if disconnected.len() >= 8 {
+            let dense_value_count = shared.values.len();
+            if dense_value_count > 0 {
+                let mut value_use_count = vec![0u32; dense_value_count];
+                let mut value_def_pos = vec![u32::MAX; dense_value_count];
+                let mut row_defined_dense = vec![u32::MAX; disconnected.len()];
+                for (pos, &row_idx) in disconnected.iter().enumerate() {
+                    let row_slot = row_idx as usize;
+                    for &dense_val in shared.row_values(row_idx) {
+                        let slot = dense_val as usize;
+                        if slot < dense_value_count {
+                            value_use_count[slot] = value_use_count[slot].saturating_add(1);
+                        }
+                    }
+                    let row = &shared.rows[row_slot];
+                    if row.is_axiom()
+                        && !row.is_incomplete()
+                        && let Proposition::Equal(
+                            semantic_vocabulary::ScalarTerm::Value { id, .. },
+                            rhs,
+                        ) = shared.row_proposition(tables, row_idx)
+                        && let Some(dense_lhs) = shared.lookup_val(*id)
+                        && (dense_lhs as usize) < dense_value_count
+                        && !rhs.any_value_id(|other| other == *id)
+                    {
+                        row_defined_dense[pos] = dense_lhs;
+                        let lhs_slot = dense_lhs as usize;
+                        if value_def_pos[lhs_slot] == u32::MAX {
+                            value_def_pos[lhs_slot] = pos as u32;
+                        } else {
+                            // Multiple defining axioms for the same LHS value: keep both.
+                            value_def_pos[lhs_slot] = u32::MAX - 1;
+                        }
+                    }
+                }
+                let mut peeled = vec![false; disconnected.len()];
+                let mut peel_queue: Vec<usize> = Vec::new();
+                for (pos, &dense_lhs) in row_defined_dense.iter().enumerate() {
+                    if dense_lhs != u32::MAX {
+                        let lhs_slot = dense_lhs as usize;
+                        if value_def_pos[lhs_slot] == pos as u32 && value_use_count[lhs_slot] == 1 {
+                            peeled[pos] = true;
+                            peel_queue.push(pos);
+                        }
+                    }
+                }
+                while let Some(pos) = peel_queue.pop() {
+                    let row_idx = disconnected[pos];
+                    for &dense_val in shared.row_values(row_idx) {
+                        let slot = dense_val as usize;
+                        if slot < dense_value_count && value_use_count[slot] > 0 {
+                            value_use_count[slot] -= 1;
+                            if value_use_count[slot] == 1 {
+                                let def_pos = value_def_pos[slot];
+                                if def_pos < u32::MAX - 1 {
+                                    let def_index = def_pos as usize;
+                                    if !peeled[def_index] {
+                                        peeled[def_index] = true;
+                                        peel_queue.push(def_index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if peeled.iter().any(|&dropped| dropped) {
+                    let mut write_pos = 0usize;
+                    for read_pos in 0..disconnected.len() {
+                        if !peeled[read_pos] {
+                            disconnected[write_pos] = disconnected[read_pos];
+                            write_pos += 1;
+                        }
+                    }
+                    disconnected.truncate(write_pos);
+                }
+            }
+        }
         Ok(Some(
             self.shared.materialize_borrowed(tables, &disconnected),
         ))
@@ -663,6 +755,586 @@ impl KnowledgeIndex {
         Ok(self
             .shared
             .materialize_borrowed(tables, &self.scratch.kept_rows))
+    }
+}
+
+impl SharedKnowledgeIndex {
+    pub(in crate::discharge) fn can_verify_hint_directly(&self, graph: &Graph) -> bool {
+        self.bad_rows.is_empty() && !graph.has_vector_control_writes()
+    }
+
+    #[inline]
+    pub(in crate::discharge) fn row_proposition<'a>(
+        &'a self,
+        tables: &MachineTables,
+        row_idx: u32,
+    ) -> &'a Proposition {
+        self.expanded
+            .resolve(tables, self.rows[row_idx as usize].fact)
+    }
+
+    #[inline]
+    pub(in crate::discharge) fn row_knowledge_id(&self, row_idx: u32) -> KnowledgeId {
+        self.rows[row_idx as usize].id
+    }
+
+    #[inline]
+    fn row_prop_hash_by_slot(&self, row_slot: usize, proposition: &Proposition) -> u64 {
+        let row = &self.rows[row_slot];
+        let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
+        if cached != 0 {
+            return cached;
+        }
+        let hash = arena::BuildIndexHasher.hash_one(proposition) | 1;
+        row.prop_hash
+            .store(hash, std::sync::atomic::Ordering::Relaxed);
+        hash
+    }
+
+    /// Finds a dominating row in this index whose proposition equals `needed`
+    /// and matches `want_axiom`. Returns `None` when no dominating row matches.
+    pub(in crate::discharge) fn find_dominating_row_for_proposition(
+        &self,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        used_block: BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+        needed: &Proposition,
+        needed_hash: u64,
+        want_axiom: bool,
+    ) -> Checked<Option<u32>> {
+        let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
+        let mut inline_len = 0usize;
+        let mut overflow_vals: Vec<ValueId> = Vec::new();
+        let complete = needed.visit_value_ids(|value| {
+            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
+                inline_vals[inline_len] = value;
+                inline_len += 1;
+            } else {
+                overflow_vals.push(value);
+            }
+        });
+        let check_row = |row_idx: u32| -> Checked<Option<u32>> {
+            let row_slot = row_idx as usize;
+            let row = &self.rows[row_slot];
+            if row.is_axiom() != want_axiom {
+                return Ok(None);
+            }
+            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
+            if cached != 0 && cached != needed_hash {
+                return Ok(None);
+            }
+            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
+                return Ok(None);
+            }
+            let prop = self.expanded.resolve(tables, row.fact);
+            if self.row_prop_hash_by_slot(row_slot, prop) != needed_hash || prop != needed {
+                return Ok(None);
+            }
+            Ok(Some(row_idx))
+        };
+        if complete && inline_len > 0 {
+            let mut best_range: Option<(u32, u32)> = None;
+            let mut all_present = true;
+            for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
+                let Some(dense) = self.lookup_val(value) else {
+                    all_present = false;
+                    break;
+                };
+                let range = self.values[dense as usize].direct_rows;
+                let len = range.1 - range.0;
+                if !matches!(best_range, Some((start, end)) if len >= end - start) {
+                    best_range = Some(range);
+                }
+            }
+            if all_present {
+                if let Some((start, end)) = best_range {
+                    for entry in &self.val_rows[start as usize..end as usize] {
+                        if let Some(found) = check_row(entry.row_idx)? {
+                            return Ok(Some(found));
+                        }
+                    }
+                }
+                for &row_idx in &self.extra_rows {
+                    if let Some(found) = check_row(row_idx)? {
+                        return Ok(Some(found));
+                    }
+                }
+            }
+            if self.has_incomplete_rows {
+                for &row_idx in &self.always_kept {
+                    if let Some(found) = check_row(row_idx)? {
+                        return Ok(Some(found));
+                    }
+                }
+            }
+            Ok(None)
+        } else {
+            for &row_idx in &self.always_kept {
+                if let Some(found) = check_row(row_idx)? {
+                    return Ok(Some(found));
+                }
+            }
+            for &row_idx in &self.extra_rows {
+                if let Some(found) = check_row(row_idx)? {
+                    return Ok(Some(found));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// Single-pass dominating lookup matching an atomic goal directly against a
+    /// dominating row or nested conjunct (exact, symmetric equality, or integer
+    /// order weakening) without materializing a cone or invoking `Prover`.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::discharge) fn find_dominating_proof_for_proposition(
+        &self,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        used_block: BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+        needed: &Proposition,
+        needed_hash: u64,
+    ) -> Checked<Option<DirectDominatingMatch>> {
+        let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
+        let mut inline_len = 0usize;
+        let mut overflow_vals: Vec<ValueId> = Vec::new();
+        let complete = needed.visit_value_ids(|value| {
+            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
+                inline_vals[inline_len] = value;
+                inline_len += 1;
+            } else {
+                overflow_vals.push(value);
+            }
+        });
+        let want_weaken_int = if let Proposition::LessOrEqual(left, right) = needed
+            && left.scalar_type() == right.scalar_type()
+            && left
+                .scalar_type()
+                .as_integer()
+                .is_some_and(|integer| !integer.is_address())
+        {
+            Some((left, right))
+        } else {
+            None
+        };
+        let want_sym_eq = if let Proposition::Equal(left, right) = needed
+            && left != right
+        {
+            Some((left, right))
+        } else {
+            None
+        };
+
+        fn match_leaf(
+            candidate: &Proposition,
+            needed: &Proposition,
+            want_sym_eq: Option<(&ScalarTerm, &ScalarTerm)>,
+            want_weaken_int: Option<(&ScalarTerm, &ScalarTerm)>,
+        ) -> Option<DirectMatchKind> {
+            if candidate == needed {
+                return Some(DirectMatchKind::Exact);
+            }
+            if let Some((left, right)) = want_sym_eq
+                && let Proposition::Equal(cand_left, cand_right) = candidate
+                && cand_left == right
+                && cand_right == left
+            {
+                return Some(DirectMatchKind::Symmetric);
+            }
+            if let Some((left, right)) = want_weaken_int
+                && let Proposition::LessThan(cand_left, cand_right)
+                | Proposition::Equal(cand_left, cand_right) = candidate
+                && cand_left == left
+                && cand_right == right
+            {
+                return Some(DirectMatchKind::Weakened);
+            }
+            None
+        }
+
+        fn match_conjunct_path(
+            candidate: &Proposition,
+            needed: &Proposition,
+            want_sym_eq: Option<(&ScalarTerm, &ScalarTerm)>,
+            want_weaken_int: Option<(&ScalarTerm, &ScalarTerm)>,
+            path: &mut [u16; 6],
+            depth: usize,
+            budget: &mut usize,
+        ) -> Option<(DirectMatchKind, u8)> {
+            if *budget == 0 {
+                return None;
+            }
+            *budget -= 1;
+            if let Some(kind) = match_leaf(candidate, needed, want_sym_eq, want_weaken_int) {
+                return Some((kind, depth as u8));
+            }
+            if depth < path.len()
+                && let Proposition::Conjunction(parts) = candidate
+                && parts.len() <= u16::MAX as usize
+            {
+                for (index, part) in parts.iter().enumerate() {
+                    if *budget == 0 {
+                        break;
+                    }
+                    path[depth] = index as u16;
+                    if let Some(found) = match_conjunct_path(
+                        part,
+                        needed,
+                        want_sym_eq,
+                        want_weaken_int,
+                        path,
+                        depth + 1,
+                        budget,
+                    ) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+
+        let mut best_derived: Option<DirectDominatingMatch> = None;
+        let mut inspect_row = |row_idx: u32| -> Checked<Option<DirectDominatingMatch>> {
+            let row_slot = row_idx as usize;
+            let row = &self.rows[row_slot];
+            let is_axiom = row.is_axiom();
+            // Fast whole-row exact match when hash is already cached and matches.
+            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
+            if cached == needed_hash {
+                if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
+                    return Ok(None);
+                }
+                let prop = self.expanded.resolve(tables, row.fact);
+                if prop == needed {
+                    return Ok(Some(DirectDominatingMatch {
+                        row_idx,
+                        is_axiom,
+                        kind: DirectMatchKind::Exact,
+                        path_len: 0,
+                        path: [0; 6],
+                    }));
+                }
+            } else {
+                if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
+                    return Ok(None);
+                }
+                let prop = self.expanded.resolve(tables, row.fact);
+                if cached == 0
+                    && self.row_prop_hash_by_slot(row_slot, prop) == needed_hash
+                    && prop == needed
+                {
+                    return Ok(Some(DirectDominatingMatch {
+                        row_idx,
+                        is_axiom,
+                        kind: DirectMatchKind::Exact,
+                        path_len: 0,
+                        path: [0; 6],
+                    }));
+                }
+                if best_derived.is_some() {
+                    return Ok(None);
+                }
+                if let Some(kind) = match_leaf(prop, needed, want_sym_eq, want_weaken_int) {
+                    best_derived = Some(DirectDominatingMatch {
+                        row_idx,
+                        is_axiom,
+                        kind,
+                        path_len: 0,
+                        path: [0; 6],
+                    });
+                    return Ok(None);
+                }
+                if matches!(prop, Proposition::Conjunction(_)) {
+                    let mut path = [0u16; 6];
+                    let mut budget = 96usize;
+                    if let Some((kind, path_len)) = match_conjunct_path(
+                        prop,
+                        needed,
+                        want_sym_eq,
+                        want_weaken_int,
+                        &mut path,
+                        0,
+                        &mut budget,
+                    ) {
+                        best_derived = Some(DirectDominatingMatch {
+                            row_idx,
+                            is_axiom,
+                            kind,
+                            path_len,
+                            path,
+                        });
+                    }
+                }
+            }
+            Ok(None)
+        };
+
+        if complete && inline_len > 0 {
+            let mut best_range: Option<(u32, u32)> = None;
+            let mut all_present = true;
+            for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
+                let Some(dense) = self.lookup_val(value) else {
+                    all_present = false;
+                    break;
+                };
+                let range = self.values[dense as usize].direct_rows;
+                let len = range.1 - range.0;
+                if !matches!(best_range, Some((start, end)) if len >= end - start) {
+                    best_range = Some(range);
+                }
+            }
+            if all_present {
+                if let Some((start, end)) = best_range {
+                    for entry in &self.val_rows[start as usize..end as usize] {
+                        if let Some(exact) = inspect_row(entry.row_idx)? {
+                            return Ok(Some(exact));
+                        }
+                    }
+                }
+                for &row_idx in &self.extra_rows {
+                    if let Some(exact) = inspect_row(row_idx)? {
+                        return Ok(Some(exact));
+                    }
+                }
+            }
+            if self.has_incomplete_rows {
+                for &row_idx in &self.always_kept {
+                    if let Some(exact) = inspect_row(row_idx)? {
+                        return Ok(Some(exact));
+                    }
+                }
+            }
+            Ok(best_derived)
+        } else {
+            for &row_idx in &self.always_kept {
+                if let Some(exact) = inspect_row(row_idx)? {
+                    return Ok(Some(exact));
+                }
+            }
+            for &row_idx in &self.extra_rows {
+                if let Some(exact) = inspect_row(row_idx)? {
+                    return Ok(Some(exact));
+                }
+            }
+            Ok(best_derived)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::discharge) fn find_exact_dominating_row_of_kind(
+        &self,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        used_block: BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+        needed: &Proposition,
+        needed_hash: u64,
+        want_axiom: bool,
+    ) -> Checked<Option<KnowledgeId>> {
+        let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
+        let mut inline_len = 0usize;
+        let mut overflow_vals: Vec<ValueId> = Vec::new();
+        let complete = needed.visit_value_ids(|value| {
+            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
+                inline_vals[inline_len] = value;
+                inline_len += 1;
+            } else {
+                overflow_vals.push(value);
+            }
+        });
+        let inspect_row = |row_idx: u32| -> Checked<Option<KnowledgeId>> {
+            let row_slot = row_idx as usize;
+            let row = &self.rows[row_slot];
+            if row.is_axiom() != want_axiom {
+                return Ok(None);
+            }
+            let cached = row.prop_hash.load(std::sync::atomic::Ordering::Relaxed);
+            if cached != 0 && cached != needed_hash {
+                return Ok(None);
+            }
+            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
+                return Ok(None);
+            }
+            let prop = self.expanded.resolve(tables, row.fact);
+            if cached == 0 && self.row_prop_hash_by_slot(row_slot, prop) != needed_hash {
+                return Ok(None);
+            }
+            if prop == needed {
+                return Ok(Some(row.id));
+            }
+            Ok(None)
+        };
+        if complete && inline_len > 0 {
+            let mut best_range: Option<(u32, u32)> = None;
+            let mut all_present = true;
+            for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
+                let Some(dense) = self.lookup_val(value) else {
+                    all_present = false;
+                    break;
+                };
+                let range = self.values[dense as usize].direct_rows;
+                let len = range.1 - range.0;
+                if !matches!(best_range, Some((start, end)) if len >= end - start) {
+                    best_range = Some(range);
+                }
+            }
+            if all_present {
+                if let Some((start, end)) = best_range {
+                    for entry in &self.val_rows[start as usize..end as usize] {
+                        if let Some(found) = inspect_row(entry.row_idx)? {
+                            return Ok(Some(found));
+                        }
+                    }
+                }
+                for &row_idx in &self.extra_rows {
+                    if let Some(found) = inspect_row(row_idx)? {
+                        return Ok(Some(found));
+                    }
+                }
+            }
+            if self.has_incomplete_rows {
+                for &row_idx in &self.always_kept {
+                    if let Some(found) = inspect_row(row_idx)? {
+                        return Ok(Some(found));
+                    }
+                }
+            }
+            Ok(None)
+        } else {
+            for &row_idx in &self.always_kept {
+                if let Some(found) = inspect_row(row_idx)? {
+                    return Ok(Some(found));
+                }
+            }
+            for &row_idx in &self.extra_rows {
+                if let Some(found) = inspect_row(row_idx)? {
+                    return Ok(Some(found));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// Resolves Pass 1's exact compacted `(assumptions, axioms)` against Pass 2's
+    /// dominating rows in O(|needed|) without materializing a cone or running the
+    /// proof searcher. Returns `Ok(None)` on any missing row so the caller fails
+    /// closed into the ordinary proof path.
+    pub(in crate::discharge) fn verify_hint_directly<'a>(
+        &'a self,
+        graph: &Graph,
+        tables: &MachineTables,
+        point: ProgramPoint,
+        needed_assumptions: &[Proposition],
+        needed_assumption_hashes: &[u64],
+        needed_axioms: &[Proposition],
+        needed_axiom_hashes: &[u64],
+    ) -> Checked<Option<BorrowedHypotheses<'a>>> {
+        if !self.can_verify_hint_directly(graph) {
+            return Ok(None);
+        }
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let mut assumption_rows = Vec::with_capacity(needed_assumptions.len());
+        let mut assumptions = Vec::with_capacity(needed_assumptions.len());
+        for (needed, &needed_hash) in needed_assumptions.iter().zip(needed_assumption_hashes) {
+            let Some(row_idx) = self.find_dominating_row_for_proposition(
+                graph,
+                tables,
+                point,
+                used_block,
+                used_pos,
+                used_dom,
+                needed,
+                needed_hash,
+                false,
+            )?
+            else {
+                return Ok(None);
+            };
+            assumption_rows.push(self.row_knowledge_id(row_idx));
+            assumptions.push(self.row_proposition(tables, row_idx));
+        }
+        let mut axiom_rows = Vec::with_capacity(needed_axioms.len());
+        let mut axioms = Vec::with_capacity(needed_axioms.len());
+        for (needed, &needed_hash) in needed_axioms.iter().zip(needed_axiom_hashes) {
+            let Some(row_idx) = self.find_dominating_row_for_proposition(
+                graph,
+                tables,
+                point,
+                used_block,
+                used_pos,
+                used_dom,
+                needed,
+                needed_hash,
+                true,
+            )?
+            else {
+                return Ok(None);
+            };
+            axiom_rows.push(self.row_knowledge_id(row_idx));
+            axioms.push(self.row_proposition(tables, row_idx));
+        }
+        Ok(Some(Hypotheses {
+            assumption_rows,
+            axiom_rows,
+            assumptions,
+            axioms,
+        }))
+    }
+
+    /// Iterates over every dominating axiom row that mentions `value`,
+    /// stopping early if `visit` returns `true`.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::discharge) fn for_each_dominating_axiom_mentioning<'a>(
+        &'a self,
+        graph: &Graph,
+        tables: &'a MachineTables,
+        point: ProgramPoint,
+        used_block: BlockId,
+        used_pos: usize,
+        used_dom: &terminal_semantics::control_graph::DominanceInterval,
+        value: ValueId,
+        mut visit: impl FnMut(u32, &'a Proposition) -> bool,
+    ) -> Checked<()> {
+        let mut inspect = |row_idx: u32| -> Checked<bool> {
+            let row_slot = row_idx as usize;
+            if !self.rows[row_slot].is_axiom() {
+                return Ok(false);
+            }
+            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
+                return Ok(false);
+            }
+            let prop = self.expanded.resolve(tables, self.rows[row_slot].fact);
+            Ok(visit(row_idx, prop))
+        };
+        if let Some(dense) = self.lookup_val(value) {
+            let (start, end) = self.values[dense as usize].direct_rows;
+            for entry in &self.val_rows[start as usize..end as usize] {
+                if inspect(entry.row_idx)? {
+                    return Ok(());
+                }
+            }
+        }
+        for &row_idx in &self.extra_rows {
+            if inspect(row_idx)? {
+                return Ok(());
+            }
+        }
+        if self.has_incomplete_rows {
+            for &row_idx in &self.always_kept {
+                if inspect(row_idx)? {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 }
 

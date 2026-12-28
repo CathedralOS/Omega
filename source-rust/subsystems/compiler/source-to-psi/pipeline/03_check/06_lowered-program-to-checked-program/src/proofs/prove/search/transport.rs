@@ -58,6 +58,70 @@ impl<'a> Prover<'a> {
         Some(self.transport_selected(goal.clone(), premise, false))
     }
 
+    /// Non-recursive `ValueEqualityTransport` check: succeeds only when the
+    /// denoted goal is `Truth`, an exact fact, reflexive, or closed.
+    pub(in crate::proofs::prove) fn by_transport_direct(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if matches!(goal, Proposition::Conjunction(_)) {
+            return None;
+        }
+        self.transport_direct_through(goal, false)
+            .or_else(|| self.transport_direct_through(goal, true))
+    }
+
+    fn transport_direct_through(
+        &mut self,
+        goal: &Proposition,
+        arrivals: bool,
+    ) -> Option<ProofNode> {
+        let mode_bit = if arrivals { 2u8 } else { 1u8 };
+        if self
+            .in_transport_at
+            .is_some_and(|(depth, mask)| depth == self.active_goals.len() && (mask & mode_bit) != 0)
+        {
+            return None;
+        }
+        if arrivals && self.arrival_equations.is_empty() {
+            return None;
+        }
+        if !arrivals && self.equations.is_empty() {
+            return None;
+        }
+        if arrivals && self.arrival_equations.len() == self.equations.len() {
+            return None;
+        }
+        self.select_denotation_inputs(goal, arrivals);
+        if self.transport.selected.is_empty() {
+            return None;
+        }
+        if arrivals
+            && !self.equations.is_empty()
+            && !self
+                .transport
+                .selected
+                .iter()
+                .any(|&index| index >= self.equations.len())
+        {
+            return None;
+        }
+        let target = self.selected_denotation_only(goal, arrivals)?;
+        let fast_premise = if target == Proposition::Truth {
+            Some(Arc::new(primitive(
+                Proposition::Truth,
+                PrimitiveJudgment::Truth,
+            )))
+        } else if let Some(index) = self.exact_fact(&target) {
+            Some(self.facts[index].proof_arc(&self.facts))
+        } else {
+            self.reflexive_ref(&target)
+                .or_else(|| self.closed_ref(&target))
+                .map(Arc::new)
+        }?;
+        Some(self.transport_selected(goal.clone(), fast_premise, arrivals))
+    }
+
     pub(in crate::proofs::prove) fn by_transport(
         &mut self,
         goal: &Proposition,

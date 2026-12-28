@@ -88,6 +88,13 @@ impl MachineKnowledge {
         KnowledgeId::new(self.len() as u64).expect("issued row identities are nonzero")
     }
 
+    pub fn truncate(&mut self, len: usize) {
+        let prefix = self.body().len();
+        if len >= prefix {
+            self.phase.truncate(len - prefix);
+        }
+    }
+
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &KnowledgeRow> {
         self.body().iter().chain(&self.phase)
     }

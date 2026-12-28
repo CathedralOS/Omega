@@ -223,6 +223,7 @@ pub(crate) struct KnownScratch {
     inactive_implications: Vec<bool>,
     fast_eq_map: Vec<Option<usize>>,
     fast_child_equations: Vec<usize>,
+    family_members: Vec<ValueId>,
 }
 
 struct FactHashIndex<'scratch> {

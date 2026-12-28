@@ -418,6 +418,7 @@ pub(in crate::storage::places) fn asked_root(asked: Asked<'_>) -> PlaceId {
 /// can publish contracts. Each proof phase reads the same boundary indices.
 pub(crate) struct StorageBoundaries {
     pub(in crate::storage::places) entry: Vec<Option<ValueId>>, // Indexed by `ExactPlaceId - 1`; `Some` holds the entry snapshot value.
+    pub(in crate::storage::places) entry_values: Vec<(ExactPlaceId, ValueId)>, // Dense sorted `(place, value)` list for `after: None` storage contents.
     call_offsets: Vec<u32>, // CSR offsets per operation slot into `call_entries`; empty when no call publishes snapshots.
     call_entries: Vec<(ExactPlaceId, ValueId)>, // Sorted by `ExactPlaceId` within each call slot for binary search.
     pub(in crate::storage::places) entry_cases: Vec<CaseName>, // Sorted by `(place, case)` at machine entry.
@@ -514,8 +515,10 @@ impl StorageBoundaries {
             + 1;
         let op_count = graph.operation_count();
         let mut entry = vec![None; tables.places.len()];
+        let mut entry_values = Vec::new();
         let mut entry_cases = Vec::new();
-        let mut raw_calls: Vec<(u32, (ExactPlaceId, ValueId))> = Vec::new();
+        let mut raw_calls: Vec<(u32, (ExactPlaceId, ValueId))> =
+            Vec::with_capacity(tables.values.len() / 4);
         let mut raw_call_cases: Vec<(u32, CaseName)> = Vec::new();
         let mut previous = None;
         let mut previous_case = None;
@@ -597,12 +600,14 @@ impl StorageBoundaries {
                 raw_calls.push((call_slot_u32, (place, value)));
             } else {
                 *entry_slot = Some(value);
+                entry_values.push((place, value));
             }
         }
         let (call_offsets, call_entries) = Self::build_csr(op_count, raw_calls);
         let (call_case_offsets, call_case_entries) = Self::build_csr(op_count, raw_call_cases);
         Ok(std::sync::Arc::new(Self {
             entry,
+            entry_values,
             call_offsets,
             call_entries,
             entry_cases,

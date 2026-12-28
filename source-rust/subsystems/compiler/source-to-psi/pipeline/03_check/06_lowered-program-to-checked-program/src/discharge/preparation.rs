@@ -188,6 +188,7 @@ pub(crate) struct JoinDecisions<'a> {
 impl PreparedMachine<'_, '_> {
     /// Decides every arrival of this machine's joins into `decided`
     /// (`joins::check`) and returns the weakened joins.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_joins(
         &mut self,
         tables: &mut MachineTables,
@@ -197,8 +198,17 @@ impl PreparedMachine<'_, '_> {
         law_instances: equality::LawScope<'_>,
         allow_nested_parallel: bool,
         verified_goals: Option<&super::goals::VerifiedGoalTable>,
+        pass_one_joins: Option<&super::PassOneJoinWitness>,
+        reused_pass_one_prepared: bool,
+        capture_join_witness: bool,
+        defer_batch: bool,
         activity: &mut ProofSearchActivity,
-    ) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
+    ) -> Checked<(
+        Vec<BlockId>,
+        Option<crate::KnowledgeIndex>,
+        Option<super::PassOneJoinWitness>,
+        Option<joins::DeferredJoinBatch>,
+    )> {
         joins::check(
             &joins::Machine {
                 formed_body_facts: self.formed_body_facts,
@@ -213,11 +223,15 @@ impl PreparedMachine<'_, '_> {
                 unreached,
                 law_instances,
                 verified_goals,
+                pass_one_joins,
+                reused_pass_one_prepared,
+                capture_join_witness,
             },
             tables,
             decided.as_ref().is_some_and(|output| output.release_proofs),
             decided.map(|output| output.verdicts),
             counterexamples,
+            defer_batch,
             activity,
             self.references,
         )
@@ -251,13 +265,15 @@ pub(crate) fn prepare<'module>(
         formed,
         None,
         None,
+        None,
+        false,
         id,
         tables,
         &inhabitation,
         minted::ClaimRows::Alone,
         |_, _| Ok(()),
     )
-    .map(|(prepared, ())| prepared)
+    .map(|(prepared, (), _)| prepared)
 }
 
 pub(crate) fn prepare_inhabitation(
@@ -286,16 +302,41 @@ pub(crate) type InferenceAnalyses<'a> = Result<
     terminal_semantics::descriptor_results::DescriptorGraphError,
 >;
 
+/// Pass 1 structural preparation outputs reused in Pass 2 when optimization
+/// changed only pure scalar operations or branch polarity without altering
+/// structural storage, non-scalar scalar operands, `ranked_scc`, or callee
+/// summaries.
+pub(crate) struct PassOnePreparedReuse {
+    pub(crate) structure: std::sync::Arc<MachineStructure>,
+    pub(crate) storage_plan: std::sync::Arc<places::StoragePlan>,
+    pub(crate) storage_facts: terminal_check_tables::MachineKnowledge,
+    pub(crate) storage_propositions: terminal_check_tables::MachinePropositions,
+    /// Present when Pass 1 `loans_with_index_proof` succeeded with zero conflicts,
+    /// zero index-oracle queries, and the recorded `(lent_obligations, borrow_ends)`.
+    pub(crate) loans_clean: Option<(
+        Box<[semantic_vocabulary::ObligationId]>,
+        Option<std::sync::Arc<[(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)]>>,
+    )>,
+    /// True when Pass 1 storage checks had zero `proof_gated_boolean_view_goals`,
+    /// zero `irrefutable_cases`, zero `windows`, zero `case_goals`, zero
+    /// `byte_predicate_establishments`, zero `DataDomain` obligations, and all
+    /// `storage.uses` succeeded.
+    pub(crate) storage_clean: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     formed: formation::FormedModule<'module>,
     owned_formed: Option<Checked<FormedMachine>>,
+    pass_one_prepared: Option<PassOnePreparedReuse>,
     inference_analyses: Option<&'r InferenceAnalyses<'module>>,
+    capture_prepared: bool,
     id: MachineId,
     tables: &mut MachineTables,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     rows: minted::ClaimRows<'_, 'r, '_>,
     check: impl FnOnce(PreparedMachine<'_, '_>, &mut MachineTables) -> Checked<Outcome>,
-) -> Checked<(Prepared<'r>, Outcome)> {
+) -> Checked<(Prepared<'r>, Outcome, Option<PassOnePreparedReuse>)> {
     let summaries = rows.module_checks();
     let module = formed.source();
     let machines = &module.machines;
@@ -304,36 +345,40 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let local_inputs = std::sync::OnceLock::new();
     let owned_inputs;
     let from_owned = owned_formed.is_some();
-    let (structure, inputs) = match owned_formed {
-        Some(row) => {
-            let machine = row?;
-            owned_inputs = machine.inputs;
-            (machine.structure, &owned_inputs)
-        }
-        None => match formed.structures {
-            Some(rows) => {
-                let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
-                    .get_or_init(|| {
-                        MachineStructure::new(lowered, tables, &module.types.structural_types).map(
-                            |structure| FormedMachine {
-                                structure: std::sync::Arc::new(structure),
-                                inputs: Default::default(),
-                            },
-                        )
-                    })
-                    .as_ref()
-                    .map_err(Clone::clone)?;
-                (machine.structure.clone(), &machine.inputs)
+    let reused_structure = pass_one_prepared.as_ref().map(|p| p.structure.clone());
+    let (structure, inputs) = if let Some(structure) = reused_structure {
+        (structure, &local_inputs)
+    } else {
+        match owned_formed {
+            Some(row) => {
+                let machine = row?;
+                owned_inputs = machine.inputs;
+                (machine.structure, &owned_inputs)
             }
-            None => (
-                std::sync::Arc::new(MachineStructure::new(
-                    lowered,
-                    tables,
-                    &module.types.structural_types,
-                )?),
-                &local_inputs,
-            ),
-        },
+            None => match formed.structures {
+                Some(rows) => {
+                    let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                        .get_or_init(|| {
+                            MachineStructure::new(lowered, tables, &module.types.structural_types)
+                                .map(|structure| FormedMachine {
+                                    structure: std::sync::Arc::new(structure),
+                                    inputs: Default::default(),
+                                })
+                        })
+                        .as_ref()
+                        .map_err(Clone::clone)?;
+                    (machine.structure.clone(), &machine.inputs)
+                }
+                None => (
+                    std::sync::Arc::new(MachineStructure::new(
+                        lowered,
+                        tables,
+                        &module.types.structural_types,
+                    )?),
+                    &local_inputs,
+                ),
+            },
+        }
     };
     let MachineStructure {
         rankings,
@@ -375,6 +420,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             formed.schemas,
         )?,
     };
+    let mut captured_prepared: Option<PassOnePreparedReuse> = None;
     let (ranking_bindings, result) = {
         let independent;
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
@@ -411,7 +457,11 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )
             }
         };
-        let mut storage = match inputs.get().map(|input| &input.storage) {
+        let reused_storage_plan = pass_one_prepared.as_ref().map(|p| p.storage_plan.clone());
+        let mut storage = match reused_storage_plan
+            .as_ref()
+            .or_else(|| inputs.get().map(|input| &input.storage))
+        {
             Some(plan) => places::Storage::for_plan(
                 id,
                 lowered,
@@ -433,6 +483,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 shared.map(|(_, summaries)| summaries.carried_referents),
                 shared.map(|(_, summaries)| summaries.field_overlaps),
                 shared.map(|(_, summaries)| summaries.type_clauses),
+                shared.map(|(_, summaries)| summaries.cleanup_catalog),
                 &mut references,
                 storage_boundaries.clone()?,
             )?,
@@ -443,7 +494,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.
-        if formed.structures.is_some() && inputs.get().is_none() {
+        if formed.structures.is_some() && inputs.get().is_none() && pass_one_prepared.is_none() {
             let prior_facts = std::mem::take(&mut tables.knowledge);
             let prior_propositions = std::mem::take(&mut tables.propositions);
             let formed_facts = form_body_facts(
@@ -472,7 +523,29 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 .admit(&storage, &mut references, module)?;
         if fill {
             storage.owed_are_minted(tables)?;
-            if let Some(input) = inputs.get() {
+            if let Some(reused) = pass_one_prepared {
+                tables.knowledge.clone_from(&reused.storage_facts);
+                tables.propositions.clone_from(&reused.storage_propositions);
+                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
+            } else if capture_prepared {
+                super::machine::form_storage_facts(
+                    id,
+                    lowered,
+                    tables,
+                    (&storage, &mut references),
+                )?;
+                tables.knowledge.share_body();
+                tables.propositions.share_body();
+                captured_prepared = Some(PassOnePreparedReuse {
+                    structure: structure.clone(),
+                    storage_plan: storage.shared_plan(),
+                    storage_facts: tables.knowledge.clone(),
+                    storage_propositions: tables.propositions.clone(),
+                    loans_clean: None,
+                    storage_clean: false,
+                });
+                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
+            } else if let Some(input) = inputs.get() {
                 tables.knowledge.clone_from(&input.facts);
                 tables.propositions.clone_from(&input.propositions);
             } else {
@@ -516,5 +589,6 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             ranking_bindings,
         },
         result,
+        captured_prepared,
     ))
 }

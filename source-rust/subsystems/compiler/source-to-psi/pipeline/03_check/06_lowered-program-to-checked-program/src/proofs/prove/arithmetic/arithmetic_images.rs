@@ -46,7 +46,8 @@ impl<'a> Prover<'a> {
                     definition_axioms: Vec::new(),
                     literal_axioms: Vec::new(),
                 };
-                if let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness)
+                if let Ok(form) =
+                    check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness)
                     && let Ok(image) = map_integer_affine_bound(&form, &relation.conclusion)
                 {
                     let goal = Proposition::IntegerMathLessOrEqual(left.clone(), right.clone());
@@ -117,15 +118,79 @@ impl<'a> Prover<'a> {
             _ => return Err("arithmetic goal between two open terms"),
         };
         if self.assumptions.scoped_depth == 0
-            && let Some(Ok(cached)) = self.arithmetic_image_table[direction.index()]
-                .get(term)
-                .cloned()
-            && let Ok(proof) = self.land(cached, term, limit, direction)
+            && let Some(entry) = self.arithmetic_image_table[direction.index()].get(term)
+            && let Ok(cached) = &entry.best
+            && let Ok(proof) = self.land(cached.clone(), term, limit, direction)
         {
             return Ok(proof);
         }
-        let (interval, related) = self.arithmetic_images(term, direction, Some(limit))?;
-        let interval = interval.and_then(|image| self.land(image, term, limit, direction));
+        let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
+        let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
+        let saved_landing_truncated = std::mem::replace(&mut self.subgoal_landing_truncated, false);
+        let saved_hit_in_progress = std::mem::replace(&mut self.bound_hit_in_progress, false);
+        let (interval_image, related) = match self.arithmetic_images(term, direction, Some(limit)) {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.active_goal_hit_mask |= saved_hit_mask;
+                self.active_goal_hit_overflow |= saved_hit_overflow;
+                self.subgoal_landing_truncated |= saved_landing_truncated;
+                self.bound_hit_in_progress |= saved_hit_in_progress;
+                return Err(err);
+            }
+        };
+        let inner_hit_mask = self.active_goal_hit_mask;
+        let inner_hit_overflow = self.active_goal_hit_overflow;
+        let inner_landing_truncated = self.subgoal_landing_truncated;
+        let inner_hit_in_progress = self.bound_hit_in_progress;
+        self.active_goal_hit_mask = saved_hit_mask | inner_hit_mask;
+        self.active_goal_hit_overflow = saved_hit_overflow || inner_hit_overflow;
+        self.subgoal_landing_truncated = saved_landing_truncated || inner_landing_truncated;
+        self.bound_hit_in_progress = saved_hit_in_progress || inner_hit_in_progress;
+        if self.assumptions.scoped_depth == 0
+            && !self.steps_exhausted
+            && !inner_hit_in_progress
+            && inner_hit_mask == 0
+            && !inner_hit_overflow
+            && !inner_landing_truncated
+        {
+            let best_image = match (&interval_image, &related) {
+                (Ok(interval_node), Some(related_node)) => {
+                    if direction.improves_image(related_node, Some(interval_node)) {
+                        Some(related_node.clone())
+                    } else {
+                        Some(interval_node.clone())
+                    }
+                }
+                (Ok(interval_node), None) => Some(interval_node.clone()),
+                (Err(_), Some(related_node)) => Some(related_node.clone()),
+                (Err(_), None) => None,
+            };
+            if let Some(best_node) = best_image {
+                let table = &mut self.arithmetic_image_table[direction.index()];
+                let should_update = if let Some(existing) = table.get(term) {
+                    if existing.complete {
+                        false
+                    } else {
+                        match &existing.best {
+                            Ok(prev) => direction.improves_image(&best_node, Some(prev)),
+                            Err(_) => true,
+                        }
+                    }
+                } else {
+                    true
+                };
+                if should_update {
+                    table.insert(
+                        term.clone(),
+                        ArithmeticImageEntry {
+                            best: Ok(best_node),
+                            complete: false,
+                        },
+                    );
+                }
+            }
+        }
+        let interval = interval_image.and_then(|image| self.land(image, term, limit, direction));
         if interval.is_ok() {
             return interval;
         }
@@ -145,9 +210,10 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
         if self.assumptions.scoped_depth == 0
-            && let Some(cached) = self.arithmetic_image_table[direction.index()].get(term)
+            && let Some(entry) = self.arithmetic_image_table[direction.index()].get(term)
+            && entry.complete
         {
-            return cached.clone();
+            return entry.best.clone();
         }
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
@@ -179,7 +245,13 @@ impl<'a> Prover<'a> {
             && !inner_hit_overflow
             && !inner_landing_truncated
         {
-            self.arithmetic_image_table[direction.index()].insert(term.clone(), result.clone());
+            self.arithmetic_image_table[direction.index()].insert(
+                term.clone(),
+                ArithmeticImageEntry {
+                    best: result.clone(),
+                    complete: true,
+                },
+            );
         }
         result
     }
@@ -497,21 +569,25 @@ impl<'a> Prover<'a> {
             }
         }
         for &value in target_values {
-            for &fact_index in self.bound_facts().value_facts(value) {
-                if !inspect_fact(fact_index) {
-                    return all_scalar_orders();
-                }
+            if !self
+                .bound_facts()
+                .for_each_value_fact(value, &mut inspect_fact)
+            {
+                return all_scalar_orders();
             }
         }
         for definition_id in related_defined {
-            for &fact_index in self.bound_facts().value_facts(definition_id) {
-                if matches!(
-                    self.facts[fact_index].proposition(),
-                    Proposition::LessOrEqual(..) | Proposition::LessThan(..)
-                ) {
-                    candidates.push(fact_index);
-                }
-            }
+            let _ = self
+                .bound_facts()
+                .for_each_value_fact(definition_id, |fact_index| {
+                    if matches!(
+                        self.facts[fact_index].proposition(),
+                        Proposition::LessOrEqual(..) | Proposition::LessThan(..)
+                    ) {
+                        candidates.push(fact_index);
+                    }
+                    true
+                });
         }
         if candidates.len() > 1 {
             candidates.sort_unstable();
@@ -756,7 +832,7 @@ impl<'a> Prover<'a> {
                                 }
                                 let entry = check_integer_affine_witness(
                                     self.context,
-                                    self.axioms,
+                                    self.contiguous_axioms(),
                                     &witness,
                                 )
                                 .ok()

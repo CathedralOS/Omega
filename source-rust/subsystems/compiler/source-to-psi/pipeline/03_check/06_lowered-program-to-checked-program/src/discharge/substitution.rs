@@ -193,6 +193,265 @@ pub(crate) fn result_equation(
     )
 }
 
+/// Validates that a pure-scalar operation has a well-typed derived result
+/// equation without allocating `Proposition` or `Box<ScalarTerm>` trees.
+/// Falls back to [`result_equation`] for non-trivial variants.
+pub(crate) fn validates_scalar_result_equation(
+    module: &TerminalModule,
+    lowered: &TerminalMachine,
+    operation: &terminal_psi::Operation,
+    types: &IdTable<ValueId, ScalarType>,
+) -> Checked<bool> {
+    use semantic_vocabulary::IntegerType;
+    use terminal_psi::{OperationKind, TrappingIntegerOperation as Trapping};
+
+    let refuse = semantics_refusal(lowered.id, operation.id);
+    let scalar_type_of = |value: ValueId| -> Option<ScalarType> { types.get(value).copied() };
+    let integer_type_of = |value: ValueId| -> Option<IntegerType> {
+        match scalar_type_of(value)? {
+            ScalarType::Integer(integer) => Some(integer),
+            ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        }
+    };
+    let Some(result) = operation.result.scalar() else {
+        return result_equation(module, lowered, operation, types).map(|eq| eq.is_some());
+    };
+    let result_type = result.scalar_type;
+    let is_valid = match &operation.kind {
+        OperationKind::IntegerConstant { .. } => matches!(result_type, ScalarType::Integer(_)),
+        OperationKind::BooleanConstant { .. } => matches!(result_type, ScalarType::BooleanBits(_)),
+        OperationKind::IeeeFloatConstant { value } => {
+            matches!(result_type, ScalarType::IeeeFloat(_))
+                && result_type == ScalarType::IeeeFloat(value.format())
+        }
+        OperationKind::BooleanNot { operand } => {
+            matches!(result_type, ScalarType::BooleanBits(_))
+                && matches!(scalar_type_of(*operand), Some(ScalarType::BooleanBits(_)))
+        }
+        OperationKind::BooleanEqual { left, right } => {
+            matches!(result_type, ScalarType::BooleanBits(_))
+                && matches!(
+                    (scalar_type_of(*left), scalar_type_of(*right)),
+                    (
+                        Some(ScalarType::BooleanBits(left_bits)),
+                        Some(ScalarType::BooleanBits(right_bits))
+                    ) if left_bits == right_bits
+                )
+        }
+        OperationKind::IntegerEqual { left, right }
+        | OperationKind::IntegerLessThan { left, right }
+        | OperationKind::IntegerLessOrEqual { left, right } => {
+            matches!(result_type, ScalarType::BooleanBits(_))
+                && matches!(
+                    (integer_type_of(*left), integer_type_of(*right)),
+                    (Some(left_int), Some(right_int))
+                        if left_int == right_int
+                            || (!left_int.is_address() && !right_int.is_address())
+                )
+        }
+        OperationKind::IntegerBitwiseNot { operand } => {
+            matches!(result_type, ScalarType::Integer(_))
+                && scalar_type_of(*operand) == Some(result_type)
+        }
+        OperationKind::IntegerWiden { operand } => {
+            if let (Some(source), ScalarType::Integer(target)) =
+                (integer_type_of(*operand), result_type)
+            {
+                source.can_widen_to(target)
+            } else {
+                false
+            }
+        }
+        OperationKind::IntegerBitwiseAnd { left, right }
+        | OperationKind::IntegerBitwiseOr { left, right }
+        | OperationKind::IntegerBitwiseXor { left, right }
+        | OperationKind::WrappingIntegerAdd { left, right }
+        | OperationKind::SaturatingIntegerAdd { left, right }
+        | OperationKind::WrappingIntegerSubtract { left, right }
+        | OperationKind::SaturatingIntegerSubtract { left, right }
+        | OperationKind::WrappingIntegerMultiply { left, right }
+        | OperationKind::SaturatingIntegerMultiply { left, right } => {
+            matches!(result_type, ScalarType::Integer(_))
+                && scalar_type_of(*left) == Some(result_type)
+                && scalar_type_of(*right) == Some(result_type)
+        }
+        OperationKind::WrappingIntegerShiftLeft { value, count }
+        | OperationKind::WrappingIntegerShiftRight { value, count }
+        | OperationKind::ExactIntegerShiftLeft { value, count, .. }
+        | OperationKind::ExactIntegerShiftRight { value, count, .. } => {
+            matches!(result_type, ScalarType::Integer(_))
+                && scalar_type_of(*value) == Some(result_type)
+                && integer_type_of(*count).is_some()
+        }
+        OperationKind::ExactIntegerAdd { left, right, .. } => {
+            if let (ScalarType::Integer(result_int), Some(left_int), Some(right_int)) =
+                (result_type, integer_type_of(*left), integer_type_of(*right))
+            {
+                result_int.admits_exact_add_operands(left_int, right_int)
+            } else {
+                false
+            }
+        }
+        OperationKind::ExactIntegerSubtract { left, right, .. } => {
+            if let (ScalarType::Integer(result_int), Some(left_int), Some(right_int)) =
+                (result_type, integer_type_of(*left), integer_type_of(*right))
+            {
+                result_int.admits_exact_subtract_operands(left_int, right_int)
+            } else {
+                false
+            }
+        }
+        OperationKind::ExactIntegerMultiply { left, right, .. }
+        | OperationKind::ExactIntegerDivide { left, right, .. }
+        | OperationKind::ExactIntegerRemainder { left, right, .. }
+        | OperationKind::WrappingIntegerDivide { left, right, .. }
+        | OperationKind::WrappingIntegerRemainder { left, right, .. }
+        | OperationKind::SaturatingIntegerDivide { left, right, .. }
+        | OperationKind::SaturatingIntegerRemainder { left, right, .. } => {
+            matches!(result_type, ScalarType::Integer(_))
+                && scalar_type_of(*left) == Some(result_type)
+                && scalar_type_of(*right) == Some(result_type)
+        }
+        OperationKind::TrappingInteger {
+            operation: trapping,
+        } => {
+            let ScalarType::Integer(result_int) = result_type else {
+                return result_equation(module, lowered, operation, types).map(|eq| eq.is_some());
+            };
+            match trapping {
+                Trapping::Add { left, right } => {
+                    if let (Some(left_int), Some(right_int)) =
+                        (integer_type_of(*left), integer_type_of(*right))
+                    {
+                        result_int.admits_exact_add_operands(left_int, right_int)
+                    } else {
+                        false
+                    }
+                }
+                Trapping::Subtract { left, right } => {
+                    if let (Some(left_int), Some(right_int)) =
+                        (integer_type_of(*left), integer_type_of(*right))
+                    {
+                        result_int.admits_exact_subtract_operands(left_int, right_int)
+                    } else {
+                        false
+                    }
+                }
+                Trapping::Multiply { left, right }
+                | Trapping::Divide { left, right }
+                | Trapping::Remainder { left, right } => {
+                    scalar_type_of(*left) == Some(result_type)
+                        && scalar_type_of(*right) == Some(result_type)
+                }
+                Trapping::ShiftLeft { value, count } | Trapping::ShiftRight { value, count } => {
+                    scalar_type_of(*value) == Some(result_type) && integer_type_of(*count).is_some()
+                }
+                Trapping::Convert { .. } => {
+                    return result_equation(module, lowered, operation, types)
+                        .map(|eq| eq.is_some());
+                }
+            }
+        }
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural {}
+        | OperationKind::EstablishStructuralLocal {}
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => {
+            return result_equation(module, lowered, operation, types).map(|eq| eq.is_some());
+        }
+    };
+    let _ = refuse;
+    if is_valid {
+        Ok(true)
+    } else {
+        result_equation(module, lowered, operation, types).map(|eq| eq.is_some())
+    }
+}
+
 /// A call's scalar lane: the actuals a callee clause's formals stand for.
 /// Elaboration numbers a machine's scalar formals apart from its record
 /// formals (the `k`-th scalar formal is its value `k + 1`), so a clause term

@@ -741,7 +741,7 @@ pub(crate) fn settle_comparisons(
     machine: &TerminalMachine,
     bindings: &Bindings,
     decided: &mut [Option<Checked<crate::Discharged>>],
-    mut certify: impl FnMut(ObligationId, EdgeId, Proposition) -> Checked<crate::Evidence>,
+    mut certify: impl FnMut(ObligationId, EdgeId, Proposition) -> Checked<crate::Discharged>,
 ) -> Checked<()> {
     use crate::Discharged;
     use terminal_check_tables::UnprovedCause::{
@@ -791,21 +791,21 @@ pub(crate) fn settle_comparisons(
         let mut probe = |obligation, edge, comparison| {
             let question = goal(machine, bindings, obligation, component, edge, comparison)?;
             match certify(obligation, edge, question) {
-                Ok(evidence) => Ok(Some(evidence)),
+                Ok(discharged) => Ok(Some(discharged)),
                 Err(error) if missing(&error) => Ok(None),
                 Err(error) => Err(error),
             }
         };
         let mut weak_mask = InlineBitset::new();
-        let mut weak_updates: Vec<(ObligationId, usize, crate::Evidence)> = Vec::new();
+        let mut weak_updates: Vec<(ObligationId, usize, crate::Discharged)> = Vec::new();
         for &(obligation, edge_index) in &edges {
             let edge = &cycle.edges[edge_index];
             if edge.comparison == TerminalNaturalRankComparison::Strict
                 && matches!(&decided[slot(obligation)], Some(Err(error)) if missing(error))
-                && let Some(evidence) = probe(obligation, edge.edge, Comparison::Preserving)?
+                && let Some(discharged) = probe(obligation, edge.edge, Comparison::Preserving)?
             {
                 weak_mask.insert(edge_index);
-                weak_updates.push((obligation, edge_index, evidence));
+                weak_updates.push((obligation, edge_index, discharged));
             }
         }
         if weak_updates.is_empty() {
@@ -829,9 +829,8 @@ pub(crate) fn settle_comparisons(
                 checked.bindings.edges[edge_index].comparison =
                     TerminalNaturalRankComparison::Preserving;
             }
-            for (obligation, _, evidence) in weak_updates {
-                decided[slot(obligation)] =
-                    Some(Ok(Discharged::ProofEvidence(std::sync::Arc::new(evidence))));
+            for (obligation, _, discharged) in weak_updates {
+                decided[slot(obligation)] = Some(Ok(discharged));
             }
             continue;
         }

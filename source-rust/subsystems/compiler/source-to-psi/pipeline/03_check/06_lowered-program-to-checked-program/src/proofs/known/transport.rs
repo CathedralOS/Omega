@@ -18,6 +18,9 @@ pub(crate) struct IncrementalBranchState<'a, 'f> {
     pub(crate) equations: &'a mut Vec<usize>,
     pub(crate) definitions: &'a mut ValueRows<Option<usize>>,
     pub(crate) defined_undo: &'a mut Vec<ValueId>,
+    pub(crate) arrival_equations: &'a mut Vec<usize>,
+    pub(crate) arrival_definitions: &'a mut ValueRows<Option<usize>>,
+    pub(crate) arrival_defined_undo: &'a mut Vec<ValueId>,
 }
 
 impl<'source> Known<'source> {
@@ -765,18 +768,23 @@ impl<'source> Known<'source> {
         }
     }
 
-    /// Incrementally normalize only the facts mentioning `defined_undo` after
-    /// appending `Value == Literal` branch definitions in place, propagating
-    /// derived Boolean branch facts and integer aliases through a local
-    /// worklist. Returns `false` (so the caller rewinds in O(1) and falls back
-    /// to `Prover::prepare`) only if normalization triggers an application
-    /// equation or implication discharge.
+    /// Incrementally normalize a fast case-split branch in place: discharges
+    /// matching parent implications on the branch tail, registers new acyclic
+    /// value definitions (literals, value aliases, Boolean compounds), and
+    /// propagates closed normalization and value equality transport through a
+    /// local worklist. Returns `false` (so the caller rewinds in O(1) and falls
+    /// back to `Prover::prepare`) only if an implication conclusion or derived
+    /// fact introduces a new implication, declaration identity, application
+    /// equation, or arrival definition.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn normalize_incremental_branch(
         context: &PropositionContext,
         state: IncrementalBranchState<'_, '_>,
         values: ProofValues<'_>,
         transport: &mut TransportInputs,
-        fact_users: &FactUserIndex,
+        fact_users: &mut Option<FactUserIndex>,
+        tail_start: usize,
+        implication_indices: &[usize],
         matches_implication: impl Fn(&[Fact<'_>], &Proposition) -> bool,
     ) -> bool {
         let IncrementalBranchState {
@@ -784,53 +792,499 @@ impl<'source> Known<'source> {
             equations,
             definitions,
             defined_undo,
+            arrival_equations,
+            arrival_definitions,
+            arrival_defined_undo,
         } = state;
-        let scan_tail_end = facts.len();
+        let register_definition = |id: ValueId,
+                                   fact_idx: usize,
+                                   rhs: &ScalarTerm,
+                                   facts: &[Fact<'_>],
+                                   equations: &mut Vec<usize>,
+                                   definitions: &mut ValueRows<Option<usize>>,
+                                   defined_undo: &mut Vec<ValueId>,
+                                   arrival_equations: &mut Vec<usize>,
+                                   arrival_definitions: &mut ValueRows<Option<usize>>,
+                                   arrival_defined_undo: &mut Vec<ValueId>|
+         -> bool {
+            if !arrival_equations.is_empty()
+                && (arrival_definitions.get(id) != Some(&None)
+                    || super::flattening::would_create_cycle(
+                        facts,
+                        arrival_equations,
+                        arrival_definitions,
+                        id,
+                        rhs,
+                    ))
+            {
+                return false;
+            }
+            let eq_idx = equations.len();
+            equations.push(fact_idx);
+            if let Some(slot) = definitions.get_mut(id) {
+                *slot = Some(eq_idx);
+            }
+            defined_undo.push(id);
+            if !arrival_equations.is_empty() {
+                let arr_eq_idx = arrival_equations.len();
+                arrival_equations.push(fact_idx);
+                if let Some(slot) = arrival_definitions.get_mut(id) {
+                    *slot = Some(arr_eq_idx);
+                }
+                arrival_defined_undo.push(id);
+            }
+            true
+        };
+        let mut conjuncts: Vec<usize> = Vec::new();
+        // Phase 1: discharge existing implications whose premise appeared in
+        // the branch tail (matching `Known::finish` before definition selection).
+        if !implication_indices.is_empty() {
+            let mut fired_imps: Vec<usize> = Vec::new();
+            let mut scan_idx = tail_start;
+            while scan_idx < facts.len() {
+                if facts[scan_idx].axiom.is_none() {
+                    let mut matched_imps: Vec<usize> = Vec::new();
+                    for &imp_idx in implication_indices {
+                        if fired_imps.contains(&imp_idx) {
+                            continue;
+                        }
+                        if let Proposition::Implication { premise, .. } =
+                            facts[imp_idx].proposition()
+                            && premise.as_ref() == facts[scan_idx].proposition()
+                        {
+                            matched_imps.push(imp_idx);
+                        }
+                    }
+                    for imp_idx in matched_imps {
+                        fired_imps.push(imp_idx);
+                        let conclusion = match &facts[imp_idx].proposition {
+                            FactProp::Borrowed(Proposition::Implication { conclusion, .. }) => {
+                                conclusion.as_ref().clone()
+                            }
+                            FactProp::Shared(shared) => {
+                                let Proposition::Implication { conclusion, .. } = shared.as_ref()
+                                else {
+                                    return false;
+                                };
+                                conclusion.as_ref().clone()
+                            }
+                            FactProp::Borrowed(_) => return false,
+                        };
+                        let before = facts.len();
+                        flatten_owned(
+                            conclusion,
+                            Origin::ImplicationElimination {
+                                implication: imp_idx,
+                                premise: scan_idx,
+                            },
+                            None,
+                            facts,
+                            &mut conjuncts,
+                        );
+                        for fact in &facts[before..] {
+                            match fact.proposition() {
+                                Proposition::Implication { .. }
+                                | Proposition::DeclarationIdentity(_) => return false,
+                                Proposition::Equal(left, right)
+                                    if matches!(left, ScalarTerm::Application { .. })
+                                        || matches!(right, ScalarTerm::Application { .. }) =>
+                                {
+                                    return false;
+                                }
+                                Proposition::Truth
+                                | Proposition::Falsehood
+                                | Proposition::Atom(_)
+                                | Proposition::CpuSupports(_)
+                                | Proposition::Equal(..)
+                                | Proposition::LessThan(..)
+                                | Proposition::LessOrEqual(..)
+                                | Proposition::IntegerMathEqual(..)
+                                | Proposition::IntegerMathLessThan(..)
+                                | Proposition::IntegerMathLessOrEqual(..)
+                                | Proposition::IeeeFloatComparison { .. }
+                                | Proposition::ScalarIeeeFloatComparison { .. }
+                                | Proposition::StructuralCaseMembership { .. }
+                                | Proposition::Conjunction(_)
+                                | Proposition::Disjunction(_)
+                                | Proposition::ContentConservation(_)
+                                | Proposition::FloatIntegerConversion(_)
+                                | Proposition::IeeeFloatIntegerExact { .. }
+                                | Proposition::IntegerIeeeFloatExact { .. }
+                                | Proposition::IsMere(_)
+                                | Proposition::Squash(_)
+                                | Proposition::Boxed(_)
+                                | Proposition::Universal { .. }
+                                | Proposition::PortWritten { .. }
+                                | Proposition::ModelSpecificWritten { .. } => {}
+                            }
+                        }
+                    }
+                }
+                scan_idx += 1;
+            }
+        }
+        // Phase 2: register new acyclic definitions from the branch tail and
+        // any conclusions just discharged in Phase 1 (matching `Known::finish`,
+        // where non-axiom Boolean branch literals are registered via
+        // `add_literal` only after compound Boolean definitions).
+        let mut deferred_storage: Vec<usize> = Vec::new();
+        let mut deferred_bool_literals: Vec<usize> = Vec::new();
+        let phase2_end = facts.len();
+        for fact_idx in tail_start..phase2_end {
+            if facts[fact_idx].axiom.is_some() {
+                continue;
+            }
+            let Proposition::Equal(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: subject_type,
+                },
+                rhs,
+            ) = facts[fact_idx].proposition()
+            else {
+                continue;
+            };
+            let id = *id;
+            let subject_type = *subject_type;
+            let Some(&existing) = definitions.get(id) else {
+                return false;
+            };
+            match rhs {
+                ScalarTerm::Boolean(_) => {
+                    if subject_type == ScalarType::Boolean {
+                        deferred_bool_literals.push(fact_idx);
+                    }
+                }
+                semantic_vocabulary::scalar_integer_literal!()
+                | ScalarTerm::IeeeFloatLiteral(_) => {
+                    if existing.is_none()
+                        && !register_definition(
+                            id,
+                            fact_idx,
+                            rhs,
+                            facts,
+                            equations,
+                            definitions,
+                            defined_undo,
+                            arrival_equations,
+                            arrival_definitions,
+                            arrival_defined_undo,
+                        )
+                    {
+                        return false;
+                    }
+                }
+                ScalarTerm::Value { id: right_id, .. } => {
+                    let right_id = *right_id;
+                    if definitions.get(right_id).is_none() {
+                        return false;
+                    }
+                    if id == right_id {
+                        continue;
+                    }
+                    if values.is_storage_content(id) && !values.is_storage_content(right_id) {
+                        deferred_storage.push(fact_idx);
+                    } else if existing.is_none()
+                        && !super::flattening::would_create_cycle(
+                            facts,
+                            equations,
+                            definitions,
+                            id,
+                            rhs,
+                        )
+                        && !register_definition(
+                            id,
+                            fact_idx,
+                            rhs,
+                            facts,
+                            equations,
+                            definitions,
+                            defined_undo,
+                            arrival_equations,
+                            arrival_definitions,
+                            arrival_defined_undo,
+                        )
+                    {
+                        return false;
+                    }
+                }
+                ScalarTerm::Application { .. } => return false,
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => {
+                    if existing.is_none() {
+                        if subject_type == ScalarType::Boolean {
+                            if !super::flattening::would_create_cycle(
+                                facts,
+                                equations,
+                                definitions,
+                                id,
+                                rhs,
+                            ) && !register_definition(
+                                id,
+                                fact_idx,
+                                rhs,
+                                facts,
+                                equations,
+                                definitions,
+                                defined_undo,
+                                arrival_equations,
+                                arrival_definitions,
+                                arrival_defined_undo,
+                            ) {
+                                return false;
+                            }
+                        } else if matches!(subject_type, ScalarType::Integer(_)) {
+                            if arrival_equations.is_empty() {
+                                arrival_equations.clone_from(equations);
+                                arrival_definitions.clone_from(definitions);
+                            }
+                            let Some(&existing_arrival) = arrival_definitions.get(id) else {
+                                return false;
+                            };
+                            if existing_arrival.is_none()
+                                && !super::flattening::would_create_cycle(
+                                    facts,
+                                    arrival_equations,
+                                    arrival_definitions,
+                                    id,
+                                    rhs,
+                                )
+                            {
+                                let arr_eq_idx = arrival_equations.len();
+                                arrival_equations.push(fact_idx);
+                                if let Some(slot) = arrival_definitions.get_mut(id) {
+                                    *slot = Some(arr_eq_idx);
+                                }
+                                arrival_defined_undo.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for fact_idx in deferred_bool_literals {
+            let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) =
+                facts[fact_idx].proposition()
+            else {
+                continue;
+            };
+            let id = *id;
+            if definitions.get(id) == Some(&None)
+                && !register_definition(
+                    id,
+                    fact_idx,
+                    rhs,
+                    facts,
+                    equations,
+                    definitions,
+                    defined_undo,
+                    arrival_equations,
+                    arrival_definitions,
+                    arrival_defined_undo,
+                )
+            {
+                return false;
+            }
+        }
+        for fact_idx in deferred_storage {
+            let Proposition::Equal(
+                left @ ScalarTerm::Value { id: left_id, .. },
+                right @ ScalarTerm::Value { id: right_id, .. },
+            ) = facts[fact_idx].proposition()
+            else {
+                continue;
+            };
+            let left = left.clone();
+            let right = right.clone();
+            let left_id = *left_id;
+            let right_id = *right_id;
+            if definitions.get(right_id) == Some(&None)
+                && !super::flattening::would_create_cycle(
+                    facts,
+                    equations,
+                    definitions,
+                    right_id,
+                    &left,
+                )
+            {
+                let sym_idx = facts.len();
+                facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                        right,
+                        left.clone(),
+                    ))),
+                    origin: Origin::EqualitySymmetry { premise: fact_idx },
+                    axiom: None,
+                });
+                if !register_definition(
+                    right_id,
+                    sym_idx,
+                    &left,
+                    facts,
+                    equations,
+                    definitions,
+                    defined_undo,
+                    arrival_equations,
+                    arrival_definitions,
+                    arrival_defined_undo,
+                ) {
+                    return false;
+                }
+            } else if definitions.get(left_id) == Some(&None)
+                && !super::flattening::would_create_cycle(
+                    facts,
+                    equations,
+                    definitions,
+                    left_id,
+                    &right,
+                )
+                && !register_definition(
+                    left_id,
+                    fact_idx,
+                    &right,
+                    facts,
+                    equations,
+                    definitions,
+                    defined_undo,
+                    arrival_equations,
+                    arrival_definitions,
+                    arrival_defined_undo,
+                )
+            {
+                return false;
+            }
+        }
+        // Emit integer_equality views for newly added tail facts that are not
+        // registered definitions (matching `Known::integer_equalities`).
+        let pre_int_eq_end = facts.len();
+        for fact_idx in tail_start..pre_int_eq_end {
+            let prop = facts[fact_idx].proposition();
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = prop
+                && let Some(Some(eq_idx)) = definitions.get(*id)
+                && facts[equations[*eq_idx]].proposition() == prop
+            {
+                continue;
+            }
+            if let Some(int_eq) = integer_equality(prop) {
+                facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(int_eq)),
+                    origin: Origin::IntegerEquality { premise: fact_idx },
+                    axiom: None,
+                });
+            }
+        }
+        if equations.is_empty()
+            && !facts[tail_start..]
+                .iter()
+                .any(|fact| needs_closed_normalization(fact.proposition()))
+        {
+            return true;
+        }
+        // Phase 3: incremental worklist normalization over users of new
+        // definitions and tail facts that mention defined values or need closed
+        // normalization.
         let mut worklist: VecDeque<usize> = VecDeque::with_capacity(16);
         // Membership changes twice per queued fact. A bit per input keeps
         // those changes constant-time even for a widely used branch value.
-        let mut in_worklist = vec![0u64; scan_tail_end.div_ceil(64)];
-        let enqueue_users = |id: ValueId,
-                             facts: &[Fact<'_>],
-                             fact_users: &FactUserIndex,
-                             worklist: &mut VecDeque<usize>,
-                             in_worklist: &mut [u64]| {
-            let mut enqueue = |index: usize| {
-                if index < scan_tail_end {
-                    let word = &mut in_worklist[index / 64];
-                    let bit = 1u64 << (index % 64);
-                    if *word & bit == 0 {
-                        *word |= bit;
-                        worklist.push_back(index);
-                    }
+        let mut in_worklist = vec![0u64; facts.len().div_ceil(64)];
+        let enqueue_fact =
+            |index: usize, worklist: &mut VecDeque<usize>, in_worklist: &mut Vec<u64>| {
+                let word_index = index / 64;
+                if word_index >= in_worklist.len() {
+                    in_worklist.resize(word_index + 1, 0);
+                }
+                let word = &mut in_worklist[word_index];
+                let bit = 1u64 << (index % 64);
+                if *word & bit == 0 {
+                    *word |= bit;
+                    worklist.push_back(index);
                 }
             };
-            if let Some(&head) = fact_users.heads.get(id) {
+        let enqueue_users = |id: ValueId,
+                             facts: &[Fact<'_>],
+                             definitions: &ValueRows<Option<usize>>,
+                             fact_users: &mut Option<FactUserIndex>,
+                             worklist: &mut VecDeque<usize>,
+                             in_worklist: &mut Vec<u64>| {
+            let users = fact_users
+                .get_or_insert_with(|| Self::build_fact_users(&facts[..tail_start], definitions));
+            if let Some(&head) = users.heads.get(id) {
                 let mut cursor = head;
                 while cursor != u32::MAX {
-                    let (fact_u32, next) = fact_users.nodes[cursor as usize];
-                    enqueue(fact_u32 as usize);
+                    let (fact_u32, next) = users.nodes[cursor as usize];
+                    enqueue_fact(fact_u32 as usize, worklist, in_worklist);
                     cursor = next;
                 }
             }
-            for (fact_index, fact) in facts
-                .iter()
-                .enumerate()
-                .take(scan_tail_end)
-                .skip(fact_users.base_len)
-            {
+            for (fact_index, fact) in facts.iter().enumerate().skip(users.base_len) {
                 if fact.axiom.is_some() {
                     continue;
                 }
                 if fact.proposition().any_value_id(|vid| vid == id) {
-                    enqueue(fact_index);
+                    enqueue_fact(fact_index, worklist, in_worklist);
                 }
             }
         };
         for &id in defined_undo.iter() {
-            enqueue_users(id, facts, fact_users, &mut worklist, &mut in_worklist);
+            enqueue_users(
+                id,
+                facts,
+                definitions,
+                fact_users,
+                &mut worklist,
+                &mut in_worklist,
+            );
         }
-        let mut conjuncts: Vec<usize> = Vec::new();
+        for (fact_idx, fact) in facts.iter().enumerate().skip(tail_start) {
+            if fact.axiom.is_some() {
+                continue;
+            }
+            let prop = fact.proposition();
+            if needs_closed_normalization(prop)
+                || prop.any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
+            {
+                enqueue_fact(fact_idx, &mut worklist, &mut in_worklist);
+            }
+        }
+        let max_tail_facts = tail_start.saturating_add(512);
         while let Some(idx) = worklist.pop_front() {
             in_worklist[idx / 64] &= !(1u64 << (idx % 64));
             if facts[idx].axiom.is_some() {
@@ -844,7 +1298,7 @@ impl<'source> Known<'source> {
                 continue;
             }
             Self::transport_inputs(facts, equations, prop, definitions, transport);
-            if !transport.matched {
+            if !transport.matched && !needs_closed_normalization(prop) {
                 continue;
             }
             let Ok(derived) = check_value_equality_denotation(
@@ -871,6 +1325,9 @@ impl<'source> Known<'source> {
             let first = facts.len();
             flatten_owned(derived, origin, None, facts, &mut conjuncts);
             let after_flatten = facts.len();
+            if after_flatten > max_tail_facts {
+                return false;
+            }
             for derived_index in first..after_flatten {
                 let derived_prop = facts[derived_index].proposition();
                 if matches_implication(facts, derived_prop)
@@ -887,7 +1344,26 @@ impl<'source> Known<'source> {
                 {
                     return false;
                 }
-                if let Some(int_eq) = integer_equality(derived_prop) {
+                if let Proposition::Equal(
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(_),
+                    },
+                    rhs,
+                ) = derived_prop
+                    && !matches!(
+                        rhs,
+                        ScalarTerm::Value { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
+                            | ScalarTerm::Boolean(_)
+                    )
+                    && definitions.get(*id) == Some(&None)
+                {
+                    return false;
+                }
+                let derived_prop = facts[derived_index].proposition();
+                let int_eq_index = if let Some(int_eq) = integer_equality(derived_prop) {
+                    let push_idx = facts.len();
                     facts.push(Fact {
                         proof_cell: ProofCell::new(),
                         proposition: FactProp::Shared(Arc::new(int_eq)),
@@ -896,21 +1372,33 @@ impl<'source> Known<'source> {
                         },
                         axiom: None,
                     });
-                }
+                    Some(push_idx)
+                } else {
+                    None
+                };
                 // Propagate newly derived Boolean branch facts (`v == true/false`)
                 // and integer aliases (`u == w`) in place instead of aborting.
                 let new_defined = if is_branch_fact(facts[derived_index].proposition()) {
-                    if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) =
+                    if let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) =
                         facts[derived_index].proposition()
                     {
                         let id = *id;
-                        if let Some(slot) = definitions.get_mut(id)
-                            && slot.is_none()
-                        {
-                            let eq_idx = equations.len();
-                            equations.push(derived_index);
-                            *slot = Some(eq_idx);
-                            defined_undo.push(id);
+                        let rhs = rhs.clone();
+                        if definitions.get(id) == Some(&None) {
+                            if !register_definition(
+                                id,
+                                derived_index,
+                                &rhs,
+                                facts,
+                                equations,
+                                definitions,
+                                defined_undo,
+                                arrival_equations,
+                                arrival_definitions,
+                                arrival_defined_undo,
+                            ) {
+                                return false;
+                            }
                             Some(id)
                         } else {
                             None
@@ -935,9 +1423,10 @@ impl<'source> Known<'source> {
                         && definitions.get(right_id) == Some(&None)
                     {
                         let order = |id| (!values.is_storage_content(id), id);
-                        let (id, eq_fact) = if order(right_id) < order(left_id) {
-                            (left_id, derived_index)
+                        let (id, eq_fact, rhs_term) = if order(right_id) < order(left_id) {
+                            (left_id, derived_index, right.clone())
                         } else {
+                            let rhs_term = left.clone();
                             let reversed_equality = Proposition::Equal(right.clone(), left.clone());
                             let reversed_equality_index = facts.len();
                             facts.push(Fact {
@@ -948,17 +1437,23 @@ impl<'source> Known<'source> {
                                 },
                                 axiom: None,
                             });
-                            (right_id, reversed_equality_index)
+                            (right_id, reversed_equality_index, rhs_term)
                         };
-                        if let Some(slot) = definitions.get_mut(id) {
-                            let eq_idx = equations.len();
-                            equations.push(eq_fact);
-                            *slot = Some(eq_idx);
-                            defined_undo.push(id);
-                            Some(id)
-                        } else {
-                            None
+                        if !register_definition(
+                            id,
+                            eq_fact,
+                            &rhs_term,
+                            facts,
+                            equations,
+                            definitions,
+                            defined_undo,
+                            arrival_equations,
+                            arrival_definitions,
+                            arrival_defined_undo,
+                        ) {
+                            return false;
                         }
+                        Some(id)
                     } else {
                         None
                     }
@@ -966,7 +1461,31 @@ impl<'source> Known<'source> {
                     None
                 };
                 if let Some(new_id) = new_defined {
-                    enqueue_users(new_id, facts, fact_users, &mut worklist, &mut in_worklist);
+                    enqueue_users(
+                        new_id,
+                        facts,
+                        definitions,
+                        fact_users,
+                        &mut worklist,
+                        &mut in_worklist,
+                    );
+                } else {
+                    let derived_prop = facts[derived_index].proposition();
+                    if needs_closed_normalization(derived_prop)
+                        || derived_prop
+                            .any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
+                    {
+                        enqueue_fact(derived_index, &mut worklist, &mut in_worklist);
+                    }
+                }
+                if let Some(push_idx) = int_eq_index {
+                    let int_prop = facts[push_idx].proposition();
+                    if needs_closed_normalization(int_prop)
+                        || int_prop
+                            .any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
+                    {
+                        enqueue_fact(push_idx, &mut worklist, &mut in_worklist);
+                    }
                 }
             }
         }

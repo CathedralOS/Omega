@@ -491,10 +491,11 @@ pub(crate) struct Write {
 /// A by-value consumer can write through mutable references its value carries.
 /// Without a representable narrower frame, their exact backing is the ordinary
 /// ownership ceiling. An unresolved backing is never an empty set of writes.
-pub(crate) fn writes(
+pub(crate) fn writes_with_catalog(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    shared_catalog: Option<&Result<Catalog<'_>, &'static str>>,
     analysis: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Checked<Vec<Write>> {
     use terminal_check_tables::bindings::Content;
@@ -509,7 +510,15 @@ pub(crate) fn writes(
     {
         return Ok(writes);
     }
-    let catalog = Catalog::new(module).map_err(|detail| {
+    let own_catalog;
+    let catalog = match shared_catalog {
+        Some(shared) => shared.as_ref(),
+        None => {
+            own_catalog = Catalog::new(module);
+            own_catalog.as_ref()
+        }
+    }
+    .map_err(|detail| {
         crate::refusal(
             RefusalReason::ForeignIdentity,
             caller.id,

@@ -5,7 +5,7 @@ use super::super::{
     admit_product_policy_from_side_tables, admit_product_provider_requests_from_side_tables,
     collect_root_bindings_from_side_tables, native_binding_declarations,
     partition_root_and_callback_bindings_from_side_tables, prepare_roster_from_side_tables,
-    providers, rejoin_provider_defaults_from_side_tables,
+    providers,
 };
 
 /// End-to-end Product front-end preparation result assembled from frozen
@@ -123,21 +123,31 @@ pub fn prepare_product_from_side_tables(
         )?,
     )?
     .selections;
+    let mut product_file_paths: Vec<&std::path::Path> = sources
+        .selected_files()
+        .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Product)
+        .map(|file| file.path.as_ref())
+        .collect();
+    product_file_paths.sort_unstable();
+    product_file_paths.dedup();
+    let has_product_file = |path: &std::path::Path| product_file_paths.binary_search(&path).is_ok();
     let defaults = inputs
         .default_provider_selections
         .iter()
         .filter(|choice| {
-            choice.target.is_none_or(|target| {
+            let target_matches = if let Some(target) = choice.target {
                 inputs.realization_targets.is_empty()
                     || inputs
                         .realization_targets
                         .contains(&target.canonical_name())
-            }) && choice.subject.declarations().any(|subject| {
-                sources.selected_files().any(|file| {
-                    file.dependency_scope == source_provenance::DependencyScope::Product
-                        && file.path == subject.source().path
-                })
-            })
+            } else {
+                true
+            };
+            target_matches
+                && choice
+                    .subject
+                    .declarations()
+                    .any(|subject| has_product_file(subject.source().path.as_ref()))
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -145,40 +155,43 @@ pub fn prepare_product_from_side_tables(
         .default_provider_selections
         .iter()
         .filter(|choice| {
-            let target_in_product = choice.target.is_none_or(|target| {
+            let target_in_product = if let Some(target) = choice.target {
                 inputs
                     .targets
                     .iter()
                     .any(|profile| profile.name == target.canonical_name())
-            });
-            let subject_loaded = choice.subject.declarations().any(|subject| {
-                sources.selected_files().any(|file| {
-                    file.dependency_scope == source_provenance::DependencyScope::Product
-                        && file.path == subject.source().path
-                })
-            });
-            let provider_loaded = sources.selected_files().any(|file| {
-                file.dependency_scope == source_provenance::DependencyScope::Product
-                    && file.path == choice.provider.source().path
-            });
+            } else {
+                true
+            };
+            let subject_loaded = choice
+                .subject
+                .declarations()
+                .any(|subject| has_product_file(subject.source().path.as_ref()));
+            let provider_loaded = has_product_file(choice.provider.source().path.as_ref());
             target_in_product && subject_loaded && provider_loaded
         })
         .cloned()
         .collect::<Vec<_>>();
-    let default_providers = rejoin_provider_defaults_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
-        &defaults,
-    )?;
-    let all_default_providers = rejoin_provider_defaults_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
-        &all_defaults,
-    )?;
+    let occurrences =
+        providers::provider_declarations::index_root_occurrences(syntax, dense_index, resolved);
+    let default_providers =
+        providers::provider_declarations::rejoin_provider_defaults_with_occurrences(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &defaults,
+            &occurrences,
+        )?;
+    let all_default_providers =
+        providers::provider_declarations::rejoin_provider_defaults_with_occurrences(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &all_defaults,
+            &occurrences,
+        )?;
     let native_supplies = inputs
         .native_bindings
         .resolve_from_side_tables(&mut services, policy.native_bindings.clone())?;
