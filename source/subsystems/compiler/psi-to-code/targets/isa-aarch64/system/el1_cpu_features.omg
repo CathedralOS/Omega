@@ -37,7 +37,7 @@ data El1FeatureField [copy] {
 machine el1_feature_field(
     feature: u8
 ) -> El1FeatureField
-    ensures result.shift <= 52u32
+    ensures result.shift <= 52u32 && result.threshold <= 0x11u32 && result.condition <= 3u32
 {
     // AdvSIMD uses LO for Neon. FP16 uses EQ for the combined AdvSIMD
     // and FP fields. All unsigned levels use HS.
@@ -182,7 +182,11 @@ public machine encode_el1_cpu_feature(
                 0xd3400000u32 | (field.shift << 16u32) | (last_bit << 10u32) | (register_word << 5u32) | register_word
             );
             write_instruction_word(output, body_byte_offset + 8u64, 0xf100001fu32 | (field.threshold << 10u32) | (register_word << 5u32));
-            write_instruction_word(output, body_byte_offset + 12u64, 0x1a9f07e0u32 | ((field.condition ^ 1u32) << 12u32) | register_word);
+            let inverted_condition: u32 = match field.condition <= 1u32 {
+                true -> 1u32 - field.condition,
+                false -> 5u32 - field.condition
+            };
+            write_instruction_word(output, body_byte_offset + 12u64, 0x1a9f07e0u32 | (inverted_condition << 12u32) | register_word);
             match body_length == 24u64 {
                 false -> {},
                 true -> {
